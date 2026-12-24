@@ -59,6 +59,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 </script></html>`;
 
 const results = [];
+// The very first open waits for the dev server to compile some 400 modules: 9.3 s on a quiet Mac (2026-12-19), over 15 s in
+// the middle of a full run. That is the server's time, not the page's, so only that one open gets longer.
+let firstOpen = true;
 for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]]) {
   const browser = await engine.launch({headless: true});
   try {
@@ -78,7 +81,8 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(origin + '/__remote-ios-zoom');
       const composer = page.getByLabel('워크룸 입력');
-      await composer.waitFor({timeout: 15000});
+      await composer.waitFor({timeout: firstOpen ? 60000 : 15000});
+      firstOpen = false;
       await page.getByLabel('터미널 프로젝트').waitFor();
       assert.equal(await page.getByLabel('터미널 프로젝트').inputValue(), LONG, 'the long project is the selected one');
       await composer.fill('휴대폰 원격 워크룸 입력 https://github.com/example-org-account/ExampleRepo_ab/blob/13641e76/src/remote-control-portal.css');

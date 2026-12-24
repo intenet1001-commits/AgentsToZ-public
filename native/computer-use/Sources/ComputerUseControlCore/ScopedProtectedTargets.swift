@@ -10,9 +10,9 @@ public enum ScopedProtectedTargets {
     /// Never a target or a capture subject. A window of one of these above layer 0 blocks capture and input.
     static let bundles: Set<String> = [
         "com.intenet.agentstozbycs", "com.apple.systempreferences", "com.apple.keychainaccess", "com.apple.windowserver"]
-    /// Remote desktop viewers are never an input target or a captured application, even for local AI sessions.
+    /// Remote desktop viewers still excluded from input and capture in v2. Jump Desktop is a supported target.
     static let remoteDesktopClients: Set<String> = [
-        "com.apple.screensharing", "com.apple.remotedesktop", "com.p5sys.jump.mac.viewer", "com.p5sys.jump.mac.viewer.web",
+        "com.apple.screensharing", "com.apple.remotedesktop",
         "com.teamviewer.teamviewer", "com.philandro.anydesk", "tv.parsec.www", "com.microsoft.rdc.macos",
         "com.microsoft.rdc.mac", "com.carriez.rustdesk"]
     /// OS authentication, consent and security prompts. Any visible window of one, at any layer and on any display,
@@ -27,9 +27,11 @@ public enum ScopedProtectedTargets {
         // Certificate trust, iCloud Keychain escrow and keychain-circle approval prompts.
         "com.apple.certificateassistant", "com.apple.escrowsecurityalert", "com.apple.security.keychain-circle-notification"]
     static let prefixes = ["com.intenet.agentstozbycs.", "com.apple.securityagent"]
+    static let viewerBundle = "com.intenet.agentstozbycs.viewer"
     public static func refuses(bundleId: String?) -> Bool {
         guard let bundleId, !bundleId.isEmpty else { return true }
         let lower = bundleId.lowercased()
+        guard lower != viewerBundle else { return false }
         return bundles.contains(lower) || remoteDesktopClients.contains(lower) || securitySurfaces.contains(lower) || prefixes.contains { lower.hasPrefix($0) }
     }
     /// Whether a visible window of this owner blocks everything wherever it is. An unidentified owner does.

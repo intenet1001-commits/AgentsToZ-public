@@ -5,7 +5,7 @@ import {ASSIST_SECRET_TEXT} from './helpdeskAssistRecipes';
 import type {AssistRun} from './helpdeskAssistProtocol';
 /** Where the engine is inside the current step. Internal: never in a view. `navigated` = this step's fixed address was
  * requested; `target` = the next target pattern; `arrived` = origin+path last checked before observing. */
-export type AssistCursor={index:number;navigated:boolean;target:number;misses?:number};
+export type AssistCursor={index:number;navigated:boolean;target:number;misses?:number;projectSubmitted?:true};
 /** `generation` rises whenever the person moves the run (start, pause, take, resume, done, cancel): a result computed
  * under an older generation keeps its receipts and check evidence and changes nothing else. */
 export type AssistRecord=AssistRun&{requestId:string;fingerprint:string;ownerPid:number|null;cursor:AssistCursor;lastSeen:number;generation:number};

@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { executeMacOSBaseAppPipeline } from './macOSBaseAppPipeline';
+import { executeMacOSBaseAppPipeline, macOSPublicScreenPushEndpoint, type MacOSPublicScreenPushOptions } from './macOSBaseAppPipeline';
 import { inspectMacOSBaseBundle } from './macOSBaseAppSigning';
 import { notaryAuthArgs, type NotaryOptions } from './macOSNotaryPreflight';
 import { verifyReleaseSource } from '../releaseSourceGuard';
@@ -32,7 +32,7 @@ const VERSION = /^[1-9][0-9]*\.0\.0$/u;
 
 type ArtifactKind = 'app' | 'dmg';
 
-export interface MacOSDirectDistributionOptions extends NotaryOptions {
+export interface MacOSDirectDistributionOptions extends NotaryOptions, MacOSPublicScreenPushOptions {
   readonly version: string;
 }
 
@@ -46,6 +46,7 @@ interface BaseReceipt {
   readonly sourceSha: string;
   readonly appBundlePath: string;
   readonly bundleDigest: string;
+  readonly screenPushConfigured: boolean;
   readonly signingIdentity: {
     readonly certificateFingerprint: string;
     readonly teamIdentifier: string;
@@ -66,7 +67,7 @@ interface NotaryReceipt {
 }
 
 export interface MacOSDirectDistributionDependencies {
-  buildBase(): Promise<BaseReceipt>;
+  buildBase(options: Readonly<MacOSPublicScreenPushOptions>): Promise<BaseReceipt>;
   resolveIdentity(): Promise<Readonly<MacOSRuntimeProductionBuildIdentityResolution>>;
   revalidateSource(sourceSha: string): void;
   preparePaths(base: Readonly<BaseReceipt>, version: string): DirectDistributionPaths;
@@ -428,12 +429,14 @@ export async function executeMacOSDirectDistributionForTest(
 ) {
   notaryAuthArgs(options);
   if (!VERSION.test(options.version)) throw new Error('distribution version rejected');
-  const base = await dependencies.buildBase();
+  const screenPushUrl = macOSPublicScreenPushEndpoint(options.screenPushUrl) ?? undefined;
+  const base = await dependencies.buildBase({ screenPushUrl });
   if (base.mode !== 'developer-id-base' || base.result !== 'signed-awaiting-notarization'
     || !base.appSigned || base.notarized || base.installed || base.ready || !SOURCE_SHA.test(base.sourceSha)
     || !SHA256.test(base.bundleDigest)) {
     throw new Error('base signing receipt rejected');
   }
+  if (base.screenPushConfigured !== (screenPushUrl !== undefined)) throw new Error('base Screen push configuration differs from the distribution request');
   const identity = await dependencies.resolveIdentity();
   if (!validMacOSRuntimeProductionIdentity(identity)) throw new Error('Developer ID identity revalidation failed');
   if (!sameSigningIdentity(base.signingIdentity, identity.identity!)) throw new Error('Developer ID identity changed after app signing');
@@ -475,6 +478,7 @@ export async function executeMacOSDirectDistributionForTest(
     dmgSigned: true,
     dmgNotarized: true,
     dmgStapled: true,
+    screenPushConfigured: base.screenPushConfigured,
     gatekeeperAssessed: true,
     installed: false,
     published: false,
@@ -484,7 +488,7 @@ export async function executeMacOSDirectDistributionForTest(
   return receipt;
 }
 
-export async function executeMacOSDirectDistribution(options: NotaryOptions) {
+export async function executeMacOSDirectDistribution(options: NotaryOptions & MacOSPublicScreenPushOptions) {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('direct distribution supports Apple Silicon macOS only');
   const projectRoot = realpathSync(join(import.meta.dir, '..'));
   const config = JSON.parse(readFileSync(join(projectRoot, 'src-tauri/tauri.conf.json'), 'utf8')) as { version?: unknown };

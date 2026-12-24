@@ -50,6 +50,7 @@
       "goal": "음성 대화 중 자막과 작업 상태를 잃지 않는다",
       "tests": [
         "voice-dock.test.ts",
+        "voice-runtime.test.ts",
         "voice-workroom-read-bound.test.ts",
         "voice-media-client.test.ts",
         "gemini-pcm-client.test.ts",
@@ -114,11 +115,12 @@
         "아젠투지 호출 창 오른쪽 위에서 헬프데스크를 찾는다",
         "채팅의 첫 선택으로 프로그램 준비 → 사용할 AI 하나 연결 → 사용 질문을 이어간다",
         "인증 전 기본 안내와 실제 AI 답변을 구분하고, 중단 후 같은 결과를 확인한다",
+        "프로그램 설치 중 헬프데스크를 닫았다가 열고 같은 진행 상황을 확인한 뒤 AI 연결로 이동한다",
         "내 지시와 아젠투지 운영 기억을 구분하고, 현재 프로젝트의 과거 지시 및 결과 연결 상태를 확인한다",
         "기억 준비·활동 저장·클라우드 사본을 확인하고, 백업 실패는 같은 프로젝트에서 AI 재실행 없이 점검한다",
         "헬프데스크의 모바일 연결에서 이메일 코드와 선택형 Google 로그인을 구분하고 CLI 연결·실제 iPhone 확인으로 이어간다",
         "Google JSON이 없으면 비밀값 없는 컴퓨터 사용 안내를 복사하고 파일은 앱에 직접 첨부한다",
-        "Google 전용 준비 화면에서 필요한 프로그램만 준비하고 입력한 이메일을 유지한 채 모바일 준비로 돌아간다",
+        "Google 전용 준비 화면에서 필요한 프로그램만 설치하고 공식 화면에서 계정을 선택한 뒤 확인된 이메일을 읽고 모바일 준비로 돌아간다",
         "Google Console 단계를 따라 필요한 API만 확인하고, 웹 JSON은 앱에 직접 첨부한 뒤 Supabase 변경 검토·동의·등록 확인을 진행한다"
       ],
       "successCriteria": [
@@ -129,6 +131,7 @@
         "설명서를 먼저 읽지 않아도 첫 선택과 다음 행동 버튼이 보인다",
         "한글 조합·줄바꿈은 전송하지 않고 명시한 질문만 한 번 전달한다",
         "인증이 없을 때도 기본 안내를 볼 수 있으며, 헬프데스크 열기로 음성이나 업무가 시작되지 않는다",
+        "다시 연 프로그램 화면은 원래 설치 요청과 남은 항목을 표시하고, AI 연결 화면은 공식 로그인 시작 전에 설치와 계정 상태를 다시 확인한다",
         "제한·실패·늦은 응답을 빈 기록이나 완료로 오해하지 않고 새로고침 후 같은 원문을 확인한다",
         "조회 실패와 새 활동 없음은 저장 완료로 표시하지 않으며, 늦은 다른 프로젝트의 응답을 섞지 않는다",
         "Workspace Desktop JSON과 Supabase Web OAuth를 혼동하지 않고 준비 상태 조회 실패를 완료로 표시하지 않는다",
@@ -166,6 +169,10 @@
         },
         {
           "check": "helpdesk-screen",
+          "kind": "screen"
+        },
+        {
+          "check": "mac-onboarding-screen",
           "kind": "screen"
         },
         {
@@ -301,6 +308,7 @@
         "기억 준비·활동 저장·클라우드 사본을 확인하고, 백업 실패는 같은 프로젝트에서 AI 재실행 없이 점검한다",
         "복구 원문 보관에 별도 동의하고, 압축 전 조각의 영수증과 프로젝트 기억·클라우드 백업을 구분한다",
         "실제 저장 시각·70% 기준·복구 조각의 범위를 보고 확인한 뒤 수동 압축 여부를 판단한다",
+        "자동 기억 정리 V2 화면에서 저장 후 압축의 범위를 읽고 켜거나 끈다",
         "확인 필요 알림에서 프로젝트와 AI를 확인해 진단 워크룸을 열고, 미확정 시작은 같은 프로젝트의 기존 워크룸 목록으로 확인한다"
       ],
       "successCriteria": [
@@ -308,6 +316,7 @@
         "조회 실패와 새 활동 없음은 저장 완료로 표시하지 않으며, 늦은 다른 프로젝트의 응답을 섞지 않는다",
         "기기·프로젝트 연결과 저장 동의를 검증하고, 만료된 조각과 늦은 다른 프로젝트 원문을 표시하지 않는다",
         "사용률 도달만으로 저장 완료를 표시하지 않으며 다른 대화의 저장을 현재 워크룸에 섞지 않는다",
+        "압축을 켜거나 꺼도 자동 저장 동의가 바뀌거나 새 워크룸이 시작되지 않는다",
         "오류 원문·내부 프롬프트가 알림에 노출되지 않고, 진단 동작이 저장을 반복하거나 다른 프로젝트의 AI를 열지 않는다"
       ]
     },
@@ -355,6 +364,9 @@
         {
           "file": "common-memory-personas-ui.mjs"
         },
+        {
+          "file": "common-memory-ui.mjs"
+        },
         "common-memory-topics.test.ts",
         {
           "file": "common-memory-cloud-topics-ui.mjs"
@@ -388,11 +400,13 @@
     },
     {
       "id": "multi-account-maker",
-      "goal": "프로젝트별 Claude·Codex 계정을 선택하고 진행 중인 작업의 계정과 초안을 보존한다",
+      "goal": "프로젝트별 Claude·Codex 계정을 선택하고 진행 중인 작업의 계정과 초안을 보존하며, 등록 계정별 Hermes OAuth를 전환한다",
       "tests": [
         "cli-accounts.test.ts",
         "cli-accounts-api.test.ts",
         "cli-account-observers.test.ts",
+        "external-provider-apps.test.ts",
+        "hermes-registered-accounts.test.ts",
         {
           "file": "cli-accounts-ui.mjs"
         }
@@ -400,13 +414,16 @@
     },
     {
       "id": "community-session-explorer",
-      "goal": "1호·2호·3호의 대화를 프로젝트별로 찾고 큰 창에서 이어가며 연결 실패에도 입력과 기기 소유권을 지킨다",
+      "goal": "1호·2호·3호의 대화를 프로젝트별로 찾고 큰 창에서 이어가며, 등록된 원격 Paseo 작업공간에서 새 대화를 시작하고 접수 결과를 확인한다",
       "tests": [
         "workroom-session-directory.test.ts",
         "workroom-launch-options.test.ts",
+        "live-delivery.test.ts",
+        "live-claude-desktop.test.ts",
+        "live-paseo-launch.test.ts",
         {
           "argv": [
-            "node",
+            "bun",
             "tests/workroom-session-directory.e2e.mjs"
           ],
           "kind": "screen",

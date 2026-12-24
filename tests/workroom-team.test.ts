@@ -1,3 +1,4 @@
+import {isGenericAgentCliId} from '../src/genericAgentCli';
 import {expect, test} from 'bun:test';
 import {mkdtempSync, readFileSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -50,6 +51,29 @@ function fakeHost(overrides: Partial<WorkroomTeamHost> = {}) {
 const create = (members: unknown[], requestId = 'req-team-0001') => parseWorkroomTeamRequest({op: 'create', portId: 'port-1', requestId, title: '로그인 개선', goal: '로그인 흐름을 고친다', members}) as Extract<WorkroomTeamRequest, {op: 'create'}>;
 const leader = {sessionId: 'leader-1', agent: 'claude' as const};
 
+test('mobile completion is linked to the recorded leader and a single closed team with successful member reports',async()=>{
+  const {host}=fakeHost();
+  const svc=new WorkroomTeamService(host,new WorkroomTeamStore(null));
+  const caller={...leader,targetId:'port-1'};
+  const request=create([{agent:'codex',task:'테스트 결과 제출'}]);
+  const {team}=await svc.create(request,caller,undefined,'mobile-thread');
+  const resultText=team.id+' 검사 결과를 통합했습니다.';
+  expect(team).not.toHaveProperty('reportThreadId');
+  expect(svc.verifiedMobileCompletion('mobile-thread',caller.targetId,caller.sessionId,resultText)).toBe(false);
+  const member=team.members[0]!;
+  await svc.report({op:'report',teamId:team.id,memberId:member.id,status:'done',summary:'검사 통과'},
+    {sessionId:member.sessionId!,agent:member.agent,targetId:member.targetId!});
+  expect(svc.verifiedMobileCompletion('mobile-thread',caller.targetId,caller.sessionId,resultText)).toBe(false);
+  await svc.close({op:'close',teamId:team.id,deleteMergedBranches:false},caller);
+  expect(svc.verifiedMobileCompletion('mobile-thread',caller.targetId,caller.sessionId,resultText)).toBe(true);
+  expect(svc.verifiedMobileCompletion('mobile-thread','different-target',caller.sessionId,resultText)).toBe(false);
+  expect(svc.verifiedMobileCompletion('mobile-thread',caller.targetId,'different-leader',resultText)).toBe(false);
+  expect(svc.verifiedMobileCompletion('mobile-thread',caller.targetId,caller.sessionId,'다른 팀 검사 완료')).toBe(false);
+  expect(svc.verifiedMobileCompletion('different-thread',caller.targetId,caller.sessionId,resultText)).toBe(false);
+  expect((await svc.create(request,caller,undefined,'another-mobile-thread')).replayed).toBe(true);
+  expect(svc.verifiedMobileCompletion('another-mobile-thread',caller.targetId,caller.sessionId,resultText)).toBe(false);
+});
+
 test('requests are exact: member bounds, agents, model only with a valid name, provider only for Hermes', () => {
   expect(() => create([])).toThrow('1명부터');
   expect(() => create(Array.from({length: 7}, () => ({agent: 'codex', task: 'x'})))).toThrow('6명까지');
@@ -62,7 +86,9 @@ test('requests are exact: member bounds, agents, model only with a valid name, p
   // effort: absent is 「자동」; a level pins it; Antigravity picks effort with its model variant.
   expect((create([{agent: 'codex', task: 'x', model: 'gpt-6.1-sol', effort: 'high'}]) as Extract<WorkroomTeamRequest, {op: 'create'}>).members[0]).toMatchObject({effort: 'high'});
   expect(() => create([{agent: 'codex', task: 'x', effort: 'xhigh'}])).toThrow('확인된 에포트');
-  expect(() => create([{agent: 'claude', task: 'x', effort: 'auto'}])).toThrow('확인된 에포트');
+  // 1.160.0: effort 'auto' is the same as leaving it out (「에포트 자동」); the canonical member carries no effort.
+  expect(create([{agent: 'claude', task: 'x', effort: 'auto'}]).members[0]).not.toHaveProperty('effort');
+  expect(() => create([{agent: 'claude', task: 'x', effort: 'automatic'}])).toThrow('확인된 에포트');
   expect(() => create([{agent: 'agy', task: 'x', effort: 'low'}])).toThrow('확인된 에포트');
   expect(() => parseWorkroomTeamRequest({op: 'read'})).toThrow('하나로');
   expect(() => parseWorkroomTeamRequest({op: 'wait', teamId: 'team_0123456789ab', timeoutMs: 60_000})).toThrow('timeoutMs');
@@ -149,7 +175,8 @@ test('create starts every member in its own worktree and branch from one base, w
   const brief = fake.started[0]!.prompt;
   for (const part of [team.id, 'memberId m1', `team/${short}/m1-codex`, 'agentstoz_use_report_team_task', 'push하지 않습니다', 'm2 Hermes (openai-codex/gpt-5.6)', 'aaaaaaaaaaaa']) expect(brief).toContain(part);
   expect(result.untracked).toBe(2);
-  expect(statSync(file).mode & 0o777).toBe(0o600);
+  // Windows reports DOS writability as mode bits. The installed app-data directory uses a Windows ACL.
+  if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
   const reloaded = new WorkroomTeamStore(file).get(team.id)!;
   expect(reloaded.members.map(member => member.sessionId)).toEqual(['s-1', 's-2', 's-3']);
   expect(JSON.parse(readFileSync(file, 'utf8')).teams[0].members[0].task).toBe('API 수정');
@@ -161,6 +188,51 @@ test('a retried requestId replays its team without starting anyone again; a diff
   const again = await service.create(create([{agent: 'codex', task: 'A'}]), leader);
   expect(again.replayed).toBe(true); expect(again.team.id).toBe(first.team.id); expect(fake.started).toHaveLength(1);
   await expect(service.create(create([{agent: 'codex', task: 'B'}]), leader)).rejects.toMatchObject({code: 'WORKROOM_TEAM_REQUEST_ID_CONFLICT'});
+});
+
+test('base and app-written notes are for this Mac\'s MCP caller: a guarded (remote) create gets neither and passes no base request', async () => {
+  const asked: unknown[] = [];
+  const fake = fakeHost({primary: async (_path, _leader, requested) => (asked.push(requested),
+    {path: '/repo', base: '/repo', head: 'd'.repeat(40), branch: 'main', trackedChanges: [], untracked: 0, baseSource: 'connection' as const, appGenerated: ['CLAUDE.md']})});
+  const service = new WorkroomTeamService(fake.host, new WorkroomTeamStore(null));
+  const local = await service.create(create([{agent: 'codex', task: 'A'}], 'req-team-local'), null, undefined, undefined, '/repo/sub');
+  expect(local).toMatchObject({baseSource: 'connection', base: {checkout: '/repo', branch: 'main', commit: 'd'.repeat(12)}, appGeneratedChanges: {paths: ['CLAUDE.md']}});
+  expect(asked.at(-1)).toEqual({connection: '/repo/sub'});
+  const guard = {active: () => true, beforeEffect: async () => {}};
+  const remote = await service.create(create([{agent: 'codex', task: 'A'}], 'req-team-remote'), null, guard, undefined, '/repo/sub');
+  expect(Object.keys(remote).sort()).toEqual(['replayed', 'team', 'untracked']);
+  expect(asked.at(-1)).toBeUndefined();
+  // A remote request never names a base checkout.
+  await expect(service.create(parseWorkroomTeamRequest({op: 'create', portId: 'port-1', requestId: 'req-team-remote-base', title: 't', goal: 'g', members: [{agent: 'codex', task: 'A'}], baseCheckout: '/repo'}) as Extract<WorkroomTeamRequest, {op: 'create'}>, null, guard))
+    .rejects.toMatchObject({code: 'WORKROOM_TEAM_BASE_CHECKOUT_INVALID'});
+  // A host without the new fields keeps the old answer shape apart from the base.
+  const old = new WorkroomTeamService(fakeHost().host, new WorkroomTeamStore(null));
+  const plain = await old.create(create([{agent: 'codex', task: 'A'}], 'req-team-old'), leader);
+  expect(plain.appGeneratedChanges).toBeUndefined(); expect(plain.baseSource).toBe('primary');
+});
+
+// Review TF2: a same-requestId replay re-reads the base only for its notes. resolveProject was awaited as an argument
+// before the .catch attached, so a project lookup that failed on the retry escaped create() instead of replaying the team.
+test('a replay whose project lookup fails still returns the existing team and starts nothing new', async () => {
+  const fake = fakeHost(), service = new WorkroomTeamService(fake.host, new WorkroomTeamStore(null));
+  const first = await service.create(create([{agent: 'codex', task: 'A'}], 'req-team-replay'), leader);
+  const worktrees = fake.worktrees.length, started = fake.started.length;
+  fake.host.resolveProject = async () => { throw new Error('registration changed'); };
+  let primaryCalls = 0; const primary = fake.host.primary;
+  fake.host.primary = async (...args) => (primaryCalls++, primary(...args));
+  const again = await service.create(create([{agent: 'codex', task: 'A'}], 'req-team-replay'), leader);
+  expect(again.replayed).toBe(true);
+  expect(again.team.id).toBe(first.team.id);
+  expect(again.base).toEqual(first.base);
+  expect(again.baseSource).toBeUndefined();
+  expect(again.appGeneratedChanges).toBeUndefined();
+  expect(primaryCalls).toBe(0);
+  expect(fake.worktrees).toHaveLength(worktrees); expect(fake.started).toHaveLength(started);
+  // A host read that fails on the replay is tolerated the same way.
+  fake.host.resolveProject = async portId => ({projectId: portId, projectName: 'Demo', canonicalPath: '/repo'});
+  fake.host.primary = async () => { throw new Error('git status failed'); };
+  expect((await service.create(create([{agent: 'codex', task: 'A'}], 'req-team-replay'), leader)).team.id).toBe(first.team.id);
+  expect(fake.worktrees).toHaveLength(worktrees); expect(fake.started).toHaveLength(started);
 });
 
 test('uncommitted tracked changes stop the team before any worktree exists; a failed member does not stop the others', async () => {
@@ -236,6 +308,8 @@ test('a pinned effort rides the ledger, the brief and the member launch; the lea
 
 test('the builder\'s model lists are launchable names, and every Codex choice is a model whose effort can be proven', () => {
   for (const [agent, choices] of Object.entries(TEAM_MODEL_CHOICES)) {
+    // A generic agent CLI (src/genericAgentCli.ts) takes no model from the team: its list is empty on purpose.
+    if (isGenericAgentCliId(agent)) { expect(choices).toEqual([]); continue; }
     expect(choices.length).toBeGreaterThan(0);
     for (const choice of choices) expect(launchModelError(agent as 'codex', {model: choice.model, ...(choice.provider ? {provider: choice.provider} : {})})).toBeNull();
     expect(new Set(choices.map(choice => `${choice.provider ?? ''}/${choice.model}`)).size).toBe(choices.length);
@@ -358,7 +432,7 @@ test('merged and branch deletion are judged in the leader\'s own checkout, not t
 });
 
 test('a reviewer is read-only: its brief reviews the workers\' branches, workers know it reads them, the leader is told when to merge', async () => {
-  expect(() => create([{agent: 'codex', task: 'x', role: 'lead'}])).toThrow("role은 'worker' 또는 'reviewer'");
+  expect(() => create([{agent: 'codex', task: 'x', role: 'lead'}])).toThrow("role은 'worker', 'reviewer', 'partner' 중 하나");
   const parsed = create([{agent: 'codex', task: 'API', role: 'worker'}, {agent: 'claude', task: '보안 관점으로', role: 'reviewer'}]);
   expect(parsed.members.map(member => member.role)).toEqual([undefined, 'reviewer']);
   const fake = fakeHost(), service = new WorkroomTeamService(fake.host, new WorkroomTeamStore(null));
@@ -430,8 +504,8 @@ test('a session that cannot join is refused before anything is written, and an u
   await refusal({agent: 'codex', task: 'x', sessionId: 'session-gone'}, '실행 중이 아닙니다');
   await refusal({agent: 'claude', task: 'x', sessionId: 'session-ok'}, '그 세션의 AI는 Codex');
   await refusal({agent: 'codex', task: 'x', sessionId: 'session-other'}, '저장소 밖');
-  await refusal({agent: 'codex', task: 'x', sessionId: 'session-main'}, '검토 담당으로만 합류');
-  await refusal({agent: 'codex', task: 'x', sessionId: 'session-base'}, '검토 담당으로만 합류');
+  await refusal({agent: 'codex', task: 'x', sessionId: 'session-main'}, '검토 담당(reviewer)이나 협력(partner)으로만 합류');
+  await refusal({agent: 'codex', task: 'x', sessionId: 'session-base'}, '검토 담당(reviewer)이나 협력(partner)으로만 합류');
   await refusal({agent: 'codex', task: 'x', sessionId: 'session-detached'}, 'detached HEAD');
   expect([store.all().length, fake.worktrees.length, fake.typed.length, fake.started.length]).toEqual([0, 0, 0, 0]);
   // In the primary checkout it may still review.
@@ -521,4 +595,69 @@ test('an open session joins only when the host knows which Workroom leads, and i
   // The panel reads the same rule, so 팀 현황 and create_team agree on what a session id is.
   expect(() => parseTeamPanelRequest({sessionId: 'has.dot', git: false})).toThrow();
   expect(parseTeamPanelRequest({sessionId: accepted, git: false}).sessionId).toBe(accepted);
+});
+
+// 2026-12-06: a Claude or Codex member's own report now runs without asking, so no person sees which team a call names.
+test('a member of another team cannot report into this team; its own team and an unknown caller are unchanged', async () => {
+  const fake = fakeHost(), service = new WorkroomTeamService(fake.host, new WorkroomTeamStore(null));
+  const a = (await service.create(create([{agent: 'codex', task: 'A'}], 'req-team-cross-a'), leader)).team;
+  const b = (await service.create(create([{agent: 'codex', task: 'B'}], 'req-team-cross-b'), {sessionId: 'leader-2', agent: 'claude'})).team;
+  const memberA = a.members[0]!.sessionId!, memberB = b.members[0]!.sessionId!;
+  expect(memberA).not.toBe(memberB);
+  await expect(service.report({op: 'report', teamId: b.id, memberId: 'm1', status: 'done', summary: '가짜 완료'}, {sessionId: memberA, agent: 'codex'}))
+    .rejects.toMatchObject({code: 'WORKROOM_TEAM_REPORT_DENIED'});
+  expect((await service.read({op: 'read', teamId: b.id})).team!.members[0]!.report).toBeUndefined();
+  await service.report({op: 'report', teamId: b.id, memberId: 'm1', status: 'done', summary: 'B 완료'}, {sessionId: memberB, agent: 'codex'});
+  await service.report({op: 'report', teamId: a.id, memberId: 'm1', status: 'done', summary: 'A 완료'}, {sessionId: memberA, agent: 'codex'});
+  // A caller that is no team's member is still only a hint, as before (workroomCaller.ts).
+  const c = (await service.create(create([{agent: 'codex', task: 'C'}], 'req-team-cross-c'), leader)).team;
+  await service.report({op: 'report', teamId: c.id, memberId: 'm1', status: 'blocked', summary: '막힘'}, {sessionId: 'unrelated-session', agent: 'claude'});
+  expect((await service.read({op: 'read', teamId: c.id})).team!.members[0]!.report?.summary).toBe('막힘');
+});
+
+test('a new Workroom member follows this Mac\'s AI bypass setting unless its request chose; open sessions are reported, never switched', async () => {
+  const fake = fakeHost();
+  fake.openSession('open-asks-1', {agent: 'codex', bypass: false});
+  fake.openSession('open-free-1', {agent: 'claude', bypass: true, cwd: '/repo/worktrees/open-free-1', branch: 'feature/free'});
+  const service = new WorkroomTeamService(fake.host, new WorkroomTeamStore(null));
+  const asked: string[] = [];
+  const approval = {settingOn: true, appBypass: (agent: string) => (asked.push(agent), agent !== 'hermes')};
+  const request = create([
+    {agent: 'claude', task: '설정을 따른다'},
+    {agent: 'codex', task: '명시적으로 묻는다', bypassPermissions: false},
+    {agent: 'agy', task: '명시적으로 우회', bypassPermissions: true},
+    {agent: 'hermes', task: '이 호출자에게는 설정이 적용되지 않는다'},
+    {agent: 'codex', task: '열린 세션(묻는 모드)', sessionId: 'open-asks-1'},
+    {agent: 'claude', task: '열린 세션(우회)', sessionId: 'open-free-1'},
+  ]);
+  // The explicit false is kept outside the fingerprint: the canonical member still reads like absence.
+  expect(request.askingMembers).toEqual([1]);
+  expect(request.members[1]!.bypassPermissions).toBeUndefined();
+  const result = await service.create(request, leader, undefined, undefined, null, approval);
+  // What actually reached the host's start for the four new Workrooms.
+  expect(fake.started.map(input => [input.agent, input.bypassPermissions])).toEqual([['claude', true], ['codex', undefined], ['agy', true], ['hermes', undefined]]);
+  expect(result.team.members.slice(0, 4).map(member => member.bypassPermissions)).toEqual([true, undefined, true, undefined]);
+  // Neither the explicit choices nor the open sessions asked the setting.
+  expect(asked).toEqual(['claude', 'hermes']);
+  expect(result.approval).toEqual({appSetting: 'on', members: [
+    {memberId: 'm1', mode: 'bypass', source: 'app-setting'},
+    {memberId: 'm2', mode: 'asks', source: 'requested'},
+    {memberId: 'm3', mode: 'bypass', source: 'requested'},
+    {memberId: 'm4', mode: 'asks', source: 'default'},
+    {memberId: 'm5', mode: 'asks', source: 'open-session'},
+    {memberId: 'm6', mode: 'bypass', source: 'open-session'},
+  ], notes: [expect.stringContaining('m5: 열린 세션이 승인을 묻는 모드로')]});
+  // The brief is typed into both open sessions as before: nothing restarted them in another mode.
+  expect(fake.typed.map(item => item.sessionId)).toEqual(['open-asks-1', 'open-free-1']);
+});
+
+test('without the local approval default (an older caller, a remote create) a member starts exactly as it asked', async () => {
+  const fake = fakeHost(), service = new WorkroomTeamService(fake.host, new WorkroomTeamStore(null));
+  const result = await service.create(create([{agent: 'claude', task: 'x'}]), leader);
+  expect(fake.started[0]!.bypassPermissions).toBeUndefined();
+  expect(result.approval).toBeUndefined();
+  const off = fakeHost(), offService = new WorkroomTeamService(off.host, new WorkroomTeamStore(null));
+  const offResult = await offService.create(create([{agent: 'claude', task: 'x'}]), leader, undefined, undefined, null, {settingOn: false, appBypass: () => false});
+  expect(off.started[0]!.bypassPermissions).toBeUndefined();
+  expect(offResult.approval).toEqual({appSetting: 'off', members: [{memberId: 'm1', mode: 'asks', source: 'default'}]});
 });

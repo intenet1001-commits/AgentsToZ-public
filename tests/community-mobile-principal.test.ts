@@ -4,6 +4,7 @@ import {CommunityAccessReply,type CommunityAccessEnvelope} from '../src/communit
 import {CommunityDeviceAuthorization,CommunityMobileUseSession,verifyCommunityMobileAccessEnvelope,
   type CommunityDeviceAuthorizationExpectation} from '../src/communityMobilePrincipal';
 import golden from '../native/screen-control/Tests/Fixtures/community-mobile-control-v2.json';
+import ownerGolden from '../native/screen-control/Tests/Fixtures/community-macos-owner-presence-v2.json';
 
 const clone=<T>(value:T):T=>structuredClone(value);
 const authority=golden.authority,now=golden.now;
@@ -32,6 +33,43 @@ test('Swift golden issuer envelopes produce the same mobile, receiver and use po
   for(const purpose of ['mobile-agent','mobile-teams','mobile-agent-settings','mobile-browser'] as const){expect(auth.permits(purpose,now)).toBe(true);expect(receiver.permits(purpose,now)).toBe(true);expect(use.permits(purpose,now)).toBe(true);}
   expect(Object.isFrozen(auth)).toBe(true);expect(Object.isFrozen(auth.body)).toBe(true);expect(Object.isFrozen(use.body.capabilities)).toBe(true);
   expect(auth.isCurrent(now+90_000)).toBe(false);expect(use.isCurrent(now+90_000)).toBe(false);
+});
+
+test('the shared owner-presence desktop vector binds its explicit policy without changing mobile V1 authority',async()=>{
+  const expected={communityId:ownerGolden.authorization.communityId,deviceId:ownerGolden.authorization.deviceId,deviceKind:'desktop' as const};
+  const desktop=await CommunityDeviceAuthorization.fromEnvelope(ownerGolden.authorizationEnvelope,ownerGolden.authority,expected,ownerGolden.now);
+  expect(desktop.body as unknown).toEqual(ownerGolden.authorization);
+  expect(desktop.policyDigest).toBe(ownerGolden.authorizationPolicyDigest);
+  expect(desktop.ownerVerificationKey).toBe(ownerGolden.plan.biometricKey);
+  expect((await CommunityDeviceAuthorization.fromEnvelope(ownerGolden.directoryEnvelope,ownerGolden.authority,expected,ownerGolden.now)).policyDigest).toBe(desktop.policyDigest);
+  const values=[desktop.body.version,desktop.body.communityId,desktop.body.profileId,desktop.body.enrollmentId,desktop.body.deviceId,desktop.body.agentDeviceId,desktop.body.deviceKind,desktop.body.name,desktop.body.hostPublicKey,desktop.body.publicKey,desktop.body.biometricPublicKey,desktop.body.controlKey,desktop.body.capabilities,desktop.body.revision,desktop.body.keyEpoch];
+  expect(desktop.policyDigest).not.toBe(createHash('sha256').update(JSON.stringify(values)).digest('hex'));
+  await expect(CommunityDeviceAuthorization.fromEnvelope(ownerGolden.authorizationEnvelope,ownerGolden.authority,{...expected,policyDigest:createHash('sha256').update(JSON.stringify(values)).digest('hex')},ownerGolden.now)).rejects.toThrow('WRONG_PRINCIPAL');
+  await expect(CommunityMobileUseSession.fromReply(await reply('session',golden.useSession),desktop,{sessionId:golden.useSession.sessionId},ownerGolden.now)).rejects.toThrow('UNVERIFIED_PRINCIPAL');
+  const own=await mobile();expect(own.body.version).toBe(1);expect(own.body.authenticationPolicy).toBeUndefined();
+  const episode=await CommunityMobileUseSession.fromReply(await reply('session',golden.useSession),own,{sessionId:golden.useSession.sessionId},now);
+  expect(episode.body.idleExpiresAt).toBe(golden.useSession.lastHumanAt+3_600_000);
+});
+
+test('desktop V2 policy is mandatory and exact; mobile V2 and policy-bearing V1 fail closed',async()=>{
+  const issuer=softwareKey(ownerGolden.softwareKeyScalars.issuer);
+  const expected={communityId:ownerGolden.authorization.communityId,deviceId:ownerGolden.authorization.deviceId,deviceKind:'desktop' as const};
+  const verify=(body:unknown)=>CommunityDeviceAuthorization.fromEnvelope(envelope('authorization',body,ownerGolden.now,issuer.privateKey),ownerGolden.authority,expected,ownerGolden.now);
+  const missing=clone(ownerGolden.authorization) as Record<string,unknown>;delete missing.authenticationPolicy;
+  for(const body of [missing,{...ownerGolden.authorization,authenticationPolicy:null},{...ownerGolden.authorization,authenticationPolicy:'legacy-biometric-v1'},
+    {...ownerGolden.authorization,authenticationPolicy:'macos-owner-presence-v2'},{...ownerGolden.authorization,deviceKind:'mobile'},
+    {...ownerGolden.authorization,version:1},{...ownerGolden.authorization,version:3},{...ownerGolden.authorization,ownerVerificationKey:ownerGolden.plan.biometricKey}])
+    await expect(verify(body)).rejects.toThrow();
+  // A correctly signed V2 mobile subject is still invalid, even with otherwise valid mobile capabilities and keys.
+  const mobileBody={...golden.mobileAuthorization,profileId:ownerGolden.authority.profileId,communityId:ownerGolden.authorization.communityId,issuedAt:ownerGolden.now,expiresAt:ownerGolden.now+90_000,version:2,authenticationPolicy:'macos-owner-presence-v1'};
+  await expect(CommunityDeviceAuthorization.fromEnvelope(envelope('authorization',mobileBody,ownerGolden.now,issuer.privateKey),ownerGolden.authority,{...expected,deviceId:mobileBody.deviceId,deviceKind:'mobile'},ownerGolden.now)).rejects.toThrow();
+  const legacyMobile=clone(mobileBody) as Record<string,unknown>;legacyMobile.version=1;delete legacyMobile.authenticationPolicy;
+  const mobileExpected={...expected,deviceId:mobileBody.deviceId,deviceKind:'mobile' as const};
+  const mixed=envelope('directory',[legacyMobile,ownerGolden.authorization],ownerGolden.now,issuer.privateKey);
+  expect((await CommunityDeviceAuthorization.fromEnvelope(mixed,ownerGolden.authority,mobileExpected,ownerGolden.now)).body.version).toBe(1);
+  expect((await CommunityDeviceAuthorization.fromEnvelope(mixed,ownerGolden.authority,expected,ownerGolden.now)).body.version).toBe(2);
+  const unknownPeer=envelope('directory',[legacyMobile,{...ownerGolden.authorization,authenticationPolicy:'unknown'}],ownerGolden.now,issuer.privateKey);
+  await expect(CommunityDeviceAuthorization.fromEnvelope(unknownPeer,ownerGolden.authority,mobileExpected,ownerGolden.now)).rejects.toThrow();
 });
 
 test('stable policy excludes renewable timestamps while receipt ownership survives a fresh mobile RAM episode',async()=>{

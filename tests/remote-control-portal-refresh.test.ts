@@ -48,17 +48,19 @@ describe('mobile portal refresh', () => {
     expect(source).not.toContain('guard < 25');
   });
 
-  test('disconnect clears both pagination depth and the one-shot search sweep', () => {
+  test('disconnect clears pagination depth, the automatic retry budget and the current refresh', () => {
     const disconnect = source.slice(source.indexOf('const disconnectHost'), source.indexOf('const manualRefresh'));
     expect(disconnect).toContain('loadedPageCountsByHostRef.current.delete(hostId)');
-    expect(disconnect).toContain('searchSweptHostsRef.current.delete(hostId)');
+    expect(disconnect).toContain('projectSweepAttemptsRef.current.delete(hostId)');
+    expect(disconnect).toContain('projectRefreshes.current.delete(hostId)');
   });
 
-  test('every workspace tab loads the full catalog and completion is recorded only after success', () => {
+  test('every workspace tab completes only with the latest catalog and retries an incomplete list', () => {
     const sweep = source.slice(source.indexOf('const loadAllProjects'), source.indexOf('// A restored connection asks'));
     expect(sweep).toContain('const complete = await sweepRemoteControlProjects(');
     expect(sweep).toContain('if (complete) {');
-    expect(sweep).toContain('searchSweptHostsRef.current.add(sweepingHostId)');
+    expect(sweep).toContain('projectSweepAttemptsRef.current.delete(sweepingHostId)');
+    expect(source).toContain('status.projectListReceived && status.nextPage === null');
     expect(sweep).not.toContain("workspaceTab !== 'workroom'");
     expect(sweep).not.toContain('!terminalOpen');
     expect(sweep).toContain('budget.attempts >= 3');

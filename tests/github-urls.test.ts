@@ -41,3 +41,22 @@ describe('GitHub repository URL compatibility', () => {
     });
   });
 });
+
+describe('repairGitHubUrlsShape', () => {
+  test('a bare string githubUrls (seen in ports.json) becomes an array the upload check accepts', async () => {
+    const { repairGitHubUrlsShape } = await import('../src/githubUrls');
+    const { findPortUploadMetadataConflicts } = await import('../src/portUploadConflict');
+    const broken = { id: 'p1', githubUrl: 'https://github.com/o/r', githubUrls: 'https://github.com/o/r' as unknown };
+    expect(() => findPortUploadMetadataConflicts([broken as never], [])).toThrow('PORT_AUTO_UPLOAD_METADATA_ROW_INVALID');
+    const repaired = repairGitHubUrlsShape(broken);
+    expect(repaired.githubUrls).toEqual(['https://github.com/o/r']);
+    expect(() => findPortUploadMetadataConflicts([repaired as never], [])).not.toThrow();
+  });
+  test('valid and absent values are returned unchanged', async () => {
+    const { repairGitHubUrlsShape } = await import('../src/githubUrls');
+    const ok = { githubUrls: ['https://github.com/o/r'] };
+    expect(repairGitHubUrlsShape(ok)).toBe(ok);
+    const none = { id: 'x' } as { id: string; githubUrls?: unknown };
+    expect(repairGitHubUrlsShape(none)).toBe(none);
+  });
+});

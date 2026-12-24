@@ -6,10 +6,14 @@ import {PlatformCliStore,type PlatformCliSecrets} from '../src/platformCliStore'
 import {PlatformCliHost,platformCliEnvironment,runPlatformCliProcess,type PlatformCliExecution,type PlatformCliProcess} from '../src/platformCliHost';
 import {PlatformGithubPush,platformGithubRepository} from '../src/platformGithubPush';
 import {handlePlatformCliRequest,validatePlatformCliRequest} from '../src/platformCliRequest';
-import {PLATFORM_CLI_DEFAULT_ACCOUNT,platformCliNativeGithubId,type PlatformCliProvider} from '../src/platformCliProtocol';
+import {PLATFORM_CLI_DEFAULT_ACCOUNT,platformCliNativeGithubId,PlatformCliProjectLookupError,type PlatformCliProvider} from '../src/platformCliProtocol';
 import {parseAgentsToZUseActionRequest} from '../src/agentstozUseControl';
 import {AGENTSTOZ_USE_MCP_TOOLS,agentsToZUseMcpActionForTool} from '../agentstoz-use-mcp-server';
 import {parsePlatformCliCommand,platformCliLocalProject} from '../src/platformCliCommand';
+import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
+import {DeviceGitRunner,type DeviceGitSpawn} from '../src/deviceGitRunner';
+import {githubBackupRemote,pushBackupRefs} from '../src/deviceBackupPush';
 
 const dirs:string[]=[];afterEach(()=>{for(const dir of dirs.splice(0))rmSync(dir,{recursive:true,force:true});});
 const rid=()=>crypto.randomUUID();
@@ -21,7 +25,7 @@ function fixture() {
   const secrets=new Map<string,string>();let secretReads=0;
   const vault:PlatformCliSecrets={get:async id=>{secretReads++;return secrets.get(id)??null;},set:async(id,value)=>{secrets.set(id,value);}};
   const store=new PlatformCliStore(dir,vault),calls:PlatformCliExecution[]=[];
-  let branch='feature/accounts',commit=head,permission=true,repositoryId='REPO_original',failPush=false,throwPush=false,unsafeConfig=false;
+  let branch='feature/accounts',commit=head,permission=true,repositoryId='REPO_original',failPush=false,throwPush=false,unsafeConfig=false,isPrivate=true;
   let repositories:Record<string,string>={origin:'personal/repo',company:'company/repo'};
   let activeLogin='personal';const nativeTokens:Record<string,string>={personal:tokenA,company:tokenB};
   const execute=async(e:PlatformCliExecution):Promise<PlatformCliProcess>=>{
@@ -41,7 +45,7 @@ function fixture() {
       if(a[0]==='auth'&&a[1]==='status')return result(JSON.stringify({hosts:{'github.com':Object.keys(nativeTokens).map(login=>({state:'success',active:login===activeLogin,login,token:'MASKED'}))}}));
       if(a[0]==='auth'&&a[1]==='token')return nativeTokens[a.at(-1)!]?result(nativeTokens[a.at(-1)!]!):result('',1);
       if(a.join(' ')==='api user')return result(JSON.stringify({login:e.env.GH_TOKEN===tokenA?'personal':'company',id:e.env.GH_TOKEN===tokenA?1:2}));
-      return result(JSON.stringify({node_id:repositoryId,full_name:a[1]!.slice('repos/'.length),permissions:{push:permission}}));
+      return result(JSON.stringify({node_id:repositoryId,full_name:a[1]!.slice('repos/'.length),private:isPrivate,permissions:{push:permission,pull:permission}}));
     }
     if(e.account.provider==='vercel')return result('vercel-owner\n');
     if(e.account.provider==='supabase')return result('[]');
@@ -52,7 +56,7 @@ function fixture() {
     resolveProject:async(id,folder)=>{if(!['project-one','project-two'].includes(id)||folder&&folder!==dir)throw Error('unregistered project');return {id,cwd:dir,label:id};},run:execute});
   const push=new PlatformGithubPush(host,'/fixture/git',execute);
   async function account(provider:PlatformCliProvider='github',label='Personal',credential=tokenA){const a=await store.create(provider,label,credential,rid());return host.check(a.id);}
-  return {dir,store,vault,secrets,host,push,calls,account,nativeTokens,setActive:(login:string)=>{activeLogin=login;},useNativeDefault:()=>{delete host.deps.env!.GH_TOKEN;delete host.deps.env!.GITHUB_TOKEN;},reads:()=>secretReads,change:(v:{branch?:string;commit?:string;permission?:boolean;repositoryId?:string;failPush?:boolean;throwPush?:boolean;unsafeConfig?:boolean;repositories?:Record<string,string>})=>{branch=v.branch??branch;commit=v.commit??commit;permission=v.permission??permission;repositoryId=v.repositoryId??repositoryId;failPush=v.failPush??failPush;throwPush=v.throwPush??throwPush;unsafeConfig=v.unsafeConfig??unsafeConfig;repositories=v.repositories??repositories;}};
+  return {dir,store,vault,secrets,host,push,calls,account,nativeTokens,setActive:(login:string)=>{activeLogin=login;},useNativeDefault:()=>{delete host.deps.env!.GH_TOKEN;delete host.deps.env!.GITHUB_TOKEN;},reads:()=>secretReads,change:(v:{branch?:string;commit?:string;permission?:boolean;repositoryId?:string;failPush?:boolean;throwPush?:boolean;unsafeConfig?:boolean;isPrivate?:boolean;repositories?:Record<string,string>})=>{isPrivate=v.isPrivate??isPrivate;branch=v.branch??branch;commit=v.commit??commit;permission=v.permission??permission;repositoryId=v.repositoryId??repositoryId;failPush=v.failPush??failPush;throwPush=v.throwPush??throwPush;unsafeConfig=v.unsafeConfig??unsafeConfig;repositories=v.repositories??repositories;}};
 }
 test('listing is read-only and never loads host credentials or the OS vault',()=>{
   const f=fixture();expect(f.store.list()).toEqual([]);expect(f.store.binding('project-one','github')).toBeNull();expect(f.reads()).toBe(0);expect(existsSync(f.store.root)).toBe(false);
@@ -158,6 +162,35 @@ test('managed Google checks isolate gws token-cache keys from the native OS keyr
   await f.host.bind('project-one','google-workspace',{accountId:account.id,scope:'',resourceId:'chosen-google-project'},rid());
   f.host.deps.run=async execution=>{expect(execution.env.GOOGLE_WORKSPACE_PROJECT_ID).toBe('chosen-google-project');return run(execution);};
   await f.host.run('project-one','google-workspace',['drive','about','get']);
+});
+test('Workspace project verification requires the saved account, a readable folder and a matching Drive identity',async()=>{
+  const f=fixture(),account=await f.account('google-workspace','Office',google);
+  const request={operation:'google-project-check',targetId:'project-one',accountId:account.id};
+  const check=()=>handlePlatformCliRequest(f.host,f.push,request);
+  await expect(check()).rejects.toThrow('프로젝트에 검사할 Google 계정을 연결');
+  await f.host.bind('project-one','google-workspace',{accountId:account.id,scope:'',resourceId:'chosen-google-project'},rid());
+  const resolveProject=f.host.deps.resolveProject;
+  f.host.deps.resolveProject=async id=>({id,cwd:join(f.dir,'missing'),label:id});
+  const before=f.calls.length;
+  await expect(check()).rejects.toThrow('프로젝트 폴더에 접근할 수 없습니다');
+  expect(f.calls).toHaveLength(before);
+  f.host.deps.resolveProject=resolveProject;
+  const vaultReads=f.reads();
+  await expect(check()).resolves.toEqual({verified:true});
+  expect(f.reads()-vaultReads).toBe(1);
+  expect(f.calls.at(-1)).toMatchObject({
+    cwd:f.dir, args:['drive','about','get','--params','{"fields":"user(emailAddress)"}'],
+    account:{id:account.id},env:{GOOGLE_WORKSPACE_PROJECT_ID:'chosen-google-project'},
+  });
+  f.host.deps.run=async()=>result('{"user":{"emailAddress":"other@example.test"}}');
+  await expect(check()).rejects.toThrow('연결한 계정과 다릅니다');
+  f.host.deps.run=async()=>{
+    await f.host.bind('project-one','google-workspace',{accountId:account.id,scope:'',resourceId:'new-google-project'},rid());
+    return result('{"user":{"emailAddress":"work@example.test"}}');
+  };
+  await expect(check()).rejects.toThrow('프로젝트의 계정 연결이 변경됐습니다');
+  expect(()=>validatePlatformCliRequest(request,true)).toThrow();
+  expect(()=>validatePlatformCliRequest({...request,args:['gmail','users','list']})).toThrow();
 });
 test('parallel invocations have separate native config files and clean them on errors',async()=>{
   const f=fixture(),a=await f.account('vercel','Deploy','vercel_'+'e'.repeat(30));let files:string[]=[];
@@ -283,11 +316,27 @@ test('the shared CLI parser distinguishes wrapper account selection from native 
   expect(()=>parsePlatformCliCommand(['github','push'])).toThrow('옵션');
 });
 
-test('local CLI hosts require the current registered project and resolve duplicate folders explicitly',()=>{
+test.skipIf(!Bun.which('git'))('local CLI hosts require the current registered project and resolve duplicate folders explicitly',()=>{
+  const git=Bun.which('git')!;
   const f=fixture();writeFileSync(join(f.dir,'ports.json'),JSON.stringify([{id:'one',name:'One',folderPath:f.dir},{id:'two',name:'Two',folderPath:f.dir}]));
-  expect(()=>platformCliLocalProject(f.dir,f.dir,undefined,'/nonexistent/git')).toThrow('하나로');
-  expect(platformCliLocalProject(f.dir,f.dir,'two','/nonexistent/git')).toMatchObject({id:'two',label:'Two'});
-  expect(()=>platformCliLocalProject(f.dir,f.dir,'foreign','/nonexistent/git')).toThrow('하나로');
+  expect(()=>platformCliLocalProject(f.dir,f.dir,undefined,git)).toThrow('하나로');
+  expect(platformCliLocalProject(f.dir,f.dir,'two',git)).toMatchObject({id:'two',label:'Two'});
+  expect(()=>platformCliLocalProject(f.dir,f.dir,'foreign',git)).toThrow('하나로');
+  expect(()=>platformCliLocalProject(f.dir,f.dir,'one',join(f.dir,'missing-git'))).toThrow(PlatformCliProjectLookupError);
+});
+test.skipIf(process.platform==='win32')('a project lookup stops when Git cannot read a protected project folder',()=>{
+  const f=fixture();
+  const git=join(f.dir,'git');
+  writeFileSync(join(f.dir,'ports.json'),JSON.stringify([{id:'one',folderPath:f.dir}]));
+  writeFileSync(git,"#!/bin/sh\nprintf '%s\\n' 'fatal: failed to read private .git: Operation not permitted' >&2\nexit 128\n",{mode:0o700});
+  expect(()=>platformCliLocalProject(f.dir,f.dir,'one',git)).toThrow(PlatformCliProjectLookupError);
+});
+
+test.skipIf(!Bun.which('git'))('a broken Git directory cannot opt into the non-repository fallback',()=>{
+  const f=fixture();
+  writeFileSync(join(f.dir,'ports.json'),JSON.stringify([{id:'one',folderPath:f.dir}]));
+  writeFileSync(join(f.dir,'.git'),'gitdir: missing-directory\n');
+  expect(()=>platformCliLocalProject(f.dir,f.dir,'one',Bun.which('git')!)).toThrow(PlatformCliProjectLookupError);
 });
 test('native CLI processes have bounded output and owned timeouts',async()=>{
   const f=fixture(),account=await f.account(),base={executable:process.execPath,cwd:f.dir,env:platformCliEnvironment(process.env),account};
@@ -367,4 +416,113 @@ test('an account excluded during the target permission check cannot start the co
   const f=fixture(),a=await f.account('supabase','Data','sbp_'+'e'.repeat(40)),resourceId='a'.repeat(20);await f.host.bind('project-one','supabase',{accountId:a.id,scope:'',resourceId},rid());
   f.host.deps.json=async()=>{await f.store.archive(a.id,rid());return {id:resourceId};};const count=f.calls.length;
   await expect(f.host.run('project-one','supabase',['functions','deploy','example'])).rejects.toThrow('변경');expect(f.calls).toHaveLength(count);
+});
+
+test('guided setup proves read access to the registered origin before binding the chosen account',async()=>{
+  const f=fixture(),account=await f.account();
+  const bind={operation:'github-project-bind',targetId:'project-one',accountId:account.id,repository:'personal/repo',requestId:rid()};
+  await expect(handlePlatformCliRequest(f.host,f.push,{...bind,repository:'company/repo'})).rejects.toThrow('저장소가 변경');
+  expect(f.store.binding('project-one','github')).toBeNull();
+  f.change({permission:false});
+  await expect(handlePlatformCliRequest(f.host,f.push,bind)).rejects.toThrow('읽기 권한');
+  expect(f.store.binding('project-one','github')).toBeNull();
+  f.change({permission:true});
+  await handlePlatformCliRequest(f.host,f.push,bind);
+  expect(f.store.binding('project-one','github')).toEqual({accountId:account.id,scope:'',resourceId:'personal/repo'});
+  expect(f.store.binding('project-two','github')).toBeNull();
+  expect(f.calls.some(call=>call.args.includes('push'))).toBe(false);
+});
+test('a device backup pushes hidden refs with the bound account through git-credential, never a token in argv',async()=>{
+  const f=fixture();await f.account();const b=await f.account('github','Company',tokenB);
+  await f.store.bind('project-one','github',{accountId:b.id,scope:'',resourceId:'company/repo'},rid());
+  f.change({branch:''});// a detached HEAD can still be backed up: no branch is pushed
+  const access=await f.push.backupAccess('project-one');
+  expect(access).toMatchObject({repository:'company/repo',repositoryId:'REPO_original',visibility:'PRIVATE'});
+  const ref='refs/agentstoz/backup/device-abcdef12/20261206T000000Z-12345678/heads/main',spawned:{argv:string[];env:Record<string,string>}[]=[];let landed=false;
+  const spawn=((_exe:string,argv:string[],options:{env:Record<string,string>})=>{
+    spawned.push({argv,env:options.env});const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill:()=>true});
+    queueMicrotask(()=>{if(argv.includes('push'))landed=true;child.stdout.end(argv.includes('ls-remote')&&landed?`${head}\t${ref}\n`:'');child.stdout.on('end',()=>child.emit('close',0));child.stdout.resume();});
+    return child;
+  }) as unknown as DeviceGitSpawn;
+  const runner=new DeviceGitRunner('/fixture/git','/fixture/hooks',{platform:'darwin',spawn});
+  const remote=githubBackupRemote(runner,f.dir,access);
+  expect(remote).toMatchObject({kind:'github',repoKey:'github.com/company/repo',visibility:'PRIVATE'});
+  expect((await pushBackupRefs(remote,new Map([[ref,head]]))).status).toBe('pushed');
+  expect(spawned.map(s=>s.argv.find(a=>a==='ls-remote'||a==='push'))).toEqual(['ls-remote','push','ls-remote']);
+  for(const s of spawned){
+    expect(s.argv.join(' ')).not.toContain(tokenB);expect(s.argv.join(' ')).not.toContain(tokenA);expect(s.env.GH_TOKEN).toBe(tokenB);expect(s.env.GH_PROMPT_DISABLED).toBe('1');
+    expect(s.env.GIT_CONFIG_GLOBAL).toBe('/dev/null');expect(s.argv).toContain('https://github.com/company/repo.git');
+    expect(s.argv).toContain("credential.https://github.com.helper=!'/fixture/gh' auth git-credential");expect(s.argv).toContain('credential.helper=');
+  }
+  const push=spawned[1]!.argv;expect(push.slice(push.indexOf('push'))).toEqual(['push','--porcelain','--no-verify','https://github.com/company/repo.git',`${head}:${ref}`]);
+  expect(push.some(a=>a.startsWith('+')||a.startsWith('--force')||a.includes('refs/heads/'+'main:'))).toBe(false);
+  // The repository config changed after the check: nothing runs, no substitute push, and since nothing was sent the
+  // outcome is a settled failure that the next resume retries, not an unknown one.
+  f.change({unsafeConfig:true});spawned.length=0;
+  expect(await pushBackupRefs(remote,new Map([[ref.replace('12345678','87654321'),head]]))).toMatchObject({status:'failed',code:'REMOTE_UNREADABLE'});expect(spawned).toHaveLength(0);
+  f.change({unsafeConfig:false,isPrivate:false});expect((await f.push.backupAccess('project-one')).visibility).toBe('PUBLIC');
+  f.change({permission:false});await expect(f.push.backupAccess('project-one')).rejects.toThrow('쓰기 권한');
+  await f.store.bind('project-one','github',{accountId:b.id,scope:'',resourceId:'gone/repo'},rid());f.change({permission:true});
+  await expect(f.push.backupAccess('project-one')).rejects.toThrow('GitHub 원격');expect(f.calls.some(c=>c.args.includes('push'))).toBe(false);
+});
+
+test('Workspace service checks must call the selected API with one vault read and no returned user data',async()=>{
+  const f=fixture(),account=await f.account('google-workspace','Office',google);
+  await f.host.bind('project-one','google-workspace',{accountId:account.id,scope:'',resourceId:'selected-cloud'},rid());
+  const sample='sample_file_42';
+  const payloads:Record<string,unknown>={
+    'drive about get':{user:{emailAddress:'work@example.test'}},'drive files list':{files:[{id:sample}]},
+    'gmail users getProfile':{emailAddress:'work@example.test'},'forms forms get':{formId:sample},
+    'docs documents get':{documentId:sample},'sheets spreadsheets get':{spreadsheetId:sample},
+    'slides presentations get':{presentationId:sample},'calendar calendarList list':{kind:'calendar#calendarList'},
+    'tasks tasklists list':{kind:'tasks#taskLists'},'people people get':{resourceName:'people/123'},'chat spaces list':{},
+  };
+  const methods:string[]=[],configs=new Set<string>();
+  f.host.deps.run=async e=>{
+    const method=e.args.slice(0,3).join(' '),params=JSON.parse(e.args[4]!);
+    methods.push(method); configs.add(e.env.GOOGLE_WORKSPACE_CLI_CONFIG_DIR!);
+    expect(e.env.GOOGLE_WORKSPACE_PROJECT_ID).toBe('selected-cloud');
+    expect(e.account.id).toBe(account.id);expect(e.timeoutMs).toBe(15_000);
+    if(method==='drive files list'){expect(params.q).toContain('trashed = false');expect(params.pageSize).toBe(1);expect(params.fields).toBe('files(id)');}
+    expect(payloads).toHaveProperty(method);
+    return result(JSON.stringify(payloads[method]));
+  };
+  const services=[['Gmail','gmail users getProfile'],['Forms','forms forms get'],['Docs','docs documents get'],['Sheets','sheets spreadsheets get'],['Slides','slides presentations get'],['Calendar','calendar calendarList list'],['Tasks','tasks tasklists list'],['People','people people get'],['Chat','chat spaces list']] as const;
+  for(const [service,method] of services){
+    methods.splice(0); configs.clear(); const before=f.reads();
+    expect(await f.host.checkGoogleProject('project-one',account.id,service)).toBeUndefined();
+    expect(methods[0]).toBe('drive about get');expect(methods.at(-1)).toBe(method);
+    expect(configs.size).toBe(1);expect(f.reads()-before).toBe(1);
+  }
+});
+test('an absent Forms sample, a wrong resource and a changed account never verify the requested service',async()=>{
+  const f=fixture(),account=await f.account('google-workspace','Office',google);
+  await f.host.bind('project-one','google-workspace',{accountId:account.id,scope:'',resourceId:'chosen-project'},rid());
+  let files:unknown[]=[],formsId='unexpected',switchProject=false,serviceCalls=0;
+  f.host.deps.run=async e=>{
+    if(e.args[1]==='about')return result(JSON.stringify({user:{emailAddress:'work@example.test'}}));
+    if(e.args[1]==='files'){
+      if(switchProject)await f.host.bind('project-one','google-workspace',{accountId:account.id,scope:'',resourceId:'other-project'},rid());
+      return result(JSON.stringify({files}));
+    }
+    serviceCalls++;return result(JSON.stringify({formId:formsId}));
+  };
+  const check=()=>f.host.checkGoogleProject('project-one',account.id,'Forms');
+  await expect(check()).rejects.toThrow('Forms');expect(serviceCalls).toBe(0);
+  files=[{id:'sample'}]; await expect(check()).rejects.toThrow('Forms');expect(serviceCalls).toBe(1);
+  formsId='sample';switchProject=true;await expect(check()).rejects.toThrow('계정 연결이 변경');expect(serviceCalls).toBe(1);
+});
+test('Google read failures distinguish API enablement and consent without disclosing a provider message',async()=>{
+  const f=fixture(),account=await f.account('google-workspace','Office',google);
+  await f.host.bind('project-one','google-workspace',{accountId:account.id,scope:'',resourceId:''},rid());
+  for(const [reason,hint] of [['SERVICE_DISABLED','API 사용 설정'],['ACCESS_TOKEN_SCOPE_INSUFFICIENT','읽기 권한']] as const){
+    f.host.deps.run=async e=>e.args[1]==='about'?result('{"user":{"emailAddress":"work@example.test"}}'):result(JSON.stringify({error:{message:'private upstream data',details:[{reason}]}}),1);
+    const error=await f.host.checkGoogleProject('project-one',account.id,'Gmail').then(()=>'',e=>String(e));
+    expect(error).toContain(hint);expect(error).not.toContain('private upstream data');
+    if(reason==='ACCESS_TOKEN_SCOPE_INSUFFICIENT'){
+      expect(error).toContain('Gmail·Forms 등 추가 읽기 권한');
+      expect(error).toContain('「사용할 계정」');
+      expect(error).toContain('「프로젝트에 연결」');
+    }
+  }
 });

@@ -5,8 +5,11 @@
  */
 export const AGENTSTOZ_USE_NAVIGATION_POLL_MS = 2_000;
 
-const AGENTS = ['codex', 'claude', 'hermes', 'agy'] as const;
-export type AgentsToZUseNavigationAgent = typeof AGENTS[number];
+import {AI_TERMINAL_LOCAL_AGENTS, type AiTerminalAgent} from './aiTerminalProtocol';
+
+// The native four and, for a Workroom an MCP caller started on this Mac, a generic agent CLI (src/genericAgentCli.ts).
+const AGENTS = AI_TERMINAL_LOCAL_AGENTS;
+export type AgentsToZUseNavigationAgent = AiTerminalAgent;
 export type AgentsToZUseNavigation =
   | {kind: 'ops'; nonce: string}
   | {kind: 'workroom'; nonce: string; targetId: string; agent: AgentsToZUseNavigationAgent; sessionId: string}
@@ -29,9 +32,9 @@ export function parseAgentsToZUseNavigation(body: unknown): AgentsToZUseNavigati
 }
 
 /** The sidebar section that lists a project (worktree rows live under 「워크트리」), or null when it is not loaded. */
-export function projectFocusSection(ports: readonly {id: string; worktreePath?: string | null}[], projectId: string): 'wt' | 'all' | null {
+export function projectFocusSection(ports: readonly {id: string; worktreePath?: string | null; worktreeParentId?: string | null}[], projectId: string): 'wt' | 'all' | null {
   const project = ports.find(port => port.id === projectId);
-  return project ? (project.worktreePath ? 'wt' : 'all') : null;
+  return project ? (project.worktreePath || project.worktreeParentId ? 'wt' : 'all') : null;
 }
 
 /**

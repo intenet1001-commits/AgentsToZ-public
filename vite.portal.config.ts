@@ -1,11 +1,16 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { createBuildInfo } from './build-info';
 import { createReleaseMetadata } from './src/releaseMetadata';
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
   const buildInfo = createBuildInfo({ command, tauriVersionPolicy: 'if-present' });
+  // 「개발자에게 로그 보내기」 sends from the phone straight to the developer's receiver. Same source as the sidecar:
+  // the build shell's AGENTSTOZ_VOC_ENDPOINT, else the dev .env's VITE_VOC_ENDPOINT; validated, or none.
+  const fileEnv = loadEnv(mode, process.cwd(), '');
+  const vocCandidate = (process.env.AGENTSTOZ_VOC_ENDPOINT ?? process.env.VITE_VOC_ENDPOINT ?? fileEnv.VITE_VOC_ENDPOINT ?? '').trim();
+  const vocEndpoint = /^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/submit-voc\/?$/i.test(vocCandidate) ? vocCandidate : '';
   const releaseMetadata = createReleaseMetadata(buildInfo);
   return ({
   define: {
@@ -13,6 +18,8 @@ export default defineConfig(({ command }) => {
     // build-number.json and validates tauri.conf.json whenever it is present;
     // desktop builds keep createBuildInfo's strict default.
     __BUILD_INFO__: JSON.stringify(buildInfo),
+    __AGENTSTOZ_VOC_ENDPOINT__: JSON.stringify(vocEndpoint),
+    __AGENTSTOZ_VOC_FALLBACK_DISABLED__: JSON.stringify(vocCandidate !== '' && !vocEndpoint),
   },
   plugins: [react(), {
     name: 'agentstoz-release-metadata',
@@ -37,7 +44,6 @@ export default defineConfig(({ command }) => {
     rollupOptions: {
       input: {
         index: 'portal.html',
-        setup: 'setup.html',
         remote: 'remote/index.html',
       },
     },

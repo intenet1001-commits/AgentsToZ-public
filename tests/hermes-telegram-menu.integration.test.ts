@@ -12,30 +12,33 @@ const hermesCli = hermesLookup.status === 0 ? hermesLookup.stdout.trim() : '';
 const liveRendererTest = hermesCli ? test : test.skip;
 
 /** Native Hermes now owns its Python/dependency selection. Inspect only bounded literal launcher paths. */
-function hasNativeRuntimeBoundary(cli: string): boolean {
+function hermesRuntimeBoundary(cli: string): 'native' | 'bundled' | null {
   const seen = new Set<string>();
   for (let depth = 0; depth < 5; depth++) {
     try {
       const path = realpathSync(cli);
-      if (seen.has(path) || statSync(path).size > 65536) return false;
+      if (seen.has(path) || statSync(path).size > 65536) return null;
       seen.add(path);
       const text = readFileSync(path, 'utf8');
-      if (text.includes('--print-runtime-command')) return true;
+      if (text.includes('--print-runtime-command')) return 'native';
+      if (text.includes('--run-module') && text.includes('runpy.run_module')) return 'bundled';
       const next = /^\s*exec\s+(?:"([^"]+)"|'([^']+)'|([^\s]+))/m.exec(text);
       cli = next?.[1] ?? next?.[2] ?? next?.[3] ?? '';
-      if (!isAbsolute(cli) || /[$`]/.test(cli)) return false;
-    } catch { return false; }
+      if (!isAbsolute(cli) || /[$`]/.test(cli)) return null;
+    } catch { return null; }
   }
-  return false;
+  return null;
 }
 
 test('Hermes native runtime discovery follows quoted or unquoted launchers and stops at loops and binaries', () => {
   const root=mkdtempSync(join(tmpdir(),'hermes-launcher-'));roots.push(root);
   const wrapper=join(root,'hermes'),native=join(root,'native'),loop=join(root,'loop');
   writeFileSync(native,'# native --print-runtime-command boundary');
-  for(const target of [native,JSON.stringify(native)]){writeFileSync(wrapper,'#!/bin/sh\nexec '+target+' "$@"\n');expect(hasNativeRuntimeBoundary(wrapper)).toBe(true);}
-  writeFileSync(loop,'exec '+wrapper);writeFileSync(wrapper,'exec '+loop);expect(hasNativeRuntimeBoundary(wrapper)).toBe(false);
-  writeFileSync(wrapper,'x'.repeat(65537));expect(hasNativeRuntimeBoundary(wrapper)).toBe(false);
+  for(const target of [native,JSON.stringify(native)]){writeFileSync(wrapper,'#!/bin/sh\nexec '+target+' "$@"\n');expect(hermesRuntimeBoundary(wrapper)).toBe('native');}
+  writeFileSync(native,'# --run-module via runpy.run_module');
+  expect(hermesRuntimeBoundary(wrapper)).toBe('bundled');
+  writeFileSync(loop,'exec '+wrapper);writeFileSync(wrapper,'exec '+loop);expect(hermesRuntimeBoundary(wrapper)).toBeNull();
+  writeFileSync(wrapper,'x'.repeat(65537));expect(hermesRuntimeBoundary(wrapper)).toBeNull();
 });
 
 // The renderer check has to run under Hermes' own interpreter — the one that can
@@ -84,7 +87,7 @@ const requiredMemoryCommands = new Set([
 
 afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
-});
+}, {timeout: 120_000});
 
 describe('Hermes Telegram command menu compatibility', () => {
   test('does not make a stale claim about unsupported priority settings', () => {
@@ -99,6 +102,7 @@ describe('Hermes Telegram command menu compatibility', () => {
     expect(prompt).not.toContain('config set의 배열은 문자열');
   });
 
+  // A fresh Hermes home may bootstrap the official launcher’s isolated Python runtime.
   liveRendererTest('keeps all AgentsToZ memory/project commands visible when a real gateway home has more than 100 commands', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentstoz-hermes-menu-'));
     roots.push(home);
@@ -142,8 +146,8 @@ describe('Hermes Telegram command menu compatibility', () => {
       ].join('\n'));
     }
 
-    const native = hasNativeRuntimeBoundary(hermesCli);
-    const python = native ? '' : resolveHermesPython(hermesCli);
+    const runtime = hermesRuntimeBoundary(hermesCli);
+    const python = runtime ? '' : resolveHermesPython(hermesCli);
     // The venv interpreter may resolve through uv, so derive the editable source
     // root from the wrapper's Hermes script argument rather than Python's realpath.
     const wrapperText = readFileSync(realpathSync(hermesCli), 'utf8');
@@ -152,7 +156,7 @@ describe('Hermes Telegram command menu compatibility', () => {
     const renderEnv = { ...env, PYTHONPATH: hermesSourceRoot };
     // Fail loudly rather than skip: an unresolvable interpreter means a third
     // install layout exists, and silently dropping the check would hide it.
-    if (!native) expect(python, `Hermes interpreter not found from CLI at ${hermesCli}`).not.toBe('');
+    if (!runtime) expect(python, `Hermes interpreter not found from CLI at ${hermesCli}`).not.toBe('');
     const renderCode = [
       'import json',
       'from importlib import import_module',
@@ -167,7 +171,10 @@ describe('Hermes Telegram command menu compatibility', () => {
       'print(json.dumps({"cap": cap, "names": [name for name, _ in commands], "hidden": hidden, "menu_only": sorted(name for name in required if name in plugin_commands and get_plugin_command_handler(name) is None)}))',
     ].join('; ');
     let command = python, renderArgs = ['-c', renderCode];
-    if (native) {
+    if (runtime === 'bundled') {
+      command = hermesCli;
+      renderArgs = ['--run-module', 'timeit', '-n', '1', '-r', '1', renderCode];
+    } else if (runtime === 'native') {
       // Ask the official launcher for an isolated, installation-bound stdlib invocation. No shell eval or model call.
       const probe=spawnSync(hermesCli,['--print-runtime-command','--module','timeit','--','-n','1','-r','1',renderCode],{env,encoding:'utf8',timeout:10_000});
       expect(probe.error?.message).toBeUndefined();expect(probe.status).toBe(0);
@@ -177,12 +184,12 @@ describe('Hermes Telegram command menu compatibility', () => {
     }
     // Real interpreter startup/plugin discovery can exceed Bun's 5s unit-test
     // default on a busy Mac. Bound the process itself as well as the test.
-    let rendered = spawnSync(command, renderArgs, { cwd: home, env: native?env:renderEnv, encoding: 'utf8', timeout: 10_000 });
+    let rendered = spawnSync(command, renderArgs, { cwd: home, env: runtime ? env : renderEnv, encoding: 'utf8', timeout: 10_000 });
     for (let attempt = 1; attempt < 3 && rendered.error; attempt += 1) {
       const code = (rendered.error as NodeJS.ErrnoException).code;
       if (!['EAGAIN', 'EMFILE', 'ENFILE'].includes(code ?? '')) break;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 250);
-      rendered = spawnSync(command, renderArgs, { cwd: home, env: native?env:renderEnv, encoding: 'utf8', timeout: 10_000 });
+      rendered = spawnSync(command, renderArgs, { cwd: home, env: runtime ? env : renderEnv, encoding: 'utf8', timeout: 10_000 });
     }
 
     expect(rendered.error?.message).toBeUndefined();
@@ -192,5 +199,5 @@ describe('Hermes Telegram command menu compatibility', () => {
     expect(result.names.length).toBeLessThanOrEqual(100);
     for (const command of requiredMemoryCommands) expect(result.names).toContain(command);
     expect(result.menu_only).toEqual([...requiredMemoryCommands].sort());
-  }, 30_000);
+  }, 120_000);
 });

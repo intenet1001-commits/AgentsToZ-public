@@ -1,7 +1,20 @@
 import {test,expect} from 'bun:test';import {randomBytes,randomUUID,generateKeyPairSync} from 'node:crypto';
 import {createMobileHostFixture,waitFor,point} from './fixtures/communityMobileHostFixture';
+import {NativeCommunityMobileIdentityError} from '../src/communityMobileNativeIdentity';
+import {CommunityAccessClientError} from '../src/communityAccessClient';
 function operation(at:number){const b=randomBytes(16);b.writeUIntBE(at,0,6);b[6]=(b[6]!&15)|0x70;b[8]=(b[8]!&63)|0x80;const h=b.toString('hex');return {operationId:`${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`,createdAt:at};}
 const effect=(at:number)=>({mode:'effect',...operation(at),command:{op:'count'}});
+
+// Regression (2026-11-06): the fixture read the clock twice for issuedAt/expiresAt, so a millisecond tick between the
+// reads issued a 90 001 ms lease that CommunityDeviceAuthorization rightly refuses. It surfaced only under CPU load
+// (2 of 18 parallel runs). A clock that ticks on every read makes it deterministic.
+test('fixture authorizations stay valid when the clock ticks between reads',async()=>{
+  const real=Date.now;let tick=real.call(Date);Date.now=()=>++tick;
+  const f=createMobileHostFixture();try{
+    for(const p of f.people){const a=await f.auth(p);expect(a.body.expiresAt-a.body.issuedAt).toBe(90_000);}
+    for(const p of f.seed().people)expect(p.auth.expiresAt-p.auth.issuedAt).toBe(90_000);
+  }finally{Date.now=real;await f.close();}
+});
 
 test('mutual proof and confirmation gate all effects; capabilities are real and completed IDs never execute twice',async()=>{
   const f=createMobileHostFixture();try{
@@ -13,6 +26,34 @@ test('mutual proof and confirmation gate all effects; capabilities are real and 
     const receipt=await c.dispatch({mode:'receipt',operationId:command.operationId,createdAt:command.createdAt});const stored=await c.result(receipt);expect(stored.response.result).toBe(answer.response.result);expect(stored.response.resultDigest).toBe(answer.response.resultDigest);
     const bad=await c.dispatch({mode:'consumed',operationId:command.operationId,createdAt:command.createdAt,resultDigest:'0'.repeat(64)});expect((await c.result(bad)).result).toMatchObject({outcome:'refused'});
     const consumed=await c.dispatch({mode:'consumed',operationId:command.operationId,createdAt:command.createdAt,resultDigest:answer.response.resultDigest});expect((await c.result(consumed)).result).toEqual({outcome:'consumed',operationId:command.operationId,createdAt:command.createdAt});
+  }finally{await f.close();}
+});
+
+test('reading the current browser tab meets the request deadline and rechecks revocation before returning its URL',async()=>{
+  const f=createMobileHostFixture();try{
+    const prepare=f.consumers.prepare;
+    let revokeDuringRead=false;
+    f.consumers.prepare=async (principal,purpose,mode,command)=>{
+      if(purpose!=='mobile-browser'||mode!=='query'||command.op!=='continuation')return prepare(principal,purpose,mode,command);
+      return {scope:'continuation',run:async guard=>{
+        if(!guard.active())throw Error('MOBILE_QUERY_DEADLINE');
+        if(revokeDuringRead)f.mobiles[0]!.active=false;
+        return {url:'https://example.test/current'};
+      }};
+    };
+    await f.host.start();const c=await f.client(0,'mobile-browser');await c.handshake();
+    const directory=f.identity.directory;
+    let directories=0;
+    f.identity.directory=async purpose=>{++directories;f.advance(5_050);return directory(purpose);};
+    const query={mode:'query',command:{kind:'browser',op:'continuation'}};
+    const id=await c.dispatch(query);
+    expect((await c.result(id)).result).toEqual({url:'https://example.test/current'});
+    expect(directories).toBe(2);
+    revokeDuringRead=true;
+    const revoked=await c.dispatch(query);
+    await waitFor(()=>f.host.status().activeChannels,n=>n===0);
+    await expect(c.result(revoked,50)).rejects.toThrow('fixture timeout');
+    expect(f.state.ledgerOpens).toBe(0);
   }finally{await f.close();}
 });
 
@@ -118,4 +159,47 @@ test.each(['KEY_MISSING','MOBILE_STORE_KEY_MISMATCH'])('releasing failed prepara
     }
     expect(f.state.ledgerOpens).toBe(2);expect(f.state.effects).toBe(0);
   }finally{await f.close();}
+});
+
+// 2026-12-06 F1: one refresh that failed for a reason saying nothing about this Mac no longer drops the phone's link (and
+// every channel on it) for the ~17 s it took to reconnect. An identity change, an ended lineage or an unknown error still ends it.
+test('a passing refresh failure keeps the connected phone link and its channel; an identity change still ends it',async()=>{
+  const f=createMobileHostFixture();try{
+    await f.host.start();const c=await f.client();await c.handshake();
+    const authorization=f.identity.authorization,agent=()=>f.host.status().purposes.find(p=>p.purpose==='mobile-agent');
+    let failWith:Error|null=null;
+    f.identity.authorization=async purpose=>{const error=failWith;if(error&&purpose==='mobile-agent'){failWith=null;throw error;}return authorization(purpose);};
+    for(const passing of [new CommunityAccessClientError('SERVICE_UNAVAILABLE','unknown'),Object.assign(new Error('busy'),{code:'busy',notDispatched:true})]){
+      failWith=passing;await (f.host as any).refresh();
+      expect(agent()).toMatchObject({connected:true,code:null});expect(f.host.status().activeChannels).toBe(1);
+      const read=await c.dispatch({mode:'query',command:{op:'read'}});expect((await c.result(read)).result).toMatchObject({count:0});
+    }
+    // Review D3: Control's superseded answer no longer fails, so a mismatch is an answer that cannot happen and ends the link.
+    failWith=new NativeCommunityMobileIdentityError('NATIVE_REFRESH_MISMATCH');await (f.host as any).refresh();
+    expect(agent()).toMatchObject({connected:false,code:'MOBILE_NATIVE_UNAVAILABLE'});
+    await waitFor(()=>f.host.status().activeChannels,n=>n===0);expect(f.state.effects).toBe(0);
+  }finally{await f.close();}
+  const g=createMobileHostFixture();try{
+    await g.host.start();const c=await g.client();await c.handshake();
+    const authorization=g.identity.authorization,agent=()=>g.host.status().purposes.find(p=>p.purpose==='mobile-agent');
+    let failWith:Error|null=new NativeCommunityMobileIdentityError('NATIVE_CONTEXT_CHANGED');
+    g.identity.authorization=async purpose=>{const error=failWith;if(error&&purpose==='mobile-agent'){failWith=null;throw error;}return authorization(purpose);};
+    await (g.host as any).refresh();
+    expect(agent()).toMatchObject({connected:false,code:'MOBILE_NATIVE_UNAVAILABLE'});
+    await waitFor(()=>g.host.status().activeChannels,n=>n===0);expect(g.state.effects).toBe(0);
+  }finally{await g.close();}
+});
+
+test('a passing refresh failure never keeps a link once the Native lineage ended, or for an unknown error',async()=>{
+  for(const mode of ['ended','unknown'] as const){
+    const f=createMobileHostFixture();try{
+      await f.host.start();expect(f.host.status().purposes.every(p=>p.connected)).toBe(true);
+      const authorization=f.identity.authorization;
+      if(mode==='ended')Object.defineProperty(f.identity,'ended',{value:true});
+      f.identity.authorization=async purpose=>{if(purpose==='mobile-teams')throw mode==='ended'?Object.assign(new Error('busy'),{code:'busy',notDispatched:true}):new TypeError('fetch failed');return authorization(purpose);};
+      await (f.host as any).refresh();
+      expect(f.host.status().purposes.find(p=>p.purpose==='mobile-teams')).toMatchObject({connected:false,code:'MOBILE_NATIVE_UNAVAILABLE'});
+      expect(f.host.status().purposes.find(p=>p.purpose==='mobile-agent')!.connected).toBe(true);
+    }finally{await f.close();}
+  }
 });

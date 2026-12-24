@@ -164,6 +164,10 @@ async function fixture(browser, targetUrl, scenario) {
 async function toolsOpen(page, open) {
   const details = page.locator('.workspace-sidebar-footer > details.workspace-tools');
   if (await details.evaluate(element => element.open) !== open) await details.locator(':scope > summary').click();
+  if (open) {
+    const data = page.getByTestId('workspace-tools-data');
+    if (!await data.evaluate(element => element.open)) await data.locator(':scope > summary').click();
+  }
 }
 async function portsTab(page) { await page.locator('[data-top-level-tab="ports"]').click(); }
 async function runtimeTab(page) {
@@ -173,6 +177,7 @@ async function runtimeTab(page) {
 async function openEditor(test) {
   await portsTab(test.page); await toolsOpen(test.page, false);
   await test.page.locator(`[data-testid="sidebar-project-row"][data-project-id="${test.originals[0].id}"]`).getByText(test.originals[0].name, { exact: true }).click();
+  await test.page.getByTestId('detail-project-manage-toggle').click();
   await test.page.getByTestId('detail-edit-project').click();
   await test.page.getByTestId('edit-ai-name-detail').waitFor({ state: 'visible' });
 }

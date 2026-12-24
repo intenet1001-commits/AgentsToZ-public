@@ -8,7 +8,7 @@ import {MEMORY_INPUT_LIMIT} from './memorySaveInputStore';
 import {MemoryConversationProjector,MemoryProjectionError,MEMORY_CONVERSATION_INPUT_LIMIT,MEMORY_CONVERSATION_PROJECTION} from './memorySaveConversationProjection';
 
 export interface MemoryInputSource {
- source:MemorySaveSource;binding:Omit<MemoryObservationBinding,'agent'>&{agent:'codex'|'claude'|'voice'};readVoice?:()=>Promise<Buffer>;path:string;transcriptRoot:string;
+ source:MemorySaveSource;binding:Omit<MemoryObservationBinding,'agent'>&{agent:'codex'|'claude'|'voice'|'hermes'|'agy'};readVoice?:()=>Promise<Buffer>;readHermes?:()=>Promise<Buffer>;readAgy?:()=>Promise<Buffer>;path:string;transcriptRoot:string;
 }
 export class MemoryMaterializationError extends Error {
  constructor(readonly code:'INVALID_INPUT'|'SOURCE_CHANGED'|'REGISTRATION_CHANGED'|'SOURCE_OVERSIZED'|'INPUT_OVERSIZED'|'UNSUPPORTED_CONTENT'|'UNAVAILABLE'){super(`Memory materialization: ${code}`);}
@@ -38,13 +38,13 @@ export async function materializeMemorySaveInput(input:{
   const projected=input.projection===MEMORY_CONVERSATION_PROJECTION;
   if(projected&&input.sources.length>8)fail('INVALID_INPUT');
   const inputLimit=projected?MEMORY_CONVERSATION_INPUT_LIMIT:MEMORY_INPUT_LIMIT;
-  const items=input.sources.map(raw=>({readVoice:raw.readVoice,path:raw.path,transcriptRoot:raw.transcriptRoot,binding:{...raw.binding},source:canonicalSaveSource(raw.source)}));
+  const items=input.sources.map(raw=>({readVoice:raw.readVoice,readHermes:raw.readHermes,readAgy:raw.readAgy,path:raw.path,transcriptRoot:raw.transcriptRoot,binding:{...raw.binding},source:canonicalSaveSource(raw.source)}));
   const keys=items.map(i=>memorySaveSourceKey(i.source));
   if(new Set(keys).size!==items.length)fail('INVALID_INPUT');
   items.sort((a,b)=>memorySaveSourceKey(a.source).localeCompare(memorySaveSourceKey(b.source)));
   const first=items[0]!.source;
   for(const item of items){const s=item.source,b=item.binding;
-   if(s.coverageKind!=='complete-turn'||!['codex','claude','voice'].includes(s.agent)||s.memoryId!==first.memoryId||s.policyEpoch!==first.policyEpoch
+   if(s.coverageKind!=='complete-turn'||!['codex','claude','voice','hermes','agy'].includes(s.agent)||s.memoryId!==first.memoryId||s.policyEpoch!==first.policyEpoch
      ||b.agent!==s.agent||b.instanceId!==s.instanceId||b.sessionId!==s.sessionId||b.memoryId!==s.memoryId||b.policyEpoch!==s.policyEpoch
      ||![item.path,item.transcriptRoot,b.cwd].every(p=>typeof p==='string'&&p.length<=4096&&isAbsolute(p)&&!/[\0\r\n]/.test(p)))fail('INVALID_INPUT');
   }
@@ -55,15 +55,23 @@ export async function materializeMemorySaveInput(input:{
   const stamps:Stamp[]=[],turns:Record<string,unknown>[]=[];
   const envelope=()=>projected?{version:2,projection:MEMORY_CONVERSATION_PROJECTION,coverage:'exact-completed-raw-range',content:'canonical-conversation-text-only',turns}:{version:1,turns};
   for(const item of items){
-   if(item.source.agent==='voice'){
-    if(!projected||!item.readVoice||item.source.startByte!==0)fail('INVALID_INPUT');
-    const bytes=await item.readVoice!();
+   if(item.source.agent==='voice'||item.source.agent==='hermes'||item.source.agent==='agy'){
+    const read=item.source.agent==='voice'?item.readVoice:item.source.agent==='hermes'?item.readHermes:item.readAgy;
+    if(!projected||!read||item.source.startByte!==0)fail('INVALID_INPUT');
+    const bytes=await read!();
     try{
      bytesRead+=bytes.length;
      if(bytes.length!==item.source.endByte||hash(bytes)!==item.source.sourceDigest)fail('SOURCE_CHANGED');
      const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-     if(value.kind!=='voice-transcript'||!['user','assistant'].includes(value.role)||typeof value.text!=='string')fail('INVALID_INPUT');
-     turns.push({sourceKey:memorySaveSourceKey(item.source),agent:'voice',sessionId:item.source.sessionId,turnId:item.source.turnId,sourceDigest:item.source.sourceDigest,...value});
+     if(item.source.agent==='voice'){
+      if(value.kind!=='voice-transcript'||!['user','assistant'].includes(value.role)||typeof value.text!=='string')fail('INVALID_INPUT');
+     }else if(!Array.isArray(value?.messages)||!value.messages.length||!value?.omitted||Array.isArray(value.omitted)
+       ||Object.keys(value).some(key=>key!=='messages'&&key!=='omitted')
+       ||!value.messages.every((message:unknown)=>{
+        const body=message as {role?:unknown;content?:unknown}|null;
+        return !!body&&Object.keys(body).length===2&&(body.role==='user'||body.role==='assistant')&&Array.isArray(body.content)&&body.content.every(text=>typeof text==='string');
+       }))fail('INVALID_INPUT');
+     turns.push({...value,sourceKey:memorySaveSourceKey(item.source),agent:item.source.agent,sessionId:item.source.sessionId,turnId:item.source.turnId,sourceDigest:item.source.sourceDigest});
      if(Buffer.byteLength(JSON.stringify(envelope()))>inputLimit)fail('INPUT_OVERSIZED');
     }finally{bytes.fill(0);}continue;
    }

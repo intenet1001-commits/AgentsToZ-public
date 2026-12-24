@@ -82,7 +82,10 @@ export class HelpdeskHost {
       if(job.kind==='login'){await this.effects.loginClaude(abort.signal);this.connections.claude=await this.effects.check('claude');if(this.connections.claude!=='ready')throw Error('로그인 결과를 다시 확인하세요.');job.answer='Claude 공식 인증을 확인했습니다. 이제 사용법을 물어보세요.';}
       else {
         const history=this.read().jobs.filter(j=>j.state==='answered'&&j.kind==='question').map(j=>({question:j.question,answer:j.answer}));
-        job.answer=clean((await this.effects.answer(job.provider,helpdeskPrompt(job.question,history,this.effects.context()),abort.signal,job.id)).slice(0,3000));
+        const answer=await this.effects.answer(job.provider,helpdeskPrompt(job.question,history,this.effects.context()),abort.signal,job.id);
+        // An existing CLI account can add its usual translation header to this Korean support answer.
+        const supportAnswer=answer.replace(/^English translation:[^\r\n]+\r?\n[ \t]*\r?\n(?=[\s\S]*[가-힣])/,'');
+        job.answer=clean(supportAnswer.slice(0,3000));
         if(!job.answer.trim())throw Error('답변을 확인하지 못했습니다.');
       }
       job.state=abort.signal.aborted?'cancelled':'answered';

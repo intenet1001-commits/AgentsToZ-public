@@ -14,7 +14,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { MAC_DEVELOPER_TOOLS_MISSING_MESSAGE, macInstalledGit } from "./macDeveloperToolsGuard";
 import { githubRepositoryFromRemote } from "./publicRepositoryRemote";
+import { containsHighConfidenceSecret, hasForbiddenPushArgument } from "./gitSafety";
 
 export const PROJECT_MEMORY_ARCHIVE_BRANCH = "agentstoz-memory-v1";
 export const PROJECT_MEMORY_ARCHIVE_LOCAL_REF = `refs/heads/${PROJECT_MEMORY_ARCHIVE_BRANCH}`;
@@ -467,18 +469,6 @@ function validateNotes(
   return files;
 }
 
-function containsHighConfidenceSecret(content: string): boolean {
-  return /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/.test(content)
-    || /\bgh[pousr]_[A-Za-z0-9]{20,}\b/.test(content)
-    || /\bgithub_pat_[A-Za-z0-9_]{20,}\b/.test(content)
-    || /\bAKIA[0-9A-Z]{16}\b/.test(content)
-    || /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/.test(content)
-    || /\bsk-ant-[A-Za-z0-9_-]{20,}\b/.test(content)
-    || /\bxox[a-z]-[A-Za-z0-9-]{10,}\b/i.test(content)
-    || /\bAIza[0-9A-Za-z_-]{20,}\b/.test(content)
-    || /\b(?:SUPABASE_SERVICE_ROLE_KEY|GITHUB_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY)\s*[:=]\s*["']?[^\s"']{8,}/i.test(content);
-}
-
 function containsHighConfidenceRawTranscript(content: string): boolean {
   if (/"messages"\s*:\s*\[[\s\S]{0,500}"role"\s*:\s*"(?:user|assistant|system)"/i.test(content)) {
     return true;
@@ -892,16 +882,7 @@ function exactSamePaths(actual: readonly string[], expected: ReadonlySet<string>
 }
 
 function assertSafePushArgs(args: readonly string[]): void {
-  const forbidden = args.some(arg => (
-    arg === "--mirror"
-    || arg === "--all"
-    || arg === "--force"
-    || arg === "-f"
-    || arg.startsWith("--force=")
-    || arg.startsWith("--force-with-lease")
-    || arg.startsWith("+")
-  ));
-  if (forbidden
+  if (hasForbiddenPushArgument(args)
     || args.length !== 3
     || args[0] !== "push"
     || args[1] !== "origin"
@@ -974,8 +955,10 @@ export async function archiveProjectMemoryToPrivateGitHub(
     const runner = input.runner ?? bunPrivateGitHubArchiveCommandRunner;
     const requestedGit = input.gitCommand?.trim() || "git";
     const requestedGh = input.ghCommand?.trim() || "gh";
+    const runnableGit = usesProductionRunner && requestedGit === "git" ? macInstalledGit() : requestedGit;
+    if (!runnableGit) throw new ArchiveFailure("GIT_INIT_FAILED", MAC_DEVELOPER_TOOLS_MISSING_MESSAGE);
     const git = usesProductionRunner
-      ? resolveProductionExecutable(requestedGit, "GIT_INIT_FAILED", "Git")
+      ? resolveProductionExecutable(runnableGit, "GIT_INIT_FAILED", "Git")
       : requestedGit;
     const gh = usesProductionRunner
       ? resolveProductionExecutable(requestedGh, "GH_VERIFICATION_FAILED", "gh CLI")

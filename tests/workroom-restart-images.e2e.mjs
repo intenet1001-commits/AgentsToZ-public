@@ -39,6 +39,8 @@ async function fixture(options={}){
     const respond=(json,status=200)=>route.fulfill({json,status}).catch(()=>{});
     if(url.pathname==='/api/agent-runtime/targets')return respond({protocolVersion:'agentstoz-tasks-v2',targets:projects,complete:true});
     if(url.pathname==='/api/ai-usage/codex')return respond({rateLimits:null});
+    // Reads the panel makes on open that this harness predates (Hermes variants, the team list, ports): answered as empty.
+    if(['/api/agent-runtime/hermes-variants','/api/agent-runtime/workroom-teams','/api/ports'].includes(url.pathname))return respond({error:'Not part of this fixture'},404);
     if(url.pathname==='/api/agent-runtime/terminals/access')return respond({connections:[]});
     if(url.pathname==='/api/agent-runtime/terminals/memory')return respond({jobs:[]});
     if(url.pathname==='/api/agent-runtime/terminals/images'){
@@ -72,7 +74,7 @@ async function fixture(options={}){
 }
 async function run(name,body,options){
   const f=await fixture(options);
-  try{await body(f);assert.deepEqual(f.state.errors,[],'No page errors');assert.deepEqual(f.state.blocked,[],'No unmocked request');results.push({name,status:'passed'});console.log('✓',name);}
+  try{await body(f);assert.deepEqual(f.state.errors,[],'No page errors');assert.deepEqual(f.state.blocked,[],'No unmocked request '+JSON.stringify(f.state.blocked));results.push({name,status:'passed'});console.log('✓',name);}
   catch(error){results.push({name,status:'failed',error:String(error?.stack??error)});console.error('✗',name,error);}
   finally{await f.context.close();}
 }

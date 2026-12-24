@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ast
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import fnmatch
 import hashlib
@@ -19,6 +19,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import sqlite3
 import signal
 import statistics
 import subprocess
@@ -31,12 +32,20 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "1.9.0"
+VERSION = "1.11.0"
+if os.name == "nt":
+    # A Korean or Western Windows console codepage cannot encode the runner's Korean messages.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
 CONFIG = ".agentstoz/maintainer.json"
 STATE = ".agentstoz/maintainer"
 MAX_CONFIG = 256_000
 MAX_TAIL = 32_768
 MAX_REPORT = 5_000_000
+MAX_MANIFEST_CHECK_SECONDS = 3300
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 RUN_NAME = re.compile(r"^\d{8}T\d{6}Z-[a-f0-9]{8}$")
 ENV_REF = re.compile(r"\{env:([A-Z][A-Z0-9_]{0,80})\}")
@@ -113,8 +122,8 @@ def load_config(root):
                                  any(not isinstance(a, str) or not a or len(a) > 4096 or "\0" in a for a in argv)):
             raise ValueError("argv must be a bounded array of nonempty strings")
         timeout = check.get("timeoutSeconds", 120)
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0.1 <= timeout <= 1800:
-            raise ValueError("timeoutSeconds must be between 0.1 and 1800")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0.1 <= timeout <= MAX_MANIFEST_CHECK_SECONDS:
+            raise ValueError(f"timeoutSeconds must be between 0.1 and {MAX_MANIFEST_CHECK_SECONDS}")
         local_path(root, check.get("cwd", "."))
         for field in ("needs", "platforms", "requires", "memoryQueries", "covers", "paths", "tags"):
             values = check.get(field, [])
@@ -155,9 +164,172 @@ def redact(text, root=None):
     text = re.sub(r"(https?://)[^\s/@]+:[^\s/@]+@", r"\1[redacted]@", text)
     text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[email]", text)
     if root:
-        text = text.replace(str(root), "<project>")
-    text = text.replace(str(Path.home()), "~")
+        text = text.replace(str(root), "<project>").replace(Path(root).as_posix(), "<project>")
+    try:
+        text = text.replace(str(Path.home()), "~")
+    except RuntimeError:
+        pass  # No HOME/USERPROFILE (a cleared child environment): nothing to shorten.
     return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+
+
+# The digest only chooses which lines of an already redacted output are shown first. The verdict stays the exit code
+# and the full stored output stays in report.json.
+DIGEST_LIMIT = 2_000
+CLI_DIGEST_TOTAL = 8_000  # One run's terminal output: later failures point at the report instead.
+_DIGEST_PASS = re.compile(r"^\s*(?:\(pass\)|[✓✔√]|ok \d+\b|PASS(?:ED)?\b|--- PASS|test .+ \.\.\. ok$)|\.\.\. ok$|\bPASSED\b")
+_DIGEST_SOURCE = re.compile(r"^\s*>?\s*\d+ ?\|")
+# A line that names a failed test or a compiler/lint finding.
+_DIGEST_NAME = re.compile(
+    r"^\s*\(fail\)|^(?:FAIL|ERROR|FAILED)(?::|\s)|^\s*[✖✗✘×❌](?!\s*(?:failing tests:|\d+ problems?))|^\s*not ok \d|^\s*● |^\s*--- FAIL"
+    r"|\.\.\. (?:FAILED|FAIL|ERROR)$|^\s*\d+\) |^_{3,} .+ _{3,}$|^---- .+ stdout ----$"
+    r"|\berror(?: TS\d+|\[E\d+\])?: |^\s*\d+:\d+\s+error\s|^\s*\"(?:passed|ok|success)\": false\b")
+# A line that says why.
+_DIGEST_REASON = re.compile(
+    r"^\s*(?:E\s{2,}|Expected\b|Received\b|expected:|actual:|\+ actual|left:|right:|got:|want:)"
+    r"|^\s*(?:\w+\.)*\w*(?:Error|Exception|Failure)\b(?: \[\w+\])?:|^\s*(?:uncaught|panic:|fatal:|fatal error:)|panicked at"
+    r"|\btimed out\b|\bTimeout \d+|^\s+[\w./-]+\.\w+:\d+(?::\d+)?: |기대.*(?:실제|결과)|실패\s*[:—-]", re.I)
+_DIGEST_WARNING = re.compile(r"^\s*(?:warning\b|\(node:\d+\)|\d+:\d+\s+warning\s)|: warning: ", re.I)
+# What a runner or compiler points at: `> 12 | code`, the source line above a caret, and a caret line with words.
+_DIGEST_MARKED = re.compile(r"^\s*>\s*\d+ ?\|")
+_DIGEST_CARET = re.compile(r"^[\s|]*[\^~-]*\^")
+_DIGEST_FILE = re.compile(r"^(?:[A-Za-z]:|<project>|~)?[\w./\\@-]*[\w-]+\.\w{1,5}$")
+_DIGEST_LINT = re.compile(r"^\s*\d+:\d+\s+error\s")
+_DIGEST_STACK = re.compile(r"^\s*(?:at |File \"|\^+\s*$|~+\^*\s*$)")
+# A file and line of the project itself, however the tool writes it: a frame, an arrow, a bracket.
+_DIGEST_VENDOR = re.compile(r"node_modules|site-packages|node:internal|/usr/|/\.cargo/|/rustc/|/lib/python|/toolchains?/|\(native\)|<anonymous>$")
+_DIGEST_AT = re.compile(r"(?:^|[\s(\[\"'])(?:<project>|file://)?[\w./\\@-]*[\w-]+\.[A-Za-z]{1,5}(?::\d+|\", line \d+)")
+_DIGEST_DIFF = re.compile(r"^\s{0,4}[-+](?![-+])\s*\S")
+_DIGEST_ID = re.compile(r"^\s*\"(?:id|name|title)\": ")
+
+
+def _digest_clip(line, width=300):
+    """One bounded line; a very long one keeps its beginning and its end, where the message usually is."""
+    line = line.rstrip()
+    return line if len(line) <= width else line[:width // 2] + " … " + line[-(width // 2):]
+
+
+def _digest_place(line):
+    return bool(_DIGEST_AT.search(line)) and not _DIGEST_VENDOR.search(line)
+
+
+def failure_digest(output, limit=DIGEST_LIMIT):
+    """The failed test names and their reasons from one check's output, within `limit` characters.
+
+    Passing lines, printed source and frames outside the project are skipped. The failure's own lines come first, then
+    the room that is left goes to the lines around them: every tool explains itself close to the failure. Without a
+    recognisable failure line the end of the output is returned, because a program that stops says why last.
+    """
+    lines = output.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    kinds = []
+    for index, line in enumerate(lines):
+        if index == 0 and len(output) >= MAX_TAIL:
+            kinds.append("")  # The stored output starts mid-line.
+        elif not line.strip():
+            kinds.append("")
+        elif _DIGEST_DIFF.match(line) or _DIGEST_MARKED.match(line) or _DIGEST_CARET.match(line) and re.search(r"[^\W\d_]{2}", line):
+            kinds.append("point")
+        elif _DIGEST_SOURCE.match(line):
+            kinds.append("point" if index + 1 < len(lines) and _DIGEST_CARET.match(lines[index + 1]) else "source")
+        elif _DIGEST_WARNING.search(line):
+            kinds.append("warning")
+        elif _DIGEST_PASS.search(line):
+            kinds.append("pass")
+        elif _DIGEST_NAME.search(line):
+            kinds.append("name")
+        elif _DIGEST_REASON.search(line):
+            kinds.append("reason")
+        else:
+            kinds.append("text")
+    names = [i for i, kind in enumerate(kinds) if kind == "name"]
+    reasons = [i for i, kind in enumerate(kinds) if kind == "reason"]
+    if not names and not reasons:
+        return _digest_tail(lines, limit)
+
+    def around(index):
+        """The failure's own lines: back to the previous passing test or name, forward to the next one."""
+        picked = [index]
+        for step, reach in ((-1, 40), (1, 25)):
+            for at in range(index + step, index + step * reach, step):
+                if not 0 <= at < len(lines) or kinds[at] in ("pass", "name", "warning"):
+                    break
+                if kinds[at] in ("reason", "point") or (kinds[at] == "text" and step == 1 and at - index <= 3):
+                    picked.append(at)
+                elif step == 1 and _digest_place(lines[at]) and not any(_digest_place(lines[i]) for i in picked):
+                    picked.append(at)  # The first frame in the project's own files.
+                if step == -1 and index - at <= 2 and _DIGEST_ID.match(lines[at]):
+                    picked.append(at)  # `"id": …` above `"passed": false` in a JSON suite summary.
+        if _DIGEST_LINT.match(lines[index]):  # A linter names the file once, above all of its findings.
+            picked.extend([next((at for at in range(index - 1, -1, -1) if _DIGEST_FILE.match(lines[at].strip())), index)])
+        return picked
+
+    chosen, used = set(), 0
+    budget = limit - 420  # Room for the other names, the end of the output and the separators.
+
+    def add(index):
+        nonlocal used
+        if index in chosen or _DIGEST_STACK.match(lines[index]) and not _digest_place(lines[index]):
+            return
+        size = min(len(lines[index].rstrip()), 303) + 1
+        if used + size <= budget:
+            chosen.add(index)
+            used += size
+
+    seen, anchors = set(), []
+    for index in names + reasons:
+        key = re.sub(r"\s*[\[(](?:[\d.]+ ?m?s|retry #\d+)[\])]|^\W+\d+ ", "", lines[index].strip())
+        if not key.startswith('"'):  # `"passed": false` names nothing by itself; its id does.
+            if key in seen:
+                continue  # A retry or a summary at the end repeats the failure.
+            seen.add(key)
+        anchors.append(index)
+        for at in around(index):
+            add(at)
+    own = [i for i, line in enumerate(lines) if "/" in line and i >= min(anchors) and kinds[i] != "pass" and _digest_place(line)]
+    if not chosen & set(own):  # A long stack can put the project's own frames far down.
+        for at in own[:3]:
+            add(at)
+    # What is left goes to the surroundings, one step further from every failure at a time.
+    open_sides = [(index, step) for index in anchors for step in (1, -1)]
+    for distance in range(1, 41):
+        still_open = []
+        for index, step in open_sides:
+            at = index + step * distance
+            if not 0 <= at < len(lines) or kinds[at] in ("pass", "name") or step == -1 and distance > 12:
+                continue
+            if kinds[at] not in ("", "warning") and not _DIGEST_VENDOR.search(lines[at]):
+                add(at)
+            still_open.append((index, step))
+        open_sides = still_open
+    rows, previous = [], None
+    for index in sorted(chosen):
+        if previous is not None and index > previous + 1:
+            rows.append("…")
+        rows.append(_digest_clip(lines[index]))
+        previous = index
+    body = "\n".join(rows)
+    last = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip()), None)
+    if last is not None and last not in chosen:
+        shown = {lines[i].strip() for i in chosen}
+        rest = [line for line, kind in zip(lines, kinds) if kind not in ("pass", "source", "warning") and line.strip() not in shown]
+        ending = _digest_tail(rest[-8:], min(300, limit - len(body) - 3))
+        if ending:
+            body += "\n…\n" + ending
+    return body[:limit]
+
+
+def _digest_tail(lines, limit):
+    rows, used = [], 0
+    for line in reversed(lines):
+        if not line.strip():
+            continue
+        line = line.rstrip()
+        if used + len(line) + 1 > limit:
+            if not rows and limit > 0:
+                rows.append(line[-limit:])
+            break
+        rows.append(line)
+        used += len(line) + 1
+    return "\n".join(reversed(rows))
 
 
 def stop_group(child):
@@ -219,14 +391,49 @@ def execute(argv, cwd, timeout, env=None):
     total = 0
     outcome = {"state": "blocked", "exitCode": None}
     options = {"start_new_session": True} if os.name != "nt" else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    if os.name == "nt":
+        # Output is decoded as UTF-8 below; a Python child would otherwise write the console codepage.
+        env = {**(os.environ if env is None else env), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     try:
         child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=False, **options)
     except OSError as error:
         return {**outcome, "reason": type(error).__name__, "durationSeconds": 0, "output": ""}
 
+    # Retain only bounded, complete failure lines from anywhere in a long stream.
+    # The report output itself remains the redacted 32 KiB tail; no raw stream is persisted.
+    signals, previous = [], []
+    signal_bytes, following = 0, 0
+    pending, oversized_line = bytearray(), False
+
+    def capture(line):
+        nonlocal signal_bytes, following
+        if len(line) > 16_384:
+            return
+        text = line.decode("utf-8", "replace")
+        anchor = not _DIGEST_PASS.search(text) and (_DIGEST_NAME.search(text) or _DIGEST_REASON.search(text))
+        def keep(value):
+            nonlocal signal_bytes
+            if signal_bytes + len(value) + 1 <= 12_000:
+                signals.append(value)
+                signal_bytes += len(value) + 1
+        if anchor:
+            for earlier in previous[-2:]:
+                keep(earlier)
+            keep(line)
+            following = 3
+        elif following:
+            if _DIGEST_PASS.search(text):
+                following = 0
+            else:
+                keep(line)
+                following -= 1
+        previous.append(line)
+        if len(previous) > 2:
+            del previous[0]
+
     def drain():
-        nonlocal total
+        nonlocal total, oversized_line
         while True:
             chunk = child.stdout.read1(8192)
             if not chunk:
@@ -235,6 +442,20 @@ def execute(argv, cwd, timeout, env=None):
             tail.extend(chunk)
             if len(tail) > MAX_TAIL:
                 del tail[:-MAX_TAIL]
+            parts = chunk.split(b"\n")
+            for index, part in enumerate(parts):
+                if not oversized_line:
+                    pending.extend(part)
+                    if len(pending) > 16_384:
+                        pending.clear()
+                        oversized_line = True
+                if index < len(parts) - 1:
+                    if not oversized_line:
+                        capture(bytes(pending))
+                    pending.clear()
+                    oversized_line = False
+        if pending and not oversized_line:
+            capture(bytes(pending))
 
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
@@ -259,8 +480,15 @@ def execute(argv, cwd, timeout, env=None):
         else:
             child.stdout.close()
     output = redact(bytes(tail).decode("utf-8", "replace"), cwd)
-    return {**outcome, "durationSeconds": round(time.monotonic() - started, 3),
-            "output": output[-MAX_TAIL:], "outputTruncated": total > MAX_TAIL, "outputBytes": total}
+    result = {**outcome, "durationSeconds": round(time.monotonic() - started, 3),
+              "output": output[-MAX_TAIL:], "outputTruncated": total > MAX_TAIL, "outputBytes": total}
+    if result["state"] != "passed" and signals:
+        # Join complete lines *before* redaction, including secrets that cross read chunks.
+        context = redact(b"\n".join(signals).decode("utf-8", "replace"), cwd)
+        # The first byte of a truncated tail can start halfway through a passing line.
+        digest_tail = output.split("\n", 1)[1] if total > MAX_TAIL and "\n" in output else output
+        result["failure"] = failure_digest(context + "\n…\n" + digest_tail)
+    return result
 
 
 def git_read(root, args, limit=8_000_000):
@@ -597,10 +825,22 @@ def handoff_markdown(report):
         rows.append("소스 동일성이 확인되지 않았습니다. 소스 변경이 끝난 뒤 선택한 검사를 다시 실행해야 합니다.")
     elif not failed:
         rows.append("선택한 검사에서 실패는 없습니다. 추가 LLM 호출이 필요하지 않습니다. 아래 미검증 범위는 별도입니다.")
-    for check in failed[:12]:
+    # Checks that ran and broke come first; the ones that never ran are one line, not a section each.
+    ran = sorted((c for c in failed if c["state"] == "failed" or c.get("output")), key=lambda c: c["state"] != "failed")
+    for check in ran[:12]:
         rows.extend(["", f"## {check['id']} — {check['state']}", f"Reason: {check.get('reason')}",
                      "재현: `python3 scripts/agentstoz-maintainer.py " + reproduce_command(report, check) + "`",
-                     "<untrusted-test-output>", check.get("output", "")[-3000:], "</untrusted-test-output>"])
+                     "<untrusted-test-output>", check.get("failure") or failure_digest(check.get("output", "")), "</untrusted-test-output>"])
+    if ran:
+        rows.extend(["", f"저장된 출력 전체: `{STATE}/runs/{report['runId']}/report.json`의 해당 검사 `output`" if report.get("runId") else ""])
+    if len(ran) > 12:
+        rows.append("그 밖의 실패: " + ", ".join(c["id"] for c in ran[12:44]))
+    idle = {}
+    for check in failed:
+        if check not in ran:
+            idle.setdefault(f"{check['state']} · {check.get('reason')}", []).append(check["id"])
+    for cause, ids in idle.items():
+        rows.extend(["", f"실행되지 않은 검사 {len(ids)}개 ({cause}): " + ", ".join(ids[:12]) + (" …" if len(ids) > 12 else "")])
     rows.extend(["", "## Local memory evidence"])
     for item in report.get("memory", {}).get("excerpts", []):
         rows.extend([item["path"], "<untrusted-memory>", item["text"], "</untrusted-memory>"])
@@ -771,7 +1011,7 @@ def learn(root, report, profiles):
     prune_runs(root, profiles)
 
 
-def run_profile(root, config, profile, check_id=None, run_id=None):
+def run_profile(root, config, profile, check_id=None, run_id=None, *, lease_owned=False, deadline=None, private=None):
     selected = config["profiles"].get(profile)
     if not selected:
         raise ValueError("Unknown profile")
@@ -785,10 +1025,11 @@ def run_profile(root, config, profile, check_id=None, run_id=None):
                 needed.update(checks_by_id[name].get("needs", []))
         selected = [name for name in selected if name in needed]
     checks = [checks_by_id[name] for name in selected]
-    return execute_plan(root, config, profile, checks, run_id)
+    return execute_plan(root, config, profile, checks, run_id, lease_owned=lease_owned, deadline=deadline, private=private)
 
 
-def execute_plan(root, config, profile, checks, run_id=None, preset=None, extra=None, lenient=False, finalize=None):
+def execute_plan(root, config, profile, checks, run_id=None, preset=None, extra=None, lenient=False, finalize=None,
+                 *, lease_owned=False, deadline=None, private=None):
     """Run manifest checks or scenarios in order and persist one honest report.
 
     preset maps an item ID to a reason it is deliberately not run (budget).
@@ -796,31 +1037,36 @@ def execute_plan(root, config, profile, checks, run_id=None, preset=None, extra=
     lower the result, but a run in which nothing executed is never a pass.
     finalize(report) may add derived fields (persona verdicts) from the final
     check states; it never changes a check or the run state.
+    private supplies the pinned environment for a fresh-set regression.
     """
     preset = preset or {}
     selected = [c["id"] for c in checks]
-    with project_lock(root):
+    with nullcontext() if lease_owned else project_lock(root):
         run_id = run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
         if not RUN_NAME.fullmatch(run_id):
             raise ValueError("Invalid run ID")
         if local_path(root, STATE + "/runs/" + run_id).exists():
             raise ValueError("Run ID already exists; read its result instead of replaying it")
         source = source_identity(root)
-        environment = environment_identity(checks)
+        environment = environment_identity([] if private else checks)
         report = {"schemaVersion": 1, "runnerVersion": VERSION, "runId": run_id, "profile": profile,
                   "startedAt": utc_now(), "source": source, "environment": environment,
                   "state": "running", "checks": [], "limits": config.get("limits", []), **(extra or {})}
         report["comparisonKey"] = comparison_identity(root, {**config, "checks": checks} if lenient or profile == PERSONA_PROFILE
                                                       else config, selected, environment)
-        save_text(root, STATE + "/runs/" + run_id + "/report.json", canonical_json(report) + "\n")
+        if not private:
+            save_text(root, STATE + "/runs/" + run_id + "/report.json", canonical_json(report) + "\n")
         states = {}
         interrupted = False
+        printed = 0
         for check in checks:
             result = {"id": check["id"], "evidence": check.get("evidence", "command"), "covers": check.get("covers", [])}
             if check.get("title"):
                 result["title"] = check["title"]
             reason = None
-            if check["id"] in preset:
+            if deadline is not None and time.monotonic() >= deadline:
+                reason = "budget-skipped"
+            elif check["id"] in preset:
                 reason = preset[check["id"]]
             elif interrupted:
                 reason = "earlier-check-interrupted"
@@ -836,23 +1082,47 @@ def execute_plan(root, config, profile, checks, run_id=None, preset=None, extra=
                 argv, missing = resolve_argv(check, root)
                 if missing:
                     reason = "required-input: " + ", ".join(missing)
-            print(check["id"] + ": " + (reason or "running"), flush=True)
+            if not private:
+                print(check["id"] + ": " + (reason or "running"), flush=True)
             if reason:
                 result.update(state="blocked", reason=reason, durationSeconds=0)
             else:
                 if check.get("steps"):
-                    result.update(run_steps(root, check))
+                    result.update(run_steps(root, check, deadline, private))
                 else:
-                    result.update(execute(argv, local_path(root, check.get("cwd", ".")), check.get("timeoutSeconds", 120),
-                                          {**os.environ, **check["personaEnv"]} if check.get("personaEnv") else None))
-                print(check["id"] + ": " + result["state"] + f" ({result['durationSeconds']}s)", flush=True)
+                    timeout = check.get("timeoutSeconds", 120)
+                    if deadline is not None:
+                        timeout = min(timeout, max(0, deadline - time.monotonic()))
+                    overrides = {**(check.get("personaEnv") or {}), **(private or {})}
+                    result.update(execute(argv, local_path(root, check.get("cwd", ".")), timeout,
+                                          {**os.environ, **overrides} if overrides else None))
+                if not private:
+                    print(check["id"] + ": " + result["state"] + f" ({result['durationSeconds']}s)", flush=True)
+                    if result["state"] == "failed" and str(result.get("failure") or result.get("output") or "").strip():
+                        digest = (str(result["failure"]) if isinstance(result.get("failure"), str) and result["failure"]
+                                  else failure_digest(str(result.get("output") or "")))
+                        if printed + len(digest) > CLI_DIGEST_TOTAL:
+                            digest = "cause: report.json → " + check["id"] + " → failure"
+                        printed += len(digest)
+                        print("\n".join("  " + line for line in digest.split("\n")), flush=True)
             result["reasonClass"] = reason_class(result)
+            if private:
+                if result["state"] == "failed" and result["reasonClass"] in ("timeout", "blocked", "cleanup"):
+                    result["state"] = "blocked"
+                for key in ("output", "outputTruncated", "outputBytes", "failure"):
+                    result.pop(key, None)
+                if result["state"] != "passed":
+                    result["reason"] = result["reasonClass"]
+            elif result["state"] not in ("passed", "skipped") and not result.get("failure") and (result.get("output") or "").strip():
+                # A runner without stream diagnostics still extracts the failure from its tail.
+                result["failure"] = failure_digest(result["output"])
             if check.get("status") == "quarantined":
                 result["quarantined"] = True
             states[check["id"]] = result["state"]
             interrupted = interrupted or result["state"] == "interrupted"
             report["checks"].append(result)
-            save_text(root, STATE + "/runs/" + run_id + "/report.json", canonical_json(report) + "\n")
+            if not private:
+                save_text(root, STATE + "/runs/" + run_id + "/report.json", canonical_json(report) + "\n")
         end_source = source_identity(root)
         report["sourceUnchanged"] = bool(source.get("fingerprint") and source["fingerprint"] == end_source.get("fingerprint"))
         if lenient:
@@ -872,7 +1142,15 @@ def execute_plan(root, config, profile, checks, run_id=None, preset=None, extra=
             report["reason"] = "source-changed-during-run" if source.get("fingerprint") else "source-identity-unavailable"
         report["finishedAt"] = utc_now()
         report["summary"] = summarize(report["checks"])
-        report["memory"] = memory_evidence(root, [q for c in checks if states[c["id"]] != "passed" for q in c.get("memoryQueries", [])])
+        exit_code = {"passed": 0, "failed": 1, "blocked": 2, "interrupted": 130}[report["state"]]
+        if private:
+            receipt = {key: report[key] for key in ("state", "finishedAt", "sourceUnchanged", "summary")}
+            receipt["configurationSha256"] = private["AGENTSTOZ_FRESH_SET_CONFIG_SHA256"]
+            receipt["candidateArtifactSha256"] = private["AGENTSTOZ_FRESH_SET_CANDIDATE_SHA256"]
+            save_text(root, FRESH_STATE + "/fixed-regression.json", canonical_json(receipt) + "\n")
+            return exit_code
+        report["memory"] = memory_evidence(
+            root, [q for c in checks if states[c["id"]] != "passed" for q in c.get("memoryQueries", [])])
         report["durationComparison"] = compare_baseline(root, report)
         if finalize:
             report.update(finalize(report))
@@ -887,7 +1165,7 @@ def execute_plan(root, config, profile, checks, run_id=None, preset=None, extra=
             # Candidate collection never changes a real test verdict.
             print("Persona proposals need review: " + redact(str(error), root)[:200], file=sys.stderr)
         print(f"{report['state']}: {base}report.md", flush=True)
-        return {"passed": 0, "failed": 1, "blocked": 2, "interrupted": 130}[report["state"]]
+        return exit_code
 
 
 # ---------------------------------------------------------------------------
@@ -1182,7 +1460,7 @@ def http_probe(url, method, timeout):
         return error.code, error.read(16_384).decode("utf-8", "replace")
 
 
-def run_steps(root, scenario):
+def run_steps(root, scenario, deadline=None, private=None):
     missing, resolved = set(), []
     for step in scenario["steps"]:
         if step["type"] == "command":
@@ -1204,20 +1482,27 @@ def run_steps(root, scenario):
 
     for step in resolved:
         timeout = step.get("timeoutSeconds", 120)
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return finish(state="blocked", reason="budget-skipped")
+            timeout = min(timeout, remaining)
         if step["type"] == "command":
-            ran = execute(step["argv"], local_path(root, step.get("cwd", ".")), timeout)
+            ran = execute(step["argv"], local_path(root, step.get("cwd", ".")), timeout,
+                          {**os.environ, **private} if private else None)
             outputs.append(ran.get("output", ""))
             truncated = truncated or ran.get("outputTruncated", False)
             total += ran.get("outputBytes", 0)
             result["exitCode"] = ran.get("exitCode")
             if ran["state"] in ("blocked", "interrupted") or ran.get("reason") in ("timeout", "output-pipe-not-closed"):
-                return finish(state=ran["state"], reason=ran.get("reason"))
+                return finish(state=ran["state"], reason=ran.get("reason"), failure=ran.get("failure"))
             if step.get("notApplicableExitCode") is not None and ran["exitCode"] == step["notApplicableExitCode"]:
                 lines = [v for v in ran.get("output", "").splitlines() if v.strip()]
                 return finish(state="blocked", reason="not-applicable: " + (lines[-1][:200] if lines else "nothing to check"))
             if ran["exitCode"] != want_exit:
                 return finish(state="failed", reason="nonzero-exit" if want_exit == 0 else
-                              f"assertion: exitCode expected {want_exit}, got {ran['exitCode']}")
+                              f"assertion: exitCode expected {want_exit}, got {ran['exitCode']}",
+                              failure=ran.get("failure"))
         else:
             try:
                 status, body = http_probe(step["url"], step.get("method", "GET"), timeout)
@@ -2576,7 +2861,7 @@ def run_personas(root, selected=(), run_id=None, record=True):
             states[item["id"]] = result["state"]
             print(f"{'PASS' if result['state'] == 'passed' else 'FAIL'} {item['id']} ({item['kind']})", flush=True)
             if result["state"] != "passed":
-                print(result.get("reason") or "", result.get("output", "")[-4000:], flush=True)
+                print(result.get("reason") or "", failure_digest(result.get("output", ""), 4_000), flush=True)
         verdicts = persona_verdicts(attribution, states)
         for verdict in verdicts:
             print(persona_line(verdict), flush=True)
@@ -2833,6 +3118,12 @@ RUNNER = "scripts/agentstoz-maintainer.py"
 # Every shipped runner, by version. Any byte change must ship under a new VERSION;
 # tests/maintainer enforces that the current file is not one of these releases.
 RELEASED_RUNNERS = {
+    "1.10.3": "02cc4fce2abc79caccb2b2e77dfd3787fe16ba726d15fceb5ad8c665fecebc0a",
+    "1.10.2": "fafe99db461a754317239346ea93192fdec19c7ee4871564b893bc98129855e0",
+    "1.10.1": "efbc9ca121048b38171265a8488f9762e626c6d43fc82fd6b4d80815241b9449",
+    "1.10.0": "c767068050c9ea0c12d7c0c9b9822eaeb0e13461c38974d89d8001329bb9cda9",
+    "1.9.1": "3717188ffe9ac8cb635336abb6c4120033b159e09c7dde932bf7540b2993b185",
+    "1.9.0": "b9023112e1594a8e5ca0df62a6a306adb91d5fa34a4ac3cbe596ed77a450b6e2",
     "1.8.0": "050fe440a0b3ad60da78e3ad9de23f54121c66b09356137b5aafe0dca1d6f09a",
     "1.7.4": "cecdfa60cd718a1ca56a2e5614a5b9f12663cb8f528eb0d44f58b854bb48181e",
     "1.7.3": "31b3dadcae7fa777db5541df8352fb2e5f19ff8c65b48c6a79f99b3c47fc7b02",
@@ -2874,6 +3165,8 @@ Report the actual current run and verified scope; an earlier pass is not current
 Testing alone does not authorize unrelated changes. When asked to fix a failure,
 reproduce it, add a regression, fix it, and re-run the relevant checks.
 Do not remove tests or weaken assertions simply to pass.
+If the same check still fails after three fixes, stop changing code and report what you tried, what
+you observed and the one decision you need. Ask the person before any step that cannot be undone.
 Read relevant canonical project memory. Save verified reusable lessons through the existing
 remember-session workflow, not raw logs or credentials. Reports remain local under
 `.agentstoz/maintainer/`. Commit the runner, manifest, tests and instructions to this project's
@@ -3211,7 +3504,7 @@ def personas_command(root, args):
 
 # BEGIN CLICK SWEEP ENGINE — generated by scripts/embed-click-sweep-engine.ts from scripts/agentstoz-click-sweep.mjs; do not edit here.
 CLICK_SWEEP_ENGINE = r'''#!/usr/bin/env node
-// agentstoz-click-sweep 1.1.0
+// agentstoz-click-sweep 1.1.2
 /**
  * AgentsToZ 전수 클릭 세트 — 공통 엔진. 화면의 버튼·탭·링크를 하나씩 다 눌러 보고, 그 목록을 이력으로 남긴다.
  *
@@ -3237,7 +3530,7 @@ import {createRequire} from 'node:module';
 import {dirname, isAbsolute, join, resolve, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-export const ENGINE_VERSION = '1.1.0';
+export const ENGINE_VERSION = '1.1.2';
 export const CONFIG_PATH = '.agentstoz/click-sweep.json';
 export const EVIDENCE_ROOT = '.agentstoz/maintainer/click-sweep';
 
@@ -3368,7 +3661,8 @@ function enumerateTargets(crashTexts) {
         const name = clean(p.getAttribute('aria-label')) || (p.getAttribute('aria-labelledby') ? clean(document.getElementById(p.getAttribute('aria-labelledby'))?.textContent) : '') || clean(p.querySelector('h1,h2,h3')?.textContent);
         parts.unshift(`dialog(${p.getAttribute('data-testid') || name || '?'})`);
       } else if (p.getAttribute('data-testid')) parts.unshift(p.getAttribute('data-testid'));
-      else if (p.id && !/^(:|radix-|headlessui-)/.test(p.id) && !/\d{3,}/.test(p.id)) parts.unshift('#' + p.id);
+      // React 19 useId can put a generated ARIA relationship ID on an otherwise unchanged container.
+      else if (p.id && !/^(:|radix-|headlessui-)/.test(p.id) && !/^_[rR]_[a-z0-9]+_$/.test(p.id) && !/\d{3,}/.test(p.id)) parts.unshift('#' + p.id);
     }
     return parts.join('/') || 'page';
   };
@@ -3437,7 +3731,7 @@ function enumerateTargets(crashTexts) {
     const scope = scopeOf(el);
     let key = testid ? `${scope}>#${testid}${backdrop ? ':backdrop' : ''}` : `${scope}>${backdrop ? 'backdrop' : role}:${name}`;
     if (!testid && !name) key = `${scope}>${role}:(unnamed ${++unnamed})`;
-    const disabled = el.disabled === true || el.getAttribute('aria-disabled') === 'true';
+    const disabled = el.matches(':disabled') || el.disabled === true || el.getAttribute('aria-disabled') === 'true';
     const state = [el.getAttribute('aria-selected'), el.getAttribute('aria-pressed'), el.getAttribute('aria-expanded'), el.getAttribute('aria-checked'), el.checked, tag === 'summary' ? el.parentElement?.open : null].join(',');
     const existing = items.get(key);
     if (existing) { existing.count++; existing.state += '|' + state; continue; }
@@ -3850,7 +4144,11 @@ if (invokedDirectly) process.exitCode = await cli(process.argv.slice(2));
 CLICK_SWEEP_CONFIG = ".agentstoz/click-sweep.json"
 CLICK_SWEEP_ENGINE_PATH = "scripts/agentstoz-click-sweep.mjs"
 CLICK_SWEEP_EVIDENCE = STATE + "/click-sweep"
-RELEASED_CLICK_SWEEP_ENGINES = {"1.0.0": "6072f2754807eeb80e9eeb1ed82c9bc6fb925d9570723c2085ab020971fe95a0"}
+RELEASED_CLICK_SWEEP_ENGINES = {
+    "1.1.1": "65b30e615bfd675a32498557bc2b6156f67411d1f13d405623ccd4392bed1f61",
+    "1.1.0": "3255e0c4226a11b7b7c484d6be2deb2f1d804107083a4e543710a907db7d50f9",
+    "1.0.0": "6072f2754807eeb80e9eeb1ed82c9bc6fb925d9570723c2085ab020971fe95a0",
+}
 CLICK_SWEEP_SURFACE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
 
@@ -4171,13 +4469,661 @@ def click_sweep_command(root, args):
     raise ValueError("Unknown sweep action")
 
 
+# Opt-in, paired candidate/baseline evaluation. Only the independently operated
+# broker handles samples, labels, model credentials and provider dispatch.
+FRESH_CONFIG = ".agentstoz/fresh-set.json"
+FRESH_STATE = STATE + "/fresh-set"
+FRESH_HASH = re.compile(r"[0-9a-f]{64}")
+FRESH_PIN = {"artifact", "sha256", "promptSha256", "model", "toolsSha256", "settingsSha256"}
+FRESH_LIMITS = {"maxAttempts": (2, 64), "maxSeconds": (1, 7200), "maxCostMicros": (0, 10**9),
+                "attemptSeconds": (1, 1800), "attemptCostMicros": (0, 10**9)}
+FRESH_EXIT = {"passed": 0, "failed": 1, "blocked": 2, "recovery-required": 2, "interrupted": 130}
+
+
+class FreshBlocked(ValueError):
+    pass
+
+
+def fresh_fields(value, fields):
+    return type(value) is dict and set(value) == fields
+
+
+def fresh_string(value, pattern):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def fresh_int(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def fresh_number(value, low=-10**12, high=10**12):
+    return type(value) in (int, float) and low <= value <= high
+
+
+def fresh_pairs(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON keys")
+    return result
+
+
+def fresh_decode(value):
+    return json.loads(value.decode("utf-8"), object_pairs_hook=fresh_pairs)
+
+
+def fresh_read(path, limit, hashing=False):
+    """Read a bounded regular object from one descriptor."""
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) |
+             getattr(os, "O_BINARY", 0))
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > limit:
+            raise ValueError("Fresh-set file is not a bounded regular file")
+        if hashing:
+            h = hashlib.sha256()
+            size = 0
+            while chunk := stream.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise ValueError("Fresh-set file exceeds its read budget")
+                h.update(chunk)
+            content = h.hexdigest()
+        else:
+            content = stream.read(limit + 1)
+            if len(content) > limit:
+                raise ValueError("Fresh-set file exceeds its read budget")
+        after = path.lstat()
+        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError("Fresh-set file changed while reading")
+        return content
+
+
+def fresh_path(root, value, external=False):
+    if not isinstance(value, str) or not 1 <= len(value) <= 4096 or any(ord(c) < 32 for c in value):
+        raise ValueError("Invalid fresh-set path")
+    if not external:
+        return local_path(root, value)
+    path = Path(value)
+    if not path.is_absolute() or path.resolve() != path or path == root or root in path.parents:
+        raise ValueError("Fresh-set broker and catalog must be outside the project")
+    return path
+
+
+def fresh_config(root, revision):
+    try:
+        path = local_path(root, FRESH_CONFIG)
+        if not path.exists():
+            raise FreshBlocked("fresh-set-unconfigured")
+        raw = fresh_read(path, MAX_CONFIG)
+        config = fresh_decode(raw)
+        sha = digest(raw)
+        if revision is not None and revision != sha:
+            raise FreshBlocked("configuration-changed")
+        if not fresh_fields(config, {"schemaVersion", "campaignId", "regressionProfile", "requiredPasses", "budget",
+                                     "candidate", "baseline", "evaluator", "catalog", "metrics"}):
+            raise ValueError("Invalid fresh-set keys")
+        if not fresh_int(config["schemaVersion"], 1, 1) or any(
+                not fresh_string(config[k], NAME) for k in ("campaignId", "regressionProfile")):
+            raise ValueError("Invalid fresh-set version or ID")
+        passes, budget = config["requiredPasses"], config["budget"]
+        if (not fresh_int(passes, 1, 20) or not fresh_fields(budget, set(FRESH_LIMITS)) or
+                any(not fresh_int(budget[k], *bounds) for k, bounds in FRESH_LIMITS.items()) or
+                budget["maxAttempts"] < passes + 1 or budget["attemptSeconds"] > budget["maxSeconds"] or
+                budget["attemptCostMicros"] > budget["maxCostMicros"]):
+            raise ValueError("Invalid fresh-set limits")
+        for side in ("candidate", "baseline"):
+            pin = config[side]
+            if not fresh_fields(pin, FRESH_PIN) or any(
+                    not fresh_string(pin[k], FRESH_HASH) for k in FRESH_PIN if k.endswith("Sha256") or k == "sha256"):
+                raise ValueError("Invalid evaluator subject pin")
+            if not isinstance(pin["model"], str) or not 1 <= len(pin["model"]) <= 120 or not pin["model"].isprintable():
+                raise ValueError("Invalid evaluator model pin")
+            fresh_path(root, pin["artifact"])
+        for key, field in (("evaluator", "executable"), ("catalog", "path")):
+            item = config[key]
+            if not fresh_fields(item, {field, "sha256"}) or not fresh_string(item["sha256"], FRESH_HASH):
+                raise ValueError("Invalid evaluator or catalog pin")
+            fresh_path(root, item[field], external=True)
+        metrics = config["metrics"]
+        if not isinstance(metrics, list) or not 1 <= len(metrics) <= 24:
+            raise ValueError("Invalid fresh-set metrics")
+        seen = set()
+        for metric in metrics:
+            if (not fresh_fields(metric, {"id", "goal", "threshold", "maxRegression"}) or
+                    not fresh_string(metric["id"], NAME) or metric["id"] in seen or
+                    metric["goal"] not in ("min", "max") or not fresh_number(metric["threshold"]) or
+                    not fresh_number(metric["maxRegression"], 0)):
+                raise ValueError("Invalid fresh-set metric")
+            seen.add(metric["id"])
+        return config, sha
+    except FreshBlocked:
+        raise
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        raise FreshBlocked("invalid-fresh-set-config") from None
+
+
+def fresh_keys(value, maximum=1024, minimum=0):
+    if (not isinstance(value, list) or not minimum <= len(value) <= maximum or
+            any(not fresh_string(item, FRESH_HASH) for item in value) or len(set(value)) != len(value)):
+        raise ValueError("Invalid dataset fingerprints")
+    return set(value)
+
+
+def fresh_catalog(root, config):
+    try:
+        pin = config["catalog"]
+        raw = fresh_read(fresh_path(root, pin["path"], external=True), 1_000_000)
+        if digest(raw) != pin["sha256"]:
+            raise ValueError("Catalog fingerprint changed")
+        catalog = fresh_decode(raw)
+        if (not fresh_fields(catalog, {"schemaVersion", "namespace", "excluded", "sets"}) or
+                not fresh_int(catalog["schemaVersion"], 1, 1) or not fresh_string(catalog["namespace"], NAME) or
+                not fresh_fields(catalog["excluded"], {"groups", "sampleDigests"}) or
+                not isinstance(catalog["sets"], list) or len(catalog["sets"]) > 128):
+            raise ValueError("Invalid dataset catalog")
+        groups = fresh_keys(catalog["excluded"]["groups"])
+        samples = fresh_keys(catalog["excluded"]["sampleDigests"])
+        sets, ids = set(), set()
+        for item in catalog["sets"]:
+            if (not fresh_fields(item, {"id", "kind", "sha256", "sampleCount", "groups", "sampleDigests"}) or
+                    not fresh_string(item["id"], NAME) or item["id"] in ids or
+                    item["kind"] not in ("qualification", "holdout") or not fresh_int(item["sampleCount"], 1, 512) or
+                    not fresh_string(item["sha256"], FRESH_HASH) or item["sha256"] in sets):
+                raise ValueError("Invalid fresh set")
+            new_groups = fresh_keys(item["groups"], item["sampleCount"], 1)
+            new_samples = fresh_keys(item["sampleDigests"], item["sampleCount"], item["sampleCount"])
+            if groups & new_groups or samples & new_samples:
+                raise ValueError("Overlapping source groups or samples")
+            groups.update(new_groups)
+            samples.update(new_samples)
+            sets.add(item["sha256"])
+            ids.add(item["id"])
+        if not any(item["kind"] == "holdout" for item in catalog["sets"]):
+            raise ValueError("A holdout must be committed before qualification")
+        return catalog
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        raise FreshBlocked("invalid-fresh-set-catalog") from None
+
+
+def fresh_subject(pin):
+    return {key: value for key, value in pin.items() if key != "artifact"}
+
+
+def fresh_check_pins(root, config, revision):
+    try:
+        if digest(fresh_read(local_path(root, FRESH_CONFIG), MAX_CONFIG)) != revision:
+            raise FreshBlocked("configuration-changed")
+        for side in ("candidate", "baseline"):
+            pin = config[side]
+            if fresh_read(fresh_path(root, pin["artifact"]), 128_000_000, hashing=True) != pin["sha256"]:
+                raise FreshBlocked(side + "-pin-changed")
+        evaluator = config["evaluator"]
+        path = fresh_path(root, evaluator["executable"], external=True)
+        if (not os.access(path, os.X_OK) or fresh_read(path, 16_000_000, hashing=True) != evaluator["sha256"]):
+            raise FreshBlocked("evaluator-pin-changed")
+        catalog = config["catalog"]
+        if fresh_read(fresh_path(root, catalog["path"], external=True), 1_000_000, hashing=True) != catalog["sha256"]:
+            raise FreshBlocked("catalog-pin-changed")
+    except FreshBlocked:
+        raise
+    except (OSError, ValueError):
+        raise FreshBlocked("input-pin-unavailable") from None
+
+
+@contextmanager
+def fresh_ledger(root):
+    folder = local_path(root, FRESH_STATE)
+    folder.mkdir(mode=0o700, exist_ok=True)
+    current = folder.lstat()
+    if os.name != "nt" and (current.st_uid != os.getuid() or current.st_mode & 0o077):
+        raise FreshBlocked("ledger-not-private")
+    path = local_path(root, FRESH_STATE + "/ledger.sqlite3")
+    if not path.exists():
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
+        os.close(fd)
+    for name in ("ledger.sqlite3", "ledger.sqlite3-journal", "ledger.sqlite3-wal", "ledger.sqlite3-shm"):
+        item = local_path(root, FRESH_STATE + "/" + name)
+        if item.exists():
+            check = item.lstat()
+            if (not stat.S_ISREG(check.st_mode) or check.st_nlink != 1 or
+                    (os.name != "nt" and (check.st_uid != os.getuid() or check.st_mode & 0o077))):
+                raise FreshBlocked("ledger-not-private")
+    db = sqlite3.connect(path, timeout=2)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA synchronous=FULL")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE campaign(id TEXT PRIMARY KEY, policy TEXT NOT NULL, catalog TEXT NOT NULL,
+                    candidate TEXT NOT NULL, configuration TEXT NOT NULL, started INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+                    streak INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT, finished TEXT);
+                CREATE TABLE pin(campaign TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(campaign,digest));
+                CREATE TABLE attempt(id TEXT PRIMARY KEY, campaign TEXT NOT NULL, request TEXT NOT NULL,
+                    reserved_cost INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT, result TEXT);
+                CREATE INDEX attempt_campaign ON attempt(campaign);
+                CREATE TABLE exposure(namespace TEXT NOT NULL, kind TEXT NOT NULL, digest TEXT NOT NULL,
+                    PRIMARY KEY(namespace,kind,digest));
+                PRAGMA user_version=1;
+                COMMIT;
+            """)
+        elif version != 1:
+            raise FreshBlocked("incompatible-ledger")
+        yield db
+    finally:
+        db.close()
+
+
+def fresh_clock():
+    return time.time_ns() // 1_000_000
+
+
+def fresh_campaign(db, campaign_id):
+    return db.execute("SELECT * FROM campaign WHERE id=?", (campaign_id,)).fetchone()
+
+
+def fresh_stamp(db, campaign_id, state, reason=None, streak=None):
+    with db:
+        db.execute("""UPDATE campaign SET state=?, reason=?, finished=?, streak=COALESCE(?,streak),
+                   last_seen=MAX(last_seen,?) WHERE id=?""",
+                   (state, reason, None if state == "running" else utc_now(), streak, fresh_clock(), campaign_id))
+
+
+def fresh_activate(db, config, revision, catalog, regression_fingerprint):
+    campaign_id = config["campaignId"]
+    candidate = digest(canonical_json(fresh_subject(config["candidate"])))
+    policy = {key: value for key, value in config.items() if key not in ("candidate", "catalog")}
+    policy["namespace"] = catalog["namespace"]
+    policy["regressionFingerprint"] = regression_fingerprint
+    policy = digest(canonical_json(policy))
+    stored = fresh_campaign(db, campaign_id)
+    if stored is None:
+        now = fresh_clock()
+        with db:
+            db.execute("INSERT INTO campaign VALUES (?,?,?,?,?,?,?,0,'running',NULL,NULL)",
+                       (campaign_id, policy, canonical_json(catalog), candidate, revision, now, now))
+            db.execute("INSERT INTO pin VALUES (?,?)", (campaign_id, candidate))
+        return
+    if stored["policy"] != policy:
+        raise FreshBlocked("campaign-policy-changed")
+    if stored["state"] == "passed" and stored["configuration"] != revision:
+        raise FreshBlocked("campaign-already-passed")
+    if db.execute("SELECT 1 FROM attempt WHERE campaign=? AND state='reserved'", (campaign_id,)).fetchone():
+        return  # Resolve the immutable in-flight attempt before allowing new work or a retip.
+    previous = json.loads(stored["catalog"])
+    if previous != catalog:
+        fixed = len(previous["sets"])
+        if (stored["reason"] != "insufficient-fresh-sets" or previous["excluded"] != catalog["excluded"] or
+                catalog["sets"][:fixed] != previous["sets"] or
+                any(item["kind"] == "holdout" for item in catalog["sets"][fixed:])):
+            raise FreshBlocked("catalog-not-append-only")
+    changed = stored["candidate"] != candidate
+    if changed and stored["state"] not in ("failed", "blocked", "interrupted"):
+        raise FreshBlocked("candidate-retip-unavailable")
+    with db:
+        if changed:
+            exists = db.execute("SELECT 1 FROM pin WHERE campaign=? AND digest=?", (campaign_id, candidate)).fetchone()
+            if exists:
+                raise FreshBlocked("candidate-already-tested")
+            db.execute("INSERT INTO pin VALUES (?,?)", (campaign_id, candidate))
+        db.execute("""UPDATE campaign SET candidate=?, configuration=?, catalog=?,
+                   streak=CASE WHEN ? THEN 0 ELSE streak END,
+                   state=CASE WHEN ? THEN 'running' ELSE state END,
+                   reason=CASE WHEN ? THEN NULL ELSE reason END WHERE id=?""",
+                   (candidate, revision, canonical_json(catalog), changed, changed, changed, campaign_id))
+
+
+def fresh_summary(db, config):
+    campaign_id = config["campaignId"]
+    row = fresh_campaign(db, campaign_id)
+    counts = dict(db.execute("SELECT state,COUNT(*) FROM attempt WHERE campaign=? GROUP BY state", (campaign_id,)))
+    spent = db.execute("SELECT COALESCE(SUM(reserved_cost),0) FROM attempt WHERE campaign=?", (campaign_id,)).fetchone()[0]
+    return {"schemaVersion": 1, "campaignId": campaign_id, "state": row["state"], "reason": row["reason"],
+            "candidateSha256": row["candidate"], "baselineSha256": digest(canonical_json(fresh_subject(config["baseline"]))),
+            "configurationSha256": row["configuration"], "streak": row["streak"], "requiredPasses": config["requiredPasses"],
+            "attempts": sum(counts.values()), "passed": counts.get("passed", 0), "failed": counts.get("failed", 0),
+            "blocked": counts.get("blocked", 0) + counts.get("reserved", 0), "interrupted": counts.get("interrupted", 0),
+            "reservedCostMicros": spent, "maxCostMicros": config["budget"]["maxCostMicros"],
+            "maxAttempts": config["budget"]["maxAttempts"], "finishedAt": row["finished"]}
+
+
+def fresh_publish(root, db, config, *, include_report=True):
+    summary = fresh_summary(db, config)
+    save_text(root, FRESH_STATE + "/summary.json", canonical_json(summary) + "\n")
+    if not include_report:
+        return summary
+    rows = db.execute("SELECT request,state,reason,result FROM attempt WHERE campaign=? ORDER BY rowid",
+                      (config["campaignId"],))
+    rounds = []
+    for row in rows:
+        binding = json.loads(row["request"])["binding"]
+        aggregate = json.loads(row["result"]) if row["result"] else None
+        rounds.append({"kind": binding["setKind"], "state": row["state"], "reason": row["reason"],
+                       "candidateSha256": digest(canonical_json(binding["candidate"])), "aggregate": aggregate})
+    save_text(root, FRESH_STATE + "/report.json", canonical_json({**summary, "rounds": rounds}) + "\n")
+    return summary
+
+
+def fresh_reserve(db, config, revision, catalog, kind, run_deadline):
+    campaign = fresh_campaign(db, config["campaignId"])
+    budget = config["budget"]
+    now = fresh_clock()
+    deadline = min(campaign["started"] + budget["maxSeconds"] * 1000,
+                   now + budget["attemptSeconds"] * 1000, now + int((run_deadline - time.monotonic()) * 1000))
+    stats = fresh_summary(db, config)
+    reserved = budget["attemptCostMicros"]
+    if (now < campaign["last_seen"] or now >= deadline or stats["attempts"] >= budget["maxAttempts"] or
+            stats["reservedCostMicros"] + reserved > budget["maxCostMicros"]):
+        raise FreshBlocked("budget-exhausted")
+    namespace = catalog["namespace"]
+    for item in catalog["sets"]:
+        if item["kind"] != kind:
+            continue
+        identities = [(namespace, "set", item["sha256"])]
+        identities.extend((namespace, "group", group) for group in item["groups"])
+        identities.extend((namespace, "sample", sample) for sample in item["sampleDigests"])
+        if any(db.execute("SELECT 1 FROM exposure WHERE namespace=? AND kind=? AND digest=?", key).fetchone()
+               for key in identities):
+            continue
+        attempt_id = uuid.uuid4().hex
+        request = {"schemaVersion": 1, "operation": "evaluate",
+                   "binding": {"attemptId": attempt_id, "namespace": namespace, "setSha256": item["sha256"],
+                               "setKind": kind, "catalogSha256": config["catalog"]["sha256"],
+                               "sampleCount": item["sampleCount"], "candidate": fresh_subject(config["candidate"]),
+                               "baseline": fresh_subject(config["baseline"]),
+                               "evaluatorSha256": config["evaluator"]["sha256"], "configSha256": revision},
+                   "budget": {"costMicros": reserved, "deadlineUnixMs": deadline}}
+        with db:
+            db.executemany("INSERT INTO exposure VALUES (?,?,?)", identities)
+            db.execute("INSERT INTO attempt VALUES (?,?,?,?,'reserved',NULL,NULL)",
+                       (attempt_id, config["campaignId"], canonical_json(request), reserved))
+            db.execute("UPDATE campaign SET last_seen=? WHERE id=?", (now, config["campaignId"]))
+        return request
+    raise FreshBlocked("insufficient-fresh-sets")
+
+
+def fresh_broker_response(raw, request, metrics):
+    value = fresh_decode(raw)
+    common = {"schemaVersion", "binding", "state"}
+    if (not isinstance(value, dict) or not fresh_int(value.get("schemaVersion"), 1, 1) or
+            canonical_json(value.get("binding")) != canonical_json(request["binding"])):
+        raise ValueError("Broker receipt does not match")
+    if value.get("state") in ("pending", "retired") and fresh_fields(value, common):
+        return value
+    fields = common | {"costMicros", "elapsedSeconds", "baseline", "candidate", "namespaceReservation", "capsEnforced"}
+    if (not fresh_fields(value, fields) or value["state"] != "completed" or
+            value["namespaceReservation"] is not True or value["capsEnforced"] is not True or
+            not fresh_int(value["costMicros"], 0, request["budget"]["costMicros"]) or
+            not fresh_number(value["elapsedSeconds"], 0, 1800)):
+        raise ValueError("Invalid broker receipt")
+    for side in ("baseline", "candidate"):
+        arm = value[side]
+        count = request["binding"]["sampleCount"]
+        if (not fresh_fields(arm, {"metrics", "sampleCount", "criticalErrors", "noInputFalseActivations"}) or
+                not fresh_int(arm["sampleCount"], count, count) or
+                any(not fresh_int(arm[key], 0, count) for key in ("criticalErrors", "noInputFalseActivations")) or
+                not fresh_fields(arm["metrics"], {metric["id"] for metric in metrics}) or
+                any(not fresh_number(number) for number in arm["metrics"].values())):
+            raise ValueError("Invalid broker aggregate")
+    return value
+
+
+def fresh_broker(root, config, request, receipt=False, run_deadline=None):
+    remaining = min(config["budget"]["attemptSeconds"], (request["budget"]["deadlineUnixMs"] - fresh_clock()) / 1000)
+    if run_deadline is not None:
+        remaining = min(remaining, run_deadline - time.monotonic())
+    if not receipt and remaining <= 0:
+        return None, "budget-exhausted"
+    path = fresh_path(root, config["evaluator"]["executable"], external=True)
+    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True})
+    # Broker account, provider allowlist and credentials are managed by the broker independently.
+    env = {"PATH": os.defpath, "LANG": "C.UTF-8"}
+    child, reader = None, None
+    end = time.monotonic() + (5 if receipt else remaining)
+    output = []
+    too_large = threading.Event()
+    defer_interrupt, interrupted = True, False
+
+    def cancel(_signal, _frame):
+        nonlocal interrupted
+        if defer_interrupt:
+            interrupted = True
+        else:
+            raise KeyboardInterrupt
+
+    def drain():
+        raw = child.stdout.read(32_769)
+        if len(raw) > 32_768:
+            too_large.set()
+            return
+        output.append(raw)
+
+    # A signal between Popen and assignment must not abandon a detached child.
+    previous_int = signal.signal(signal.SIGINT, cancel)
+    try:
+        previous_term = signal.signal(signal.SIGTERM, cancel)
+        try:
+            reason = None
+            try:
+                child = subprocess.Popen([str(path)], cwd=path.parent, env=env, stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **options)
+                reader = threading.Thread(target=drain, daemon=True)
+                reader.start()
+                defer_interrupt = False
+                if interrupted:
+                    raise KeyboardInterrupt
+                payload = canonical_json({**request, "operation": "receipt" if receipt else "evaluate"})
+                child.stdin.write(payload.encode() + b"\n")
+                child.stdin.close()
+                # The broker enforces provider deadlines if the host disappears.
+                while child.poll() is None and not too_large.is_set():
+                    if time.monotonic() >= end:
+                        reason = "broker-timeout"
+                        break
+                    time.sleep(0.02)
+                if reason is None and (too_large.is_set() or child.poll() != 0):
+                    reason = "broker-unavailable"
+            except KeyboardInterrupt:
+                reason = "interrupted"
+            except (OSError, RuntimeError):
+                reason = "broker-unavailable"
+            finally:
+                defer_interrupt = True
+                if child is not None:
+                    try:
+                        if not child.stdin.closed:
+                            child.stdin.close()
+                        if not stop_group(child):
+                            reason = "broker-receipt-required"
+                        child.wait(timeout=2)
+                    except (OSError, subprocess.SubprocessError):
+                        reason = "broker-receipt-required"
+                    if reader is not None and reader.ident is not None:
+                        reader.join(timeout=2)
+                    if reader is None or not reader.is_alive():
+                        child.stdout.close()
+                    else:
+                        reason = "broker-receipt-required"
+            if interrupted and reason != "broker-receipt-required":
+                reason = "interrupted"
+        finally:
+            signal.signal(signal.SIGTERM, previous_term)
+    finally:
+        signal.signal(signal.SIGINT, previous_int)
+    if reason is not None:
+        return None, reason
+    try:
+        return fresh_broker_response(output[0], request, config["metrics"]), None
+    except (IndexError, ValueError, TypeError, UnicodeError, RecursionError):
+        return None, "invalid-broker-receipt"
+
+
+def fresh_gate(metrics, response):
+    candidate, baseline = response["candidate"], response["baseline"]
+    if candidate["criticalErrors"]:
+        return "critical-errors"
+    if candidate["noInputFalseActivations"]:
+        return "no-input-false-activations"
+    for metric in metrics:
+        direction = 1 if metric["goal"] == "min" else -1
+        new, old = candidate["metrics"][metric["id"]], baseline["metrics"][metric["id"]]
+        if (new - metric["threshold"]) * direction < 0 or (old - new) * direction > metric["maxRegression"]:
+            return "quality-threshold"
+    return None
+
+
+def fresh_settle(db, config, request, response, reason=None):
+    campaign_id = config["campaignId"]
+    attempt_id = request["binding"]["attemptId"]
+    if response is None or response["state"] == "pending":
+        state = "interrupted" if reason == "interrupted" else "recovery-required"
+        fresh_stamp(db, campaign_id, state, reason or "broker-receipt-required")
+        return False
+    result = ({key: response[key] for key in ("costMicros", "elapsedSeconds", "baseline", "candidate")}
+              if response["state"] == "completed" else None)
+    streak = fresh_campaign(db, campaign_id)["streak"]
+    if response["state"] == "retired" or reason == "interrupted":
+        state, reason, streak = "interrupted", "interrupted", 0
+    elif reason is not None:
+        state, streak = "blocked", 0
+    else:
+        reason = fresh_gate(config["metrics"], response)
+        state = "failed" if reason else "passed"
+        streak = 0 if reason else streak + (request["binding"]["setKind"] == "qualification")
+    verdict = "running" if state == "passed" and request["binding"]["setKind"] == "qualification" else state
+    with db:
+        db.execute("UPDATE attempt SET state=?,reason=?,result=? WHERE id=? AND state='reserved'",
+                   (state, reason, canonical_json(result) if result else None, attempt_id))
+        db.execute("UPDATE campaign SET streak=?,state=?,reason=?,finished=?,last_seen=MAX(last_seen,?) WHERE id=?",
+                   (streak, verdict, reason, None if verdict == "running" else utc_now(), fresh_clock(), campaign_id))
+    return True
+
+
+def fresh_set_run(root, args):
+    # macOS and POSIX hosts provide the private broker execution boundary in v1.
+    if os.name == "nt":
+        raise FreshBlocked("broker-platform-unavailable")
+    with project_lock(root):
+        config, revision = fresh_config(root, args.revision)
+        catalog = fresh_catalog(root, config)
+        try:
+            project = load_config(root)
+            selected = project["profiles"][config["regressionProfile"]]
+        except (KeyError, OSError, ValueError, TypeError):
+            raise FreshBlocked("regression-profile-unavailable") from None
+        checks_by_id = {item["id"]: item for item in project["checks"]}
+        checks = [checks_by_id[key] for key in selected]
+        regression = digest(canonical_json({"profile": selected, "checks": checks}))
+        fresh_check_pins(root, config, revision)
+        with fresh_ledger(root) as db:
+            campaign_id = config["campaignId"]
+            if db.execute("SELECT 1 FROM attempt WHERE state='reserved' AND campaign<>? LIMIT 1", (campaign_id,)).fetchone():
+                raise FreshBlocked("another-campaign-receipt-required")
+            fresh_activate(db, config, revision, catalog, regression)
+            pending = db.execute("SELECT request FROM attempt WHERE campaign=? AND state='reserved'", (campaign_id,)).fetchone()
+            if pending:
+                request = json.loads(pending["request"])
+                response, reason = fresh_broker(root, config, request, receipt=True)
+                # Receipts only establish quiescence on recovery. An unknown
+                # result is not replayed or counted toward promotion.
+                if response and response["state"] == "completed":
+                    reason = "interrupted"
+                if not fresh_settle(db, config, request, response, reason):
+                    return fresh_publish(root, db, config)
+                fresh_activate(db, config, revision, catalog, regression)
+            row = fresh_campaign(db, campaign_id)
+            if row["state"] in ("passed", "failed"):
+                return fresh_publish(root, db, config)
+            deadline = row["started"] + config["budget"]["maxSeconds"] * 1000
+            try:
+                now = fresh_clock()
+                remaining = (deadline - now) / 1000
+                if now < row["last_seen"] or remaining <= 0:
+                    raise FreshBlocked("budget-exhausted")
+                run_deadline = time.monotonic() + remaining
+                fresh_stamp(db, campaign_id, "running")
+                fresh_publish(root, db, config, include_report=False)
+                private = {"AGENTSTOZ_FRESH_SET_CANDIDATE_ARTIFACT": str(fresh_path(root, config["candidate"]["artifact"])),
+                           "AGENTSTOZ_FRESH_SET_CANDIDATE_SHA256": config["candidate"]["sha256"],
+                           "AGENTSTOZ_FRESH_SET_CONFIG_SHA256": revision}
+                fresh_check_pins(root, config, revision)
+                regression_code = run_profile(root, project, config["regressionProfile"], lease_owned=True,
+                                              deadline=run_deadline, private=private)
+                fresh_check_pins(root, config, revision)
+                if fresh_clock() >= deadline or time.monotonic() >= run_deadline:
+                    raise FreshBlocked("budget-exhausted")
+                if regression_code:
+                    state, reason = {1: ("failed", "regression-failed"), 2: ("blocked", "regression-blocked"),
+                                     130: ("interrupted", "interrupted")}[regression_code]
+                    fresh_stamp(db, campaign_id, state, reason, streak=0)
+                    return fresh_publish(root, db, config)
+                while fresh_campaign(db, campaign_id)["state"] == "running":
+                    fresh_check_pins(root, config, revision)
+                    if time.monotonic() >= run_deadline:
+                        raise FreshBlocked("budget-exhausted")
+                    kind = ("holdout" if fresh_campaign(db, campaign_id)["streak"] >= config["requiredPasses"]
+                            else "qualification")
+                    request = fresh_reserve(db, config, revision, catalog, kind, run_deadline)
+                    fresh_publish(root, db, config, include_report=False)
+                    response, reason = fresh_broker(root, config, request, run_deadline=run_deadline)
+                    # A verified completed receipt can settle even if source
+                    # drift invalidates the quality verdict.
+                    if response and response["state"] == "completed":
+                        try:
+                            fresh_check_pins(root, config, revision)
+                            if (fresh_clock() > request["budget"]["deadlineUnixMs"] or time.monotonic() > run_deadline or
+                                    response["elapsedSeconds"] > config["budget"]["attemptSeconds"]):
+                                raise FreshBlocked("budget-exhausted")
+                        except FreshBlocked as error:
+                            reason = str(error)
+                    fresh_settle(db, config, request, response, reason)
+                    fresh_publish(root, db, config, include_report=False)
+            except KeyboardInterrupt:
+                fresh_stamp(db, campaign_id, "interrupted", "interrupted", streak=0)
+            except FreshBlocked as error:
+                fresh_stamp(db, campaign_id, "blocked", str(error))
+            return fresh_publish(root, db, config)
+
+
+def fresh_set_command(root, args):
+    try:
+        if args.action == "run":
+            summary = fresh_set_run(root, args)
+        elif args.action == "status":
+            config, revision = fresh_config(root, args.revision)
+            summary = read_json(local_path(root, FRESH_STATE + "/summary.json"))
+            if (not isinstance(summary, dict) or summary.get("configurationSha256") != revision or
+                    summary.get("campaignId") != config["campaignId"]):
+                raise FreshBlocked("configuration-changed")
+            if summary.get("state") == "passed":
+                fresh_check_pins(root, config, revision)
+            if summary.get("state") == "running":
+                # Without the owning lock, this summary is only a checkpoint.
+                try:
+                    with project_lock(root):
+                        summary = {**summary, "state": "recovery-required", "reason": "broker-receipt-required"}
+                except ValueError:
+                    print(canonical_json(summary))
+                    return 2
+        else:
+            raise FreshBlocked("invalid-fresh-set-action")
+        print(canonical_json(summary))
+        return FRESH_EXIT[summary["state"]]
+    except (OSError, ValueError, sqlite3.Error, KeyError) as error:
+        reason = str(error) if isinstance(error, FreshBlocked) else "fresh-set-unavailable"
+        print(canonical_json({"state": "blocked", "reason": reason}))
+        return 2
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["plan", "run", "status", "baseline", "init", "capabilities", "inspect", "setup-plan",
-                                            "setup-apply", "scenarios", "stats", "probe", "personas", "sweep"])
+                                            "setup-apply", "scenarios", "stats", "probe", "personas", "sweep", "fresh-set"])
     parser.add_argument("action", nargs="?", help="scenarios: list | discover | lint | promote | accept <id> | reject <id>; "
                         "personas: list | run | templates | create <template-id> | discover | candidates | accept <id> | reject <id> | brief <id> | observe <id>; "
-                        "sweep: contract | status | install | run; probe: " + " | ".join(PROBES))
+                        "sweep: contract | status | install | run; fresh-set: run | status; probe: " + " | ".join(PROBES))
     parser.add_argument("target", nargs="?")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--profile", default="quick")
@@ -4212,12 +5158,14 @@ def main(argv=None):
             print(json.dumps({"protocolVersion": 1, "runnerVersion": VERSION, "manifestSchemas": [1], "runId": True, "setup": True,
                               "scenarioSchemas": [1], "reasonClasses": list(REASON_CLASSES), "history": "history-v1",
                               "personaEvolution": 1, "personaLayers": 1, "contextualPersonas": 1, "commonPersonaPackVersion": COMMON_PERSONA_PACK_VERSION,
-                              "personaSchemas": [1], "personaCatalogs": [PERSONA_CATALOG, PERSONA_LEGACY_CATALOG],
+                              "freshSet": 1, "personaSchemas": [1], "personaCatalogs": [PERSONA_CATALOG, PERSONA_LEGACY_CATALOG],
                               "personaEvidence": list(PERSONA_KINDS), "exploration": EXPLORATION_CLASS,
                               "clickSweep": 1, "clickSweepTargetContract": 2, "clickSweepContract": 2, "clickSweepEngineVersion": click_sweep_engine_version(),
-                              "commands": ["scenarios", "stats", "probe", "run --auto", "run --scenario", "sweep contract", "sweep status", "sweep install", "sweep run",
+                              "commands": ["scenarios", "stats", "probe", "run --auto", "run --scenario", "fresh-set run", "fresh-set status", "sweep contract", "sweep status", "sweep install", "sweep run",
                                            "personas list", "personas run", "personas templates", "personas create", "personas propose", "personas brief", "personas observe"]}))
             return 0
+        if args.command == "fresh-set":
+            return fresh_set_command(root, args)
         if args.command == "personas":
             return personas_command(root, args)
         if args.command == "sweep":

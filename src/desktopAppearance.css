@@ -1,0 +1,131 @@
+/* The desktop entry and its theme swatches share these values. Portal entry points
+   use the shared appearance tokens and keep their own static theme colors. */
+:root[data-desktop-appearance],
+.workspace-theme-preview[data-app-theme="dark"] {
+  --bg: #17181d;
+  --surface: #1e2026;
+  --raised: #272a32;
+  --sunken: #14151a;
+  --line: rgb(255 255 255 / .085);
+  --line-2: rgb(255 255 255 / .15);
+  --ink: #f2f3f6;
+  --ink-2: #b9bdc8;
+  --ink-3: #9fa6b4;
+  --accent: #aaa8ff;
+  --accent-strong: #c3c1ff;
+  --accent-rgb: 170 168 255;
+  --accent-soft: rgb(var(--accent-rgb) / .12);
+  --accent-line: rgb(var(--accent-rgb) / .37);
+  --on-accent: #191833;
+  --focus-ring: var(--accent);
+  /* State colours, stated in both desktop blocks so the light block never inherits a dark value through the cascade
+     (tests/desktop-appearance-contrast.test.ts). Same values as the shared tokens. */
+  --ok: #4ade80;
+  --ok-rgb: 74 222 128;
+  --warn: #fbbf24;
+  --warn-rgb: 251 191 36;
+  --danger: #f87171;
+  --danger-rgb: 248 113 113;
+  --info: #7cb2ff;
+  --info-rgb: 124 178 255;
+  --violet: #c4b5fd;
+  --violet-rgb: 196 181 253;
+  --selected: rgb(var(--surface-highlight-rgb) / .08);
+  --hover: rgb(var(--surface-highlight-rgb) / .045);
+  --term: #111315;
+  --scrim: rgb(6 7 11 / .62);
+  --shadow: 0 1px 3px rgb(0 0 0 / .3), 0 8px 26px rgb(0 0 0 / .32);
+  --shadow-lg: 0 22px 64px rgb(0 0 0 / .52);
+
+  --bg-base: var(--bg);
+  --bg-base-rgb: 23 24 29;
+  --bg-card-rgb: 30 32 38;
+  --bg-elevated-rgb: 39 42 50;
+  --bg-hover-rgb: 39 42 50;
+  --bg-deep-rgb: 20 21 26;
+  --bg-input-rgb: 20 21 26;
+  --text-primary-rgb: 242 243 246;
+  --text-secondary-rgb: 185 189 200;
+  --text-muted-rgb: 159 166 180;
+  --text-dim-rgb: var(--text-muted-rgb);
+  --text-faint: #8b93a3;
+  --text-faint-rgb: 139 147 163;
+  --zinc-50: var(--text-primary-rgb);
+  --zinc-100: 225 228 235;
+  --zinc-200: 206 210 220;
+  --zinc-300: var(--text-secondary-rgb);
+  --zinc-400: var(--text-muted-rgb);
+  --zinc-500: var(--text-faint-rgb);
+  --zinc-600: 84 90 103;
+  --zinc-700: 61 66 78;
+  --zinc-800: var(--bg-elevated-rgb);
+  --zinc-900: var(--bg-card-rgb);
+  --zinc-950: var(--bg-deep-rgb);
+}
+
+:root[data-desktop-appearance][data-app-theme="gray"],
+.workspace-theme-preview[data-app-theme="gray"] {
+  --bg: #eef0f3;
+  --surface: #fcfcfd;
+  --raised: #fff;
+  --sunken: #f2f3f6;
+  --line: rgb(32 35 43 / .095);
+  --line-2: rgb(32 35 43 / .16);
+  --ink: #20232b;
+  --ink-2: #515767;
+  --ink-3: #596171;
+  --accent: #4d4ab5;
+  --accent-strong: #39368f;
+  --accent-rgb: 77 74 181;
+  --accent-soft: rgb(var(--accent-rgb) / .09);
+  --accent-line: rgb(var(--accent-rgb) / .28);
+  --on-accent: #fff;
+  --focus-ring: var(--accent);
+  --ok: #137735;
+  --ok-rgb: 19 119 53;
+  --warn: #955700;
+  --warn-rgb: 149 87 0;
+  --warn-soft: rgb(var(--warn-rgb) / .12);
+  --danger: #b91c1c;
+  --danger-rgb: 185 28 28;
+  --info: #1d4ed8;
+  --info-rgb: 29 78 216;
+  --violet: #6d28d9;
+  --violet-rgb: 109 40 217;
+  --term: #111315;
+  --selected: rgb(var(--surface-highlight-rgb) / .075);
+  --hover: rgb(var(--surface-highlight-rgb) / .045);
+  --scrim: rgb(28 31 40 / .36);
+  --shadow: 0 1px 3px rgb(20 24 34 / .06), 0 8px 24px rgb(20 24 34 / .09);
+  --shadow-lg: 0 22px 64px rgb(20 24 34 / .22);
+
+  --bg-base: var(--bg);
+  --bg-base-rgb: 238 240 243;
+  --bg-card-rgb: 252 252 253;
+  --bg-hover: var(--sunken);
+  --bg-hover-rgb: 242 243 246;
+  --bg-input: var(--raised);
+  --bg-input-rgb: 255 255 255;
+  --bg-elevated: var(--raised);
+  --bg-elevated-rgb: var(--bg-input-rgb);
+  --bg-deep-rgb: var(--bg-hover-rgb);
+  --text-primary-rgb: 32 35 43;
+  --text-secondary-rgb: 81 87 103;
+  --text-muted-rgb: 89 97 113;
+  --text-dim-rgb: var(--text-muted-rgb);
+  --text-faint: #606879;
+  --text-faint-rgb: 96 104 121;
+  --surface-shade-rgb: 113 122 141;
+  --surface-highlight-rgb: var(--text-primary-rgb);
+  --zinc-50: var(--text-primary-rgb);
+  --zinc-100: 48 53 65;
+  --zinc-200: 66 73 88;
+  --zinc-300: var(--text-secondary-rgb);
+  --zinc-400: var(--text-muted-rgb);
+  --zinc-500: var(--text-faint-rgb);
+  --zinc-600: 151 159 172;
+  --zinc-700: 202 208 218;
+  --zinc-800: 225 229 236;
+  --zinc-900: var(--bg-base-rgb);
+  --zinc-950: var(--bg-deep-rgb);
+}

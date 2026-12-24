@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './lib/env';
+import type { WorkroomPeerApprovalReview } from './workroomPeerApprovalSettings';
+import { workroomPeerApprovalFingerprint, workroomPeerApprovalUuid } from './workroomPeerApprovalProtocol';
 import {
   INTERNET_REMOTE_CONTROL_PATHS,
   normalizeInternetRemoteControllerOrigin,
@@ -94,9 +96,30 @@ export interface InternetRemoteControlApi {
   ): Promise<InternetRemoteControlStatus>;
   revokeSession(sessionId: string): Promise<InternetRemoteControlStatus>;
   disable(): Promise<InternetRemoteControlStatus>;
+  workroomPeerApproval?(input?: { revision: number; requesterSessionId: string;
+    approvers: { sessionId: string; fingerprint: string }[] } | {
+    revision: number; agentApprovers: { sessionId: string; fingerprint: string }[] } | {
+    revision: number; screenApprovers: { sessionId: string; fingerprint: string }[] }): Promise<WorkroomPeerApprovalReview>;
 }
 
 export const internetRemoteControlApi: InternetRemoteControlApi = {
+  async workroomPeerApproval(input) {
+    const row = asObject(await request(INTERNET_REMOTE_CONTROL_PATHS.workroomPeerApproval, input ?? {}));
+    if (!row || typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) || row.revision < 0 ||
+        !Array.isArray(row.candidates) || row.candidates.length > 80 || !Array.isArray(row.grants) || row.grants.length > 64 ||
+        [row.agentApprovers, row.screenApprovers].some(list => list !== undefined && (!Array.isArray(list) || list.length > 8 ||
+          !list.every(device => device && workroomPeerApprovalUuid(device.sessionId) &&
+            workroomPeerApprovalFingerprint(device.fingerprint)))) ||
+        !row.candidates.every(candidate => candidate && workroomPeerApprovalUuid(candidate.sessionId) &&
+          workroomPeerApprovalFingerprint(candidate.fingerprint) && typeof candidate.name === 'string' && candidate.name.length <= 100) ||
+        !row.grants.every(grant => grant && workroomPeerApprovalUuid(grant.requesterSessionId) &&
+          workroomPeerApprovalUuid(grant.approverSessionId) && workroomPeerApprovalFingerprint(grant.fingerprint))) {
+      throw new Error('워크룸 재인증 승인 목록을 확인하지 못했습니다.');
+    }
+    return { revision: row.revision, candidates: row.candidates, grants: row.grants,
+      ...(Array.isArray(row.agentApprovers) ? { agentApprovers: row.agentApprovers } : {}),
+      ...(Array.isArray(row.screenApprovers) ? { screenApprovers: row.screenApprovers } : {}) };
+  },
   async status() {
     return normalizeInternetRemoteControlStatusEnvelope(
       await request(INTERNET_REMOTE_CONTROL_PATHS.status),

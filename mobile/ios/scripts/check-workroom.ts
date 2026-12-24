@@ -32,7 +32,7 @@ import {createHash} from 'node:crypto';
 import type {RemoteControlLanServer} from '../../../src/remoteControlLanServer';
 import type {AiTerminalService} from '../../../src/aiTerminalService';
 import type {TesterAgentHost} from '../../../src/testerAgentHost';
-import {USAGE,UsageError,bestEffortEvidenceDir,claimEvidenceDir,evidenceDirFor,isolationFailures,parseCheckWorkroomArgs,processSandboxed,readRunStatus,
+import {USAGE,UsageError,bestEffortEvidenceDir,chooseWorkroomSimulator,claimEvidenceDir,evidenceDirFor,isolationFailures,parseCheckWorkroomArgs,processSandboxed,readRunStatus,
  sandboxRefusal,settleRunStatus,startupRunStatus,sweepDeviceSet,writeRunStatus,writeProbe,BLOCKED_EXIT,type CheckWorkroomArgs} from './checkWorkroomSupport';
 import {workroomFixtureCompileCommands,workroomFixtureSdk,workroomFixtureTarget} from './workroomFixtureCompile';
 const root = resolve(import.meta.dir,'../../..');
@@ -219,11 +219,10 @@ try {
  if(!physicalDevice){
   // Boot before any listener opens, too: a missing runtime or a failed boot never exposes the LAN pairing.
   const runtimes=JSON.parse(await command(['xcrun','simctl','list','runtimes','--json'])).runtimes;
-  runtime=runtimes.filter((r:any)=>r.isAvailable&&r.identifier.includes('.iOS-')).at(-1);
-  if(!runtime)throw new Blocked('No available iOS simulator runtime');
   const types=JSON.parse(await command(['xcrun','simctl','list','devicetypes','--json'])).devicetypes;
-  phone=types.find((t:any)=>t.name==='iPhone 17 Pro')??types.find((t:any)=>t.name.startsWith('iPhone'));
-  if(!phone)throw new Blocked('No available iPhone simulator type');
+  const simulatorChoice=chooseWorkroomSimulator(runtimes,types);
+  if(!simulatorChoice)throw new Blocked('No compatible iOS simulator runtime and iPhone type');
+  ({phone,runtime}=simulatorChoice);
   before=await defaultSetStates();
   preexisting={count:Object.keys(before).length,unchanged:null};
   simulatorApp={before:simulatorAppPids(),after:null};
@@ -298,6 +297,7 @@ try {
   if(!existsSync(file))continue;
   let result:any;try{result=JSON.parse(readFileSync(file,'utf8'))}catch{continue}
   if(result.failed){
+   lastStage=result.stage;
    if(physicalDevice){try{await copyFrom('Documents/diagnostic.json',join(simulatorDocuments,'diagnostic.json'))}catch{}}
    if(physicalDevice){
     for(const file of ['native-failure.txt','failure-screen.png'])try{await copyFrom('Documents/'+file,join(evidence,file))}catch{}

@@ -654,6 +654,248 @@
      "expect": []
     }
    ]
+  },
+  {
+   "name": "a usage limit end says so at once, never that the work finished",
+   "steps": [
+    {
+     "step": {
+      "type": "event",
+      "now": 5000,
+      "event": {
+       "sessionId": "session-a",
+       "state": "turn-finished",
+       "since": 5000,
+       "turn": 2,
+       "exact": true,
+       "reason": {
+        "kind": "limit",
+        "text": "You've hit your weekly limit · resets 9am (Asia/Seoul)"
+       }
+      }
+     },
+     "expect": [
+      {
+       "sessionId": "session-a",
+       "turn": 2,
+       "kind": "turn-finished",
+       "exact": true,
+       "text": "사용량 한도",
+       "at": 5000,
+       "reason": {
+        "kind": "limit"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a reset time already past reads as the limit alone",
+   "steps": [
+    {
+     "step": {
+      "type": "event",
+      "now": 5000,
+      "event": {
+       "sessionId": "session-a",
+       "state": "turn-finished",
+       "since": 5000,
+       "turn": 2,
+       "exact": true,
+       "reason": {
+        "kind": "limit",
+        "text": "limit",
+        "resetsAt": 1000
+       }
+      }
+     },
+     "expect": [
+      {
+       "sessionId": "session-a",
+       "turn": 2,
+       "kind": "turn-finished",
+       "exact": true,
+       "text": "사용량 한도",
+       "at": 5000,
+       "reason": {
+        "kind": "limit",
+        "resetsAt": 1000
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a sign-in end says sign in",
+   "steps": [
+    {
+     "step": {
+      "type": "event",
+      "now": 5000,
+      "event": {
+       "sessionId": "session-a",
+       "state": "turn-finished",
+       "since": 5000,
+       "turn": 2,
+       "exact": true,
+       "reason": {
+        "kind": "auth",
+        "text": "Failed to authenticate"
+       }
+      }
+     },
+     "expect": [
+      {
+       "sessionId": "session-a",
+       "turn": 2,
+       "kind": "turn-finished",
+       "exact": true,
+       "text": "로그인 필요",
+       "at": 5000,
+       "reason": {
+        "kind": "auth"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "another error end says it stopped",
+   "steps": [
+    {
+     "step": {
+      "type": "event",
+      "now": 5000,
+      "event": {
+       "sessionId": "session-a",
+       "state": "turn-finished",
+       "since": 5000,
+       "turn": 2,
+       "exact": true,
+       "reason": {
+        "kind": "other",
+        "text": "Autocompact is thrashing"
+       }
+      }
+     },
+     "expect": [
+      {
+       "sessionId": "session-a",
+       "turn": 2,
+       "kind": "turn-finished",
+       "exact": true,
+       "text": "오류로 멈췄습니다 · 확인해 보세요",
+       "at": 5000,
+       "reason": {
+        "kind": "other"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a transient error is never announced and cancels the guessed end it replaces",
+   "steps": [
+    {
+     "step": {
+      "type": "event",
+      "now": 1000,
+      "event": {
+       "sessionId": "session-a",
+       "state": "turn-finished",
+       "since": 1000,
+       "turn": 2,
+       "exact": false
+      }
+     },
+     "expect": []
+    },
+    {
+     "step": {
+      "type": "event",
+      "now": 4000,
+      "event": {
+       "sessionId": "session-a",
+       "state": "turn-finished",
+       "since": 4000,
+       "turn": 2,
+       "exact": true,
+       "reason": {
+        "kind": "transient",
+        "text": "API Error: Repeated 529 Overloaded errors."
+       }
+      }
+     },
+     "expect": []
+    },
+    {
+     "step": {
+      "type": "tick",
+      "now": 20000
+     },
+     "expect": []
+    }
+   ]
+  },
+  {
+   "name": "an error row read after the guessed end replaces it: one notice, with the reason",
+   "steps": [
+    {
+     "step": {
+      "type": "event",
+      "now": 1000,
+      "event": {
+       "sessionId": "session-a",
+       "state": "turn-finished",
+       "since": 1000,
+       "turn": 2,
+       "exact": false
+      }
+     },
+     "expect": []
+    },
+    {
+     "step": {
+      "type": "event",
+      "now": 5000,
+      "event": {
+       "sessionId": "session-a",
+       "state": "turn-finished",
+       "since": 5000,
+       "turn": 2,
+       "exact": true,
+       "reason": {
+        "kind": "auth",
+        "text": "Please run /login"
+       }
+      }
+     },
+     "expect": [
+      {
+       "sessionId": "session-a",
+       "turn": 2,
+       "kind": "turn-finished",
+       "exact": true,
+       "text": "로그인 필요",
+       "at": 5000,
+       "reason": {
+        "kind": "auth"
+       }
+      }
+     ]
+    },
+    {
+     "step": {
+      "type": "tick",
+      "now": 20000
+     },
+     "expect": []
+    }
+   ]
   }
  ]
 }

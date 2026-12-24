@@ -95,6 +95,10 @@ public struct BundledPortalConfig: Sendable, Equatable, Codable {
     public let supabaseUrl: String
     public let supabaseAnonKey: String
 
+    /// Both origins are canonical HTTPS origins. Neither permits the separator. A rotated public key
+    /// does not change which project and sign-in this connection belongs to.
+    public var projectStorageKey: String { "bundled:" + portalOrigin + "|" + supabaseUrl }
+
     public init?(portalOrigin: String, supabaseUrl: String, supabaseAnonKey: String) {
         guard Self.isHTTPSOrigin(portalOrigin), Self.isHTTPSOrigin(supabaseUrl), Self.isPublicKey(supabaseAnonKey) else { return nil }
         self.portalOrigin = portalOrigin; self.supabaseUrl = supabaseUrl; self.supabaseAnonKey = supabaseAnonKey

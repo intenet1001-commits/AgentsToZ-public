@@ -1,61 +1,94 @@
-/** Shared agent guidance. It uses existing task context, never a background model call. */
+/**
+ * Shared agent guidance. It uses existing task context, never a background model call.
+ *
+ * Two parts since v51 (2026-12-19). The short policy is read in every session, from each global and project instruction
+ * file. The control procedure is read only when an effort or model is about to change: it lives in the project-memory
+ * skill, and the agentstoz_use_desktop_effort description covers the desktop part where no skill is installed. Before, the
+ * whole procedure was loaded in every session — half of the shared block — and once more from the skill.
+ */
 export const MODEL_EFFORT_ADVICE_POLICY = `## Task-aware model and reasoning advice
 
-Unless the connected execution surface's effort mode is off, at the start of substantial planning or work,
-give one brief model/effort recommendation
-using context already available. For a multi-phase plan, identify the demanding phase and
-the condition for lowering effort. Reassess at planning, implementation, verification and
-handoff transitions, or when task difficulty materially changes; do not announce an
-unchanged recommendation at every transition or on every reply.
-- Identify the active agent, model/provider and execution surface where known. Claude,
-  Codex, Antigravity (agy) and Hermes do not necessarily expose the same controls; a
-  provider's effort labels are not portable to another agent or model. If effort is not
-  configurable, say so briefly and recommend a supported alternative only when known.
-- Treat model and reasoning effort as separate settings. Use runtime-provided metadata or
-  the user's latest explicit statement, and distinguish these sources. If unknown, do not
-  guess, claim to have inspected settings, or interrupt routine work just to ask.
-- Recommend a higher reasoning level for unresolved concurrency, privilege isolation,
-  destructive data migration design, or repeated failures whose cause remains unclear.
-  An authentication prompt, missing dependency, network failure, or large token counter
-  alone is not a reason to upgrade the model.
-- Consider a lower level for routine edits or repetitive work after representative checks
-  establish a reliable approach. Do not infer a fixed model ranking from its name, or
-  promise cost savings without measured evidence.
-- Recommend a specific setting only when the active surface is known to support it.
-  Otherwise describe the direction without inventing a model or level. When a change is
-  useful, give one short recommendation with its reason, applicable phase, and the condition
-  for reassessment. After the initial assessment, staying at the current setting normally
-  needs no announcement. Simple questions and trivial edits do not need an effort preamble.
-- In an AgentsToZ-registered project, distinguish the execution surface. Workroom and external
-  CLI hosts have auto (default), recommend and off. Separate desktop apps (including Codex,
-  Claude, Antigravity and Hermes) have recommend (default) and off only. Loading project memory
-  or these shared instructions enables contextual recommendations in any app that reads them;
-  it never proves access to native settings. Desktop apps never auto-change effort under this policy.
-  Use a supplied current host mode when available. A normal local project-memory recall may include
-  includeEffortAdvice: true to receive this host's current cliMode/desktopMode alongside memory
-  (do not make an extra recall just for advice). Otherwise, at task start and phase transitions,
-  read only the relevant small local setting file (maximum 4096 bytes): CLI uses
-  workroom-effort-auto.json (v2 mode; legacy v1 auto boolean), desktop uses
-  desktop-effort-advice.json (v1 mode: recommend or off). The host app-data directory is
-  ~/Library/Application Support/com.portmanager.portmanager on macOS,
-  %APPDATA%/com.portmanager.portmanager on Windows, or
-  XDG_CONFIG_HOME/com.portmanager.portmanager (default ~/.config/com.portmanager.portmanager) on Linux.
-  CLI and desktop choices are independent. Never create or modify these files as part of advice,
-  poll them, read other app-data files, or use this device's setting for another execution host.
-  When the setting is unavailable, state uncertainty only if relevant; desktop defaults to advice,
-  and an unknown execution surface must never be treated as permission for native changes.
-  Auto may change CLI effort through a verified current-session control; recommend only advises;
-  off suppresses advice (and CLI automatic changes). Reassess using existing context, without another AI call.
-  Auto ON is ongoing permission to adjust effort at each new request and task-phase change,
-  including after a manual effort choice; no repeated approval is needed. OFF keeps the selected effort.
-  Preserve model/provider/account choices and other sessions. Never interrupt a native picker or active input.
-  A policy instruction or hook context is not a native effort-setting API. Without a supported
-  connected control, report recommendation-only support; never claim a setting was applied.
-  Advice alone does not change settings. Keep a fixed effort when the user turns Auto OFF or explicitly requests a fixed level.
-  Do not repeat the same recommendation in the same phase
-  unless new evidence materially changes it. Continue independent work while waiting.
-- Use no extra AI calls, polling loop, transcript copy, or growing advice history. At normal
-  session saving, retain only verified, reusable task/check/result lessons in the existing
-  project memory. Keep model source and uncertainty explicit; do not attribute success to
-  a model without evidence or store current settings as a permanent project preference.
+For substantial work, name the agent, model and effort running in this conversation in the first
+work update. Use trusted current-turn runtime metadata first, then what the user stated, and name
+the source. Label an unknown setting as unconfirmed. Do not guess or stop to ask. A prior turn or a
+queued change cannot establish this turn's settings. Report a verified change with its old and new
+values, timing and any later mismatch. Do this even when effort advice is off.
+- Model and effort are separate settings. One provider's effort labels do not carry over to another.
+- When advice is on, give one short recommendation with its reason, the phase it covers and when to
+  reassess. For a multi-phase plan, name the demanding phase and when to lower effort. Repeat it only
+  when new evidence changes it. Simple questions and trivial edits need none.
+- Recommend more reasoning for unresolved concurrency, privilege isolation, destructive data
+  migration design, or repeated failures of unclear cause. Lower effort after representative
+  checks pass. An auth prompt, missing dependency, network failure or large
+  token counter alone is not a reason to upgrade the model.
+- Name only supported settings. Do not rank models by name or promise unmeasured savings.
+- Workroom, external CLI and desktop app effort modes all default to Auto ON. Recommend offers advice
+  only. Off stops automatic adjustments and advice for that surface.
+- In a desktop app, read agentstoz_use_desktop_effort status once at substantial task start. If it
+  returns currentTurnRuntime, use that pair even in Recommend or Off. In local Codex Desktop, if it lacks
+  that field, run the installed AgentsToZ MCP launcher in this conversation's shell with the
+  current-turn-runtime subcommand and no arguments. That only reads the active pair.
+- In Auto ON, send its planning boundary and one boundary for each subsequent work phase, with the app
+  bundleId and exact conversation name, and keep working without waiting for the result. An AI
+  never changes its own desktop app's effort; AgentsToZ delegates to a helper Workroom. If status or a
+  refused boundary carries personLine, tell the person that sentence once, verbatim; send no boundary
+  meanwhile and never resend that phase.
+- Before changing an effort or model yourself, read "Effort control procedure" in the project-memory
+  skill if installed.
+- Keep the model, provider, account and other sessions unless the person authorized the change. Keep a
+  fixed effort when Auto is off or the person chose a level. Never interrupt a native picker or active
+  input. Report only observed changes: a pending request has not changed anything yet.
+- Use no extra AI calls or polling. Do not attribute success to a model without evidence.
+  Never save current settings as a preference.
+`;
+
+/** Read on demand, from the project-memory skill. */
+export const MODEL_EFFORT_CONTROL_PROCEDURE = `## Effort control procedure
+
+Read this only when you are about to change an effort or model, or need the running pair.
+
+Reading the running pair and the modes:
+- In local Codex Desktop, if the desktop effort status lacks currentTurnRuntime, use the installed
+  AgentsToZ MCP launcher from this conversation's tool shell with the current-turn-runtime subcommand
+  and no arguments. This reads only the active pair and does not send a request to the model.
+- A normal local project-memory recall may include includeEffortAdvice: true to receive the host's
+  cliMode and desktopMode. Without a host result, read only the relevant local setting file (maximum
+  4096 bytes). CLI uses workroom-effort-auto.json (v2; legacy v1 auto boolean). Desktop uses
+  computer-use-effort.json (v2 mode; legacy v1 enabled boolean). Only use the legacy
+  desktop-effort-advice.json when the current desktop mode has no v2 choice.
+- The app-data directory is ~/Library/Application Support/com.portmanager.portmanager on macOS,
+  %APPDATA%/com.portmanager.portmanager on Windows, or XDG_CONFIG_HOME/com.portmanager.portmanager
+  (default ~/.config/com.portmanager.portmanager) on Linux. CLI and desktop choices are independent.
+  Do not write or poll these files. Read the execution host's setting, never another device's. A
+  missing preference defaults to Auto ON. If effort is not configurable, say so briefly.
+
+Desktop apps (Codex, Claude, Hermes, Antigravity, Orca and Paseo conversations):
+- The MCP status governs the desktop workflow, and a valid Computer Use grant is still required to act.
+  Pass the app bundleId and the exact conversation name when known. Another app's conversation requires
+  its exact name and a valid grant. The asking AI continues its work while the helper Workroom acts.
+- A phase boundary may include an explicit model and effort pair when the user chose it or delegated
+  the choice for this task. When the person authorizes task-aware model switching on Codex or Claude
+  Desktop, send automaticModel: true with the app bundleId and exact conversation name. The host uses
+  Codex's installed model catalog or Claude's transcript-bound model family and the reported
+  conversation-only picker. Other apps require a catalog-confirmed model suited to the next known
+  request. Send its model and effort together, with the exact visible label and native catalog ID.
+- A routine follow-up can use a lighter available model. Raise capability for a demanding follow-up.
+  Avoid changing the model for an unknown follow-up, and avoid repeated switches when the current pair
+  suits the work.
+
+Workrooms and CLIs:
+- CLI Auto ON uses the verified native control for the current session. If a control or grant is
+  unavailable, leave the native setting alone and make the limitation clear.
+- For another authorized Workroom use set_workroom_effort with its binding and selection, then show the
+  receipt, sources and timing. A replacement Codex Workroom ID continues the same native conversation.
+
+Reporting a change:
+- When the workflow returns conversationStart, report the starting screen values and label prior runtime
+  values as prior-turn evidence. Use conversationContext in status or boundary for the latest
+  screen-confirmed transition. For each new result ID, show the previous and selected values and their
+  appliesFrom timing. If runtime later reports the first next turn, report its actual pair and any
+  mismatch once. Relay the unavailable state when the app has no runtime readback.
+- Surface a confirmed change in the same conversation as soon as its receipt is available during
+  ordinary work. At the next normal phase or turn, use the returned result or read status if a previous
+  result is still pending. Do not poll or inject a verification turn.
 `;

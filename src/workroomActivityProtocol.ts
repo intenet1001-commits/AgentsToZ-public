@@ -9,6 +9,10 @@ export type WorkroomExitCauseName = typeof WORKROOM_EXIT_CAUSE_NAMES[number];
 /** The long-poll the client asks for; the host caps it at 25 s and the app proxy allows 30 s. */
 export const WORKROOM_ACTIVITY_WAIT_MS = 25_000;
 
+/** Why a turn ended on an error (S06, src/aiTerminalActivity.ts `WorkroomActivityReason`). Local windows only. */
+export const WORKROOM_ACTIVITY_REASON_NAMES = ['limit', 'auth', 'transient', 'other'] as const;
+export interface WorkroomActivityReasonView {kind: typeof WORKROOM_ACTIVITY_REASON_NAMES[number]; text: string; resetsAt?: number}
+
 export interface WorkroomActivityView {
   sessionId: string;
   targetId: string;
@@ -20,6 +24,7 @@ export interface WorkroomActivityView {
   exact: boolean;
   exitCode?: number | null;
   cause?: WorkroomExitCauseName;
+  reason?: WorkroomActivityReasonView;
   lastOutputAt: number | null;
 }
 export interface WorkroomActivityEventView extends Omit<WorkroomActivityView, 'lastOutputAt'> {seq: number}
@@ -37,7 +42,7 @@ function entry(value: unknown, event: boolean): WorkroomActivityView | WorkroomA
   const fail = (): never => { throw new Error('워크룸 상태 응답 형식이 올바르지 않습니다.'); };
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
   const r = value as Record<string, unknown>;
-  const allowed = ['sessionId', 'targetId', 'agent', 'state', 'since', 'turn', 'source', 'exact', 'exitCode', 'cause', event ? 'seq' : 'lastOutputAt'];
+  const allowed = ['sessionId', 'targetId', 'agent', 'state', 'since', 'turn', 'source', 'exact', 'exitCode', 'cause', 'reason', event ? 'seq' : 'lastOutputAt'];
   if (Object.keys(r).some(key => !allowed.includes(key))) return fail();
   if (typeof r.sessionId !== 'string' || !ID.test(r.sessionId) || typeof r.targetId !== 'string' || !ID.test(r.targetId)
     || typeof r.agent !== 'string' || !/^[a-z]{2,16}$/.test(r.agent)
@@ -46,6 +51,14 @@ function entry(value: unknown, event: boolean): WorkroomActivityView | WorkroomA
     || (r.exitCode !== undefined && r.exitCode !== null && !(typeof r.exitCode === 'number' && Number.isInteger(r.exitCode)))
     || (r.cause !== undefined && !(WORKROOM_EXIT_CAUSE_NAMES as readonly unknown[]).includes(r.cause))) return fail();
   if (event ? !integer(r.seq, 1) : !(r.lastOutputAt === null || integer(r.lastOutputAt))) return fail();
+  if (r.reason !== undefined) {
+    const reason = r.reason as Record<string, unknown> | null;
+    if (!reason || typeof reason !== 'object' || Array.isArray(reason) || r.state !== 'turn-finished'
+      || Object.keys(reason).some(key => !['kind', 'text', 'resetsAt'].includes(key))
+      || !(WORKROOM_ACTIVITY_REASON_NAMES as readonly unknown[]).includes(reason.kind)
+      || typeof reason.text !== 'string' || reason.text.length > 240
+      || (reason.resetsAt !== undefined && !integer(reason.resetsAt))) return fail();
+  }
   return r as unknown as WorkroomActivityView;
 }
 export function normalizeWorkroomActivityResponse(value: unknown): WorkroomActivityResponse {

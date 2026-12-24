@@ -241,30 +241,37 @@ describe('portal safety lease API', () => {
   });
 
   test('an unrenewed lease releases after TTL plus the bounded resume grace', async () => {
-    const { baseUrl } = await fixture({ leaseTtlMs: 200, leaseGraceMs: 200 });
-    await fetch(`${baseUrl}/api/portal/safety-lease/acquire`, {
+    const ttlMs = 200;
+    const graceMs = 200;
+    const { baseUrl, metadataFile } = await fixture({ leaseTtlMs: ttlMs, leaseGraceMs: graceMs });
+    const acquireStarted = performance.now();
+    const acquired = await fetch(`${baseUrl}/api/portal/safety-lease/acquire`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     });
 
-    let markerSettled = false;
-    const pendingMarker = fetch(`${baseUrl}/api/portal/local-metadata`, {
+    expect(acquired.status).toBe(200);
+    expect(await acquired.json()).toMatchObject({ success: true, expiresInMs: ttlMs });
+
+    // The server starts grace when its TTL callback actually runs. A delayed callback or
+    // lock retry can postpone completion; the marker must still wait for both intervals.
+    const marker = await fetch(`${baseUrl}/api/portal/local-metadata`, {
       method: 'PUT',
+      signal: AbortSignal.timeout(5000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         field: 'localOnlyDeletedPortIds',
         mode: 'add',
         ids: ['accepted-after-resume-grace'],
       }),
-    }).finally(() => { markerSettled = true; });
-
-    await Bun.sleep(250);
-    expect(markerSettled).toBe(false);
-    await Bun.sleep(225);
-    expect(markerSettled).toBe(true);
-    expect((await pendingMarker).status).toBe(200);
-  });
+    });
+    expect(marker.status).toBe(200);
+    expect(Math.ceil(performance.now() - acquireStarted)).toBeGreaterThanOrEqual(ttlMs + graceMs);
+    const wanted = ['authoritative-deletion', 'accepted-after-resume-grace'];
+    expect((await marker.json() as any).data.localOnlyDeletedPortIds).toEqual(wanted);
+    expect(JSON.parse(readFileSync(metadataFile, 'utf8')).localOnlyDeletedPortIds).toEqual(wanted);
+  }, 15_000);
 
   test('malformed or unexpected JSON fails without acquiring or releasing a lease', async () => {
     const { baseUrl } = await fixture();

@@ -1,3 +1,4 @@
+import {MOBILE_BOT_CHAT_FEATURE} from './mobileBotChatProtocol';
 import {normalizeRemoteTerminalRequest,type RemoteTerminalGateway} from './remoteControlTerminalProtocol';
 import {CODEX_NEW_RECEIPT_FEATURE} from './remoteControlProtocol';
 import { createHash, randomBytes as nodeRandomBytes, timingSafeEqual } from 'node:crypto';
@@ -20,6 +21,10 @@ import {
 } from './remoteControlMobilePage';
 
 import {REMOTE_CONTROL_LAN_MAX_MESSAGE_BYTES} from './remoteControlLanLimits';
+import {LAN_BINDING_CLIENT_TYPES, LAN_BINDING_REVOKED_REASON, lanBindingKit, normalizeRemoteControlLanSessionBinding, type LanBindingClientType, type RemoteControlLanSessionBinding} from './remoteControlLanBinding';
+import {createRemoteControlLanEphemeralKey, type RemoteControlLanHostIdentity} from './remoteControlLanHostIdentity';
+
+const binding = lanBindingKit();
 
 export function remoteTerminalLanControllerId(token:string):string {return createHash('sha256').update('agentstoz-lan-pairing-v1:'+token).digest('hex');}
 
@@ -55,7 +60,32 @@ type SocketData = {
   processingMessages: boolean;
   /** Per-socket, so a restore onto a new socket or a revoke (which closes this one) never reuses it. */
   readOnlyTerminalBindings: {at: number; token: string; bindings: readonly RemoteControlTaskTargetBinding[]} | null;
+  /** A proof exchange in progress on this socket. One per socket; it dies with the socket. */
+  handshake: LanHandshake | null;
 };
+
+type LanHandshake =
+  | { kind: 'pair'; digest: Buffer; keys: ReturnType<typeof binding.pairingKeys> }
+  | {
+    kind: 'resume';
+    sessionToken: string;
+    generation: number;
+    /** The binding the proofs were made against. A session an older client paired gets this on its first proof. */
+    base: RemoteControlLanSessionBinding;
+    keys: ReturnType<typeof binding.resumeKeys>;
+  };
+
+const HEX_HANDLE_RE = /^[0-9a-f]{32}$/;
+
+function isLanBindingClientType(value: unknown): value is LanBindingClientType {
+  return typeof value === 'string' && (LAN_BINDING_CLIENT_TYPES as readonly string[]).includes(value);
+}
+
+function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+}
 
 type LanSocket = ServerWebSocket<SocketData>;
 
@@ -65,7 +95,7 @@ export interface RemoteControlLanServerOptions {
   gateway: RemoteControlGateway;
   terminalGateway?: RemoteTerminalGateway;
   workspaceSupported?: boolean;
-  deviceMemorySupported?:boolean; metaMemorySupported?: boolean;commonMemorySupported?:boolean;
+  botChatSupported?:boolean; deviceMemorySupported?:boolean; metaMemorySupported?: boolean;commonMemorySupported?:boolean;
   voiceSupported?: boolean;
   testerSupported?: boolean;
   port?: number;
@@ -79,6 +109,16 @@ export interface RemoteControlLanServerOptions {
   maxActionIdsPerSession?: number;
   /** Phones this Mac had before the restart. Their own tokens; a resume, not a grant. */
   restore?: RemoteControlLanRestore;
+  /**
+   * This Mac's persistent identity key. The app passes the one stored in its data directory; without it a key that
+   * lasts only for this process is made, which is right for a test and wrong for a Mac (every restart would look like
+   * another device to the phones paired with it).
+   */
+  hostIdentity?: RemoteControlLanHostIdentity;
+  /** One handshake's key. Tests fix it; the default makes a fresh one each time. */
+  ephemeralKey?: () => RemoteControlLanHostIdentity;
+  /** Told when a session was ended because two holders of its stored material turned up. No secret is passed. */
+  onSecurityEvent?: (event: RemoteControlLanSecurityEvent) => void;
   /** Called on every change to the persisted set, and with null when the listener stops. */
   onRecordChanged?: (record: { bindAddress: string; port: number; sessions: RemoteControlLanRestore['sessions'] } | null) => void;
 }
@@ -101,9 +141,16 @@ export type RemoteControlLanStatus = {
   sessions: RemoteControlLanSessionStatus[];
 };
 
-/** What a resumed listener needs to bring its phones back. */
+/** What a resumed listener needs to bring its phones back. `binding` is absent for a session an older client paired. */
 export type RemoteControlLanRestore = {
-  sessions: readonly { sessionToken: string; createdAt: number; lastActiveAt: number; pairedAt: string }[];
+  sessions: readonly { sessionToken: string; createdAt: number; lastActiveAt: number; pairedAt: string; binding?: RemoteControlLanSessionBinding }[];
+};
+
+export type RemoteControlLanSecurityEvent = {
+  kind: 'session-diverged';
+  /** The same opaque id the status surface lists the phone under. */
+  controllerId: string;
+  at: string;
 };
 
 export type RemoteControlLanStartResult = {
@@ -120,6 +167,8 @@ type ActiveSession = {
   pairedAt: string;
   lastSeenAt: string;
   expiresAt: string;
+  /** null until the phone has proved itself once with the new handshake; then the token alone resumes nothing. */
+  binding: RemoteControlLanSessionBinding | null;
 };
 
 function parseIpv4(value: string): number[] | null {
@@ -230,6 +279,8 @@ export class RemoteControlLanServer {
   #suppressPersist = false;
   /** Set by a policy close so the record is rewritten once the entry is actually gone. */
   #persistAfterClose = false;
+  readonly #identity: RemoteControlLanHostIdentity;
+  readonly #hostKeyHex: string;
 
   constructor(options: RemoteControlLanServerOptions) {
     this.terminalGateway=options.terminalGateway;
@@ -240,10 +291,12 @@ export class RemoteControlLanServer {
     this.#options = options;
     this.#now = options.now ?? Date.now;
     this.#randomBytes = options.randomBytes ?? ((length) => nodeRandomBytes(length));
+    this.#identity = options.hostIdentity ?? createRemoteControlLanEphemeralKey();
+    this.#hostKeyHex = binding.hex(this.#identity.publicKey);
     this.#core = new RemoteControlCore(options.gateway, {
       hostName: options.hostName,
       codexFeatureInLegacy:true,
-      supportedFeatures: [CODEX_NEW_RECEIPT_FEATURE,...(options.terminalGateway && options.workspaceSupported ? ['workspace-v1',...(options.deviceMemorySupported?['device-memory-v1']:[]),...(options.commonMemorySupported?['goal-common-memory-v1']:[]),...(options.testerSupported?['tester-v1']:[]),...(options.voiceSupported?['voice-v1']:[])] : [])],
+      supportedFeatures: [CODEX_NEW_RECEIPT_FEATURE,...(options.terminalGateway && options.workspaceSupported ? ['workspace-v1',...(options.botChatSupported?[MOBILE_BOT_CHAT_FEATURE]:[]),...(options.deviceMemorySupported?['device-memory-v1']:[]),...(options.commonMemorySupported?['goal-common-memory-v1']:[]),...(options.testerSupported?['tester-v1']:[]),...(options.voiceSupported?['voice-v1']:[])] : [])],
       now: this.#now,
       randomBytes: this.#randomBytes,
       pairingTtlMs: options.pairingTtlMs,
@@ -312,7 +365,14 @@ export class RemoteControlLanServer {
       // this is a resume, not a grant; each comes back detached (no socket) and revocable, and
       // reconnects on its own when the phone next opens the page.
       for (const session of this.#options.restore?.sessions ?? []) {
+        // A binding that does not parse is not read as none: unbound, the token alone would resume the session.
+        const bound = session.binding === undefined ? null : normalizeRemoteControlLanSessionBinding(session.binding);
+        if (session.binding !== undefined && !bound) continue;
         if (this.#core.restoreSessions([session]) !== 1) continue;
+        // Away until a socket claims it (session.restore rebinds this to the socket). With no
+        // predicate the core counts a session as present, so a record of eight phones that had
+        // not come back yet refused a freshly scanned QR after every restart.
+        this.#core.bindSessionDelivery(session.sessionToken, () => false);
         const managementSessionId = randomIdentifier(this.#randomBytes);
         this.#activeSessions.set(managementSessionId, {
           id: managementSessionId,
@@ -321,6 +381,7 @@ export class RemoteControlLanServer {
           pairedAt: session.pairedAt,
           lastSeenAt: new Date(session.lastActiveAt).toISOString(),
           expiresAt: new Date(session.createdAt + REMOTE_CONTROL_ABSOLUTE_TTL_MS).toISOString(),
+          binding: bound,
         });
       }
       this.#sweepTimer = setInterval(() => this.#expireSessions(), SESSION_SWEEP_INTERVAL_MS);
@@ -435,6 +496,7 @@ export class RemoteControlLanServer {
           pendingBytes: 0,
           processingMessages: false,
           readOnlyTerminalBindings: null,
+          handshake: null,
         },
       });
       return upgraded ? undefined : errorResponse(origin, 400, 'WEBSOCKET_UPGRADE_FAILED', '원격 제어 연결을 열지 못했습니다.');
@@ -505,7 +567,7 @@ export class RemoteControlLanServer {
         try {
           if(!socket.data.sessionToken || !opaqueTokensEqual(socket.data.sessionToken,terminal.sessionToken)) throw new Error('이 연결의 터미널 요청이 아닙니다.');
           if(!this.terminalGateway)throw new Error('AI 터미널을 지원하지 않는 Mac입니다.');
-          const readOnly=terminal.request.operation==='read'||terminal.request.operation==='list';
+          const readOnly=terminal.request.operation==='read'||terminal.request.operation==='list'||terminal.request.operation==='activity'||terminal.request.operation==='launch-choices';
           const cached=readOnly?socket.data.readOnlyTerminalBindings:null;
           let bindings:readonly RemoteControlTaskTargetBinding[];
           if(cached&&opaqueTokensEqual(cached.token,terminal.sessionToken)&&this.#now()-cached.at<LAN_READ_ONLY_TERMINAL_BINDINGS_TTL_MS)bindings=cached.bindings;
@@ -520,6 +582,10 @@ export class RemoteControlLanServer {
         } catch(error) {if(this.#sockets.has(socket))socket.send(JSON.stringify({type:'terminal.result',requestId:terminal.request.requestId,ok:false,error:error instanceof Error?error.message.slice(0,500):'터미널 요청 실패'}));}
         return;
       }
+      if (isLanBindingClientType(decoded?.type)) {
+        await this.#handleBinding(socket, decoded as Record<string, unknown>, now);
+        return;
+      }
       const message = parseRemoteControlClientJson(rawMessageText(raw));
       if (message.type === 'controller.pair') {
         if (socket.data.sessionToken) throw new RemoteControlError('ALREADY_PAIRED', '이미 연결된 원격 제어 화면입니다.', 409);
@@ -528,60 +594,28 @@ export class RemoteControlLanServer {
           this.#core.closeSession(ready.sessionToken);
           return;
         }
-        const managementSessionId = randomIdentifier(this.#randomBytes);
-        socket.data.sessionToken = ready.sessionToken;
-        socket.data.managementSessionId = managementSessionId;
-        this.#activeSessions.set(managementSessionId, {
-          id: managementSessionId,
-          socket,
-          sessionToken: ready.sessionToken,
-          pairedAt: new Date(now).toISOString(),
-          lastSeenAt: new Date(now).toISOString(),
-          expiresAt: ready.expiresAt,
-        });
-        this.#core.bindSessionDelivery(ready.sessionToken, () => this.#sockets.has(socket));
-        this.#persist();
+        // An older client: it sent the QR token itself and will resume with the session token, so nothing binds it.
+        this.#attachPaired(socket, ready, now, null);
         socket.send(JSON.stringify(ready));
         return;
       }
       if (message.type === 'session.restore') {
         if (socket.data.sessionToken) throw new RemoteControlError('ALREADY_PAIRED', '이미 연결된 원격 제어 화면입니다.', 409);
+        // Once a phone has proved itself with the new handshake, its session token is an identifier that crosses the
+        // wire in every request, not a credential. Honouring it here would hand the session to anyone who listened.
+        // Answered like an expired session so an older page shows its own 「다시 스캔」 text; the session itself stays.
+        if (this.#sessionForToken(message.sessionToken)?.binding) {
+          throw new RemoteControlError('SESSION_EXPIRED', '이 연결은 Mac 확인 방식으로 바뀌었습니다. 화면을 새로 고치고, 계속 안 되면 Mac에서 QR을 다시 스캔하세요.', 401);
+        }
         const restored = await this.#core.restore(message.sessionToken);
         if (!this.#sockets.has(socket)) {
           return;
         }
-        // Restoring moves the session to this socket. Any socket still holding the same token
-        // would otherwise keep passing the token check below and stay able to run actions while
-        // management lists only the new one — two authorized connections, one of them invisible.
-        for (const other of [...this.#sockets]) {
-          if (other === socket || !other.data.sessionToken) continue;
-          if (!opaqueTokensEqual(other.data.sessionToken, restored.sessionToken)) continue;
-          other.data.sessionToken = '';
-          this.#closeSocket(other, 1000, 'session moved');
+        // The check above ran before an await. A proof that bound this session in the meantime wins.
+        if (this.#sessionForToken(restored.sessionToken)?.binding) {
+          throw new RemoteControlError('SESSION_EXPIRED', '이 연결은 Mac 확인 방식으로 바뀌었습니다. 화면을 새로 고치고, 계속 안 되면 Mac에서 QR을 다시 스캔하세요.', 401);
         }
-        const existing = [...this.#activeSessions.values()]
-          .find(session => opaqueTokensEqual(session.sessionToken, restored.sessionToken));
-        // A fresh management id on every reconnect. The AI terminal grant is keyed by
-        // 'lan:<id>', so reusing the id would resurrect a grant the operator gave to a
-        // connection that has since ended. Reconnecting restores the phone's project
-        // buttons; terminal access has to be granted again.
-        if (existing) this.#activeSessions.delete(existing.id);
-        const managementSessionId = randomIdentifier(this.#randomBytes);
-        socket.data.sessionToken = restored.sessionToken;
-        socket.data.managementSessionId = managementSessionId;
-        this.#activeSessions.set(managementSessionId, {
-          id: managementSessionId,
-          socket,
-          sessionToken: restored.sessionToken,
-          // Reconnecting is not a new pairing; keeping the original time is what lets the
-          // operator recognise the phone they approved instead of an apparently new device.
-          pairedAt: existing?.pairedAt ?? new Date(now).toISOString(),
-          lastSeenAt: new Date(now).toISOString(),
-          expiresAt: restored.expiresAt,
-        });
-        this.#core.bindSessionDelivery(restored.sessionToken, () => this.#sockets.has(socket));
-        this.#persist();
-        socket.send(JSON.stringify(restored));
+        this.#attachRestored(socket, restored, now, null);
         return;
       }
       if (message.type === 'session.end') {
@@ -623,6 +657,243 @@ export class RemoteControlLanServer {
         this.#sendError(socket, error, true);
       }
     }
+  }
+
+  #sessionForToken(sessionToken: string): ActiveSession | null {
+    for (const session of this.#activeSessions.values()) {
+      if (opaqueTokensEqual(session.sessionToken, sessionToken)) return session;
+    }
+    return null;
+  }
+
+  /** What the proofs for this session are made against: its binding, or the one its token implies before it has any. */
+  #bindingOf(session: ActiveSession): RemoteControlLanSessionBinding {
+    if (session.binding) return session.binding;
+    const legacy = binding.legacyBinding(session.sessionToken);
+    return { handle: legacy.handle, secret: binding.hex(legacy.secret), generation: legacy.generation, lineage: binding.hex(legacy.lineage) };
+  }
+
+  #newEphemeral(): RemoteControlLanHostIdentity {
+    return this.#options.ephemeralKey?.() ?? createRemoteControlLanEphemeralKey();
+  }
+
+  #attachPaired(socket: LanSocket, ready: Awaited<ReturnType<RemoteControlCore['pair']>>, now: number, bound: RemoteControlLanSessionBinding | null): void {
+    const managementSessionId = randomIdentifier(this.#randomBytes);
+    socket.data.sessionToken = ready.sessionToken;
+    socket.data.managementSessionId = managementSessionId;
+    this.#activeSessions.set(managementSessionId, {
+      id: managementSessionId,
+      socket,
+      sessionToken: ready.sessionToken,
+      pairedAt: new Date(now).toISOString(),
+      lastSeenAt: new Date(now).toISOString(),
+      expiresAt: ready.expiresAt,
+      binding: bound,
+    });
+    this.#core.bindSessionDelivery(ready.sessionToken, () => this.#sockets.has(socket));
+    this.#persist();
+  }
+
+  /** Move a resumed session onto this socket. Shared by the token restore older clients use and the proof-based one. */
+  #attachRestored(socket: LanSocket, restored: Awaited<ReturnType<RemoteControlCore['restore']>>, now: number, bound: RemoteControlLanSessionBinding | null): void {
+    // Restoring moves the session to this socket. Any socket still holding the same token
+    // would otherwise keep passing the token check below and stay able to run actions while
+    // management lists only the new one — two authorized connections, one of them invisible.
+    for (const other of [...this.#sockets]) {
+      if (other === socket || !other.data.sessionToken) continue;
+      if (!opaqueTokensEqual(other.data.sessionToken, restored.sessionToken)) continue;
+      other.data.sessionToken = '';
+      this.#closeSocket(other, 1000, 'session moved');
+    }
+    const existing = this.#sessionForToken(restored.sessionToken);
+    // A fresh management id on every reconnect. The AI terminal grant is keyed by
+    // 'lan:<id>', so reusing the id would resurrect a grant the operator gave to a
+    // connection that has since ended. Reconnecting restores the phone's project
+    // buttons; terminal access has to be granted again.
+    if (existing) this.#activeSessions.delete(existing.id);
+    const managementSessionId = randomIdentifier(this.#randomBytes);
+    socket.data.sessionToken = restored.sessionToken;
+    socket.data.managementSessionId = managementSessionId;
+    this.#activeSessions.set(managementSessionId, {
+      id: managementSessionId,
+      socket,
+      sessionToken: restored.sessionToken,
+      // Reconnecting is not a new pairing; keeping the original time is what lets the
+      // operator recognise the phone they approved instead of an apparently new device.
+      pairedAt: existing?.pairedAt ?? new Date(now).toISOString(),
+      lastSeenAt: new Date(now).toISOString(),
+      expiresAt: restored.expiresAt,
+      binding: bound ?? existing?.binding ?? null,
+    });
+    this.#core.bindSessionDelivery(restored.sessionToken, () => this.#sockets.has(socket));
+    this.#persist();
+    socket.send(JSON.stringify(restored));
+  }
+
+  /**
+   * Pairing and reconnecting by proof (docs/claude/remote-lan.md). Nothing a listener or a device holding this Mac's
+   * address can reuse crosses the wire: the QR token and the reconnect secret only key HMACs, and every host-side
+   * proof needs this Mac's private identity key.
+   *
+   * A throw here reaches #sendError: an `error` frame and a 1008 close. These sockets hold no session yet, so that
+   * close ends nothing — a failed proof must not be a way to end someone else's session.
+   */
+  async #handleBinding(socket: LanSocket, message: Record<string, unknown>, now: number): Promise<void> {
+    if (message.protocolVersion !== REMOTE_CONTROL_PROTOCOL_VERSION) {
+      throw new RemoteControlError('PROTOCOL_MISMATCH', '지원하지 않는 원격 제어 버전입니다.', 409);
+    }
+    const invalid = () => new RemoteControlError('INVALID_MESSAGE', '원격 제어 메시지가 올바르지 않습니다.');
+    const unproved = () => new RemoteControlError('INVALID_SESSION_PROOF', '원격 제어 연결을 확인하지 못했습니다.', 401);
+    if (socket.data.sessionToken) throw new RemoteControlError('ALREADY_PAIRED', '이미 연결된 원격 제어 화면입니다.', 409);
+    const matches = (given: unknown, expected: Uint8Array | null): boolean => {
+      const bytes = binding.unhex(given, 32);
+      return !!bytes && !!expected && timingSafeEqual(bytes, expected);
+    };
+    const hostKey = this.#identity.publicKey;
+
+    if (message.type === 'host.hello' || message.type === 'pairing.begin' || message.type === 'session.resume') {
+      const clientKey = binding.unhex(message.clientKey, 32);
+      // A small-order point makes the shared secret zero for everyone; refuse it before anything is keyed with it.
+      const staticShared = clientKey ? this.#identity.agree(clientKey) : null;
+      if (!clientKey || !staticShared) throw invalid();
+
+      if (message.type === 'host.hello') {
+        if (!exactKeys(message, ['type', 'protocolVersion', 'clientKey'])) throw invalid();
+        const digest = this.#core.pendingPairingDigest();
+        socket.send(JSON.stringify({
+          type: 'host.identity',
+          hostKey: this.#hostKeyHex,
+          proof: binding.hex(binding.identityProof(clientKey, hostKey, staticShared)),
+          // Ties the key to the QR on this Mac's screen, for a client that has just scanned it.
+          pairingProof: digest ? binding.hex(binding.identityPairingProof(binding.pairingKey(digest), clientKey, hostKey, staticShared)) : null,
+        }));
+        return;
+      }
+      if (socket.data.handshake) throw invalid();
+      const ephemeral = this.#newEphemeral();
+      const ephemeralShared = ephemeral.agree(clientKey);
+      if (!ephemeralShared) throw invalid();
+
+      if (message.type === 'pairing.begin') {
+        if (!exactKeys(message, ['type', 'protocolVersion', 'clientKey'])) throw invalid();
+        const digest = this.#core.pendingPairingDigest();
+        if (!digest) throw new RemoteControlError('PAIRING_EXPIRED', 'QR 연결 시간이 만료되었습니다.', 401);
+        socket.data.handshake = {
+          kind: 'pair',
+          digest,
+          keys: binding.pairingKeys(binding.pairingKey(digest), clientKey, ephemeral.publicKey, hostKey, staticShared, ephemeralShared),
+        };
+        // No proof yet: the phone proves first, so a wrong or used QR is refused here exactly as it always was.
+        socket.send(JSON.stringify({ type: 'pairing.challenge', hostKey: this.#hostKeyHex, hostEphemeral: binding.hex(ephemeral.publicKey) }));
+        return;
+      }
+
+      if (!exactKeys(message, ['type', 'protocolVersion', 'handle', 'clientKey'])
+        || typeof message.handle !== 'string' || !HEX_HANDLE_RE.test(message.handle)) throw invalid();
+      const handle = message.handle;
+      this.#expireSessions();
+      this.#reconcileSessions();
+      if (!this.#sockets.has(socket)) return;
+      const session = [...this.#activeSessions.values()].find(candidate => this.#bindingOf(candidate).handle === handle);
+      if (!session) {
+        // Said with the identity key, so the phone can tell this Mac forgetting it from another device claiming so.
+        socket.send(JSON.stringify({
+          type: 'session.resume.unknown',
+          hostKey: this.#hostKeyHex,
+          proof: binding.hex(binding.unknownProof(handle, clientKey, hostKey, staticShared)),
+        }));
+        this.#closeSocket(socket, 1008, 'SESSION_UNKNOWN');
+        return;
+      }
+      const base = this.#bindingOf(session);
+      const keys = binding.resumeKeys(binding.unhex(base.secret, 32), binding.unhex(base.lineage, 32), base.handle, base.generation, clientKey, ephemeral.publicKey, hostKey, staticShared, ephemeralShared);
+      socket.data.handshake = { kind: 'resume', sessionToken: session.sessionToken, generation: base.generation, base, keys };
+      // The Mac proves first here: a phone answered by some other device must not be asked for anything.
+      socket.send(JSON.stringify({
+        type: 'session.resume.challenge',
+        generation: base.generation,
+        hostKey: this.#hostKeyHex,
+        hostEphemeral: binding.hex(ephemeral.publicKey),
+        // Vouches for this whole challenge, the proof below included: a device on the way cannot change either part.
+        identityProof: binding.hex(keys.identityProof(keys.hostProof!)),
+        proof: binding.hex(keys.hostProof!),
+      }));
+      return;
+    }
+
+    const pending = socket.data.handshake;
+    socket.data.handshake = null;
+    if (!exactKeys(message, ['type', 'protocolVersion', 'proof'])) throw invalid();
+
+    if (message.type === 'pairing.proof') {
+      if (pending?.kind !== 'pair') throw invalid();
+      if (!matches(message.proof, pending.keys.clientProof)) {
+        throw new RemoteControlError('INVALID_PAIRING', 'QR 연결 정보가 올바르지 않습니다.', 401);
+      }
+      const ready = await this.#core.pairProven(pending.digest);
+      if (!this.#sockets.has(socket)) {
+        this.#core.closeSession(ready.sessionToken);
+        return;
+      }
+      this.#attachPaired(socket, ready, now, {
+        handle: pending.keys.handle,
+        secret: binding.hex(pending.keys.secret),
+        generation: pending.keys.generation,
+        lineage: binding.hex(pending.keys.lineage),
+      });
+      socket.send(JSON.stringify({ type: 'pairing.accept', proof: binding.hex(pending.keys.hostProof) }));
+      socket.send(JSON.stringify(ready));
+      return;
+    }
+
+    if (pending?.kind !== 'resume') throw invalid();
+    const session = this.#sessionForToken(pending.sessionToken);
+
+    if (message.type === 'session.resume.diverged') {
+      // The caller holds this pairing's stored material but not the secret this Mac is on: a second holder exists,
+      // and the Mac cannot know which of the two is the phone. End the session for both and say why.
+      if (!matches(message.proof, pending.keys.divergedProof)) throw unproved();
+      if (session) {
+        const controllerId = remoteTerminalLanControllerId(session.sessionToken);
+        try { this.#options.onSecurityEvent?.({ kind: 'session-diverged', controllerId, at: new Date(now).toISOString() }); } catch { /* reporting must not keep the session alive */ }
+        this.#closeSession(session, LAN_BINDING_REVOKED_REASON);
+      }
+      if (!this.#sockets.has(socket)) return;
+      // Said with the identity key: the phone forgets its pairing on this, and must know it is this Mac saying so.
+      socket.send(JSON.stringify({ type: 'session.resume.revoked', proof: binding.hex(pending.keys.revokedProof) }));
+      this.#closeSocket(socket, 1000, 'session revoked');
+      return;
+    }
+
+    if (!matches(message.proof, pending.keys.clientProof)) throw unproved();
+    const current = session ? this.#bindingOf(session) : null;
+    if (!session || !current) throw new RemoteControlError('SESSION_EXPIRED', '원격 제어 연결 시간이 만료되었습니다.', 401);
+    // Another connection finished the same exchange while this one was answering. The phone holds both secrets and
+    // simply tries again; nothing is ended.
+    if (current.generation !== pending.generation || current.secret !== pending.base.secret) {
+      throw new RemoteControlError('RESUME_SUPERSEDED', '다른 연결이 먼저 다시 연결했습니다. 화면을 새로 고치세요.', 409);
+    }
+    // Moved on before the await: a second proof for the old generation is then refused instead of both being
+    // accepted. The phone stored this secret before it sent the proof, so a lost answer costs it nothing.
+    const next: RemoteControlLanSessionBinding = {
+      handle: current.handle,
+      secret: binding.hex(pending.keys.next!),
+      generation: pending.generation + 1,
+      lineage: current.lineage,
+    };
+    const previous = session.binding;
+    session.binding = next;
+    // Written now, not when the session is attached. The phone already holds this secret, and the attach below can
+    // fail or never happen (the project list is unavailable, the socket drops): the Mac would then be ahead of its own
+    // record, and a restart from that record would meet a phone on a generation it has never seen — which it cannot
+    // tell from a copy, and ends. A write that fails puts the generation back, so memory never leads the record.
+    try { this.#persist(); } catch (error) {
+      session.binding = previous;
+      throw error;
+    }
+    const restored = await this.#core.restore(pending.sessionToken);
+    if (!this.#sockets.has(socket)) return;
+    this.#attachRestored(socket, restored, now, next);
   }
 
   #handleClose(socket: LanSocket): void {
@@ -734,7 +1005,7 @@ export class RemoteControlLanServer {
         const entry = [...this.#activeSessions.values()]
           .find(candidate => candidate.sessionToken === session.sessionToken);
         if (!entry) return [];
-        return [{ ...session, pairedAt: entry.pairedAt }];
+        return [{ ...session, pairedAt: entry.pairedAt, ...(entry.binding ? { binding: { ...entry.binding } } : {}) }];
       }),
     });
   }

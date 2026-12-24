@@ -7,7 +7,7 @@
 
 export const PERF_BASELINE_SCHEMA_VERSION = 1 as const;
 
-export type PerfUnit = 'ms' | 'count';
+export type PerfUnit = 'ms' | 'count' | 'MB';
 
 export interface PerfSummary {
   min: number;
@@ -26,6 +26,8 @@ export interface PerfMeasurement extends PerfSummary {
   loadavg?: { start: number[]; end: number[] };
   /** 이보다 작은 절대 증가는 회귀로 보지 않는다(단위는 `unit`). 없으면 단위 기본값. */
   regressionFloor?: number;
+  /** 이 측정만의 회귀 비율(>1). 없으면 비교의 `ratio`(기본 1.5). 긴 세션 측정은 1.2(T13 — 20% 넘게 나빠지면 실패). */
+  regressionRatio?: number;
 }
 
 export interface PerfEnvironment {
@@ -86,6 +88,7 @@ export function measurement(input: {
   notes?: string;
   loadavg?: { start: number[]; end: number[] };
   regressionFloor?: number;
+  regressionRatio?: number;
 }): PerfMeasurement {
   const samples = input.samples.map(value => round(value));
   return {
@@ -97,6 +100,7 @@ export function measurement(input: {
     notes: input.notes ?? '',
     ...(input.loadavg ? { loadavg: input.loadavg } : {}),
     ...(input.regressionFloor === undefined ? {} : { regressionFloor: input.regressionFloor }),
+    ...(input.regressionRatio === undefined ? {} : { regressionRatio: input.regressionRatio }),
   };
 }
 
@@ -109,7 +113,7 @@ export function measurement(input: {
  * 회귀를 놓친다. 중앙값만 쓰는 이유도 같다 — p90은 표본 5개에서 사실상 최댓값이다.
  */
 export const DEFAULT_REGRESSION_RATIO = 1.5;
-export const DEFAULT_REGRESSION_FLOOR: Record<PerfUnit, number> = { ms: 50, count: 2 };
+export const DEFAULT_REGRESSION_FLOOR: Record<PerfUnit, number> = { ms: 50, count: 2, MB: 2 };
 
 export type PerfVerdict = 'ok' | 'improved' | 'regressed' | 'informational' | 'missing' | 'new' | 'unit-changed';
 
@@ -158,11 +162,14 @@ export function compareBaselines(
       ?? options.floors?.[after.unit] ?? DEFAULT_REGRESSION_FLOOR[after.unit];
     const delta = round(after.median - before.median);
     const ratio = before.median > 0 ? round(after.median / before.median) : (after.median > 0 ? Infinity : 1);
+    // 기준선 파일에 적힌 비율이 이긴다 — 새로 잰 쪽이 비율을 느슨하게 바꿔 회귀를 숨기지 못하게.
+    // 다만 부르는 쪽이 더 엄한 `--ratio`를 주면 그것이 이긴다(측정 비율은 느슨하게 만드는 쪽으로는 쓰이지 않는다).
+    const threshold = Math.min(before.regressionRatio ?? after.regressionRatio ?? ratioThreshold, ratioThreshold);
     let verdict: PerfVerdict;
     // 실기·외부 CLI는 우리가 바꾸지 않아도 흔들린다. 보여 주기만 하고 실패시키지 않는다.
     if (!before.reproducible || !after.reproducible) verdict = 'informational';
-    else if (ratio > ratioThreshold && delta > floor) verdict = 'regressed';
-    else if (before.median > 0 && after.median * ratioThreshold < before.median && -delta > floor) verdict = 'improved';
+    else if (ratio > threshold && delta > floor) verdict = 'regressed';
+    else if (before.median > 0 && after.median * threshold < before.median && -delta > floor) verdict = 'improved';
     else verdict = 'ok';
     rows.push({ id, verdict, unit: after.unit, baselineMedian: before.median, currentMedian: after.median, ratio, delta, floor });
   }
@@ -217,7 +224,7 @@ export function validateBaseline(doc: unknown): string[] {
     if (!/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/.test(id)) problems.push(`${id}: id must be lowercase dotted`);
     const m = raw as Record<string, unknown>;
     if (!m || typeof m !== 'object') { problems.push(`${id}: must be an object`); continue; }
-    if (m.unit !== 'ms' && m.unit !== 'count') problems.push(`${id}: unit must be ms|count`);
+    if (m.unit !== 'ms' && m.unit !== 'count' && m.unit !== 'MB') problems.push(`${id}: unit must be ms|count|MB`);
     if (!isNumberArray(m.samples) || !m.samples.length) { problems.push(`${id}: samples must be a non-empty number array`); continue; }
     for (const key of ['min', 'median', 'p90'] as const) {
       if (typeof m[key] !== 'number' || !Number.isFinite(m[key])) problems.push(`${id}: ${key} must be a finite number`);
@@ -233,6 +240,7 @@ export function validateBaseline(doc: unknown): string[] {
     if (typeof m.reproducible !== 'boolean') problems.push(`${id}: reproducible must be boolean`);
     if (typeof m.notes !== 'string') problems.push(`${id}: notes must be a string`);
     if (m.regressionFloor !== undefined && (typeof m.regressionFloor !== 'number' || m.regressionFloor < 0)) problems.push(`${id}: regressionFloor must be >= 0`);
+    if (m.regressionRatio !== undefined && (typeof m.regressionRatio !== 'number' || !(m.regressionRatio > 1))) problems.push(`${id}: regressionRatio must be > 1`);
   }
   return problems;
 }

@@ -18,6 +18,12 @@ export const WORKROOM_KEYS_MAX = 16;
 /** A TUI must read each key as its own event: a lone Esc must not merge into the next arrow. */
 export const WORKROOM_KEY_INTERVAL_MS = 80;
 
+/** A numbered label in a native Workroom menu, after removing terminal borders. */
+export function workroomNumberedOption(line: string): {number: string; label: string} | null {
+  const match = /^(?:[❯›▸>▶➤]\s*)?(?:([1-9]\d?)[.)]\s*|\[([1-9]\d?)\]\s+)(\S.*)$/.exec(line);
+  return match ? {number: (match[1] ?? match[2])!, label: match[3]!} : null;
+}
+
 /**
  * The option a key would choose on a question screen when that option ends the CLI (「No, exit」), else null.
  * Enter picks the highlighted row (❯ › > ▶), a digit picks the row it numbers. VOC 2026-09-30: Claude's
@@ -26,11 +32,13 @@ export const WORKROOM_KEY_INTERVAL_MS = 80;
 export function workroomKeyChoosesExit(rows: readonly string[] | null | undefined, key: WorkroomKey): string | null {
   if (!rows || (key !== 'enter' && !/^[1-9]$/.test(key))) return null;
   const lines = rows.map(row => String(row ?? '').replace(/[│┃║╭╮╰╯─━═┌┐└┘├┤┬┴┼▌▐]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(-14);
-  const pattern = key === 'enter' ? /^[❯›>▶➤]\s*(.+)$/ : new RegExp(`^(?:[❯›>▶➤]\\s*)?${key}[.)]\\s*(.+)$`);
-  const option = lines.map(line => pattern.exec(line)?.[1]).filter((text): text is string => !!text).pop();
-  if (!option) return null;
-  const text = option.replace(/^\d+[.)]\s*/, '');
-  return /\b(exit|quit|abort)\b|종료|나가기/i.test(text) ? text : null;
+  const option = lines.map(line => {
+    const numbered = workroomNumberedOption(line);
+    if (key !== 'enter') return numbered?.number === key ? numbered.label : undefined;
+    const highlighted = /^[❯›▸>▶➤]\s*(.+)$/.exec(line)?.[1];
+    return highlighted ? numbered?.label ?? highlighted : undefined;
+  }).filter((text): text is string => !!text).pop();
+  return option && /\b(exit|quit|abort)\b|종료|나가기/i.test(option) ? option : null;
 }
 
 export function isWorkroomKey(value: unknown): value is WorkroomKey {

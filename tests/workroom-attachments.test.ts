@@ -15,7 +15,7 @@ import {
 import {handleWorkroomAttachmentRequest} from '../src/workroomAttachmentHost';
 import {isWorkroomImagePath} from '../src/workroomImages';
 import {normalizeWorkroomImageResponse} from '../src/workroomImageClient';
-import {decideDropOwner, dropPointToCss, dropPositionUnit, type DropGeometry, type DropHitElement} from '../src/workroomDropArbiter';
+import {decideDropOwner, dropPointToCss, dropPositionUnit, workroomDropAction, type DropGeometry, type DropHitElement} from '../src/workroomDropArbiter';
 
 // S3 (2026-10-16): 「사진 첨부」·「파일 첨부」 and drag-and-drop in the Mac Workroom.
 const dirs: string[] = [];
@@ -288,6 +288,19 @@ describe('the drop arbiter: exactly one owner', () => {
     expect(decideDropOwner({vocActive: false, hit: null, liveZones: live})).toEqual({kind: 'folder'});
     // A stale zone attribute (a panel that unregistered) does not own drops.
     expect(decideDropOwner({vocActive: false, hit: composer, liveZones: new Set()})).toEqual({kind: 'folder'});
+  });
+
+  test('M5 review 2 F3: a drop the Workroom owns while a past conversation covers it is refused — never typed, never attached', () => {
+    const base = {area: 'terminal' as const, rawInput: true, running: true, paths: 2};
+    // The owner is unchanged (the drop stays the Workroom's, so no FolderDropZone takes it); only what the Workroom does changes.
+    expect(decideDropOwner({vocActive: false, hit: terminal, liveZones: live})).toEqual({kind: 'workroom', zoneId: 'zone-1', area: 'terminal'});
+    expect(workroomDropAction({...base, refused: false})).toBe('type');
+    expect(workroomDropAction({...base, refused: true})).toBe('refuse');
+    expect(workroomDropAction({...base, rawInput: false, refused: false})).toBe('attach');
+    expect(workroomDropAction({...base, rawInput: false, refused: true})).toBe('refuse');
+    expect(workroomDropAction({...base, area: 'composer', refused: true})).toBe('refuse');
+    expect(workroomDropAction({...base, paths: 0, refused: false})).toBe('attach');
+    expect(workroomDropAction({...base, running: false, refused: false})).toBe('attach');
   });
 
   test('an open modal dialog drawn inside the Workroom (its backdrop or its contents) does not hand the drop to the hidden composer', () => {

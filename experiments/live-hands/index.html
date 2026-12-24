@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>아젠투지 라이브 핸즈</title>
+  <style>
+    :root { color-scheme:light; font-family:system-ui,sans-serif; color:#192b26; background:#f2f5ed; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:clamp(16px,5vw,60px); }
+    main { max-width:880px; margin:auto; }
+    h1 { font-size:clamp(24px,4vw,36px); margin:0 0 6px; letter-spacing:-.04em; }
+    header p { margin:0 0 20px; color:#52635a; }
+    button, input { font:inherit; }
+    button { padding:.52rem .8rem; cursor:pointer; border-radius:7px; border:1px solid #688075; background:#fff; color:#19392d; }
+    button.primary { background:#1a5440; border-color:#1a5440; color:#fff; }
+    button:disabled { opacity:.55; cursor:default; }
+    button:focus-visible, input:focus-visible, summary:focus-visible { outline:3px solid #77541f; outline-offset:3px; }
+    .command-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; background:#fff; border:1px solid #9caea2; border-left:5px solid #1a5440; border-radius:9px; padding:9px; }
+    .command-bar label { font-size:.8rem; font-weight:700; }
+    .command-bar input { flex:1 1 160px; min-width:0; border:none; border-bottom:1px solid #95a99b; padding:.55rem .35rem; }
+    .state { display:flex; min-height:52px; align-items:baseline; flex-wrap:wrap; gap:10px; }
+    #phase { color:#1a5440; font-size:.83rem; font-weight:700; }
+    #board { background:#e0e9e1; border:1px solid #a9bcad; border-radius:14px; display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(2,1fr); gap:20px; padding:24px; min-height:250px; }
+    #board button { justify-self:center; align-self:center; min-height:78px; width:min(100%,135px); border:2px solid #546d67; background:#566d67; color:#fff; font-weight:650; }
+    #board button[data-color="blue"] { background:#245cb6; border-color:#245cb6; }
+    #board [data-target="upper"] { grid-area:1 / 3; border-radius:999px; }
+    #board [data-target="right"] { grid-area:2 / 3; border-radius:12px; }
+    #board [data-target="left"] { grid-area:2 / 1; border-radius:22px; }
+    #board [data-pointed="true"] { outline:4px solid #ad6625; outline-offset:5px; }
+    .controls { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; align-items:center; }
+    p.guide { font-size:.9rem; color:#465c51; line-height:1.65; }
+    details { margin-top:20px; }
+    summary { cursor:pointer; font-weight:650; }
+    code { word-break:break-all; }
+    #linked { min-height:24px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>아젠투지 라이브 핸즈</h1>
+      <p>연습 화면에서 대상을 가리키고 색을 바꿔 보세요.</p>
+    </header>
+    <form class="command-bar" id="command">
+      <label for="instruction">화면 지시</label>
+      <input id="instruction" placeholder="오른쪽 그림을 가리켜 줘" autocomplete="off" maxlength="160">
+      <button type="button" id="mic" hidden aria-label="이 기기에서 음성 입력">음성 입력</button>
+      <button type="submit" class="primary">실행</button>
+      <button type="button" id="stop">중단</button>
+    </form>
+    <div class="state"><p id="phase">대기</p><p id="result" role="status" aria-live="polite">연습 화면을 준비하는 중입니다.</p></div>
+    <section id="board" aria-label="도형 연습 화면">
+      <button data-target="upper" type="button">위쪽 도형</button>
+      <button data-target="left" type="button">왼쪽 도형</button>
+      <button data-target="right" type="button">오른쪽 도형</button>
+    </section>
+    <div class="controls">
+      <button class="primary" type="button" id="start">라이브 핸즈 켜기</button>
+      <button type="button" id="takeover">직접 하기</button>
+      <button type="button" id="reset">초기화</button>
+    </div>
+    <p class="guide">“오른쪽 그림” → “아니, 바로 위” → “파란색으로 바꿔” → “내가 할게”. 도형을 직접 누르면 조작권을 가져오고 색을 바꿉니다.</p>
+    <details>
+      <summary>다른 에이전트의 대화에서 사용하기</summary>
+      <p class="guide">시험용 MCP를 연결한 대화에만 이 코드를 전달하세요. 새 연결 코드를 발급하면 앞선 대화 연결이 끊깁니다.</p>
+      <div class="controls"><button type="button" id="connect">대화 연결 코드 발급</button><button type="button" id="voice" hidden>아젠투지 라이브 연결</button><button type="button" id="disconnect">연결 끊기</button></div>
+      <label id="provider-option" hidden><input type="checkbox" id="provider"> TypeSafe Jev로 연습 도형 판단 · 사용량 과금 가능</label>
+      <p id="linked"><code id="connection"></code></p>
+    </details>
+  </main>
+  <script>
+    let panel = location.hash.slice(1);
+    if (panel) {
+      sessionStorage.setItem('liveHandsPanel',panel);
+      history.replaceState(null,'',location.pathname);
+    }
+    panel ||= sessionStorage.getItem('liveHandsPanel');
+    const byId = id => document.getElementById(id);
+    let connection, state, displayedMessage = '';
+    function render(value, notice) {
+      if (value && (!state || value.revision >= state.revision)) {
+        state = value;
+        byId('phase').textContent = {idle:'대기', active:'화면 같이 쓰는 중', manual:'직접 편집 중'}[state.phase];
+        byId('start').textContent = state.phase === 'manual' ? '조작 다시 켜기' : '라이브 핸즈 켜기';
+        byId('start').disabled = state.phase === 'active';
+        for (const button of document.querySelectorAll('[data-target]')) {
+          button.dataset.color = state.colors[button.dataset.target];
+          button.dataset.pointed = String(state.pointed === button.dataset.target);
+        }
+      }
+      const line = notice || value?.message;
+      if (line && line !== displayedMessage) {
+        displayedMessage = line;
+        byId('result').textContent = line;
+      }
+    }
+    async function post(body, owner) {
+      const response = await fetch(location.pathname + '/command',{
+        method:'POST',headers:{'Content-Type':'application/json',
+          ...(owner ? {'X-Live-Hands-Panel':panel} : {'X-Live-Hands-Connection':connection})},
+        body:JSON.stringify(body),
+      });
+      return response.json();
+    }
+    async function refresh(continuous = false) {
+      if (!panel || document.hidden) return;
+      try {
+        const data = await post(continuous && state ? {action:'watch',revision:state.revision} : {action:'status'},true);
+        byId('voice').hidden = !data.voiceAvailable;
+        byId('provider-option').hidden = !data.providerAvailable;
+        if (data.state && data.state.revision !== state?.revision) render(data.state);
+        else if (!data.state) {
+          panel = null;
+          render(null,'터미널에 표시된 연습 화면 주소로 다시 여세요.');
+        }
+      } catch {
+        render(null,'연습 화면과 연결이 끊겼습니다.');
+        await new Promise(resolve=>setTimeout(resolve,1000));
+      }
+    }
+    async function watch() {
+      for (;;) {
+        if (!panel) return;
+        if (document.hidden) {
+          await new Promise(resolve=>document.addEventListener('visibilitychange',resolve,{once:true}));
+          continue;
+        }
+        await refresh(true);
+      }
+    }
+    async function ownerAction(action, extra) {
+      try {
+        const data = await post({action,...extra},true);
+        if (data.key) {
+          connection = data.key;
+          if (action === 'connect' && extra?.showCode) byId('connection').textContent = connection;
+        }
+        if (data.ok && ['disconnect','arm-voice','stop','provider'].includes(action)) { connection = undefined; byId('connection').textContent = ''; }
+        if (action === 'provider' && typeof data.providerEnabled === 'boolean') byId('provider').checked = data.providerEnabled;
+        render(data.state,data.message);
+        if (data.armedVoice) render(null,'아젠투지 라이브에서 “라이브 핸즈 켜 줘”라고 말하세요.');
+        return data.ok;
+      } catch { render(null,'연습 화면과 연결이 끊겼습니다.'); }
+    }
+    async function execute(operation, target) {
+      if (!connection && !await ownerAction('connect')) return;
+      try {
+        const data = await post({operation,requestId:crypto.randomUUID(),...(target?{target}:{})},false);
+        render(data.state,data.message);
+      } catch { render(null,'결과를 확인하지 못했습니다. 화면 상태를 확인해 주세요.'); }
+    }
+    function submit(text) {
+      const normalized = text.normalize('NFC').trim().toLowerCase();
+      if (/^(멈춰|중단|핸즈 꺼|stop)[.! ]*$/.test(normalized)) return execute('stop');
+      if (/^(잠깐[, ]*)?(내가 할게|직접 하기|take over)[.! ]*$/.test(normalized)) return execute('take-over');
+      if (/^(다시 켜|계속해|resume)[.! ]*$/.test(normalized)) return execute('resume');
+      if (/^(아젠투지[, ]*)?라이브 핸즈 (켜|켜 줘|시작)[.! ]*$/.test(normalized)) return execute('start');
+      if (/^(그걸? )?(파란색으로 바꿔( 줘)?|파랗게 바꿔|paint blue)[.! ]*$/.test(normalized)) return execute('paint');
+      const match = /^(아니[, ]*)?(바로 )?(오른쪽|왼쪽|위쪽|위|right|left|upper)(에 있는 거|에 있는 도형| 그림| 도형)?(을|만|를)?( 가리켜( 줘)?| 짚어( 줘)?| 골라( 줘)?)?[.! ]*$/.exec(normalized);
+      if (!match) { render(null,'“오른쪽 그림”, “파란색으로 바꿔”, “내가 할게” 중 한 가지를 입력하세요.'); return; }
+      const target = {오른쪽:'right', 왼쪽:'left', 위쪽:'upper', 위:'upper', right:'right', left:'left', upper:'upper'}[match[3]];
+      return execute('point',target);
+    }
+    byId('command').addEventListener('submit',event=>{
+      event.preventDefault();
+      const input=byId('instruction');
+      void submit(input.value);
+      input.value='';
+    });
+    byId('start').onclick=()=>execute(state?.phase==='manual'?'resume':'start');
+    byId('stop').onclick=()=>ownerAction('stop');
+    byId('takeover').onclick=()=>ownerAction('take-over');
+    byId('connect').onclick=()=>ownerAction('connect',{showCode:true});
+    byId('disconnect').onclick=()=>ownerAction('disconnect');
+    byId('voice').onclick=()=>ownerAction('arm-voice');
+    byId('provider').onchange=event=>ownerAction('provider',{enabled:event.target.checked});
+    byId('reset').onclick=()=>ownerAction('reset');
+    for (const button of document.querySelectorAll('[data-target]')) button.onclick=()=>ownerAction('manual-paint',{
+      target:button.dataset.target,color:button.dataset.color==='blue'?'slate':'blue',
+    });
+    const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if (Recognition && typeof Recognition.available === 'function' && 'processLocally' in Recognition.prototype) {
+      const recognition = new Recognition();
+      recognition.lang='ko-KR';
+      recognition.processLocally=true;
+      const mic = byId('mic');
+      mic.hidden=false;
+      mic.onclick=async()=>{
+        mic.disabled=true;
+        try {
+          const availability=await Recognition.available({langs:['ko-KR'],processLocally:true});
+          if (availability!=='available') throw Error('Missing local language');
+          recognition.start();
+        } catch {
+          mic.disabled=false;
+          render(null,'이 브라우저에서 기기 내 한국어 음성 입력을 쓸 수 없습니다.');
+        }
+      };
+      recognition.onstart=()=>render(null,'이 기기에서 듣고 있습니다.');
+      recognition.onend=()=>{mic.disabled=false;};
+      recognition.onerror=()=>render(null,'음성 입력을 사용할 수 없습니다.');
+      recognition.onresult=event=>submit(event.results[0][0].transcript);
+    }
+    void watch();
+  </script>
+</body>
+</html>

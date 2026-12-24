@@ -13,7 +13,7 @@ class FrameCdp implements BrowserCdp{
  events=new Set<(m:string,p:any,s?:string)=>void>();closers=new Set<()=>void>();calls:Call[]=[];closed=false;
  visible='visible';shot='/9j/'+'A'.repeat(400);bigShots=0;waitHits:boolean[]=[];hold:Promise<any>|null=null;
  snapshots:Record<string,any>={
-  main:{url:'https://example.test/',title:'Main',text:'Main text',elements:[{selector:'#send',role:'button',name:'Send'},{selector:'#pick',role:'select',name:'Size',options:[{value:'s',label:'Small',selected:true},{value:'l',label:'Large'}]},{selector:'open-el:nth-of-type(1) >>> #inner',role:'button',name:'Inner',shadow:true}],hostKeys:['closed-el:nth-of-type(1)'],uncheckedHosts:0,iframes:2,scroll:{x:0,y:0,width:800,height:2400,viewportWidth:800,viewportHeight:600}},
+  main:{url:'https://example.test/',title:'Main',text:'Main text',elements:[{selector:'#send',role:'button',name:'Continue'},{selector:'#pick',role:'select',name:'Size',options:[{value:'s',label:'Small',selected:true},{value:'l',label:'Large'}]},{selector:'open-el:nth-of-type(1) >>> #inner',role:'button',name:'Inner',shadow:true}],hostKeys:['closed-el:nth-of-type(1)'],uncheckedHosts:0,iframes:2,scroll:{x:0,y:0,width:800,height:2400,viewportWidth:800,viewportHeight:600}},
   f1:{url:'https://example.test/same?token=secret#x',title:'Same',text:'Same child',elements:[{selector:'#same',role:'button',name:'Same',frame:'f1'}],hostKeys:[],iframes:0},
   f2:{url:'https://other.test/embed?session=abc',title:'Cross',text:'Cross child',elements:[{selector:'#cross',role:'input',name:'Cross field',frame:'f2'}],hostKeys:[],iframes:0},
  };
@@ -46,9 +46,9 @@ class FrameCdp implements BrowserCdp{
  onEvent(fn:(m:string,p:any,s?:string)=>void){this.events.add(fn);return()=>{this.events.delete(fn);};}onClose(fn:()=>void){this.closers.add(fn);}close(){if(this.closed)return;this.closed=true;for(const fn of this.closers)fn();}
  actions(){return this.calls.filter(c=>c.method==='Runtime.evaluate'&&/__atzHumanTouched\)throw/.test(c.params.expression));}
 }
-async function setup(o:{recovery?:WorkroomBrowserRecovery;clock?:{t:number}}={}){
+async function setup(o:{recovery?:WorkroomBrowserRecovery;clock?:{t:number};sleep?:(ms:number)=>Promise<void>}={}){
  const cdp=new FrameCdp(),clock=o.clock;
- const host=new WorkroomBrowserHost({runningSession:()=>({targetId:'project_test'}),profiles:()=>[profile],endpoint:async()=>'ws://127.0.0.1:12345/devtools/browser/test-browser',connect:async()=>cdp,recovery:o.recovery,...(clock?{now:()=>clock.t,sleep:async(ms:number)=>{clock.t+=ms;}}:{})});
+ const host=new WorkroomBrowserHost({runningSession:()=>({targetId:'project_test'}),profiles:()=>[profile],endpoint:async()=>'ws://127.0.0.1:12345/devtools/browser/test-browser',connect:async()=>cdp,recovery:o.recovery,...(clock?{now:()=>clock.t,sleep:async(ms:number)=>{clock.t+=ms;}}:{}),...(o.sleep?{sleep:o.sleep}:{})});
  const c=await host.perform({operation:'connect',sessionId:'session_test',targetId:'project_test',profileId:profile.id});if(!c.success||!c.workspace)throw Error();const id=c.workspace.id;
  await host.perform({operation:'select',workspaceId:id,pageId:'page_test',confirmProfile:true});await Bun.sleep(0);
  const ready=await host.perform({operation:'resume',workspaceId:id});if(!ready.success||!ready.workspace?.observation)throw Error('not ready');
@@ -87,9 +87,12 @@ describe('Workroom browser P1 — frames, shadow roots and bounded tools',()=>{
  test('a frame that detached or navigated since the observation is refused before any receipt opens',async()=>{
   const s=await setup();let o=await s.observation();
   s.cdp.emit('Target.detachedFromTarget',{sessionId:'child-session'},'page-session');
-  await expect(s.host.agent({...s.access,operation:'click',selector:'#cross',frame:'f2',requestId:'stale_frame_01',observationId:o.id})).rejects.toThrow('Frame changed');
+  // The refusal says nothing was sent and carries the look the host took right after it (2026-12-01): the agent goes on
+  // from that observation, not from the one whose frame changed.
+  const stale=async(p:Promise<unknown>)=>{try{await p;}catch(e){const x=e as Error&{workspace?:{observation?:{id:string}}};expect(x.message).toContain('Frame changed');expect(x.message).toContain('Nothing was sent.');return x.workspace!.observation!;}throw Error('expected a refusal');};
+  o=await stale(s.host.agent({...s.access,operation:'click',selector:'#cross',frame:'f2',requestId:'stale_frame_01',observationId:o.id})) as typeof o;
   s.cdp.emit('Page.frameNavigated',{frame:{id:'frame_same',parentId:'frame_main',url:'https://example.test/next'}},'page-session');
-  await expect(s.host.agent({...s.access,operation:'click',selector:'#same',frame:'f1',requestId:'stale_frame_02',observationId:o.id})).rejects.toThrow('Frame changed');
+  o=await stale(s.host.agent({...s.access,operation:'click',selector:'#same',frame:'f1',requestId:'stale_frame_02',observationId:o.id})) as typeof o;
   expect(s.cdp.actions()).toHaveLength(0);
   const status=await s.host.perform({operation:'status',workspaceId:s.id});expect(status.success&&status.workspace?.receipt).toBeUndefined();
   // Not an unknown outcome: the main document still accepts a write.
@@ -134,10 +137,10 @@ describe('Workroom browser P1 — frames, shadow roots and bounded tools',()=>{
  test('a bounded wait polls read-only, returns a fresh observation when met and reports a timeout as unmet',async()=>{
   const clock={t:0};const s=await setup({clock});s.cdp.waitHits=[false,false,true];
   const met=await s.host.agent({...s.access,operation:'wait',until:'text',text:'Saved',timeoutMs:2000});
-  expect(met.success&&met.waited).toEqual({until:'text',satisfied:true,elapsedMs:300});
+  expect(met.success&&met.waited).toEqual({until:'text',satisfied:true,elapsedMs:48});
   const polls=s.cdp.calls.filter(c=>String(c.params?.expression).startsWith('((t)=>'));expect(polls).toHaveLength(3);expect(polls.every(c=>c.options?.read)).toBe(true);
-  const unmet=await s.host.agent({...s.access,operation:'wait',until:'selector',selector:'#later',timeoutMs:450});
-  expect(unmet.success&&unmet.waited?.satisfied).toBe(false);expect(unmet.success&&unmet.waited!.elapsedMs).toBeGreaterThanOrEqual(450);
+  const unmet=await s.host.agent({...s.access,operation:'wait',until:'selector',selector:'#later',timeoutMs:449});
+  expect(unmet.success&&unmet.waited?.satisfied).toBe(false);expect(unmet.success&&unmet.waited!.elapsedMs).toBe(449);
   await expect(s.host.agent({...s.access,operation:'wait',timeoutMs:200})).rejects.toThrow('Say what to wait for');
   await expect(s.host.agent({...s.access,operation:'wait',until:'text',text:'x',timeoutMs:60000})).rejects.toThrow('Invalid agent request');
   s.host.dispose();
@@ -170,12 +173,95 @@ describe('Workroom browser P1 — frames, shadow roots and bounded tools',()=>{
   expect(String(s.cdp.actions().at(-1)!.params.expression)).toContain('startsWith');
   s.host.dispose();
  });
- test('until=navigation succeeds when the page navigates and says control went back to the person',async()=>{
-  const s=await setup();const waiting=s.host.agent({...s.access,operation:'wait',until:'navigation',timeoutMs:3000});
-  await Bun.sleep(20);s.cdp.emit('Page.frameNavigated',{frame:{id:'frame_main',url:'https://example.test/done'}},'page-session');
-  const r=await waiting;expect(r.success&&r.waited?.satisfied).toBe(true);expect(r.success&&r.workspace?.owner).toBe('human');expect(r.success&&r.workspace?.page?.url).toBe('https://example.test/done');
+ test('until=navigation succeeds on a same-origin navigation that keeps the lease, and a cross-origin one returns control',async()=>{
+  const s=await setup();
+  // The AI's own click asked for the navigation (the renderer reports it), so the new document is attributed to it.
+  const o=await s.observation();await s.host.agent({...s.access,operation:'click',selector:'#send',requestId:'nav_click_0001',observationId:o.id});
+  let waiting=s.host.agent({...s.access,operation:'wait',until:'navigation',timeoutMs:3000});
+  await Bun.sleep(20);s.cdp.emit('Page.frameRequestedNavigation',{frameId:'frame_main',reason:'anchorClick',url:'https://example.test/next'},'page-session');s.cdp.emit('Page.frameNavigated',{frame:{id:'frame_main',url:'https://example.test/next'}},'page-session');
+  const kept=await waiting;expect(kept.success&&kept.waited?.satisfied).toBe(true);expect(kept.success&&kept.workspace?.owner).toBe('agent');expect(kept.success&&kept.workspace?.epoch).toBe(s.access.epoch);
+  waiting=s.host.agent({...s.access,operation:'wait',until:'navigation',timeoutMs:3000});
+  await Bun.sleep(20);s.cdp.emit('Page.frameNavigated',{frame:{id:'frame_main',url:'https://other.test/done'}},'page-session');
+  const r=await waiting;expect(r.success&&r.waited?.satisfied).toBe(true);expect(r.success&&r.workspace?.owner).toBe('human');expect(r.success&&r.workspace?.page?.url).toBe('https://other.test/done');
   await expect(s.host.agent({...s.access,operation:'observe'})).rejects.toThrow();
   s.host.dispose();
+ });
+ test('a result wait can start between a kept navigation and creation of its new main world',async()=>{
+  const s=await setup();
+  try{
+   const workspace=await s.observation();
+   await s.host.agent({...s.access,operation:'click',selector:'#send',requestId:'nav_wait_start',observationId:workspace.id});
+   const url='https://example.test/ready';
+   const world=s.cdp.calls.find(c=>c.method==='Page.addScriptToEvaluateOnNewDocument'&&c.session==='page-session')?.params.worldName;
+   expect(world).toBeString();
+   s.cdp.emit('Page.frameRequestedNavigation',{frameId:'frame_main',url},'page-session');
+   s.cdp.emit('Page.frameNavigated',{frame:{id:'frame_main',url}},'page-session');
+   s.cdp.snapshots.main={...s.cdp.snapshots.main,url,text:'New answer'};
+   const wait=s.host.agent({...s.access,operation:'wait',until:'text',text:'New answer',timeoutMs:250}).catch(e=>e);
+   await Bun.sleep(10);
+   s.cdp.contexts.set('page-session|frame_main',5);
+   s.cdp.waitHits.push(true);
+   s.cdp.emit('Runtime.executionContextCreated',{context:{id:5,name:world,auxData:{frameId:'frame_main',type:'isolated'}}},'page-session');
+   const result=await wait;
+   expect(result).toMatchObject({waited:{satisfied:true},workspace:{owner:'agent',observation:{url,text:'New answer'}}});
+  }finally{s.host.dispose();}
+ });
+ test('the new main world wakes a result wait before its poll expires',async()=>{
+  const polling=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+  let hold=false;
+  const s=await setup({sleep:ms=>{
+   if(!hold)return Bun.sleep(ms);
+   polling.resolve();return release.promise;
+  }});
+  try{
+   const observed=await s.observation();
+   await s.host.agent({...s.access,operation:'click',selector:'#send',requestId:'nav_wait_wakeup',observationId:observed.id});
+   const url='https://example.test/ready';
+   const world=s.cdp.calls.find(c=>c.method==='Page.addScriptToEvaluateOnNewDocument'&&c.session==='page-session')?.params.worldName;
+   expect(world).toBeString();
+   s.cdp.emit('Page.frameRequestedNavigation',{frameId:'frame_main',url},'page-session');
+   s.cdp.emit('Page.frameNavigated',{frame:{id:'frame_main',url}},'page-session');
+   hold=true;
+   const wait=s.host.agent({...s.access,operation:'wait',until:'text',text:'New answer',timeoutMs:2000}).catch(error=>error);
+   await polling.promise;
+   s.cdp.emit('Runtime.executionContextCreated',{context:{id:64,name:world,auxData:{frameId:'frame_cross',type:'isolated'}}},'child-session');
+   await Bun.sleep(0);
+   expect(s.cdp.calls.some(c=>c.params?.contextId===64&&String(c.params.expression).startsWith('((t)=>'))).toBe(false);
+   s.cdp.snapshots.main={...s.cdp.snapshots.main,url,text:'New answer'};
+   s.cdp.contexts.set('page-session|frame_main',5);
+   s.cdp.waitHits.push(true);
+   s.cdp.emit('Runtime.executionContextCreated',{context:{id:5,name:world,auxData:{frameId:'frame_main',type:'isolated'}}},'page-session');
+   const result=await Promise.race([wait,Bun.sleep(120).then(()=>null)]);
+   expect(result).toMatchObject({waited:{satisfied:true},workspace:{owner:'agent',observation:{url,text:'New answer'}}});
+  }finally{hold=false;release.resolve();s.host.dispose();}
+ });
+ test('a late match from the previous document cannot satisfy a result wait',async()=>{
+  const s=await setup({clock:{t:0}});
+  try{
+   const o=await s.observation();
+   await s.host.agent({...s.access,operation:'click',selector:'#send',requestId:'nav_wait_old',observationId:o.id});
+   const world=s.cdp.calls.find(c=>c.method==='Page.addScriptToEvaluateOnNewDocument'&&c.session==='page-session')?.params.worldName;
+   expect(world).toBeString();
+   const send=s.cdp.send.bind(s.cdp);
+   let changed=false;
+   s.cdp.send=async(method,params={},session,options)=>{
+    const result=await send(method,params,session,options);
+    if(!changed&&method==='Runtime.evaluate'&&String(params.expression).startsWith('((t)=>')){
+     changed=true;
+     const url='https://example.test/next';
+     s.cdp.emit('Page.frameRequestedNavigation',{frameId:'frame_main',url},'page-session');
+     s.cdp.emit('Page.frameNavigated',{frame:{id:'frame_main',url}},'page-session');
+     s.cdp.contexts.set('page-session|frame_main',6);
+     s.cdp.snapshots.main={...s.cdp.snapshots.main,url,text:'A different page'};
+     s.cdp.emit('Runtime.executionContextCreated',{context:{id:6,name:world,auxData:{frameId:'frame_main',type:'isolated'}}},'page-session');
+     return {result:{value:true}};
+    }
+    return result;
+   };
+   const result=await s.host.agent({...s.access,operation:'wait',until:'text',text:'Old answer',timeoutMs:100});
+   expect(changed).toBe(true);
+   expect(result).toMatchObject({waited:{satisfied:false,elapsedMs:100},workspace:{page:{url:'https://example.test/next'}}});
+  }finally{s.host.dispose();}
  });
  test('a human takeover ends a running wait within one poll and the takeover itself is not held up',async()=>{
   const s=await setup();const waiting=s.host.agent({...s.access,operation:'wait',until:'selector',selector:'#never',timeoutMs:10000}).catch(e=>e);
@@ -204,7 +290,7 @@ describe('Workroom browser P1 — frames, shadow roots and bounded tools',()=>{
   expect(r.content).toHaveLength(2);expect(r.content[1]).toEqual({type:'image',data,mimeType:'image/jpeg'});
   expect(r.content[0]!.text).not.toContain(data);expect(JSON.stringify(r.structuredContent)).not.toContain(data);
   const plain=workroomBrowserMcpResult({success:true,workspace:{id:'w'}});expect(plain.content).toEqual([{type:'text',text:JSON.stringify({success:true,workspace:{id:'w'}})}]);
-  expect(WORKROOM_BROWSER_MCP_TOOL.inputSchema.properties.operation.enum).toEqual(['observe','click','fill','select','scroll','wait','screenshot','receipt','tabs','switch-tab','request-human']);
+  expect(WORKROOM_BROWSER_MCP_TOOL.inputSchema.properties.operation.enum).toEqual(['observe','click','fill','select','scroll','wait','screenshot','receipt','tabs','switch-tab','request-human','press','type','navigate','dialog','open-tab','close-tab','hover','download','upload']);
  });
  test('agent requests stay bounded: frame references, distances, waits and unknown keys',()=>{
   const base={workspaceId:'w',grant:'g',epoch:1,operation:'observe'};
@@ -220,5 +306,21 @@ describe('Workroom browser P1 — frames, shadow roots and bounded tools',()=>{
    const next=t.send('Page.getLayoutMetrics',{},'s',{read:{timeoutMs:2000}});await Bun.sleep(20);socket.send(JSON.stringify({id:2,result:{ok:true}}));expect(await next).toEqual({ok:true});
    t.close();expect(closed).toBe(true);
   }finally{server.stop(true);}
+ });
+ test('the AI marker drawn in a cross-origin frame is removed from that frame\'s world before an agent screenshot',async()=>{
+  const s=await setup();
+  await s.host.agent({...s.access,operation:'click',selector:'#cross',frame:'f2',requestId:'click_frame_mark1',observationId:(await s.observation()).id}).catch(()=>{});
+  const mark=s.cdp.calls.find(c=>c.method==='Runtime.evaluate'&&String(c.params.expression).includes("createElement('agentstoz-ai-marker')"));
+  expect(mark).toMatchObject({session:'child-session',params:{contextId:3}});
+  await s.host.agent({...s.access,operation:'screenshot'});
+  const shot=s.cdp.calls.findIndex(c=>c.method==='Page.captureScreenshot');
+  const unmarks=s.cdp.calls.map((c,i)=>({c,i})).filter(({c})=>c.method==='Runtime.evaluate'&&c.params.expression==='(globalThis.__atzMarker?.remove(),true)');
+  // Main world and the frame's own world, both before the capture.
+  expect(unmarks.map(({c})=>[c.session,c.params.contextId])).toEqual([['page-session',1],['child-session',3]]);
+  for(const {i} of unmarks)expect(i).toBeLessThan(shot);
+  // Done once: the next screenshot only clears the main world.
+  await s.host.agent({...s.access,operation:'screenshot'});
+  expect(s.cdp.calls.filter(c=>c.method==='Runtime.evaluate'&&c.params.expression==='(globalThis.__atzMarker?.remove(),true)')).toHaveLength(3);
+  s.host.dispose();
  });
 });

@@ -20,6 +20,34 @@ export const WHAT_I_SAID_REMOTE_TABLES = [
   'portmgr_what_i_said_prompts',
 ] as const;
 
+export const WHAT_I_SAID_AGENT_SQL = `-- Antigravity(agy)가 Claude·Codex에 더해졌다(2026-11-06). 열 check 의 이름은 Postgres가 붙인
+-- portmgr_what_i_said_prompts_agent_check 이고, 그 전에 만든 표는 두 에이전트만 받는다.
+alter table public.portmgr_what_i_said_prompts
+  drop constraint if exists portmgr_what_i_said_prompts_agent_check;
+alter table public.portmgr_what_i_said_prompts
+  add constraint portmgr_what_i_said_prompts_agent_check
+  check (agent in ('claude', 'codex', 'antigravity'));
+-- 이 표가 실제로 받는 에이전트. 앱은 여기에 'antigravity'가 있을 때만 agy 프롬프트를 모으고 올린다 —
+-- 적재 커서는 「원격에 있는 가장 큰 local_seq」라서, 원격이 거절한 행 뒤의 행을 올리면 그 행은 영영
+-- 빠진다. 상수가 아니라 살아 있는 check 에서 읽으므로 check 만 되돌려도 답이 따라 바뀐다.
+create or replace function public.portmgr_what_i_said_agents()
+returns text[]
+language sql stable security invoker
+set search_path = pg_catalog, public, pg_temp
+as $$
+  select coalesce(array_agg(agent order by agent), '{}'::text[])
+  from unnest(array['antigravity', 'claude', 'codex']::text[]) as agent
+  where exists (
+    select 1 from pg_constraint c
+    where c.conrelid = 'public.portmgr_what_i_said_prompts'::regclass
+      and c.conname = 'portmgr_what_i_said_prompts_agent_check'
+      and position(quote_literal(agent) in pg_get_constraintdef(c.oid)) > 0
+  );
+$$;
+revoke all on function public.portmgr_what_i_said_agents() from public, anon;
+grant execute on function public.portmgr_what_i_said_agents() to authenticated, service_role;
+`;
+
 export const WHAT_I_SAID_REMOTE_SQL = `create table if not exists public.portmgr_what_i_said_prompts (
   -- 로컬 저장소가 만든 안정적인 이벤트 id. 재적재는 이 키로 멱등이다.
   id text primary key,
@@ -30,7 +58,7 @@ export const WHAT_I_SAID_REMOTE_SQL = `create table if not exists public.portmgr
   -- 로컬 시퀀스. 기기·프로젝트별로 "어디까지 올렸는지"를 원격에서 되읽는 근거라
   -- 로컬에 커서를 따로 두지 않는다(커서가 어긋나면 조용히 구멍이 생긴다).
   local_seq bigint not null,
-  agent text not null check (agent in ('claude', 'codex')),
+  agent text not null check (agent in ('claude', 'codex', 'antigravity')),
   prompt_origin text not null default 'unknown',
   recorded_at timestamptz not null,
   captured_at timestamptz not null,
@@ -73,7 +101,7 @@ alter table public.portmgr_what_i_said_prompts
 alter table public.portmgr_what_i_said_prompts
   add constraint portmgr_what_i_said_prompts_prompt_origin_check
   check (prompt_origin in ('human', 'agentstoz', 'unknown'));
--- 생산자(각 Mac)가 "어디까지 올렸는지" 되읽는 커서.
+${WHAT_I_SAID_AGENT_SQL}-- 생산자(각 Mac)가 "어디까지 올렸는지" 되읽는 커서.
 create index if not exists idx_portmgr_what_i_said_prompts_cursor
   on public.portmgr_what_i_said_prompts(device_id, memory_id, local_seq desc);
 -- 소비자(외부 앱)가 장기기억 단위로 페이징하는 커서.

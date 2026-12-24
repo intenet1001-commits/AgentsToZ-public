@@ -30,6 +30,10 @@ document.getElementById('country').onchange=e=>{document.getElementById('country
 document.getElementById('plan').onchange=e=>{document.getElementById('plan-out').textContent='plan:'+e.target.value.length;};
 document.getElementById('reveal').onclick=()=>setTimeout(()=>{const p=document.createElement('p');p.id='shown';p.className='note';p.textContent='Now shown';document.body.append(p);},300);
 </script>`,{'Content-Security-Policy':"default-src 'self'; script-src 'unsafe-inline'"}),
+ // Repeated components that reuse an id (r4 fix): the first card sits in view, the second far below it.
+  '/dup':()=>html(`<!doctype html><meta charset="utf-8"><title>Duplicate ids</title><style>body{margin:0}.gap{height:2400px}</style>
+<div id="dup" class="card"><button>Alpha</button></div><div class="gap"></div><div id="dup" class="card"><button>Bravo</button></div>
+<button id="twin">Twin one</button><button id="twin">Twin two</button><div id="solo"><button>Solo</button></div>`),
  };
 }
 const LONG_VALUE='p'.repeat(70),LONG_LABEL='A plan whose label is far longer than the sixty characters an observation shows';
@@ -54,9 +58,11 @@ export async function runFrameChecks({host,raw,profile,url}){
   const same=o.frames?.find(f=>f.text.includes('Same frame text')),cross=o.frames?.find(f=>f.text.includes('Cross frame text'));
   assert(same&&!same.crossOrigin,'same-origin frame observed in its own world');assert(cross&&cross.crossOrigin&&cross.url.startsWith('http://localhost:'),'cross-origin frame observed through its own iframe target');
   assert(o.elements.some(e=>e.selector==='#same-btn'&&e.frame===same.ref));assert(o.elements.some(e=>e.selector==='#cross-field'&&e.frame===cross.ref));
+  // r4: element keys are compact (#id or a tag path with [n] steps), never the old tag:nth-of-type(n) chain from the root.
+  assert(o.elements.every(e=>!e.selector.includes('nth-of-type')&&e.selector.length<=200),'observation keys are compact');
   const shadowField=o.elements.find(e=>e.shadow&&e.selector.endsWith('>>> #shadow-field'));assert(shadowField&&!shadowField.frame,'open shadow element observed with a piercing reference');
   assert(o.text.includes('Open shadow text'));assert(!JSON.stringify(o).includes('Closed shadow secret'),'closed shadow content is never read');
-  assert(o.unobservable?.some(u=>u.kind==='closed-shadow-root'&&u.frame==='main'&&u.selector.endsWith('>closed-panel:nth-of-type(1)')),'closed shadow root is reported as not observable');
+  assert(o.unobservable?.some(u=>u.kind==='closed-shadow-root'&&u.frame==='main'&&/(^|>)closed-panel$/.test(u.selector)),'closed shadow root is reported as not observable');
   checks.push('real Chrome observes same- and cross-origin frames and open shadow roots by reference and reports a closed shadow root as not observable');
   r=await host.agent({...access,operation:'fill',selector:'#cross-field',frame:cross.ref,text:'교차 frame',requestId:'frames_fill_cross',observationId:o.id});o=r.workspace.observation;
   assert(o.frames.find(f=>f.crossOrigin).text.includes('cross:교차 frame'),'fill reached the cross-origin frame');
@@ -118,8 +124,34 @@ export async function runFormChecks({host,raw,profile,url}){
   checks.push('real Chrome: a long list counts the options it leaves out and marks a cut option; select reaches an option past the twelve shown and a cut one by its shown text');
   // Tier A's whole value is exactly the text shown for the cut Tier B: that text names neither option.
   o=r.workspace.observation;const tier=o.elements.find(e=>e.selector==='#tier');assert.equal(tier.options[1].truncated,undefined);assert.equal(tier.options[2].truncated,true);assert.equal(tier.options[2].value,tier.options[1].value);
-  await assert.rejects(host.agent({...access,operation:'select',selector:'#tier',value:tier.options[2].value,requestId:'form_select_tier',observationId:o.id}),/Page action failed/);
+  await assert.rejects(host.agent({...access,operation:'select',selector:'#tier',value:tier.options[2].value,requestId:'form_select_tier',observationId:o.id}),/No single enabled option/);
   checks.push('real Chrome: the shown text of a cut option that is also another option\'s whole value names neither and is refused');
+ }finally{if(workspaceId)await host.perform({operation:'detach',workspaceId}).catch(()=>{});await raw.send('Target.closeTarget',{targetId:pageId}).catch(()=>{});}
+ return checks;
+}
+/** A key never depends on what an observation includes (r4 fix): elements inside, or themselves carrying, an id the page
+ * repeats keep one key in a full, a filtered and a viewport observation, and no two elements share it. */
+export async function runDuplicateIdChecks({host,raw,profile,url}){
+ const checks=[];const {targetId:pageId}=await raw.send('Target.createTarget',{url});let workspaceId;
+ try{
+  for(let i=0;i<100;i++){if((await raw.send('Target.getTargets')).targetInfos.some(x=>x.targetId===pageId&&x.url===url&&x.title==='Duplicate ids'))break;await Bun.sleep(50);}
+  let r=await host.perform({operation:'connect',sessionId:'session_dup',targetId:'project_test',profileId:profile.id});workspaceId=r.workspace.id;
+  await host.perform({operation:'select',workspaceId,pageId,confirmProfile:true});r=await host.perform({operation:'resume',workspaceId});
+  const g=await host.perform({operation:'grant',workspaceId}),access={workspaceId,grant:g.grant,epoch:r.workspace.epoch};
+  const keys=async scope=>Object.fromEntries((await host.agent({...access,operation:'observe',...scope})).workspace.observation.elements.map(e=>[e.name,e.selector]));
+  const full=await keys({});
+  for(const name of ['Alpha','Bravo','Twin one','Twin two','Solo'])assert(full[name],`${name} observed`);
+  assert.equal(new Set(Object.values(full)).size,Object.keys(full).length,'no two elements share a key');
+  assert.equal(full.Solo,'#solo>button','a unique id is still an anchor');
+  for(const name of ['Alpha','Bravo'])assert(!full[name].includes('#dup'),`a repeated id is never an anchor (${name}: ${full[name]})`);
+  for(const name of ['Twin one','Twin two'])assert(!full[name].includes('#twin'),`a repeated own id is not a key (${name}: ${full[name]})`);
+  for(const [scope,names] of [[{textFilter:'bravo'},['Bravo']],[{textFilter:'twin two'},['Twin two']],[{viewportOnly:true},['Alpha']]]){
+   const seen=await keys(scope);for(const name of names)assert.equal(seen[name],full[name],`${name} keeps its key in ${JSON.stringify(scope)}`);
+   for(const [name,key] of Object.entries(seen))assert.equal(key,full[name],`${name} keeps its key in ${JSON.stringify(scope)}`);
+  }
+  assert(!(await keys({viewportOnly:true})).Bravo,'the far card is outside the viewport');
+  const fullAgain=await keys({});assert.deepEqual(fullAgain,full,'a later full observation repeats every key');
+  checks.push('elements inside or carrying a repeated id keep one key across full, filtered and viewport observations; only a unique id anchors');
  }finally{if(workspaceId)await host.perform({operation:'detach',workspaceId}).catch(()=>{});await raw.send('Target.closeTarget',{targetId:pageId}).catch(()=>{});}
  return checks;
 }

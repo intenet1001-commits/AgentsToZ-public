@@ -1,0 +1,120 @@
+{
+  "purpose": "Software-only cross-language V2 desktop owner-presence fixture; public keys and explicitly known test scalars only. Never use these identities in production.",
+  "softwareOnly": true,
+  "now": 1793622000000,
+  "authority": {
+    "origin": "https://macos-owner-fixture.workers.dev",
+    "issuerPublicKey": "BEkKGVMfFo1cOlrmEAg5uy0dkg145q6sP32oGWbA9yFwu80vIdtYG9UVAxOlfPotneviDZ9GARe1iPz5sPQ3d5Q",
+    "profileId": "11111111-1111-4111-8111-111111111111"
+  },
+  "softwareKeyScalars": {
+    "issuer": 100,
+    "host": 101,
+    "ownerVerification": 102,
+    "operation": 103,
+    "control": 104
+  },
+  "plan": {
+    "version": 2,
+    "profileId": "11111111-1111-4111-8111-111111111111",
+    "deviceId": "22222222-2222-4222-8222-222222222222",
+    "name": "아젠투지 1호 · 암호 허용",
+    "kind": "desktop",
+    "hostKey": "BM_HRlieShQHhbO_lMcmmtGxetJZ--cXwnauCw50mDOvnuJdAgtb6Xm-T5Nn4nEyLOihAGrvDkH2Eee7GTCXjvg",
+    "biometricKey": "BOC7ThEycvfvhbb7xnno_R8eCNetZNJ5Mu-ixCnwFEuesmDJH4Cau8XPAbfWznprXW4V9RnvsHJGquQXA4aXnNM",
+    "operationKey": "BJn4iP8RKz9dYDPGEU9yMtbzeZhxMdXtKX8_scH8Kqv2XWyxQ4AnGyNPNTHZP4s6LeS_orBwasKC_Jg3id_Ob2c",
+    "controlKey": "BGf1aQih0hnY4CpxnNJHOG1LM04z6ukIgFQgJnHOG6kOPEErd0HUh9uU--6ds2nRHppwMG3Zwu9xgSNHXXN-iQA",
+    "agentDeviceId": "33333333-3333-4333-8333-333333333333",
+    "capabilities": [
+      "screen.view",
+      "screen.control",
+      "screen.receive.view",
+      "screen.receive.control",
+      "agent.communicate",
+      "teams.run",
+      "computer-use.agent-settings",
+      "computer-use.browser",
+      "screen.desktop-trust",
+      "screen.owner-delegation"
+    ],
+    "authenticationPolicy": "macos-owner-presence-v1"
+  },
+  "planDigest": "c09a93ae5c2b48197ccb165fd055a71a0315ca835e1755fc9bbed5f8a1224d87",
+  "authorization": {
+    "version": 2,
+    "communityId": "44444444-4444-4444-8444-444444444444",
+    "profileId": "11111111-1111-4111-8111-111111111111",
+    "enrollmentId": "55555555-5555-4555-8555-555555555555",
+    "deviceId": "22222222-2222-4222-8222-222222222222",
+    "deviceKind": "desktop",
+    "name": "아젠투지 1호 · 암호 허용",
+    "hostPublicKey": "BM_HRlieShQHhbO_lMcmmtGxetJZ--cXwnauCw50mDOvnuJdAgtb6Xm-T5Nn4nEyLOihAGrvDkH2Eee7GTCXjvg",
+    "publicKey": "BJn4iP8RKz9dYDPGEU9yMtbzeZhxMdXtKX8_scH8Kqv2XWyxQ4AnGyNPNTHZP4s6LeS_orBwasKC_Jg3id_Ob2c",
+    "biometricPublicKey": "BOC7ThEycvfvhbb7xnno_R8eCNetZNJ5Mu-ixCnwFEuesmDJH4Cau8XPAbfWznprXW4V9RnvsHJGquQXA4aXnNM",
+    "controlKey": "BGf1aQih0hnY4CpxnNJHOG1LM04z6ukIgFQgJnHOG6kOPEErd0HUh9uU--6ds2nRHppwMG3Zwu9xgSNHXXN-iQA",
+    "agentDeviceId": "33333333-3333-4333-8333-333333333333",
+    "capabilities": [
+      "screen.view",
+      "screen.control",
+      "screen.receive.view",
+      "screen.receive.control",
+      "agent.communicate",
+      "teams.run",
+      "computer-use.agent-settings",
+      "computer-use.browser",
+      "screen.desktop-trust",
+      "screen.owner-delegation"
+    ],
+    "revision": 17,
+    "keyEpoch": 3,
+    "issuedAt": 1793622000000,
+    "expiresAt": 1793622090000,
+    "authenticationPolicy": "macos-owner-presence-v1"
+  },
+  "authorizationPolicyDigest": "fe943a0c06cb2df84812b04ec913e4fa151a118131cd5943e2b685db8470ba87",
+  "review": {
+    "admin": "66666666-6666-4666-8666-666666666666",
+    "planId": "77777777-7777-4777-8777-777777777777",
+    "digest": "c09a93ae5c2b48197ccb165fd055a71a0315ca835e1755fc9bbed5f8a1224d87",
+    "revision": 17,
+    "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+    "expiresAt": 1793622060000,
+    "plan": {
+      "version": 2,
+      "profileId": "11111111-1111-4111-8111-111111111111",
+      "deviceId": "22222222-2222-4222-8222-222222222222",
+      "name": "아젠투지 1호 · 암호 허용",
+      "kind": "desktop",
+      "hostKey": "BM_HRlieShQHhbO_lMcmmtGxetJZ--cXwnauCw50mDOvnuJdAgtb6Xm-T5Nn4nEyLOihAGrvDkH2Eee7GTCXjvg",
+      "biometricKey": "BOC7ThEycvfvhbb7xnno_R8eCNetZNJ5Mu-ixCnwFEuesmDJH4Cau8XPAbfWznprXW4V9RnvsHJGquQXA4aXnNM",
+      "operationKey": "BJn4iP8RKz9dYDPGEU9yMtbzeZhxMdXtKX8_scH8Kqv2XWyxQ4AnGyNPNTHZP4s6LeS_orBwasKC_Jg3id_Ob2c",
+      "controlKey": "BGf1aQih0hnY4CpxnNJHOG1LM04z6ukIgFQgJnHOG6kOPEErd0HUh9uU--6ds2nRHppwMG3Zwu9xgSNHXXN-iQA",
+      "agentDeviceId": "33333333-3333-4333-8333-333333333333",
+      "capabilities": [
+        "screen.view",
+        "screen.control",
+        "screen.receive.view",
+        "screen.receive.control",
+        "agent.communicate",
+        "teams.run",
+        "computer-use.agent-settings",
+        "computer-use.browser",
+        "screen.desktop-trust",
+        "screen.owner-delegation"
+      ],
+      "authenticationPolicy": "macos-owner-presence-v1"
+    }
+  },
+  "authorizationEnvelope": {
+    "payload": "WzIsImF1dGhvcml6YXRpb24iLCJhYWFhYWFhYS1hYWFhLTRhYWEtOGFhYS1hYWFhYWFhYWFhYWEiLDE3OTM2MjIwMDAwMDAseyJ2ZXJzaW9uIjoyLCJjb21tdW5pdHlJZCI6IjQ0NDQ0NDQ0LTQ0NDQtNDQ0NC04NDQ0LTQ0NDQ0NDQ0NDQ0NCIsInByb2ZpbGVJZCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImVucm9sbG1lbnRJZCI6IjU1NTU1NTU1LTU1NTUtNDU1NS04NTU1LTU1NTU1NTU1NTU1NSIsImRldmljZUlkIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiZGV2aWNlS2luZCI6ImRlc2t0b3AiLCJuYW1lIjoi7JWE7KCg7Yis7KeAIDHtmLggwrcg7JWU7Zi4IO2XiOyaqSIsImhvc3RQdWJsaWNLZXkiOiJCTV9IUmxpZVNoUUhoYk9fbE1jbW10R3hldEpaLS1jWHduYXVDdzUwbURPdm51SmRBZ3RiNlhtLVQ1Tm40bkV5TE9paEFHcnZEa0gyRWVlN0dUQ1hqdmciLCJwdWJsaWNLZXkiOiJCSm40aVA4Ukt6OWRZRFBHRVU5eU10YnplWmh4TWRYdEtYOF9zY0g4S3F2MlhXeXhRNEFuR3lOUE5USFpQNHM2TGVTX29yQndhc0tDX0pnM2lkX09iMmMiLCJiaW9tZXRyaWNQdWJsaWNLZXkiOiJCT0M3VGhFeWN2ZnZoYmI3eG5ub19SOGVDTmV0Wk5KNU11LWl4Q253RkV1ZXNtREpINENhdThYUEFiZld6bnByWFc0VjlSbnZzSEpHcXVRWEE0YVhuTk0iLCJjb250cm9sS2V5IjoiQkdmMWFRaWgwaG5ZNENweG5OSkhPRzFMTTA0ejZ1a0lnRlFnSm5IT0c2a09QRUVyZDBIVWg5dVUtLTZkczJuUkhwcHdNRzNad3U5eGdTTkhYWE4taVFBIiwiYWdlbnREZXZpY2VJZCI6IjMzMzMzMzMzLTMzMzMtNDMzMy04MzMzLTMzMzMzMzMzMzMzMyIsImNhcGFiaWxpdGllcyI6WyJzY3JlZW4udmlldyIsInNjcmVlbi5jb250cm9sIiwic2NyZWVuLnJlY2VpdmUudmlldyIsInNjcmVlbi5yZWNlaXZlLmNvbnRyb2wiLCJhZ2VudC5jb21tdW5pY2F0ZSIsInRlYW1zLnJ1biIsImNvbXB1dGVyLXVzZS5hZ2VudC1zZXR0aW5ncyIsImNvbXB1dGVyLXVzZS5icm93c2VyIiwic2NyZWVuLmRlc2t0b3AtdHJ1c3QiLCJzY3JlZW4ub3duZXItZGVsZWdhdGlvbiJdLCJyZXZpc2lvbiI6MTcsImtleUVwb2NoIjozLCJpc3N1ZWRBdCI6MTc5MzYyMjAwMDAwMCwiZXhwaXJlc0F0IjoxNzkzNjIyMDkwMDAwLCJhdXRoZW50aWNhdGlvblBvbGljeSI6Im1hY29zLW93bmVyLXByZXNlbmNlLXYxIn1d",
+    "signature": "jT3u391OXrTsyrscbdSo-DUyJ5Cdrgzd5OiiCvNzt-YRNXXChAShppiFTORhLKB1Ne_zbaWitOAFjI7T6pht2g"
+  },
+  "reviewEnvelope": {
+    "payload": "WzIsInJldmlldyIsImJiYmJiYmJiLWJiYmItNGJiYi04YmJiLWJiYmJiYmJiYmJiYiIsMTc5MzYyMjAwMDAwMCx7ImFkbWluIjoiNjY2NjY2NjYtNjY2Ni00NjY2LTg2NjYtNjY2NjY2NjY2NjY2IiwicGxhbklkIjoiNzc3Nzc3NzctNzc3Ny00Nzc3LTg3NzctNzc3Nzc3Nzc3Nzc3IiwiZGlnZXN0IjoiYzA5YTkzYWU1YzJiNDgxOTdjY2IxNjVmZDA1NWE3MWEwMzE1Y2E4MzVlMTc1NWZjOWJiZWQ1ZjhhMTIyNGQ4NyIsInJldmlzaW9uIjoxNywiY2hhbGxlbmdlIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsImV4cGlyZXNBdCI6MTc5MzYyMjA2MDAwMCwicGxhbiI6eyJ2ZXJzaW9uIjoyLCJwcm9maWxlSWQiOiIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiLCJkZXZpY2VJZCI6IjIyMjIyMjIyLTIyMjItNDIyMi04MjIyLTIyMjIyMjIyMjIyMiIsIm5hbWUiOiLslYTsoKDtiKzsp4AgMe2YuCDCtyDslZTtmLgg7ZeI7JqpIiwia2luZCI6ImRlc2t0b3AiLCJob3N0S2V5IjoiQk1fSFJsaWVTaFFIaGJPX2xNY21tdEd4ZXRKWi0tY1h3bmF1Q3c1MG1ET3ZudUpkQWd0YjZYbS1UNU5uNG5FeUxPaWhBR3J2RGtIMkVlZTdHVENYanZnIiwiYmlvbWV0cmljS2V5IjoiQk9DN1RoRXljdmZ2aGJiN3hubm9fUjhlQ05ldFpOSjVNdS1peENud0ZFdWVzbURKSDRDYXU4WFBBYmZXem5wclhXNFY5Um52c0hKR3F1UVhBNGFYbk5NIiwib3BlcmF0aW9uS2V5IjoiQkpuNGlQOFJLejlkWURQR0VVOXlNdGJ6ZVpoeE1kWHRLWDhfc2NIOEtxdjJYV3l4UTRBbkd5TlBOVEhaUDRzNkxlU19vckJ3YXNLQ19KZzNpZF9PYjJjIiwiY29udHJvbEtleSI6IkJHZjFhUWloMGhuWTRDcHhuTkpIT0cxTE0wNHo2dWtJZ0ZRZ0puSE9HNmtPUEVFcmQwSFVoOXVVLS02ZHMyblJIcHB3TUczWnd1OXhnU05IWFhOLWlRQSIsImFnZW50RGV2aWNlSWQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJjYXBhYmlsaXRpZXMiOlsic2NyZWVuLnZpZXciLCJzY3JlZW4uY29udHJvbCIsInNjcmVlbi5yZWNlaXZlLnZpZXciLCJzY3JlZW4ucmVjZWl2ZS5jb250cm9sIiwiYWdlbnQuY29tbXVuaWNhdGUiLCJ0ZWFtcy5ydW4iLCJjb21wdXRlci11c2UuYWdlbnQtc2V0dGluZ3MiLCJjb21wdXRlci11c2UuYnJvd3NlciIsInNjcmVlbi5kZXNrdG9wLXRydXN0Iiwic2NyZWVuLm93bmVyLWRlbGVnYXRpb24iXSwiYXV0aGVudGljYXRpb25Qb2xpY3kiOiJtYWNvcy1vd25lci1wcmVzZW5jZS12MSJ9fV0",
+    "signature": "Lbdz7-AlS8Fvxd0XYCx1hhZFzR5vQnLh-LJYmA8j1tpTpIEmu33cMz2714dR0Buvxb0S7M0lE8eNU7G02t40jQ"
+  },
+  "directoryEnvelope": {
+    "payload": "WzIsImRpcmVjdG9yeSIsImNjY2NjY2NjLWNjY2MtNGNjYy04Y2NjLWNjY2NjY2NjY2NjYyIsMTc5MzYyMjAwMDAwMCxbeyJ2ZXJzaW9uIjoyLCJjb21tdW5pdHlJZCI6IjQ0NDQ0NDQ0LTQ0NDQtNDQ0NC04NDQ0LTQ0NDQ0NDQ0NDQ0NCIsInByb2ZpbGVJZCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImVucm9sbG1lbnRJZCI6IjU1NTU1NTU1LTU1NTUtNDU1NS04NTU1LTU1NTU1NTU1NTU1NSIsImRldmljZUlkIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiZGV2aWNlS2luZCI6ImRlc2t0b3AiLCJuYW1lIjoi7JWE7KCg7Yis7KeAIDHtmLggwrcg7JWU7Zi4IO2XiOyaqSIsImhvc3RQdWJsaWNLZXkiOiJCTV9IUmxpZVNoUUhoYk9fbE1jbW10R3hldEpaLS1jWHduYXVDdzUwbURPdm51SmRBZ3RiNlhtLVQ1Tm40bkV5TE9paEFHcnZEa0gyRWVlN0dUQ1hqdmciLCJwdWJsaWNLZXkiOiJCSm40aVA4Ukt6OWRZRFBHRVU5eU10YnplWmh4TWRYdEtYOF9zY0g4S3F2MlhXeXhRNEFuR3lOUE5USFpQNHM2TGVTX29yQndhc0tDX0pnM2lkX09iMmMiLCJiaW9tZXRyaWNQdWJsaWNLZXkiOiJCT0M3VGhFeWN2ZnZoYmI3eG5ub19SOGVDTmV0Wk5KNU11LWl4Q253RkV1ZXNtREpINENhdThYUEFiZld6bnByWFc0VjlSbnZzSEpHcXVRWEE0YVhuTk0iLCJjb250cm9sS2V5IjoiQkdmMWFRaWgwaG5ZNENweG5OSkhPRzFMTTA0ejZ1a0lnRlFnSm5IT0c2a09QRUVyZDBIVWg5dVUtLTZkczJuUkhwcHdNRzNad3U5eGdTTkhYWE4taVFBIiwiYWdlbnREZXZpY2VJZCI6IjMzMzMzMzMzLTMzMzMtNDMzMy04MzMzLTMzMzMzMzMzMzMzMyIsImNhcGFiaWxpdGllcyI6WyJzY3JlZW4udmlldyIsInNjcmVlbi5jb250cm9sIiwic2NyZWVuLnJlY2VpdmUudmlldyIsInNjcmVlbi5yZWNlaXZlLmNvbnRyb2wiLCJhZ2VudC5jb21tdW5pY2F0ZSIsInRlYW1zLnJ1biIsImNvbXB1dGVyLXVzZS5hZ2VudC1zZXR0aW5ncyIsImNvbXB1dGVyLXVzZS5icm93c2VyIiwic2NyZWVuLmRlc2t0b3AtdHJ1c3QiLCJzY3JlZW4ub3duZXItZGVsZWdhdGlvbiJdLCJyZXZpc2lvbiI6MTcsImtleUVwb2NoIjozLCJpc3N1ZWRBdCI6MTc5MzYyMjAwMDAwMCwiZXhwaXJlc0F0IjoxNzkzNjIyMDkwMDAwLCJhdXRoZW50aWNhdGlvblBvbGljeSI6Im1hY29zLW93bmVyLXByZXNlbmNlLXYxIn1dXQ",
+    "signature": "AJ81ldI-g-AQ60NFLZNll6eTfdzFoDXzdUgj3cJZm7EwZpJcJpDhJY6B529GdonBamGJTQVMj3iGDQ2Ms3sZGg"
+  }
+}

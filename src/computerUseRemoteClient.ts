@@ -1,7 +1,9 @@
 import type {AgentDialogueControlCallOptions,AgentDialogueControlDevice,AgentDialogueControlResults} from './agentDialogueHost';
 import {communityDeviceStale} from './communityDeviceLiveness';
+import {communityDeviceNotMac} from './communityDevicePlatform';
 import {communityObject,communityBase64} from './communityAccessClient';
 import {verifyCommunityComponentPeerProof} from './communityComponentIdentity';
+import {COMMUNITY_CONTROL_FALLBACK_TEXT,communityControlFailureText,communityFailureVariant,communityStageFailureCode,type CommunityControlStage} from './communityControlFailure';
 import {ComputerUsePeerConfirmation,computerUseAuthNonce,computerUseAuthenticatedTranscript,type ComputerUseCommunityIdentity,type AuthenticatedComputerUseHello} from './computerUseAuthenticatedHandshake';
 import {COMPUTER_USE_CLIENT_HEADER,COMPUTER_USE_INSTANCE_HEADER} from './computerUseConnectionProtocol';
 import {
@@ -212,7 +214,7 @@ export function parseComputerUseRemoteReplyContent(meta:unknown,attachment:Uint8
 }
 
 // ── State ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-interface Target {deviceId:string;endpointId:string;name:string;lastSeenAt:string|null;self:string}
+interface Target {deviceId:string;endpointId:string;name:string;lastSeenAt:string|null;self:string;platform?:AgentDialogueControlDevice['platform']}
 interface Session {
   id:string;channel:ComputerUseRemoteChannel;bootId:string;source:string;seq:number;labelsSent:boolean;
   openedAt:number;lastExchangeAt:number;lastHeartbeatAt:number;
@@ -253,6 +255,20 @@ const failureOf=(code:ComputerUseRemoteErrorCode,message?:string):ComputerUseRem
   if(outcome==='state-unknown')return {outcome,code:'REMOTE_STATE_UNKNOWN',message:text};
   return {outcome,code,message:text} as ComputerUseRemoteClassified;
 };
+/**
+ * This Mac's own community identity refused (Control's community connection off, not enrolled, feature not approved, the
+ * issuer unreachable) before any row was written: nothing ran there. It names that gate in the community wording
+ * (communityControlFailure) under REMOTE_NOT_IN_COMMUNITY. Before 2026-11-06 it fell through to REMOTE_BAD_ANSWER — "그 Mac의
+ * 답을 확인하지 못했습니다. 상태를 다시 읽으세요" for a status, and an unknown outcome for an input — so a person on 3호, whose
+ * community was off, was told to keep asking the other Mac.
+ */
+async function ownCommunity<T>(stage:CommunityControlStage,read:()=>Promise<T>):Promise<T>{
+  try{return await read();}
+  catch(error){
+    throw new ClassifiedFailure({outcome:'not-run',code:'REMOTE_NOT_IN_COMMUNITY',
+      message:communityControlFailureText(communityStageFailureCode(stage,error),'agent',communityFailureVariant(error))??COMMUNITY_CONTROL_FALLBACK_TEXT});
+  }
+}
 const asFailure=(error:unknown):ComputerUseRemoteClassified|null=>error instanceof ClassifiedFailure?error.failure
   :error instanceof ComputerUseRemoteError?failureOf(error.code,error.message):null;
 /** The local dialogue's own refusals that mean this Mac has no shared profile or device identity (§2, §7.1). */
@@ -314,12 +330,13 @@ export class ComputerUseRemoteClient {
     catch(error){return this.failureAnswer({},profileError(error)?failureOf('REMOTE_PROFILE_REQUIRED'):failureOf('REMOTE_DEVICE_UNKNOWN',DEVICES_UNREADABLE));}
     // `deviceId` names this Mac (the MCP reads it to answer REMOTE_SELF); `self` is the same value.
     if(!listed.inside)return {success:true,inside:false,deviceId:listed.deviceId,self:listed.deviceId,devices:[],
-      guidance:'이 Mac이 커뮤니티에 들어가 있지 않습니다. 앱의 「기기 간 대화」에서 입장해야 다른 Mac을 씁니다.'};
+      guidance:'이 Mac이 커뮤니티에 들어가 있지 않습니다. 앱의 「커뮤니티 입장·승인」에서 입장해야 다른 Mac을 씁니다.'};
     const now=this.now();
     return {success:true,inside:true,deviceId:listed.deviceId,self:listed.deviceId,devices:listed.devices.map(row=>{
       const remote=this.devicesState.get(row.deviceId.toLowerCase())?.remote;
       return {device:row.deviceId,endpointId:row.endpointId,name:row.displayName,kind:row.kind,lastSeenAt:row.lastSeenAt,
-        stale:communityDeviceStale(row.lastSeenAt,now),remote:remote?.state??'unchecked',
+        stale:communityDeviceStale(row.lastSeenAt,now),remote:remote?.state??(communityDeviceNotMac(row.platform)?'unsupported':'unchecked'),
+        ...(row.platform?{platform:row.platform}:{}),
         ...(remote?{remoteCheckedAt:new Date(remote.at).toISOString()}:{})};
     }),guidance:listed.devices.length
       ?'다른 Mac을 쓰려면 device에 그 Mac의 device 값을 계속 넣으세요. 이 Mac은 device 없이 씁니다.'
@@ -657,7 +674,10 @@ export class ComputerUseRemoteClient {
       if(this.deps.identity){
         if(!current.authentication)throw computerUseRemoteError('REMOTE_BAD_REQUEST');
         if(current.authentication.expiresAt<=this.now()+30_000){
-          const own=await this.deps.identity.currentAuthorization('agent'),peers=await this.deps.identity.directory('agent');
+          const identity=this.deps.identity;
+          let own:Awaited<ReturnType<typeof identity.currentAuthorization>>,peers:Awaited<ReturnType<typeof identity.directory>>;
+          try{own=await ownCommunity('authorization',()=>identity.currentAuthorization('agent'));peers=await ownCommunity('directory',()=>identity.directory('agent'));}
+          catch(error){this.closeSession(link,current);throw error;}
           const peer=peers.find(p=>p.body.agentDeviceId===link.deviceId);
           if(!peer||own.body.agentDeviceId!==source.deviceId||own.policyDigest!==current.authentication.ownHash||peer.policyDigest!==current.authentication.peerHash){this.closeSession(link,current);throw computerUseRemoteError('REMOTE_DEVICE_UNKNOWN');}
           current.authentication.expiresAt=Math.min(own.body.expiresAt,peer.body.expiresAt);
@@ -670,6 +690,14 @@ export class ComputerUseRemoteClient {
   }
   /** §7.2: an ephemeral key per attempt (never reused), the connection tag and this Mac's platform. One retry of a read failure. */
   private async hello(connection:Connection,link:Link,target:Target,source:{deviceId:string;endpointId:string},deadline:number):Promise<Session>{
+    const otherPlatform=communityDeviceNotMac(target.platform);
+    if(otherPlatform){
+      this.noteRemote(link.deviceId,'REMOTE_UNSUPPORTED');
+      const message=target.platform==='win32'
+        ?'Windows PC의 작업 요청은 아젠투지 대화의 OPS와 Teams를 사용합니다. 받는 PC에서 OPS 수신 등록과 Teams 프로젝트 권한을 확인하세요. 원격 컴퓨터 유즈는 macOS의 AgentsToZ Control에서 지원합니다.'
+        :`${otherPlatform}에는 macOS의 AgentsToZ Control이 필요한 원격 컴퓨터 유즈를 연결할 수 없습니다.`;
+      throw new ComputerUseRemoteError('REMOTE_UNSUPPORTED',message);
+    }
     if(this.deps.identity)return this.authenticatedHello(connection,link,target,source,deadline);
     const device=this.device(link.deviceId);
     let last:ComputerUseRemoteClassified=failureOf('REMOTE_NO_ANSWER');
@@ -732,7 +760,10 @@ export class ComputerUseRemoteClient {
     const identity=this.deps.identity!,device=this.device(link.deviceId),now=this.now();
     device.hellos=device.hellos.filter(at=>now-at<HELLO_WINDOW_MS);
     if(device.hellos.length>=this.limits.helloPerDevicePerMinute)throw computerUseRemoteError('REMOTE_RATE_LIMITED');device.hellos.push(now);
-    const own=await identity.currentAuthorization('agent'),peers=await identity.directory('agent'),matches=peers.filter(p=>p.body.agentDeviceId===link.deviceId);
+    const own=await ownCommunity('authorization',()=>identity.currentAuthorization('agent')),peers=await ownCommunity('directory',()=>identity.directory('agent')),matches=peers.filter(p=>p.body.agentDeviceId===link.deviceId);
+    // The device list comes from the agent room; the remote features need the peer's own community registration too.
+    // A peer that never registered is named as such, not as a device that vanished from the list it was just picked from.
+    if(own.body.agentDeviceId===source.deviceId&&matches.length===0)throw computerUseRemoteError('REMOTE_PEER_NOT_ENROLLED');
     if(own.body.agentDeviceId!==source.deviceId||matches.length!==1)throw computerUseRemoteError('REMOTE_DEVICE_UNKNOWN');const peer=matches[0]!;
     const {keyPair,publicKey}=await generateComputerUseRemoteKeyPair(),id=newComputerUseRemoteId();
     const hello:AuthenticatedComputerUseHello={kind:'computer-use',v:2,op:'hello',session:id,seq:0,sentAt:this.now(),pub:publicKey,instance:connection.tag,platform:'darwin',nonce:computerUseAuthNonce(),authorization:own.envelope,expectedReceiver:peer.body.deviceId};
@@ -966,7 +997,7 @@ export class ComputerUseRemoteClient {
     const row=listed.devices.find(item=>item.deviceId.toLowerCase()===ref)??listed.devices.find(item=>item.endpointId.toLowerCase()===ref);
     if(!row)throw computerUseRemoteError('REMOTE_DEVICE_UNKNOWN');
     if(row.deviceId.toLowerCase()===self)throw computerUseRemoteError('REMOTE_SELF');
-    return {deviceId:row.deviceId.toLowerCase(),endpointId:row.endpointId,name:computerUseRemoteCleanText(row.displayName,60)||row.deviceId.slice(0,8),lastSeenAt:row.lastSeenAt,self};
+    return {deviceId:row.deviceId.toLowerCase(),endpointId:row.endpointId,name:computerUseRemoteCleanText(row.displayName,60)||row.deviceId.slice(0,8),lastSeenAt:row.lastSeenAt,self,platform:row.platform};
   }
   /** What a refusal says about the device, for `devices`. */
   private noteRemote(deviceId:string,code:string|undefined){

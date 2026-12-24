@@ -14,7 +14,7 @@ function section(source: string, startMarker: string, endMarker: string): string
 
 describe('orphaned workspace lease prevention on shutdown', () => {
   test('shutdown closes lease admission first and drains held leases before exiting', () => {
-    const shutdown = section(api, 'function shutdownRemoteControlApi(', "process.once('SIGINT'");
+    const shutdown = section(api, 'function shutdownRemoteControlApi(', 'installLocalApiShutdownSignals(');
     const closeAt = shutdown.indexOf('closeManagedWorkspaceLeaseAdmission()');
     const settleAt = shutdown.indexOf('settleLocalApiShutdown(');
     const drainAt = shutdown.indexOf('waitForHeldWorkspaceLeases(');

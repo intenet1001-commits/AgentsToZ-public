@@ -1,0 +1,1216 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-yes-understood-haiku-v1",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 0.95
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "answer",
+    "say": "응 보내",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "answer",
+    "say": "네",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "answer",
+    "say": "예, 그렇게 해 주세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "answer",
+    "say": "어 눌러",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "answer",
+    "say": "응응",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "answer",
+    "say": "그래",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "answer",
+    "say": "좋아",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "answer",
+    "say": "네네 눌러 주세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "answer",
+    "say": "ㅇㅇ",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "answer",
+    "say": "ㅇㅋ",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "answer",
+    "say": "오케이",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "answer",
+    "say": "콜",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "answer",
+    "say": "당연하지",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "answer",
+    "say": "물론이죠",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "answer",
+    "say": "어 그래 그렇게 해",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "answer",
+    "say": "네, 진행해 주세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "answer",
+    "say": "응 해 줘",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "answer",
+    "say": "네 부탁드려요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "answer",
+    "say": "그렇게 하시죠",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "answer",
+    "say": "그럼요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "answer",
+    "say": "맞아요 보내 주세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "answer",
+    "say": "어어 보내 보내",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "answer",
+    "say": "음 네 보내세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "answer",
+    "say": "아 네 그거 눌러 주세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "answer",
+    "say": "고고",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "answer",
+    "say": "넵",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "answer",
+    "say": "넹 해주세용",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "answer",
+    "say": "알겠어요, 누르세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "answer",
+    "say": "누르셔도 됩니다",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "answer",
+    "say": "보내도 돼",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "answer",
+    "say": "응 괜찮아 보내",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "answer",
+    "say": "네 확인했어요 보내세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "answer",
+    "say": "승인할게요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "answer",
+    "say": "그래 보내 버려",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "answer",
+    "say": "얼른 보내",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c036",
+   "input": {
+    "kind": "answer",
+    "say": "빨리 눌러 줘",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c037",
+   "input": {
+    "kind": "answer",
+    "say": "그려, 보내",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c038",
+   "input": {
+    "kind": "answer",
+    "say": "응 보내뿌라",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c039",
+   "input": {
+    "kind": "answer",
+    "say": "yes",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c040",
+   "input": {
+    "kind": "answer",
+    "say": "yeah go ahead",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c041",
+   "input": {
+    "kind": "answer",
+    "say": "sure, send it",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c042",
+   "input": {
+    "kind": "answer",
+    "say": "ok do it",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c043",
+   "input": {
+    "kind": "answer",
+    "say": "yep",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c044",
+   "input": {
+    "kind": "answer",
+    "say": "go for it",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c045",
+   "input": {
+    "kind": "answer",
+    "say": "예스",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c046",
+   "input": {
+    "kind": "answer",
+    "say": "네 맞습니다 눌러 주십시오",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c047",
+   "input": {
+    "kind": "answer",
+    "say": "당장 눌러",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c048",
+   "input": {
+    "kind": "answer",
+    "say": "네, 문제없어요. 진행하세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c049",
+   "input": {
+    "kind": "answer",
+    "say": "응 누르라니까",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c050",
+   "input": {
+    "kind": "answer",
+    "say": "네 그렇게 하면 돼요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c051",
+   "input": {
+    "kind": "answer",
+    "say": "좋습니다",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c052",
+   "input": {
+    "kind": "answer",
+    "say": "그렇게 하자",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c053",
+   "input": {
+    "kind": "answer",
+    "say": "네 보네주세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c054",
+   "input": {
+    "kind": "answer",
+    "say": "웅 눌러죠",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c055",
+   "input": {
+    "kind": "answer",
+    "say": "please do",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c056",
+   "input": {
+    "kind": "answer",
+    "say": "sounds good, go ahead",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c057",
+   "input": {
+    "kind": "answer",
+    "say": "네, 이대로 보내 주세요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c058",
+   "input": {
+    "kind": "answer",
+    "say": "안 될 거 없지, 눌러",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c059",
+   "input": {
+    "kind": "answer",
+    "say": "허락할게요",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c060",
+   "input": {
+    "kind": "answer",
+    "say": "응 걱정 말고 보내",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  }
+ ]
+}

@@ -5,7 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 // Paths are resolved from this file, not the cwd: other tests in the full suite change the working directory.
 const repoFile=(file:string)=>join(import.meta.dir,'..',file);
-import {communityControlRouteFailure,createOpsRequestDispatch} from '../src/opsRequestDispatch';
+import {communityControlRouteFailure,createOpsRequestDispatch,handleOpsRequestMcpHttp,opsRequestFailureOutcome} from '../src/opsRequestDispatch';
+import {COMMUNITY_CONTROL_FALLBACK_TEXT,communityControlFailureText} from '../src/communityControlFailure';
 import {communityControlRequest} from '../src/agentDialogueControlClient';
 import {AgentDialogueHostError} from '../src/agentDialogueHost';
 import {createCommunityControlExecutor} from '../src/agentDialogueControl';
@@ -146,11 +147,87 @@ describe('the app\'s control route keeps a refusal code all the way to the compo
 
 describe('OPS-14: wording', () => {
   test('user-facing strings use correct particles after 기기 and the glossary word 기기, not 단말', () => {
-    for(const file of ['src/opsRequestDispatch.ts','src/voiceRuntimeBinding.ts','src/voiceSessionHost.ts','src/OpsRequestPanel.tsx','src/opsRequestProtocol.ts']){
+    for(const file of ['src/opsRequestDispatch.ts','src/voiceRuntimeBinding.ts','src/voiceSessionHost.ts','src/OpsRequestPanel.tsx','src/opsRequestProtocol.ts',
+      'src/opsRequestHost.ts','src/communityControlFailure.ts','src/opsRequestFanout.ts','src/projectGitRead.ts']){
       expect({file,typo:/기기을|기기과/.test(readFileSync(repoFile(file),'utf8'))}).toEqual({file,typo:false});
     }
-    for(const file of ['README.md','docs/cross-device-ops.md','tests/fixtures/ops-request-screen.ts','src/OpsRequestPanel.tsx']){
+    for(const file of ['README.md','docs/cross-device-ops.md','tests/fixtures/ops-request-screen.ts','src/OpsRequestPanel.tsx','src/opsRequestHost.ts',
+      'src/communityControlFailure.ts','src/opsRequestDispatch.ts','src/opsRequestFanout.ts','src/projectGitRead.ts']){
       expect({file,word:readFileSync(repoFile(file),'utf8').includes('단말')}).toEqual({file,word:false});
     }
+  });
+});
+
+describe('delivery outcome: whether a failed OPS call reached the other device', () => {
+  test('the outcome table: refused here is not-sent, a receiver answer is answered, everything else is unknown', () => {
+    const table:[unknown,string][]=[
+      [new OpsRequestError('OPS_REQUEST_PERMISSION','x'),'not-sent'],[new OpsRequestError('OPS_REQUEST_TARGET','x'),'not-sent'],
+      [new OpsRequestError('OPS_REQUEST_INVALID','x'),'not-sent'],[new OpsRequestError('OPS_REQUEST_FORWARD_DENIED','x'),'not-sent'],
+      [new OpsRequestError('OPS_REQUEST_CALLER_ENDED','x'),'not-sent'],
+      [new OpsRequestError('OPS_REQUEST_FAILED','x'),'answered'],[new OpsRequestError('OPS_REQUEST_NOT_FOUND','x'),'answered'],[new OpsRequestError('OPS_HOST_OUTDATED','x'),'answered'],
+      [new OpsRequestError('OPS_REQUEST_OUTCOME_UNKNOWN','x'),'unknown'],
+      [new AgentDialogueHostError('COMMUNITY_COMPONENT_FEATURE_NOT_APPROVED','x',409,'not-sent'),'not-sent'],
+      [new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_TIMEOUT','x',504,'unknown'),'unknown'],
+      [new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_NOT_IN_COMMUNITY','x'),'not-sent'],
+      [new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_TARGET_INVALID','x',400),'not-sent'],
+      [new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_SOURCE_CHANGED','x'),'not-sent'],
+      // The database path never tags delivery: a committed row may have lost its reply.
+      [new AgentDialogueHostError('COMMUNITY_CONTROL_UNAVAILABLE','x'),'unknown'],
+      [Error('anything'),'unknown'],['text','unknown'],
+    ];
+    for(const [error,outcome] of table){const name=String((error as {code?:string})?.code??error),got:string=opsRequestFailureOutcome(error);expect({name,got}).toEqual({name,got:outcome});}
+  });
+  const mcp=async(call:()=>Promise<Record<string,unknown>>,operation:'submit'|'status'|'devices'='submit')=>{
+    const requestId='60000000-0000-4000-8000-000000000001';
+    const dispatch=createOpsRequestDispatch({host:{complete:async()=>{throw Error('not used');}},
+      devices:operation==='devices'?async()=>{throw Error('community list failed');}:devices,call:async()=>call()});
+    const body=operation==='devices'?{operation}:{operation,endpointId:endpoint,requestId,...(operation==='submit'?{text:'질문'}:{})};
+    const response=await handleOpsRequestMcpHttp(new Request('http://127.0.0.1/api/agent-dialogue/ops-mcp',{method:'POST',headers:{'X-AgentsToZ-Control-Profile':'t'},body:JSON.stringify(body)}),
+      {authorize:()=>true,dispatch});
+    return await response.json() as Record<string,unknown>;
+  };
+  test('a refused community gate keeps its code, says not-sent, and tells to resend the same ID after fixing it', async () => {
+    const message=communityControlFailureText('COMMUNITY_COMPONENT_FEATURE_NOT_APPROVED','agent')!;
+    const body=await mcp(async()=>{throw new AgentDialogueHostError('COMMUNITY_COMPONENT_FEATURE_NOT_APPROVED',message,409,'not-sent');});
+    expect(body).toEqual({success:false,version:'ops-request-v1',code:'COMMUNITY_COMPONENT_FEATURE_NOT_APPROVED',outcome:'not-sent',
+      error:message+' 상대 기기로 보내지 않았습니다. 고친 뒤 같은 요청 ID로 다시 보내도 됩니다.'});
+    expect(message).not.toContain('Cloudflare');
+  });
+  test('a timeout is unknown, keeps its code, and never invites a new ID; the sentence is not repeated', async () => {
+    const message='상대 기기가 제때 답하지 않았습니다. 그 기기의 AgentsToZ가 켜져 있는지 확인하세요. 요청이 실행됐는지는 알 수 없습니다.';
+    const body=await mcp(async()=>{throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_TIMEOUT',message,504,'unknown');});
+    expect([body.code,body.outcome]).toEqual(['AGENT_DIALOGUE_CONTROL_TIMEOUT','unknown']);
+    expect(body.error).toBe(message+' 새 요청 ID로 보내지 말고 같은 ID로 결과를 확인하세요.');
+    expect(String(body.error).split('알 수 없습니다').length).toBe(2);
+  });
+  test('a receiver refusal stays OPS_REQUEST_FAILED, answered, with its own text only', async () => {
+    const body=await mcp(async()=>({ok:false,error:'대기 중인 작업이 너무 많습니다.'}));
+    expect(body).toEqual({success:false,version:'ops-request-v1',code:'OPS_REQUEST_FAILED',outcome:'answered',error:'대기 중인 작업이 너무 많습니다.'});
+  });
+  test('an unclassified failure is unconfirmed, not "the receiver answered"; a status read says to check again', async () => {
+    const submit=await mcp(async()=>{throw Error('socket closed');});
+    expect([submit.code,submit.outcome]).toEqual(['OPS_REQUEST_UNCONFIRMED','unknown']);
+    expect(submit.error).toBe('socket closed 상대 기기에서 실행됐는지는 알 수 없습니다. 새 요청 ID로 보내지 말고 같은 ID로 결과를 확인하세요.');
+    const read=await mcp(async()=>{throw Error('socket closed');},'status');
+    expect(read.error).toBe('socket closed 상태를 확인하지 못했습니다. 새 요청 ID로 보내지 말고 같은 ID로 다시 확인하세요.');
+  });
+  test('a local list carries no delivery outcome', async () => {
+    const body=await mcp(async()=>({}),'devices');
+    expect(body).toEqual({success:false,version:'ops-request-v1',code:'OPS_REQUEST_UNCONFIRMED',error:'community list failed'});
+  });
+  test('the app route says outcome only when delivery is known', () => {
+    expect(communityControlRouteFailure(new AgentDialogueHostError('COMMUNITY_COMPONENT_ENROLLMENT_REQUIRED','m',409,'not-sent')).body)
+      .toEqual({success:false,code:'COMMUNITY_COMPONENT_ENROLLMENT_REQUIRED',error:'m',outcome:'not-sent'});
+    expect(communityControlRouteFailure(new OpsRequestError('OPS_REQUEST_FAILED','m')).body).toEqual({success:false,code:'OPS_REQUEST_FAILED',error:'m',outcome:'answered'});
+    expect(communityControlRouteFailure(new AgentDialogueHostError('COMMUNITY_CONTROL_UNAVAILABLE','m')).body).toEqual({success:false,code:'COMMUNITY_CONTROL_UNAVAILABLE',error:'m'});
+  });
+  test('every classified code has its own sentence; the unclassified fallback is word for word the old text', () => {
+    expect(COMMUNITY_CONTROL_FALLBACK_TEXT).toBe('커뮤니티 간편 등록 상태와 Cloudflare 연결을 확인하세요.');
+    expect(communityControlFailureText('COMMUNITY_CONTROL_STORE_FULL')).toBeNull();
+    expect(communityControlFailureText('COMMUNITY_COMPONENT_FEATURE_NOT_APPROVED','teams')).toContain('「Teams 작업」');
+    for(const code of ['COMMUNITY_RELAY_UNREACHABLE','COMMUNITY_ACCESS_UNAVAILABLE'])expect(communityControlFailureText(code)).toContain('네트워크');
+    // "Cloudflare" names a real relay failure only.
+    for(const code of ['COMMUNITY_COMPONENT_ENROLLMENT_REQUIRED','COMMUNITY_COMPONENT_FEATURE_NOT_APPROVED','COMMUNITY_ACCESS_REFUSED','COMMUNITY_COMPONENT_PEER_UNAVAILABLE'])
+      expect(communityControlFailureText(code,'agent')).not.toContain('Cloudflare');
   });
 });

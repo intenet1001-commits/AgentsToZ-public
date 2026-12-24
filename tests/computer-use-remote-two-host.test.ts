@@ -659,9 +659,10 @@ describe('api-server wiring',()=>{
     expect(block('const agentDialogueHost = new AgentDialogueHost({','resolveTarget:')).toContain('deviceId:portal.deviceId');
     const executor=block('const executeCommunityControl=createCommunityControlExecutor({','\n});');
     expect(executor).toContain('computerUse:computerUseRemote.computerUse,');
-    const poll=block('function scheduleCommunityControlPoll(','scheduleCommunityControlPoll(communityControlPollDelay(');
-    expect(poll).toContain('agentDialogueHost.controlPoll((request,from,controlId)=>{');
-    expect(poll).toContain('return executeCommunityControl(request,from,controlId);');
+    // The poll is a wakeable loop since C5 (an arriving row pulls it forward); it still hands every row to this executor.
+    const poll=block('const communityControlLoop=new WakeableLoop(async()=>{','},()=>communityControlPollDelay(communityControlLastHandledAt,Date.now()));');
+    expect(poll).toContain('agentDialogueHost.controlPoll(async(request,from,controlId)=>{');
+    expect(poll).toContain('try{return await executeCommunityControl(request,from,controlId);}');
     expect(poll).toContain('},computerUseRemote.pollOptions);');
     const shutdown=block('function shutdownRemoteControlApi(','process.exit(exitCode);\n  })();');
     expect(shutdown).toContain('computerUseRemote.dispose(),');

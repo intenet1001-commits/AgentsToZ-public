@@ -18,16 +18,17 @@ function readOnlyTeamService(team: Team) {
 const questionBinding = (ref: TeamExternalReceipt['executionRef']) => ({teamId: ref.teamId, memberId: ref.memberId, executionId: ref.executionId,
   generation: teamQuestionGeneration([ref.hostInstanceId, ref.generation, ref.targetId, ref.agent, ref.surface, ref.native])});
 
-function fixture(){
-  let binding:TeamRuntimeBinding|null={targetId:'wt-owned',cwd:'/owned/member',agent:'claude',surface:'orca-worktree',generation:1,active:true};
+function fixture(autoEffortLevel?:(agent:string,requestText:string)=>any,extra:{agent?:'claude'|'codex';codexConfiguredLevels?:(cwd:string)=>any}={}){
+  const agent=extra.agent??'claude';
+  let binding:TeamRuntimeBinding|null={targetId:'wt-owned',cwd:'/owned/member',agent,surface:'orca-worktree',generation:1,active:true};
   const records=new Map<string,TeamExternalJournalRecord>(),calls:{kind:string;input:any}[]=[];
-  const receipt:TeamExternalReceipt={version:1,executionRef:{executionId:'team_123456789abc:m1',hostInstanceId:'host-one',teamId:'team_123456789abc',memberId:'m1',targetId:'wt-owned',cwd:'/owned/member',generation:1,agent:'claude',surface:'orca-worktree',native:{kind:'orca',terminalHandle:'private-native-handle',worktreeId:'private-worktree',runtimeInstanceId:'runtime-incarnation',hostInstanceId:'host-one',cwd:'/owned/member',agent:'claude',owned:true}},
+  const receipt:TeamExternalReceipt={version:1,executionRef:{executionId:'team_123456789abc:m1',hostInstanceId:'host-one',teamId:'team_123456789abc',memberId:'m1',targetId:'wt-owned',cwd:'/owned/member',generation:1,agent,surface:'orca-worktree',native:{kind:'orca',terminalHandle:'private-native-handle',worktreeId:'private-worktree',runtimeInstanceId:'runtime-incarnation',hostInstanceId:'host-one',cwd:'/owned/member',agent,owned:true}},
     state:'awaiting-ack',management:'managed',agentVerified:false,requested:{},applied:{},capabilities:{probe:true,read:true,submit:true,reveal:true,close:true},capabilityRevision:'one',instruction:{status:'written',operationId:'initial-request'},retainWorktree:true,reason:null};
   const journal:TeamExternalJournal={async read(id){return structuredClone(records.get(id)??null);},async compareAndSet(){throw Error('not used');}};
   const save=(value:TeamExternalReceipt)=>records.set(value.executionRef.executionId,{version:1,revision:1,launchFingerprint:'x',receipt:structuredClone(value),operations:[]});save(receipt);
   const runtime={async launch(input:any){calls.push({kind:'launch',input});return structuredClone(receipt);},async probe(input:any){calls.push({kind:'probe',input});return structuredClone(receipt);},async submit(input:any,value:any){calls.push({kind:'submit',input:value});return structuredClone(receipt);},async closeOwned(input:any){calls.push({kind:'close',input});return structuredClone(receipt);},async read(input:any,value:any){calls.push({kind:'read',input:value});return {receipt:structuredClone(receipt),text:'member output',cursor:'next',outcome:'read' as const};},async reveal(input:any){calls.push({kind:'reveal',input});return structuredClone(receipt);},async keys(input:any,id:string,keys:readonly string[]){calls.push({kind:'keys',input:{id,keys}});return structuredClone(receipt);}} as TeamExternalRuntime;
-  const bridge=createTeamRuntimeBridge({journal,runtime,hostInstanceId:'host-one',binding:()=>binding});
-  const input={teamId:'team_123456789abc',memberId:'m1',memberName:'worker',agent:'claude' as const,plan:{surface:'orca-worktree' as const,options:{tmuxMode:false,reuse:'new' as const}},cwd:'/owned/member',targetId:'wt-owned',prompt:'the exact member brief',requestId:'initial-request',effort:{requestText:'task'}};
+  const bridge=createTeamRuntimeBridge({journal,runtime,hostInstanceId:'host-one',binding:()=>binding,...(autoEffortLevel?{autoEffortLevel}:{}),...(extra.codexConfiguredLevels?{codexConfiguredLevels:extra.codexConfiguredLevels}:{})});
+  const input={teamId:'team_123456789abc',memberId:'m1',memberName:'worker',agent,plan:{surface:'orca-worktree' as const,options:{tmuxMode:false,reuse:'new' as const}},cwd:'/owned/member',targetId:'wt-owned',prompt:'the exact member brief',requestId:'initial-request',effort:{requestText:'task'}};
   return {bridge,runtime,input,calls,receipt,records,save,setBinding:(value:TeamRuntimeBinding|null)=>{binding=value;}};
 }
 test('the selected surface, explicit false and durable binding reach the runtime once without exposing native handles',async()=>{
@@ -36,6 +37,38 @@ test('the selected surface, explicit false and durable binding reach the runtime
   expect(f.calls[0]!.input.cwd).toBe('/owned/member');expect(result.state).toBe('awaiting-ack');
   expect(result.ref.handle).toBe('team_123456789abc:m1');expect(JSON.stringify(result)).not.toContain('private-native-handle');
   expect(f.bridge.isCurrent(f.receipt.executionRef)).toBe(true);
+});
+// 「에포트 자동」 for an unpinned member outside the Workroom rides its start (2026-11-14).
+test('an unpinned external member starts with the level planned from its own task; a pin is never re-planned',async()=>{
+  const asked:string[]=[],f=fixture((agent,text)=>{asked.push(`${agent}:${text}`);return 'low';});
+  await f.bridge.start(f.input);
+  expect(asked).toEqual(['claude:task']);expect(f.calls[0]!.input.requested.effort).toBe('low');
+  const pinned=fixture(()=>{throw Error('a pin is never re-planned');});
+  await pinned.bridge.start({...pinned.input,effort:{pinned:'high'}});
+  expect(pinned.calls[0]!.input.requested.effort).toBe('high');
+  // recommend/off plan nothing, and a level the start cannot carry is dropped rather than sent.
+  for(const planned of [null,'xhigh']){
+    const none=fixture(()=>planned);await none.bridge.start(none.input);
+    expect('effort' in none.calls[0]!.input.requested).toBe(false);
+  }
+  const unplanned=fixture();await unplanned.bridge.start(unplanned.input);
+  expect('effort' in unplanned.calls[0]!.input.requested).toBe(false);
+});
+// Codex with no chosen model (2026-12-01): the level rides only when this Mac's configured model is proven for the member folder.
+test('an unpinned Codex member without a model asks this Mac\'s Codex config for its folder and carries only a proven level',async()=>{
+  const folders:string[]=[];
+  const proven=fixture(()=> 'high',{agent:'codex',codexConfiguredLevels:cwd=>{folders.push(cwd);return ['low','medium','high'];}});
+  await proven.bridge.start(proven.input);
+  expect(folders).toEqual(['/owned/member']);expect(proven.calls[0]!.input.requested.effort).toBe('high');
+  for(const levels of [null,['low','medium']]){
+    const unproven=fixture(()=> 'high',{agent:'codex',codexConfiguredLevels:()=>levels});await unproven.bridge.start(unproven.input);
+    expect('effort' in unproven.calls[0]!.input.requested).toBe(false);
+  }
+  const throwing=fixture(()=> 'high',{agent:'codex',codexConfiguredLevels:()=>{throw Error('config unreadable');}});await throwing.bridge.start(throwing.input);
+  expect('effort' in throwing.calls[0]!.input.requested).toBe(false);
+  // A Claude member never asks Codex's config.
+  const claude=fixture(()=> 'low',{codexConfiguredLevels:()=>{throw Error('not asked');}});await claude.bridge.start(claude.input);
+  expect(claude.calls[0]!.input.requested.effort).toBe('low');
 });
 test('a checkout or generation change refuses a new launch before any external write',async()=>{
   const f=fixture();f.setBinding({targetId:'wt-owned',cwd:'/foreign',agent:'claude',surface:'orca-worktree',generation:2,active:true});

@@ -84,3 +84,54 @@ export function teamEffortLevels(agent: AiTerminalAgent, model?: string, surface
 export function teamEffortIsRequest(agent: AiTerminalAgent, surface?: string): boolean {
   return agent === 'hermes' || (!!surface && surface !== 'internal');
 }
+/**
+ * Whether 「에포트 자동」 reaches a member that runs outside the Workroom (2026-11-14). Only its start can carry a level: the
+ * window runs the CLI directly, so no wrapper sees the leader's later instructions. Claude takes `--effort` on every surface
+ * (CLAUDE_CODE_EFFORT_LEVEL in that window's shell still wins, so it reads as a request — teamEffortIsRequest); Codex only
+ * with an explicit catalog model, since that shell's own config may otherwise choose a model without the level. Hermes, agy
+ * and the desktop app get nothing. Only a local team gets here: a remote Teams start is always a Workroom
+ * (src/remoteTeamHost.ts), where the Control-admitted policy decides instead.
+ */
+export function teamExternalAutoEffortApplies(agent: AiTerminalAgent, surface: string, model?: string,
+  /**
+   * Codex without a chosen model (2026-12-01): the levels this Mac's Codex config is proven to offer for the member's folder
+   * (codexEffortModel — config files, profile, provider, base URL and the model's catalog levels), or null when unproven.
+   * cmux, iTerm, Terminal, PowerShell and WSL take no model choice, so before this a Codex member there never got a level.
+   * `-c model_reasoning_effort=<level>` is a per-run override (`codex --help`, codex-cli 0.170.0: «Override a configuration
+   * value that would otherwise be loaded from ~/.codex/config.toml») — nothing is written to config.toml.
+   */
+  codexConfigured?: readonly WorkroomEffortLevel[] | null): boolean {
+  if (!teamExternalSurfaceTakesLevel(surface)) return false;
+  if (agent === 'claude') return true;
+  if (agent !== 'codex') return false;
+  return model ? !!teamCodexEffortLevels(model) : !!codexConfigured;
+}
+/** Herdr (TUI and app) start the bare CLI with only its bypass flag, and Paseo picks its own agent: no level rides them. */
+export function teamExternalSurfaceTakesLevel(surface: string): boolean {
+  return !(surface === 'internal' || surface === 'app' || surface === 'herdr' || surface === 'herdr-app' || surface === 'paseo-app');
+}
+/**
+ * What the team builder's effort cell says when no level is pinned (2026-12-01 audit). `pinnable` is the surface's
+ * teamLaunchSupport().effort. Before this, a surface that takes no pin (cmux, iTerm, Terminal, PowerShell, WSL) always read
+ * 「워크룸에서만 · 그 터미널의 설정을 그대로 씀」, although a Claude member there does start with 「에포트 자동」's level as
+ * `--effort` (teamExternalAutoEffort, src/teamRuntimeBridge.ts). Only the start carries it, so it reads 「첫 요청만」.
+ */
+export type TeamEffortDefaultLabel = 'effortInModel' | 'effortAuto' | 'effortAutoFirst' | 'effortAutoFirstCodex' | 'effortDefault' | 'workroomOnly';
+export function teamEffortDefaultLabel(agent: AiTerminalAgent, surface: string, model: string | undefined, pinnable: boolean): TeamEffortDefaultLabel {
+  if (agent === 'agy' && pinnable) return 'effortInModel';
+  if (surface === 'internal') return pinnable ? 'effortAuto' : 'workroomOnly';
+  if (teamExternalAutoEffortApplies(agent, surface, model || undefined)) return 'effortAutoFirst';
+  // Codex with no chosen model: the start carries the level only when the host proves this Mac's configured model at launch
+  // (teamExternalAutoEffort's codexConfigured), which the builder cannot see — so it says 「모델 확인 시」, not a promise.
+  if (agent === 'codex' && !model && teamExternalSurfaceTakesLevel(surface)) return 'effortAutoFirstCodex';
+  return pinnable ? 'effortDefault' : 'workroomOnly';
+}
+/** The start's level for such a member: the level this Mac's mode planned from the member's task, when it applies. */
+export function teamExternalAutoEffort(input: {agent: AiTerminalAgent; surface: string; model?: string; level: WorkroomEffortLevel | null;
+  /** See teamExternalAutoEffortApplies: Codex without a model, the levels this Mac's config is proven to offer. */
+  codexConfigured?: readonly WorkroomEffortLevel[] | null}): WorkroomEffortLevel | null {
+  if (!input.level || !LMH.includes(input.level) || !teamExternalAutoEffortApplies(input.agent, input.surface, input.model, input.codexConfigured)) return null;
+  if (input.agent !== 'codex') return input.level;
+  const offered = input.model ? teamCodexEffortLevels(input.model) : input.codexConfigured;
+  return offered?.includes(input.level) ? input.level : null;
+}

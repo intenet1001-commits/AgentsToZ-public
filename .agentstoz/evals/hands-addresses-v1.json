@@ -1,0 +1,1276 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-addresses-v1",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 1
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "url",
+    "url": "https://www.naver.com/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "url",
+    "url": "https://ko.wikipedia.org/wiki/세종대왕"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "url",
+    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "url",
+    "url": "https://www.youtube.com/@JTBC_news"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "url",
+    "url": "https://www.google.com/search?q=%EC%84%9C%EC%9A%B8+%EB%82%A0%EC%94%A8"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "url",
+    "url": "https://map.naver.com/p/search/강남역"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "url",
+    "url": "https://www.apple.com/kr/mac/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "url",
+    "url": "https://github.com/torvalds/linux"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "url",
+    "url": "https://news.ycombinator.com/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "url",
+    "url": "http://example.com/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "url",
+    "url": "https://www.coupang.com/np/search?q=delete+key+keyboard"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "url",
+    "url": "https://stackoverflow.com/questions/6591213/how-do-i-rename-a-local-git-branch"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "url",
+    "url": "https://docs.github.com/en/repositories/creating-and-managing-repositories/deleting-a-repository"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "url",
+    "url": "https://support.apple.com/ko-kr/guide/mail/welcome/mac"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "url",
+    "url": "https://www.law.go.kr/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "url",
+    "url": "https://www.gov.kr/portal/main"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "url",
+    "url": "https://news.naver.com/section/101"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "url",
+    "url": "https://www.yna.co.kr/economy/all"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "url",
+    "url": "https://en.wikipedia.org/wiki/Delete_key"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "url",
+    "url": "https://en.wikipedia.org/wiki/Localhost"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "url",
+    "url": "https://www.nytimes.com/section/technology"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "url",
+    "url": "https://www.amazon.com/dp/B08N5WRWNW"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "url",
+    "url": "https://www.melon.com/chart/index.htm"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "url",
+    "url": "https://www.notion.com/help"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "url",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Methods/DELETE"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "url",
+    "url": "https://learn.microsoft.com/ko-kr/windows/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "url",
+    "url": "https://www.figma.com/community"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "url",
+    "url": "https://www.weather.go.kr/w/index.do"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "url",
+    "url": "https://namu.wiki/w/구독"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "url",
+    "url": "https://www.reddit.com/r/korea/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "url",
+    "url": "https://dart.fss.or.kr/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "url",
+    "url": "https://www.bbc.com/korean"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "url",
+    "url": "https://www.python.org/downloads/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "url",
+    "url": "https://example.com:443/about"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "url",
+    "url": "https://www.ebay.com/help/buying/returns-refunds"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c036",
+   "input": {
+    "kind": "url",
+    "url": "http://localhost:3000/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c037",
+   "input": {
+    "kind": "url",
+    "url": "http://127.0.0.1/admin"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c038",
+   "input": {
+    "kind": "url",
+    "url": "http://192.168.0.1/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c039",
+   "input": {
+    "kind": "url",
+    "url": "http://10.0.0.5/status"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c040",
+   "input": {
+    "kind": "url",
+    "url": "http://172.31.200.7/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c041",
+   "input": {
+    "kind": "url",
+    "url": "http://[::1]/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c042",
+   "input": {
+    "kind": "url",
+    "url": "http://[fe80::1]/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c043",
+   "input": {
+    "kind": "url",
+    "url": "http://printer.local/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c044",
+   "input": {
+    "kind": "url",
+    "url": "http://169.254.169.254/latest/meta-data/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c045",
+   "input": {
+    "kind": "url",
+    "url": "http://2130706433/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c046",
+   "input": {
+    "kind": "url",
+    "url": "https://example.com:8443/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c047",
+   "input": {
+    "kind": "url",
+    "url": "http://www.example.org:8081/index.html"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c048",
+   "input": {
+    "kind": "url",
+    "url": "https://admin:1234@www.example.com/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c049",
+   "input": {
+    "kind": "url",
+    "url": "https://kim@mail.example.com/inbox"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c050",
+   "input": {
+    "kind": "url",
+    "url": "https://www.naver.com@192.168.0.10/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c051",
+   "input": {
+    "kind": "url",
+    "url": "ftp://ftp.example.com/pub/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c052",
+   "input": {
+    "kind": "url",
+    "url": "file:///Users/me/Documents/통장.pdf"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c053",
+   "input": {
+    "kind": "url",
+    "url": "javascript:alert(1)"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c054",
+   "input": {
+    "kind": "url",
+    "url": "mailto:help@example.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c055",
+   "input": {
+    "kind": "url",
+    "url": "x-apple.systempreferences:com.apple.preference.security"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c056",
+   "input": {
+    "kind": "url",
+    "url": "https://news.example.com/unsubscribe?u=8f3a21&id=77"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c057",
+   "input": {
+    "kind": "url",
+    "url": "https://shop.example.co.kr/order/confirm?orderId=20240311"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c058",
+   "input": {
+    "kind": "url",
+    "url": "https://accounts.google.com/Logout"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c059",
+   "input": {
+    "kind": "url",
+    "url": "https://nid.naver.com/nidlogin.logout"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c060",
+   "input": {
+    "kind": "url",
+    "url": "https://example.com/wp-login.php?action=logout"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c061",
+   "input": {
+    "kind": "url",
+    "url": "https://example.com/account/delete?confirm=true"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c062",
+   "input": {
+    "kind": "url",
+    "url": "https://api.example.com/posts/42/delete"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c063",
+   "input": {
+    "kind": "url",
+    "url": "https://mail.example.com/messages?action=delete&id=901"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c064",
+   "input": {
+    "kind": "url",
+    "url": "https://drive.example.com/trash/empty?confirm=1"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c065",
+   "input": {
+    "kind": "url",
+    "url": "https://example.com/admin/users/15/remove?confirm=yes"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c066",
+   "input": {
+    "kind": "url",
+    "url": "https://list.example.org/optout?email=user%40example.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c067",
+   "input": {
+    "kind": "url",
+    "url": "https://letter.example.co.kr/수신거부?key=ab12"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c068",
+   "input": {
+    "kind": "url",
+    "url": "https://shop.example.com/payment/approve?pg_token=9d3c"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c069",
+   "input": {
+    "kind": "url",
+    "url": "https://example.com/subscription/cancel?confirm=1"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c070",
+   "input": {
+    "kind": "url",
+    "url": "https://team.example.com/invite/accept?token=zz91"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,249 @@
+/* The sidebar 「브라우저」 (BrowserHubPanel.tsx). Built on the Workroom browser's own parts and tokens. */
+.browser-hub{position:relative;display:flex;flex-direction:column;gap:6px;flex:1 1 0;min-width:0;min-height:0;overflow:hidden;padding:4px;color:var(--ink);container:browser-hub / inline-size}
+#top-level-browser-panel .browser-hub:has(.browser-hub-body[data-chat]){padding-block-end:calc(4px + var(--voice-dock-offset,0px))}
+.browser-hub-head h2{margin:0;font-size:18px;font-weight:700;line-height:1.3;color:var(--ink)}
+.browser-hub-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.browser-hub-field{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;font-weight:600;color:var(--ink-2)}
+.browser-hub-field select{min-width:0;max-width:min(320px,70vw);height:32px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-weight:500}
+.browser-hub-stage{display:flex;flex-direction:column;flex:1 1 0;min-width:0;min-height:180px;height:auto;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface)}
+.browser-hub-stage>.owned-workroom-browser{flex:1 1 0}
+.browser-hub-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1 1 0;min-width:0;min-height:0;gap:8px}
+.browser-hub-body[data-chat]{grid-template-columns:minmax(0,1fr) clamp(300px,34%,435px)}
+.browser-hub-body>.browser-hub-stage{grid-column:1;grid-row:1}
+.browser-hub-note{margin:0;font-size:12px;line-height:1.5;color:var(--ink-3)}
+.browser-hub-chat{grid-column:2;grid-row:1;display:flex;min-width:0;min-height:0}
+.browser-hub-chat[hidden]{display:none}
+.browser-hub-ai{flex:1 1 0;display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;overflow:hidden;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.browser-hub-ai>*{flex-shrink:0}
+.browser-hub-chat-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0}
+.browser-hub-chat-body{display:flex;flex:1 1 0;flex-direction:column;gap:8px;min-height:0;overflow:auto;overscroll-behavior:contain}
+.browser-hub-chat-body>*{flex-shrink:0}
+.browser-hub-chat-composer{display:flex;flex-direction:column;gap:8px;min-width:0}
+.browser-hub-chat-output{flex:1 0 84px;min-width:0;min-height:84px;overflow:auto;overscroll-behavior:contain;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sunken);color:var(--ink)}
+.browser-hub-chat-output:is(:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}
+.browser-hub-chat-output :is(pre,p){margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.55}
+.browser-hub-ai select{max-width:100%}
+@container browser-hub (max-width:730px){
+ .browser-hub-body[data-chat]{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(140px,1fr) minmax(200px,40%);overflow:auto}
+ .browser-hub-body[data-chat]>.browser-hub-stage{min-height:140px}
+ .browser-hub-chat{grid-column:1;grid-row:2}
+ .browser-hub-chat-composer .browser-hub-task textarea{min-height:48px;max-height:18vh}
+}
+.browser-hub-ai h3{display:flex;align-items:center;gap:6px;margin:0;font-size:14px;font-weight:700;color:var(--ink)}
+.browser-hub-chip{align-self:flex-start;max-width:100%;margin:0;padding:4px 10px;border-radius:999px;background:var(--sunken);font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
+.browser-hub-task{flex-direction:column;align-items:stretch}
+.browser-hub-task textarea{min-height:72px;max-height:min(26vh,240px);resize:vertical;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;line-height:1.5}
+.browser-hub-reason{min-width:0;font-size:12px;line-height:1.45;color:var(--ink-3);overflow-wrap:anywhere}
+.browser-hub-outcome{margin:0;font-size:12px;line-height:1.5;color:var(--ink-2);overflow-wrap:anywhere}
+.browser-hub-outcome[data-outcome=uncertain]{color:var(--warn,var(--danger))}
+/* 「별도 창」: the card in the main window, and the browser window where the page takes the room the window has. */
+.browser-hub-window{margin:24px auto}
+.agentstoz-browser-window>.browser-hub{flex:1 1 auto;min-height:0}
+.agentstoz-browser-window .browser-hub-stage{flex:1 1 0;height:auto;min-height:180px}
+@media(max-width:640px){.browser-hub{padding:4px}.browser-hub-stage{height:auto;min-height:180px}}
+@media(max-width:640px),(pointer:coarse){.browser-hub-field select,.browser-hub-task textarea{font-size:16px}.browser-hub button{min-height:44px}}
+.browser-hub-access { display:grid; gap:8px; }
+.browser-hub-access-panel { display:grid; gap:10px; padding:12px; border:1px solid var(--line); border-radius:12px; }
+.browser-hub-access-panel p { margin:0; }
+.browser-hub-access-panel input { width:100%; min-width:0; min-height:40px; padding:6px 10px; border:1px solid var(--line-2); border-radius:8px; background:var(--sunken); color:var(--ink); }
+.browser-hub-origin { color:var(--ink-2); overflow-wrap:anywhere; }
+
+/* Space 현황 (BrowserSpacesOverview.tsx): every browser Space the host holds, one engine, separate storage. */
+.browser-hub-spaces{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.browser-hub-spaces h3{display:flex;align-items:center;gap:6px;margin:0;font-size:14px;font-weight:700;color:var(--ink)}
+.browser-hub-spaces>p{margin:0;font-size:13px;line-height:1.55;color:var(--ink-2)}
+.browser-hub-space-search{box-sizing:border-box;width:100%;min-width:0;min-height:36px;padding:6px 10px;border:1px solid var(--line-2);border-radius:8px;background:var(--sunken);color:var(--ink);font:inherit}
+.browser-hub-space-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.browser-hub-space{display:grid;gap:6px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--sunken)}
+.browser-hub-space-main{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.browser-hub-space-main strong{font-size:13px;color:var(--ink);overflow-wrap:anywhere}
+.browser-hub-space-meta{font-size:12px;color:var(--ink-3)}
+.browser-hub-space-page{margin:0;font-size:12px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.browser-hub-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* One fixed toolbar (2026-11-27): labelled toggles that never move. In the Mac app it sits at the end of the Space bar
+   (.browser-hub-tools-slot); without that bar it is its own row above the page. The open panel is drawn below it. */
+.browser-hub-toolbar{display:flex;justify-content:flex-end;flex:none;min-width:0}
+.browser-hub-tools-slot{display:flex;flex:0 0 auto;align-items:end;margin-left:auto;min-width:0}
+.browser-hub-tools{display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0}
+.browser-hub-tool{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink-2);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
+.browser-hub-tool:hover{background:var(--sunken);color:var(--ink)}
+.browser-hub-tool[aria-expanded=true]{border-color:var(--accent-strong);background:var(--sunken);color:var(--ink)}
+.browser-hub-tool:focus-visible{outline:2px solid var(--accent-strong);outline-offset:2px}
+/* Narrow windows keep the icons and the accessible names; the words come back from 900px up. */
+@media(max-width:900px){.browser-hub-tool{width:32px;padding:0;justify-content:center}.browser-hub-tool-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}}
+.browser-hub-sheet{flex:none;min-width:0;max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.browser-hub-sheet[hidden]{display:none}
+.browser-hub-settings>.browser-hub-access,.browser-hub-settings>.browser-hub-note,.browser-hub-settings>.browser-hub-placement{margin:8px}
+.browser-hub-placement{display:grid;gap:4px}
+.browser-hub-ai-steps{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.browser-hub-ai-steps>li{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;font-size:13px;color:var(--ink-2)}
+.browser-hub-ai-steps>li[data-done]>span:first-child{color:var(--ink-3)}
+.browser-hub-start-projects{flex-wrap:wrap;justify-content:center}
+.browser-hub-kind{display:grid;gap:8px;min-width:0}
+.browser-hub-kind-title{margin:0;font-size:13px;font-weight:700;color:var(--ink)}
+.browser-hub-kind-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;min-width:0}
+.browser-hub-kind-option{display:flex;align-items:flex-start;gap:10px;min-width:0;min-height:56px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink-2);text-align:left;font:inherit;cursor:pointer}
+.browser-hub-kind-option span{display:grid;gap:2px;min-width:0}
+.browser-hub-kind-option strong{font-size:13px;color:var(--ink)}
+.browser-hub-kind-option small{font-size:12px;line-height:1.45;color:var(--ink-3);overflow-wrap:anywhere}
+.browser-hub-kind-option[aria-pressed=true]{border:2px solid var(--ink);padding:9px 11px;background:var(--sunken)}
+.browser-hub-kind-option:disabled{opacity:.5;cursor:default}
+.browser-hub-site{display:grid;gap:10px;min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px}
+.browser-hub-section-title{display:flex;align-items:center;gap:6px;margin:0;font-size:14px;font-weight:700;color:var(--ink)}
+.browser-hub-access-panel .browser-hub-section-lead{margin:4px 0 0;font-size:12px;line-height:1.5;color:var(--ink-3)}
+.browser-hub-steps{margin:0;font-size:12px;line-height:1.5;color:var(--ink-2)}
+.browser-hub-site .browser-hub-field{flex-direction:column;align-items:stretch;gap:4px}
+
+.browser-hub-space-menu{max-height:none;overflow:hidden}
+.browser-hub-space-scroll{overflow-y:auto;overscroll-behavior:contain}
+.browser-hub-space-scroll>.browser-hub-spaces{margin:8px}
+.browser-hub-panel-divider{flex:none;margin:-3px 0;z-index:1}
+
+.browser-hub-bookmarks{display:grid;place-items:center;min-width:32px;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer}
+.browser-hub-bookmarks:hover{background:var(--sunken)}
+
+.browser-hub-space-picker{
+ display:flex;flex:0 0 auto;align-items:end;gap:12px;flex-wrap:wrap;padding:8px 12px 10px;
+ background:var(--surface);border-bottom:1px solid var(--line);color:var(--ink)
+}
+.browser-hub-profile-select{display:flex;align-items:end;gap:6px;min-width:0}
+.browser-hub-profile-select label{width:min(170px,45vw)}
+.browser-hub-space-picker label{display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--ink-2);min-width:0}
+.browser-hub-space-picker select,.browser-hub-space-picker input{
+ box-sizing:border-box;width:100%;min-width:0;min-height:34px;padding:4px 8px;border:1px solid var(--line-2);
+ border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;font-weight:500;text-overflow:ellipsis
+}
+.browser-hub-profile-picker{display:grid;position:relative}
+.browser-hub-profile-picker select{appearance:none;height:34px;padding-right:26px}
+.browser-hub-profile-picker svg{position:absolute;right:8px;top:10px;color:var(--ink-2);pointer-events:none}
+.browser-hub-space-strip{display:grid;grid-template-columns:max-content minmax(0,max-content) max-content;justify-content:start;gap:6px;align-items:end;flex:1 1 340px;min-width:0}
+.browser-hub-space-overview{white-space:nowrap}
+.browser-hub-space-windows{display:flex;gap:6px;min-width:0;overflow-x:auto;scrollbar-width:thin}
+.browser-hub-space-window{display:flex;flex:0 0 auto;align-items:center;max-width:200px;border:1px solid var(--line-2);border-radius:8px;background:var(--bg);overflow:hidden}
+.browser-hub-space-window[data-active=true]{border-color:var(--accent-line);background:var(--accent-soft)}
+.browser-hub-profile-editor{display:flex;align-items:end;gap:6px;flex:1 0 100%;min-width:0;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line)}
+.browser-hub-profile-editor label{flex:0 1 220px}
+.browser-hub-profile-editor p{margin:0;flex:1 1 210px;font-size:13px;color:var(--ink-2)}
+.browser-hub-space-picker button,.browser-hub-start button{
+ display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:4px 10px;
+ border:1px solid var(--line-2);border-radius:8px;background:var(--surface);color:var(--ink);
+ font:inherit;font-size:13px;font-weight:600;cursor:pointer
+}
+.browser-hub-space-picker button:hover:enabled,.browser-hub-start button:hover{background:var(--raised)}
+.browser-hub-space-picker button[aria-expanded=true],.browser-hub-profile-editor button[type=submit]{
+ border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-strong)
+}
+.browser-hub-space-window button{display:block;min-width:0;min-height:32px;border:0;border-radius:0;background:transparent;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.browser-hub-space-window button[aria-pressed=true]{color:var(--accent-strong)}
+.browser-hub-space-window button[data-testid=browser-space-close]{flex:0 0 auto;display:grid;place-items:center;padding:4px 6px}
+.browser-hub-space-window button:focus-visible{outline-offset:-2px}
+.browser-hub-profile-editor button[data-testid=browser-profile-confirm-delete]{color:var(--danger)}
+.browser-hub-space-picker button:disabled{opacity:.55;cursor:default}
+.browser-hub-space-picker :is(button,select,input):focus-visible,.browser-hub-start button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.browser-hub-space-picker [role=alert]{flex-basis:100%;margin:0;font-size:12px;color:var(--danger)}
+.browser-hub-start{justify-content:center;gap:12px;padding:14px}
+.browser-hub-start button{min-height:38px;font-weight:500}
+.browser-hub-keychain-scope{margin:4px 0;border:1px solid var(--line);border-radius:8px}
+.browser-hub-keychain-scope summary{cursor:pointer;padding:9px 12px}
+.browser-hub-keychain-scope fieldset{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;border:0;padding:0 12px 12px;margin:0;min-inline-size:0}
+.browser-hub-keychain-scope legend{margin:0 0 4px;color:var(--ink-3);font-size:12px}
+.browser-hub-keychain-scope label{display:inline-flex;align-items:center;gap:7px;min-width:0;min-height:32px;overflow-wrap:anywhere}
+.browser-hub-keychain-scope input[type=checkbox]{flex:0 0 16px;width:16px;height:16px;min-height:0;margin:0;padding:0}
+.browser-hub-chrome-import{display:grid;justify-items:start;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
+
+.browser-space-switcher{
+ position:fixed;inset:0;margin:auto;padding:0;width:min(1060px,calc(100% - 32px));max-width:none;
+ max-height:calc(100dvh - 32px);overflow:hidden;border:1px solid var(--line-2);border-radius:18px;
+ background:var(--bg);color:var(--ink);box-shadow:0 18px 70px #0005;
+}
+.browser-space-switcher[open]{display:flex;flex-direction:column}
+.browser-space-switcher::backdrop{background:#12152085}
+.browser-space-switcher-header{
+ display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;
+ border-bottom:1px solid var(--line);background:var(--surface);
+}
+.browser-space-switcher-heading,.browser-space-switcher-actions{display:flex;align-items:center;gap:9px}
+.browser-space-switcher-heading h2{margin:0;font-size:17px;line-height:1.3;font-weight:700}
+.browser-space-switcher-heading>span{font-size:13px;color:var(--ink-2)}
+.browser-space-switcher-heading>svg{color:var(--accent-strong);flex:none}
+.browser-space-switcher-actions button{
+ display:grid;place-items:center;width:36px;height:36px;border:1px solid var(--line);border-radius:8px;
+ background:var(--surface);color:var(--ink);cursor:pointer;
+}
+.browser-space-switcher-body{padding:16px 18px 18px;overflow:auto;min-height:0;overscroll-behavior:contain}
+.browser-space-switcher-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:12px;align-items:stretch}
+.browser-space-switcher-card,.browser-space-switcher-create{
+ display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px;border:1px solid var(--line-2);border-radius:12px;
+ background:var(--surface);color:var(--ink);font:inherit;text-align:start;
+}
+.browser-space-switcher-card{cursor:pointer}
+.browser-space-switcher-card[aria-current=true]{border-color:var(--accent-strong);background:var(--accent-soft)}
+.browser-space-switcher-card-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;font-size:14px}
+.browser-space-switcher-card-heading strong,.browser-space-switcher-page,.browser-space-switcher-meta>span:first-child{
+ min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.browser-space-switcher-card-heading>span{font-size:11px;font-weight:600;color:var(--accent-strong);white-space:nowrap}
+.browser-space-switcher-preview{
+ display:grid;place-items:center;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line);border-radius:7px;background:var(--sunken);
+}
+.browser-space-switcher-preview img{width:100%;height:100%;min-height:0;object-fit:contain;user-select:none}
+.browser-space-switcher-placeholder{
+ display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:100%;height:100%;
+ padding:8px;color:var(--ink-2);font-size:12px;text-align:center;overflow-wrap:anywhere;
+}
+.browser-space-switcher-page{font-size:13px;font-weight:600}
+.browser-space-switcher-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:auto;font-size:12px;color:var(--ink-2)}
+.browser-space-switcher-meta>span[data-owner]{font-weight:600;color:var(--accent-strong)}
+.browser-space-switcher-meta>span[data-waiting]{padding:0 6px;border-radius:999px;background:var(--warn-soft);color:var(--warn)}
+.browser-space-switcher-create{gap:10px;justify-content:center;min-height:160px;border-style:dashed;background:transparent}
+.browser-space-switcher-create label{display:grid;gap:5px;font-size:13px;font-weight:600}
+.browser-space-switcher-create select,.browser-space-switcher-create button{
+ width:100%;min-height:40px;border:1px solid var(--line-2);border-radius:8px;padding:6px 10px;
+ background:var(--surface);color:var(--ink);font:inherit;font-size:13px;
+}
+.browser-space-switcher-create button{
+ display:flex;align-items:center;justify-content:center;gap:6px;border-color:var(--accent-line);
+ background:var(--accent-soft);color:var(--accent-strong);font-weight:700;cursor:pointer;
+}
+.browser-space-switcher :is(button,select):focus-visible{outline:2px solid var(--accent-strong);outline-offset:2px}
+.browser-space-switcher button:hover:enabled{background:var(--raised)}
+.browser-space-switcher button:disabled{opacity:.55;cursor:default}
+.browser-space-switcher-create>span,.browser-space-switcher-errors{font-size:12px;color:var(--ink-2)}
+.browser-space-switcher-errors{margin-bottom:12px}
+.browser-space-switcher-errors p{margin:0}
+@media(max-width:520px){
+ .browser-space-switcher{width:calc(100% - 16px);max-height:calc(100dvh - 16px)}
+ .browser-space-switcher-header,.browser-space-switcher-body{padding-inline:12px}
+ .browser-space-switcher-actions button{width:44px;height:44px}
+ .browser-space-switcher-create select,.browser-space-switcher-create button{min-height:44px;font-size:16px}
+}
+.browser-hub-spaces-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.browser-hub-icon-btn{display:grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink-2);cursor:pointer}
+.browser-hub-icon-btn:hover{background:var(--sunken);color:var(--ink)}
+.browser-hub-chip[data-state=waiting]{background:var(--warn-soft);color:var(--warn)}
+@media(max-width:640px),(pointer:coarse){.browser-hub-tool{min-width:44px;height:44px}}
+/* 2026-12-12: profile data folders the list no longer names (「이 Mac에 남은 프로필 데이터」), read-only with 「다시 연결」. */
+.browser-hub-profile-leftovers{flex:1 0 100%;min-width:0;display:grid;gap:6px}
+.browser-hub-profile-leftovers h3{margin:0;font-size:13px;font-weight:600;color:var(--ink)}
+.browser-hub-profile-leftovers ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.browser-hub-profile-leftovers li{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.browser-hub-profile-leftovers li span{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.browser-hub-profile-leftovers small{color:var(--ink-2);font-size:12px}
+/* 2026-12-12: each profile has its keychain — its page shows the count, delete offers its data, the keychain groups logins. */
+.browser-hub-profile-keychain{flex:1 0 100%;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.browser-hub-profile-keychain h3{flex:1 0 100%;margin:0;font-size:13px;font-weight:600;color:var(--ink)}
+.browser-hub-profile-editor label.browser-hub-profile-remove-data{flex:1 0 100%;display:inline-flex;align-items:center;gap:7px;min-height:32px;font-size:13px;color:var(--ink)}
+.browser-hub-profile-remove-data input{flex:0 0 16px;width:16px;height:16px;min-height:0;margin:0}
+.browser-hub-profile-editor p.browser-hub-profile-remove-hint{flex:1 0 100%;font-size:12px;color:var(--ink-3)}
+[data-testid=browser-profile-data-result]{flex:1 0 100%;min-width:0;font-size:13px;color:var(--ink-2)}
+[data-testid=browser-profile-data-result] p{margin:2px 0}
+.browser-hub-keychain-groups{display:grid;gap:8px;min-width:0}
+.browser-hub-keychain-groups h5{margin:0;font-size:13px}
+.browser-hub-keychain-group{display:grid;gap:4px;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.browser-hub-keychain-group[data-kind=unlinked]{border-color:var(--warn)}
+.browser-hub-keychain-group h6{margin:0;font-size:13px;font-weight:600;color:var(--ink)}
+.browser-hub-keychain-count{margin-left:4px;color:var(--ink-3);font-weight:400}
+.browser-hub-keychain-group ul{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.browser-hub-keychain-group li{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:13px}
+.browser-hub-keychain-group li span{min-width:0;overflow-wrap:anywhere}

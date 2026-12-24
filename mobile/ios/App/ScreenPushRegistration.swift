@@ -1,3 +1,4 @@
+import AgentsToZCore
 import CryptoKit
 import Foundation
 import LocalAuthentication
@@ -15,6 +16,11 @@ import UserNotifications
 enum ScreenPushConfig {
     static let endpoint = PushEndpoint(Bundle.main.object(forInfoDictionaryKey: "AgentsToZScreenPushURL") as? String)
     static var isEnabled: Bool { endpoint != nil }
+    static var publicWorkroomEnabled: Bool {
+        let info = Bundle.main.infoDictionary ?? [:]
+        return PublicEnrollmentScope.available(in: info, bundleID: Bundle.main.bundleIdentifier)
+            && info["AgentsToZCommunityWorkroomPush"] as? Bool == true && endpoint == nil
+    }
     static var client: ScreenPushClient { ScreenPushClient(endpoint: endpoint) }
     /// The APNs topic: this app's bundle ID (TestFlight and development installs differ).
     static var topic: String { Bundle.main.bundleIdentifier ?? "" }
@@ -97,15 +103,69 @@ final class ScreenPushCenter {
     private(set) var subscribed: Set<String> = Set(ScreenPushTokens.load().keys)
     /// Mac IDs whose registration names an older APNs token: notifications stop until the person turns them on again.
     private(set) var stale: Set<String> = []
+    /// When this device turned each Mac's notifications on, in this launch only. The Mac counts a new watcher at its next
+    /// push round, so a Cloudflare refusal soon after reads as 「wait」, not as another gate (`ScreenCommunityRefusal.isSettling`).
+    private(set) var turnedOnAt: [String: Date] = [:]
     var tapped: TappedScreenEvent?
+    private(set) var liveReport: LiveReportPush?
+    /// A tapped Workroom notice (응답 필요 / 작업 끝 / 종료), kept only when the Mac this device pinned signed it and named this
+    /// device. RemoteHomeView alone takes it, once, and routes it (`WorkroomPushRoute`): to the saved workspace whose page
+    /// proved it reaches that Mac (`WorkroomPushBindings`), whose page opens the session only after it read that Mac's identity
+    /// again; otherwise it says which Mac it came from and opens nothing. Changes per tap.
+    private(set) var workroomTapID: String?
+    private var workroomTapSlot = WorkroomTapSlot<TappedWorkroomActivity>()
+
+    /// The tap, once; nil when none, already taken or older than ten minutes (`WorkroomTapSlot`).
+    func takeWorkroomTap(now: Date = Date()) -> TappedWorkroomActivity? {
+        workroomTapSlot.take(at: now)
+    }
+
+    func tappedWorkroom(message: String, signature: String) {
+        guard let signed = WorkroomActivityEvent.notificationMessage(message: message, signature: signature) else { return }
+        let now = Date()
+        for mac in ScreenMacStore.load() {
+            guard let pinned = mac.pinned, let device = mac.deviceID, subscribed.contains(mac.pushKey), !stale.contains(mac.pushKey),
+                  let event = WorkroomActivityEvent.open(signed, mac: pinned, device: device, now: now),
+                  let tap = TappedWorkroomActivity(event: event, macName: mac.macName, receivedAt: now) else { continue }
+            workroomTapSlot.put(tap, at: now)
+            workroomTapID = tap.id
+            return
+        }
+        if let tap = PublicWorkroomPushPins.tap(signed, now: now, tokenDigest: currentTokenDigest) {
+            workroomTapSlot.put(tap, at: now)
+            workroomTapID = tap.id
+        }
+    }
+
+    func takeLiveReport(mac: String, report: String) {
+        guard let pending = liveReport, Self.hex(pending.macFingerprint) == mac, pending.report == report else { return }
+        liveReport = nil
+    }
+
+    static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+
+    func tappedLiveReport(message: String, signature: String) {
+        guard message.utf8.count <= 1024, signature.utf8.count <= 88,
+              let bytes = Data(base64Encoded: message), let sig = Data(base64Encoded: signature),
+              let report = try? LiveReportPush.decode(bytes) else { return }
+        let signed = SignedPushMessage(message: bytes, signature: sig)
+        guard ScreenMacStore.load().contains(where: { mac in
+            guard let pinned = mac.pinned, let device = mac.deviceID, subscribed.contains(mac.pushKey),
+                  !stale.contains(mac.pushKey) else { return false }
+            return report.isAddressed(to: device, by: pinned, signed: signed, now: Date())
+        }) else { return }
+        liveReport = report
+    }
 
     @ObservationIgnored private var token: Data?
+    private(set) var currentTokenDigest: Data?
     @ObservationIgnored private var waiters: [CheckedContinuation<Data, Error>] = []
 
     // MARK: APNs token (ScreenPushAppDelegate)
 
     func received(token: Data) {
         self.token = token
+        currentTokenDigest = Data(SHA256.hash(data: token))
         stale = Set(ScreenPushTokens.load().filter { $0.value != token }.keys)
         let waiting = waiters
         waiters = []
@@ -153,6 +213,11 @@ final class ScreenPushCenter {
 
     // MARK: Notifications
 
+    func subscriptionState(for mac: SavedScreenMac) -> WorkroomPushSubscriptionState {
+        let key = mac.pushKey
+        return .init(saved: subscribed.contains(key), tokenChanged: stale.contains(key))
+    }
+
     /// 「알림 받기」: permission, the token, then Face ID to sign the registration with this device's key for that Mac.
     /// Returns what to tell the person.
     func subscribe(_ mac: SavedScreenMac) async -> String {
@@ -172,6 +237,7 @@ final class ScreenPushCenter {
             ScreenPushTokens.save(tokens)
             subscribed.insert(mac.pushKey)
             stale.remove(mac.pushKey)
+            turnedOnAt[mac.pushKey] = Date()
             // Weekly allowance alerts (that Mac's 「휴대폰 알림」) arrive through the same registration; tapping one just opens the app.
             return "\(mac.macName)에 다른 기기가 연결하거나 새 기기가 등록되면 알려 드립니다. 그 Mac에서 「휴대폰 알림」을 켜면 주간 사용량 알림도 옵니다."
         } catch {
@@ -189,6 +255,7 @@ final class ScreenPushCenter {
         ScreenPushTokens.save(tokens)
         subscribed.remove(mac.pushKey)
         stale.remove(mac.pushKey)
+        turnedOnAt[mac.pushKey] = nil
         guard let pinned = mac.pinned, let deviceID else { return "알림을 껐습니다." }
         do {
             try await ScreenPushConfig.client.unregister(macFingerprint: pinned.fingerprint, deviceID: deviceID, token: token)
@@ -287,6 +354,45 @@ final class ScreenPushCenter {
     }
 }
 
+/// A verified Workroom tap: which Mac (fingerprint and this phone's name for it), which session (16-byte hash), turn and kind.
+/// The label stays on the banner. `core` is what the workspace page is handed (`WorkroomPushHandoff`); the page opens that
+/// session only on a host whose identity it read again equals `mac`.
+struct TappedWorkroomActivity: Equatable, Sendable {
+    let mac: String
+    let macName: String
+    let session: String
+    let turn: UInt64
+    let kind: String
+    /// Changes for every tap, so a second tap on the same session is told again.
+    let id: String
+    /// When this phone took the tap; older than ten minutes it is dropped at every hop.
+    let receivedAt: Date
+    let core: WorkroomPushTap
+    let publicWorkspaceScope: WorkroomPushWorkspaceScope?
+    var publicWorkspaceKey: String? { publicWorkspaceScope?.projectKey }
+
+    init?(event: WorkroomActivityEvent, macName: String, receivedAt: Date, publicWorkspaceScope: WorkroomPushWorkspaceScope? = nil) {
+        // The same derivation the Mac's `push.identity` reports (golden-tested in AgentsToZCore), not a second copy of it.
+        mac = WorkroomPushTap.macFingerprint(x963PublicKey: event.macKey)
+        self.macName = macName
+        session = Self.hex(event.session)
+        turn = event.turn
+        kind = event.kind.name
+        id = Self.hex(event.nonce)
+        self.receivedAt = receivedAt
+        self.publicWorkspaceScope = publicWorkspaceScope
+        guard let core = WorkroomPushTap(id: id, mac: mac, session: session, turn: String(turn), kind: kind, receivedAt: receivedAt) else { return nil }
+        self.core = core
+    }
+
+    /// What the phone says when it does not open the Workroom: no saved workspace reaches that Mac, or the page could not.
+    var notice: String {
+        "「\(macName)」의 워크룸 알림입니다. 그 Mac의 작업 공간에서 워크룸을 열어 확인하세요. 다른 Mac의 워크룸은 자동으로 열지 않습니다."
+    }
+
+    private static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+}
+
 extension SavedScreenMac {
     /// This device's ID at that Mac (the fingerprint of its key), read from the Secure Enclave key blob without Face ID.
     var deviceID: Data? {
@@ -297,13 +403,17 @@ extension SavedScreenMac {
     var pushKey: String { id + ":" + (deviceID?.map { String(format: "%02x", $0) }.joined() ?? "") }
 }
 
-/// Receives the APNs token and notification taps. Does nothing unless the build has a push endpoint.
+/// Receives APNs callbacks for the legacy relay and for a community selected at runtime.
 @MainActor final class ScreenPushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        guard ScreenPushConfig.isEnabled || ScreenCommunityAuthority.configured != nil else { return true }
+        let publicCommunity = PublicEnrollmentScope.available(in: Bundle.main.infoDictionary ?? [:],
+                                                              bundleID: Bundle.main.bundleIdentifier)
+        guard ScreenPushConfig.isEnabled || ScreenCommunityAuthority.configured != nil || publicCommunity else { return true }
         UNUserNotificationCenter.current().delegate = self
-        // Only to notice a changed token; this shows no prompt, and a device that never subscribed registers nothing.
-        if !ScreenPushTokens.load().isEmpty { application.registerForRemoteNotifications() }
+        // Refresh a legacy subscription only when its configured relay is present. Public enrollment
+        // requests a token separately, after the user opts in to notifications for a verified scope.
+        if (ScreenPushConfig.isEnabled && !ScreenPushTokens.load().isEmpty) ||
+            (ScreenPushConfig.publicWorkroomEnabled && PublicWorkroomPushPins.needsTokenRefresh) { application.registerForRemoteNotifications() }
         return true
     }
 
@@ -322,6 +432,17 @@ extension SavedScreenMac {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let userInfo = response.notification.request.content.userInfo
+        if let live = userInfo["agentstozLive"] as? [String: Any], let message = live["m"] as? String,
+           let signature = live["s"] as? String {
+            await MainActor.run { ScreenPushCenter.shared.tappedLiveReport(message: message, signature: signature) }
+            return
+        }
+        // A Workroom notice opens that Mac's Workroom; only two base64 strings cross over, checked against the pinned Mac.
+        if let workroom = userInfo["workroom"] as? [String: Any], let message = workroom["m"] as? String,
+           let signature = workroom["s"] as? String {
+            await MainActor.run { ScreenPushCenter.shared.tappedWorkroom(message: message, signature: signature) }
+            return
+        }
         if let notice=userInfo["communityScreenSafety"] as? [String:Any],let payload=notice["payload"] as? String,let signature=notice["signature"] as? String,payload.utf8.count<=4096,signature.utf8.count==86 {
             await MobileScreenCommunity.shared.receiveSafetyNotice(.init(payload:payload,signature:signature));return
         }

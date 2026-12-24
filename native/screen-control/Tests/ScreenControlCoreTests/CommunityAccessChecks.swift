@@ -65,5 +65,15 @@ final class CommunityAccessChecks: XCTestCase {
         body = f.authorization; body["revision"] = true
         XCTAssertThrowsError(try f.reply("authorization", body).authorization(authority: f.authority, now: f.now))
     }
+    func testPhoneInviteReadinessBindsTheIssuerRequestAndCurrentEnrolledMac() throws {
+        let f = Fixture()
+        let fields: [String: Any] = ["version": 1, "profileId": f.profile, "communityId": f.community, "enrollmentId": f.enrollment, "keyEpoch": 1]
+        let verified = try f.reply("phone-invite-ready", fields)
+        try verified.verifyPhoneInviteReadiness(profileID: f.profile, communityID: f.community, enrollmentID: f.enrollment, keyEpoch: 1)
+        XCTAssertThrowsError(try verified.verifyPhoneInviteReadiness(profileID: f.profile, communityID: f.community, enrollmentID: f.enrollment, keyEpoch: 2))
+        XCTAssertThrowsError(try CommunityAccessReply.verify(verified.envelope, authority: f.authority, requestId: UUID().uuidString.lowercased(), now: f.now))
+        let extra = try f.reply("phone-invite-ready", fields.merging(["enabled": true]) { first, _ in first })
+        XCTAssertThrowsError(try extra.verifyPhoneInviteReadiness(profileID: f.profile, communityID: f.community, enrollmentID: f.enrollment, keyEpoch: 1))
+    }
 }
 #endif

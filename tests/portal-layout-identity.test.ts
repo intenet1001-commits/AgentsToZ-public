@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { catalogSettingsEntryLabel } from '../src/remoteControlScreenText';
 
 const portal = readFileSync(new URL('../src/portal-main.tsx', import.meta.url), 'utf8');
 const manager = readFileSync(new URL('../src/PortalManager.tsx', import.meta.url), 'utf8');
+const bookmarkList = readFileSync(new URL('../src/PortalBookmarkList.tsx', import.meta.url), 'utf8');
 const identity = readFileSync(new URL('../src/portalDeviceIdentity.ts', import.meta.url), 'utf8');
 const vitePortal = readFileSync(new URL('../vite.portal.config.ts', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
@@ -118,6 +120,24 @@ describe('기기 신원과 조회 선택은 다른 값이다', () => {
     expect(portal).toContain("activeTab==='ports'&&<div><span>조회 기기</span>");
   });
 
+  // iPhone 13, 2026-12-08 (N3): 「계정 자료 설정」 on 프로젝트·폴더 and 기록 opened a dialog that holds only the shared bookmarks
+  // there. The entry is named for what it opens, and is not drawn where nothing relates to it.
+  test('목록 도구줄의 설정 진입점은 여는 대화상자의 이름을 쓰고, 기록에는 북마크 설정을 두지 않는다', () => {
+    // Deployed portal and the iPhone app: the dialog is the shared bookmarks and their sync — the 북마크 tab's own name for it.
+    expect(catalogSettingsEntryLabel('ports', true)).toBe('북마크 설정');
+    expect(catalogSettingsEntryLabel('memories', true)).toBeNull();
+    expect(bookmarkList).toContain('aria-label="북마크 설정" title="북마크 설정"');
+    expect(manager).toContain("confirmLabel={isDeployedWeb() ? '공유 북마크 동기화' : '저장 후 동기화'}");
+    // A local page: the same dialog holds this browser's registered name and the data connection, on both tabs.
+    expect(catalogSettingsEntryLabel('ports', false)).toBe('계정 자료 설정');
+    expect(catalogSettingsEntryLabel('memories', false)).toBe('계정 자료 설정');
+    // The page asks with the same deployed test the dialog uses, never a fixed label, and draws no empty toolbar.
+    expect(portal).toContain("const catalogSettingsLabel = activeTab === 'bookmarks' ? null : catalogSettingsEntryLabel(activeTab, isDeployedWeb());");
+    expect(portal).toContain("{activeTab!=='bookmarks'&&(activeTab==='ports'||catalogSettingsLabel)&&<div className=\"portal-catalog-toolbar\">");
+    expect(portal).toContain('{catalogSettingsLabel&&<button type="button" data-testid="portal-catalog-settings" onClick={() => setOpenSettings(true)}>{catalogSettingsLabel}</button>}');
+    expect(portal).not.toContain('>계정 자료 설정</button>');
+  });
+
   test('상단 프로젝트 선택은 AWS와 세 가지 시작 정책을 함께 제공한다', () => {
     expect(portal).toContain('어떤 기기의 프로젝트를 볼까요?');
     expect(portal).toContain('data-testid="portal-device-selection-mode"');
@@ -201,10 +221,10 @@ describe('모바일 조작성', () => {
     expect(portal).toContain('aria-atomic="true"');
   });
 
-  test('카드 metadata와 로그인 보안 문구는 장식용 faint 색을 쓰지 않는다', () => {
-    expect(css).toContain('.portal-bookmark-card__visits { color: var(--text-secondary);');
-    expect(css).toContain('.portal-bookmark-card__external { display: inline-flex; color: var(--text-secondary);');
-    expect(css).toContain('.portal-bookmark-card__url { color: var(--text-secondary);');
+  test('북마크 행 metadata와 로그인 보안 문구는 장식용 faint 색을 쓰지 않는다', () => {
+    expect(css).toContain('.portal-bm-url { min-width: 0; overflow: hidden; color: var(--text-secondary);');
+    expect(css).toContain('.portal-bm-meta { flex: 0 0 auto; display: inline-flex; gap: 8px; min-width: 76px; justify-content: flex-end; color: var(--text-secondary);');
+    expect(css).toContain('.portal-bm-count { flex: 0 0 auto; color: var(--text-secondary);');
     expect(css).toContain('.portal-login-card__security { margin: 15px 0 0; color: var(--text-secondary); font-size: 11px;');
   });
 

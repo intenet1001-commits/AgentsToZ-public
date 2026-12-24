@@ -1,6 +1,7 @@
-import {AI_TERMINAL_AGENTS, type AiTerminalAgent} from './aiTerminalProtocol';
+import {AI_TERMINAL_AGENTS, aiTerminalLocalAgent, type AiTerminalAgent} from './aiTerminalProtocol';
 import {TEAM_MODEL_CHOICES, type AiTerminalLaunchModel} from './workroomTeamInstruction';
 import {WORKROOM_AGENT_NAMES} from './workroomPopout';
+import {hermesProviderReadiness, hermesProviderRefusal, type HermesProviderState} from './hermesProviderCredentials';
 
 /**
  * 「Hermes · Claude」와 「Hermes · Codex」 (사용자 요청 2026-10-25: 「헤르메스는 헤르메스에 코덱스, 클로드 둘다 적용할수있으니
@@ -11,7 +12,8 @@ import {WORKROOM_AGENT_NAMES} from './workroomPopout';
  * A variant is the **first** preset of its provider, so updating that list updates the buttons too.
  *
  * Browser-safe: the launch itself is host-only (the model and provider never ride a wire request —
- * src/aiTerminalLaunchArgs.ts, docs/claude/remote-control.md). This module only names the choice.
+ * src/aiTerminalLaunchArgs.ts, docs/claude/remote-control.md). This module only names the choice. A phone names it as
+ * the `hermesVariant` enum on a plain start, only after its Mac answered `launch-choices` (wr-start-choice, 2026-12-01).
  */
 export const HERMES_VARIANTS = ['claude', 'codex'] as const;
 export type HermesVariant = (typeof HERMES_VARIANTS)[number];
@@ -62,8 +64,9 @@ export function launchChoiceTarget(choice: string): {agent: AiTerminalAgent; var
     if (!variant) throw new Error('실행할 AI를 다시 선택하세요.');
     return {agent: 'hermes', variant};
   }
-  if (!(AI_TERMINAL_AGENTS as readonly string[]).includes(choice)) throw new Error('실행할 AI를 다시 선택하세요.');
-  return {agent: choice as AiTerminalAgent};
+  // A generic agent CLI (src/genericAgentCli.ts) is a choice too, offered only by this Mac's own lists when it is installed.
+  if (!aiTerminalLocalAgent(choice)) throw new Error('실행할 AI를 다시 선택하세요.');
+  return {agent: choice};
 }
 export function launchChoiceId(agent: AiTerminalAgent, variant?: HermesVariant | null): WorkroomLaunchChoice {
   return agent === 'hermes' && variant ? `hermes:${variant}` : agent;
@@ -80,26 +83,33 @@ export interface HermesVariantItem {
   label: string;
   provider: string;
   model: string;
-  /** False only when this Mac's Hermes is known to have no credential for that provider. */
+  /** False only when this Mac's Hermes is known to have no usable credential for that provider. */
   available: boolean;
+  /**
+   * Why it is off, when the host knew the provider's state (none, every login signed out, every login waiting on its
+   * limit — src/hermesProviderCredentials.ts) — with the pointer to 「Hermes 로그인」. Absent from older hosts.
+   */
+  reason?: string;
 }
 /**
  * The two items for a launch list. `providers` is the set of provider **names** this Mac's Hermes has credentials for
  * (src/hermesProviderCredentials.ts), or null when that could not be asked — then both are offered rather than hidden
  * on a guess. No secret value takes part in this decision.
  */
-export function hermesVariantItems(providers: ReadonlySet<string> | null): HermesVariantItem[] {
+export function hermesVariantItems(providers: ReadonlySet<string> | null, states?: ReadonlyMap<string, HermesProviderState> | null): HermesVariantItem[] {
   return HERMES_VARIANTS.map(variant => {
-    const provider = HERMES_VARIANT_PROVIDER[variant];
+    const provider = HERMES_VARIANT_PROVIDER[variant], available = !providers || providers.has(provider);
+    const reason = !available && states ? hermesProviderRefusal(provider, hermesProviderReadiness(states, provider)) : null;
     return {variant, choice: `hermes:${variant}` as const, label: launchChoiceLabel(`hermes:${variant}`), provider,
-      model: hermesVariantModel(variant).model, available: !providers || providers.has(provider)};
+      model: hermesVariantModel(variant).model, available, ...(reason ? {reason} : {})};
   });
 }
 
 /**
  * This Mac's own view of the two items (src/hermesVariantsClient.ts ↔ api-server.ts). A separate local path, like
  * 팀 현황: the Workroom DTO and `AiTerminalSummary` gain nothing, so the phone's normalizer has nothing new to reject
- * (docs/claude/remote-control.md). A phone keeps the single Hermes item.
+ * (docs/claude/remote-control.md). A phone offers the variants only after its own Mac answered `launch-choices`
+ * (src/remoteLaunchChoices.ts); a community device and an older Mac keep the single Hermes item.
  */
 export const HERMES_VARIANTS_PATH = '/api/agent-runtime/hermes-variants';
 /** The one start option this Mac's panels add. Never part of a wire request: the host strips it before normalizing. */
@@ -109,31 +119,47 @@ export interface HermesVariantView {
   items: HermesVariantItem[];
   /** Live sessions that were launched as a variant, so a tab can say which one it runs. */
   sessions: HermesVariantSession[];
+  /**
+   * Running sessions launched as plain 「Hermes」 (aiTerminalService.hermesPlainSessions), which a project's Hermes button may
+   * reuse. Positive evidence only: a session in neither list is unknown. An older host sends none.
+   */
+  plainSessions: string[];
   /** False when this Mac could not be asked at all (no Hermes CLI): every item is offered, none is gated. */
   checked: boolean;
 }
 
+/** At most this many plain sessions are kept from one answer (a Mac runs at most 12 Workroom sessions). */
+const HERMES_PLAIN_SESSIONS_MAX = 64;
+
 /** Local data, still normalized: a malformed answer must not reach a picker. */
 export function normalizeHermesVariantView(value: unknown): HermesVariantView {
-  const raw = (value ?? {}) as {items?: unknown; sessions?: unknown; checked?: unknown};
+  const raw = (value ?? {}) as {items?: unknown; sessions?: unknown; plainSessions?: unknown; checked?: unknown};
   const items = (Array.isArray(raw.items) ? raw.items : []).flatMap(entry => {
     const item = (entry ?? {}) as Record<string, unknown>;
     const variant = parseHermesVariant(item.variant);
     if (!variant || typeof item.provider !== 'string' || typeof item.model !== 'string') return [];
+    const available = item.available !== false;
+    const reason = !available && typeof item.reason === 'string' && item.reason.length > 0 && item.reason.length <= 600 ? item.reason : undefined;
     return [{variant, choice: `hermes:${variant}` as const, label: launchChoiceLabel(`hermes:${variant}`),
-      provider: item.provider, model: item.model, available: item.available !== false}];
+      provider: item.provider, model: item.model, available, ...(reason ? {reason} : {})}];
   });
   const sessions = (Array.isArray(raw.sessions) ? raw.sessions : []).flatMap(entry => {
     const session = (entry ?? {}) as Record<string, unknown>;
     const variant = parseHermesVariant(session.variant);
     return variant && typeof session.sessionId === 'string' && session.sessionId ? [{sessionId: session.sessionId, variant}] : [];
   });
-  return {items: items.length ? items : hermesVariantItems(null), sessions, checked: raw.checked === true};
+  // Session IDs only, each once; one the answer also names a variant is not taken for plain.
+  const variantIds = new Set(sessions.map(session => session.sessionId));
+  const plainSessions = [...new Set((Array.isArray(raw.plainSessions) ? raw.plainSessions : [])
+    .filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 160 && !variantIds.has(id)))]
+    .slice(0, HERMES_PLAIN_SESSIONS_MAX);
+  return {items: items.length ? items : hermesVariantItems(null), sessions, plainSessions, checked: raw.checked === true};
 }
 
 /**
- * Takes this Mac's panel start option off a local terminal request. The remaining request is the ordinary DTO, so
- * `normalizeAiTerminalRequest` still refuses the key on any other path (a remote request carrying it is rejected whole).
+ * Takes this Mac's panel start option off a local terminal request; the host passes it on as `launchModel`. The wire key
+ * of the same name (wr-start-choice) is accepted by the service from a remote authority only, so a local request that
+ * kept it would be refused — this split is what lets this Mac's own panels use it.
  */
 export function splitHermesVariantStart(body: unknown): {request: unknown; variant: HermesVariant | null} {
   if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.hasOwn(body, HERMES_VARIANT_START_KEY)) return {request: body, variant: null};

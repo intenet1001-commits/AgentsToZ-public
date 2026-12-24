@@ -7,7 +7,9 @@ import {
   type RemoteControlRelayPairingBootstrap,
 } from '../src/remoteControlRelayContract';
 import {
+  createIndexedDbRemoteControlRelayBootstrapStorage,
   RemoteControlRelayBootstrapVault,
+  RemoteControlRelayBootstrapVaultError,
   type RemoteControlRelayBootstrapStorage,
 } from '../src/remoteControlRelayBootstrapVault';
 import {
@@ -89,6 +91,77 @@ describe('OAuth pairing bootstrap vault', () => {
     const expiredVault = new RemoteControlRelayBootstrapVault({ storage, now: () => now + 1_001 });
     expect(await expiredVault.load(hostId)).toBeNull();
     expect(storage.records.size).toBe(0);
+  });
+
+  test('rejecting an expired scan leaves a newer QR for the same Mac intact', async () => {
+    const storage = new MemoryStorage();
+    const vault = new RemoteControlRelayBootstrapVault({ storage, now: () => now });
+    const current = await pairingUrl();
+    await vault.seal(current);
+    await expect(vault.seal(await pairingUrl('2099-08-30T11:59:59.000Z'))).rejects.toMatchObject({
+      code: 'PAIRING_EXPIRED',
+    });
+    expect(await vault.load(hostId)).toBe(current);
+  });
+
+  test('reports a committed QR when pruning older records fails', async () => {
+    const storage = new MemoryStorage();
+    storage.entries = async () => { throw new Error('INDEXED_DB_FAILED'); };
+    const vault = new RemoteControlRelayBootstrapVault({ storage, now: () => now });
+    const url = await pairingUrl();
+    expect(await vault.seal(url)).toBe(hostId);
+    expect(await vault.load(hostId)).toBe(url);
+  });
+
+  test('rejects a rolled-back write even after the request reports success', async () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    const write: { onsuccess?: () => void } = {};
+    let refusal: DOMException | undefined;
+    let requestsSucceeded = 0;
+    const transaction: { onabort?: () => void; oncomplete?: () => void; objectStore(): unknown } = {
+      objectStore: () => ({
+        put: () => {
+          if (refusal) throw refusal;
+          queueMicrotask(() => {
+            write.onsuccess?.();
+            requestsSucceeded += 1;
+            transaction.onabort?.();
+          });
+          return write;
+        },
+      }),
+    };
+    const database = { close() {}, transaction: () => transaction };
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      value: {
+        open: () => {
+          const request: { onsuccess?: () => void; result: typeof database } = { result: database };
+          queueMicrotask(() => request.onsuccess?.());
+          return request;
+        },
+      },
+    });
+
+    try {
+      const storage = createIndexedDbRemoteControlRelayBootstrapStorage();
+      await expect(storage.write(hostId, {})).rejects.toMatchObject({
+        name: 'RemoteControlRelayBootstrapVaultError', code: 'INDEXED_DB_FAILED',
+      });
+      expect(requestsSucceeded).toBe(3);
+
+      refusal = new DOMException('The object can not be cloned.', 'DataCloneError');
+      const uncloneable = storage.write(hostId, {});
+      await expect(uncloneable).rejects.toBeInstanceOf(RemoteControlRelayBootstrapVaultError);
+      await expect(uncloneable).rejects.toMatchObject({
+        code: 'INDEXED_DB_KEY_STORAGE_UNAVAILABLE',
+        message: expect.stringContaining('이 기기에서 암호화 키를 저장하지 못했습니다'),
+      });
+      expect(requestsSucceeded).toBe(3);
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);
+      else Reflect.deleteProperty(globalThis, 'indexedDB');
+    }
   });
 
   test('keeps one sealed bootstrap per Mac instead of overwriting the first', async () => {

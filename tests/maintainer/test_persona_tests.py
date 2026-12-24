@@ -103,7 +103,12 @@ class PersonaRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing or linked test"):
             self.run_main()
         (self.root / "tests/real.test.ts").write_text("// fixture\n", encoding="utf-8")
-        (self.root / "tests/linked.test.ts").symlink_to(self.root / "tests/real.test.ts")
+        try:
+            (self.root / "tests/linked.test.ts").symlink_to(self.root / "tests/real.test.ts")
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            self.skipTest("Windows symlink creation needs Developer Mode or elevation")
         self.catalog([{"id": "p", "goal": "g", "tests": ["linked.test.ts"]}])
         with self.assertRaisesRegex(ValueError, "Missing or linked test"):
             self.run_main()

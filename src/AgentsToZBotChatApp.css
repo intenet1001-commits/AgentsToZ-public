@@ -1,0 +1,111 @@
+/* 아젠투지봇 대화 창. Tokens only (src/appearanceTokens.css); no color literals. */
+.botchat-app {
+  display:grid; grid-template-columns:minmax(200px,260px) minmax(0,1fr);
+  height:100vh; height:100dvh; overflow:hidden;
+  background:var(--bg); color:var(--ink); font-family:var(--font-sans); font-size:14px;
+}
+.botchat-app button,.botchat-app textarea { font:inherit; color:inherit; }
+.botchat-app button:focus-visible,.botchat-app textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+.botchat-list { display:flex; flex-direction:column; min-height:0; overflow:auto; background:var(--surface); border-right:1px solid var(--line); padding:12px 8px; gap:4px; }
+.botchat-list__head { padding:4px 8px 8px; }
+.botchat-list__head h1 { margin:0; font-size:15px; font-weight:650; }
+.botchat-list__items,.botchat-conversations { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
+.botchat-conversations { margin:2px 0 8px 22px; }
+.botchat-item,.botchat-conversation { display:flex; align-items:center; gap:8px; width:100%; min-height:44px; padding:6px 8px; border:0; border-radius:8px; background:transparent; text-align:left; cursor:pointer; }
+.botchat-conversation { min-height:36px; font-size:13px; justify-content:space-between; }
+.botchat-item:hover,.botchat-conversation:hover { background:var(--hover); }
+.botchat-item[aria-current="page"],.botchat-conversation[aria-current="page"] { background:var(--selected); }
+.botchat-item__icon { flex:none; color:var(--text-muted); }
+.botchat-item__body { display:flex; flex-direction:column; min-width:0; flex:1; }
+.botchat-item__name,.botchat-conversation__title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:550; }
+.botchat-conversation__title { font-weight:450; min-width:0; }
+.botchat-item__meta,.botchat-conversation__state { font-size:12px; color:var(--text-muted); }
+.botchat-conversation__state { flex:none; }
+
+.botchat-view { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.botchat-center { flex:1; display:flex; align-items:center; justify-content:center; padding:24px; text-align:center; color:var(--text-muted); }
+.botchat-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:14px 16px 10px; border-bottom:1px solid var(--line); }
+.botchat-head__title { min-width:0; }
+.botchat-head h2 { margin:0; font-size:16px; font-weight:650; overflow-wrap:anywhere; }
+.botchat-head__sub { margin:2px 0 0; font-size:12px; color:var(--text-muted); }
+.botchat-head__actions { display:flex; gap:8px; flex:none; }
+
+.botchat-button { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:6px 12px; border:1px solid var(--line); border-radius:10px; background:transparent; cursor:pointer; }
+.botchat-button:hover:not(:disabled) { background:var(--hover); }
+.botchat-button:disabled { opacity:.5; cursor:default; }
+.botchat-button--send { background:var(--accent); color:var(--text-on-accent); border-color:var(--accent); min-height:44px; }
+.botchat-button--send:hover:not(:disabled) { background:var(--accent); opacity:.9; }
+.botchat-link { border:0; background:transparent; padding:0; color:var(--accent); text-decoration:underline; cursor:pointer; }
+
+.botchat-messages { list-style:none; margin:0; padding:16px; flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:10px; }
+.botchat-intro { margin:auto 0; padding:16px; border:1px dashed var(--line); border-radius:12px; color:var(--text-secondary); }
+.botchat-intro p { margin:0; }
+.botchat-intro__small { margin-top:6px !important; font-size:12px; color:var(--text-muted); }
+.botchat-msg { display:flex; flex-direction:column; max-width:min(720px,86%); gap:4px; }
+.botchat-msg--user { align-self:flex-end; align-items:flex-end; }
+.botchat-msg--bot,.botchat-msg--question { align-self:flex-start; align-items:flex-start; }
+.botchat-msg__bubble { padding:10px 12px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.5; }
+.botchat-msg--user .botchat-msg__bubble { background:var(--accent); color:var(--text-on-accent); border-bottom-right-radius:4px; }
+.botchat-msg--bot .botchat-msg__bubble { background:var(--surface); border:1px solid var(--line); border-bottom-left-radius:4px; }
+.botchat-msg--question .botchat-msg__bubble { background:var(--surface); border:1px solid var(--warn); font-family:var(--font-mono); font-size:12px; }
+.botchat-msg__meta { font-size:11px; color:var(--text-muted); }
+.botchat-msg__action { min-height:32px; }
+.botchat-notice,.botchat-working { align-self:center; max-width:90%; font-size:12px; color:var(--text-muted); text-align:center; white-space:pre-wrap; }
+.botchat-end { height:1px; }
+
+.botchat-memory { border-bottom:1px solid var(--line); padding:10px 16px; display:flex; flex-direction:column; gap:6px; background:var(--surface); }
+.botchat-memory__hint { margin:0; font-size:12px; color:var(--text-secondary); }
+.botchat-memory__input { min-height:88px; max-height:40vh; resize:vertical; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:var(--bg); }
+.botchat-memory__row { display:flex; gap:8px; align-items:center; justify-content:flex-end; flex-wrap:wrap; }
+.botchat-memory__count { margin-right:auto; font-size:11px; color:var(--text-muted); }
+.botchat-memory__count--over { color:var(--danger); }
+.botchat-memory__saved { font-size:12px; color:var(--text-secondary); }
+
+.botchat-composer { border-top:1px solid var(--line); padding:10px 16px 14px; display:flex; flex-direction:column; gap:6px; }
+.botchat-composer__row { display:flex; gap:8px; align-items:flex-end; }
+.botchat-composer__input { flex:1; min-height:44px; max-height:200px; resize:vertical; padding:10px 12px; border:1px solid var(--line); border-radius:12px; background:var(--bg); }
+.botchat-composer__input:disabled { opacity:.6; }
+.botchat-note { margin:4px 8px; font-size:12px; color:var(--text-muted); }
+.botchat-note--alert { color:var(--danger); }
+.botchat-button--primary { background:var(--accent); color:var(--text-on-accent); border-color:var(--accent); }
+.botchat-button--primary:hover:not(:disabled) { background:var(--accent); opacity:.9; }
+.botchat-note .botchat-button, .botchat-center .botchat-button { margin-top:8px; }
+.botchat-note--alert .botchat-button { margin:6px 0 0; color:var(--text); }
+
+.botchat-routines { max-height:55vh; overflow-y:auto; }
+.botchat-routines__list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+.botchat-routine { border:1px solid var(--line); border-radius:10px; padding:8px 10px; background:var(--bg); display:flex; flex-direction:column; gap:3px; }
+.botchat-routine__head { display:flex; gap:8px; align-items:center; }
+.botchat-routine__title { font-weight:600; margin-right:auto; overflow-wrap:anywhere; }
+.botchat-routine__state { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid var(--line); color:var(--text-secondary); white-space:nowrap; }
+.botchat-routine__state--active { color:var(--text); }
+.botchat-routine__state--needs-human { color:var(--danger); border-color:currentColor; }
+.botchat-routine__meta, .botchat-routine__reason { margin:0; font-size:12px; color:var(--text-secondary); }
+.botchat-routine__prompt { margin:0; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:5.5em; overflow:hidden; }
+.botchat-routine__actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; justify-content:flex-end; }
+.botchat-routines__ended summary { cursor:pointer; font-size:12px; color:var(--text-secondary); margin:4px 0; }
+.botchat-routines__form { display:flex; flex-direction:column; gap:8px; border-top:1px solid var(--line); padding-top:8px; }
+.botchat-routines__field { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--text-secondary); }
+.botchat-routines__grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; }
+.botchat-routines__input { padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; font-size:13px; }
+.botchat-routines__consent { display:flex; gap:6px; align-items:flex-start; font-size:12px; color:var(--text-secondary); }
+.botchat-routines__hint { margin:0; font-size:12px; color:var(--text-secondary); }
+@media (max-width:640px), (pointer:coarse) {
+  .botchat-app .botchat-composer__input, .botchat-app .botchat-memory__input, .botchat-app .botchat-routines__input { font-size:16px; }
+}
+@media (max-width:640px) {
+  .botchat-app { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); }
+  .botchat-list { max-height:34vh; border-right:0; border-bottom:1px solid var(--line); }
+}
+
+.botchat-list__section { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 8px; padding:4px 6px; font-size:12px; color:var(--text-muted); }
+.botchat-list__section .botchat-link { display:inline-flex; align-items:center; gap:4px; min-height:32px; }
+.botchat-create { min-height:0; overflow:auto; padding:0 16px 16px; }
+.botchat-embedded { flex:1; }
+.botchat-embedded .botchat-head { flex-wrap:wrap; }
+.botchat-embedded .botchat-head__actions { flex-wrap:wrap; flex-shrink:1; }
+.botchat-embedded .botchat-composer__input { min-width:0; }
+@media (max-width:640px), (pointer:coarse) {
+  .botchat-embedded textarea { font-size:16px; }
+}

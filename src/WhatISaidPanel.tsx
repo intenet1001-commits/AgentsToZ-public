@@ -28,7 +28,8 @@ import { IncrementalListMore, useIncrementalRender } from './components/Incremen
 export const WHAT_I_SAID_SOURCE_URL = 'http://127.0.0.1:3001/api/what-i-said/feed';
 
 export type WhatISaidLanguage = 'ko' | 'en';
-export type WhatISaidAgent = 'claude' | 'codex';
+export type WhatISaidAgent = 'claude' | 'codex' | 'antigravity';
+const WHAT_I_SAID_AGENT_LABELS: Record<WhatISaidAgent, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 export type WhatISaidRetention = 30 | 90 | 365 | 'forever';
 export type WhatISaidPromptOrigin = 'human' | 'agentstoz' | 'unknown';
 
@@ -382,7 +383,7 @@ export function normalizeWhatISaidListPage(payload: unknown): WhatISaidListPage 
       const seq = sequenceText(item.seq);
       const recordedAt = nullableString(item.recordedAt);
       const text = typeof item.text === 'string' ? item.text : null;
-      const agent = item.agent === 'claude' || item.agent === 'codex' ? item.agent : null;
+      const agent = typeof item.agent === 'string' && Object.hasOwn(WHAT_I_SAID_AGENT_LABELS, item.agent) ? item.agent as WhatISaidAgent : null;
       if (!id || seq === null || !recordedAt || text === null || !agent) {
         const error = new Error('What I said 목록 응답이 올바르지 않습니다.') as Error & { code?: string };
         error.code = 'WHAT_I_SAID_RESPONSE_INVALID';
@@ -639,7 +640,7 @@ export function whatISaidConnectionBundle(accessKey: string): string {
 const copy = {
   ko: {
     title: '내가 한 말',
-    intro: 'Claude·Codex에 보낸 사용자 메시지를 모았습니다. 답변·도구 기록은 제외하며, 앱 복사와 입력 경로를 표시합니다. 일반 메시지도 사람이 직접 작성했는지는 확정하지 않습니다.',
+    intro: 'Claude·Codex·Antigravity에 보낸 사용자 메시지를 모았습니다. 답변·도구 기록은 제외하며, 앱 복사와 입력 경로를 표시합니다. 일반 메시지도 사람이 직접 작성했는지는 확정하지 않습니다.',
     localOnly: '이 기기에만 저장되어 있습니다. 수동 동기화하면 같은 장기기억을 쓰는 다른 Mac에서도 조회됩니다.',
     // ⚠️ 원격 적재가 켜지면 위 문장은 더 이상 참이 아니다. 문구를 함께 바꾸지 않으면
     // 앱이 거짓말을 하게 되므로 배지는 항상 실제 상태를 따라간다.
@@ -717,7 +718,7 @@ const copy = {
     captureNow: '새로 오간 대화만 가져오기',
     syncSelected: '프롬프트 일괄 수집·동기화',
     syncSelectedCount: (count: number) => `선택한 ${count}개 기억 수집·동기화`,
-    syncSelectedHelp: '리멤버세션을 하지 않았어도 선택한 장기기억의 Claude·Codex 프롬프트를 지금 수집하고 Supabase에 올립니다.',
+    syncSelectedHelp: '리멤버세션을 하지 않았어도 선택한 장기기억의 Claude·Codex·Antigravity 프롬프트를 지금 수집하고 Supabase에 올립니다.',
     selectMemories: '수집할 장기기억 · 여러 개 선택',
     selectAll: '전체 선택',
     clearSelection: '선택 해제',
@@ -729,6 +730,7 @@ const copy = {
       WHAT_I_SAID_BACKFILL_UNREADABLE: '일부 대화 파일을 읽지 못했습니다.',
       WHAT_I_SAID_SYNC_DEFERRED: '이번 요청 시간 안에 시작하지 못했습니다.',
       WHAT_I_SAID_CAPTURE_DISABLED: '프롬프트 저장을 먼저 켜세요.',
+      WHAT_I_SAID_REMOTE_AGENT_UNSUPPORTED: 'Supabase가 아직 Antigravity 기록을 받지 않아 그 앞까지만 올렸습니다. 데이터베이스 업데이트 SQL을 적용하면 이어서 올립니다.',
     } as Partial<Record<string, string>>,
     syncResumeHint: '다시 요청하면 이어서 진행합니다.',
     syncUploadFailed: (detail: string) => `업로드 실패: ${detail}`,
@@ -778,7 +780,7 @@ const copy = {
     projectFilter: '장기기억 필터',
     allProjects: '모든 장기기억',
     agentFilter: '에이전트 필터',
-    allAgents: 'Claude와 Codex',
+    allAgents: '모든 AI',
     originFilter: '입력 출처 필터',
     allOrigins: '모든 입력 출처',
     humanOrigin: '일반 메시지',
@@ -829,7 +831,7 @@ const copy = {
   },
   en: {
     title: 'What I said',
-    intro: 'User messages sent to Claude and Codex, excluding replies and tool traffic. App-copy and input-source evidence are shown. A general message does not prove that a person wrote it directly.',
+    intro: 'User messages sent to Claude, Codex and Antigravity, excluding replies and tool traffic. App-copy and input-source evidence are shown. A general message does not prove that a person wrote it directly.',
     localOnly: 'Prompts exist only on this device. Manual sync makes them available on another Mac using the same memory.',
     remoteOn: 'Prompts are shared through Supabase by long-term memory. Only excluded memories stay out.',
     remoteCopiesRemain: (count: number) => `Automatic upload is off, but ${count.toLocaleString()} memory-scoped copies remain in Supabase.`,
@@ -905,7 +907,7 @@ const copy = {
     captureNow: 'Import only what is new',
     syncSelected: 'Collect and sync prompts in bulk',
     syncSelectedCount: (count: number) => `Collect and sync ${count} selected memories`,
-    syncSelectedHelp: 'Even without Remember session, this captures Claude and Codex prompts for the selected memories and uploads them to Supabase now.',
+    syncSelectedHelp: 'Even without Remember session, this captures Claude, Codex and Antigravity prompts for the selected memories and uploads them to Supabase now.',
     selectMemories: 'Memories to collect · select multiple',
     selectAll: 'Select all',
     clearSelection: 'Clear selection',
@@ -921,6 +923,7 @@ const copy = {
       WHAT_I_SAID_BACKFILL_UNREADABLE: 'Some transcript files could not be read.',
       WHAT_I_SAID_SYNC_DEFERRED: 'Not started within this request.',
       WHAT_I_SAID_REMOTE_PUSH_FAILED: 'Upload to Supabase failed.',
+      WHAT_I_SAID_REMOTE_AGENT_UNSUPPORTED: 'Supabase does not accept Antigravity prompts yet, so the upload stopped before them. Apply the database update SQL and it continues.',
     } as Partial<Record<string, string>>,
     syncResumeHint: 'Request it again to continue.',
     // The raw upload error comes from the server or Supabase and may be Korean.
@@ -971,7 +974,7 @@ const copy = {
     projectFilter: 'Long-term memory filter',
     allProjects: 'All memories',
     agentFilter: 'Agent filter',
-    allAgents: 'Claude and Codex',
+    allAgents: 'All AIs',
     originFilter: 'Input origin filter',
     allOrigins: 'All input origins',
     humanOrigin: 'General message',
@@ -2549,6 +2552,7 @@ export function WhatISaidPanel({ projects, language, visible, onOpenUserProfile 
                   <option value="all">{t.allAgents}</option>
                   <option value="claude">Claude</option>
                   <option value="codex">Codex</option>
+                  <option value="antigravity">Antigravity</option>
                 </select>
               </label>
               <label className="min-w-0 max-w-full flex-[0_1_auto]" htmlFor={`${idPrefix}-origin-filter`}>
@@ -2636,7 +2640,7 @@ export function WhatISaidPanel({ projects, language, visible, onOpenUserProfile 
                       <li key={item.id}>
                         <article className="flex flex-col gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] px-3.5 py-3">
                           <header className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className={`${CHIP_CLASS} font-bold ${item.agent === 'claude' ? 'bg-[var(--violet-soft)] text-[var(--violet)]' : 'bg-[var(--ok-soft)] text-[var(--ok)]'}`}>{item.agent === 'claude' ? 'Claude' : 'Codex'}</span>
+                            <span className={`${CHIP_CLASS} font-bold ${item.agent === 'claude' ? 'bg-[var(--violet-soft)] text-[var(--violet)]' : item.agent === 'antigravity' ? 'bg-[var(--info-soft)] text-[var(--info)]' : 'bg-[var(--ok-soft)] text-[var(--ok)]'}`}>{WHAT_I_SAID_AGENT_LABELS[item.agent]}</span>
                             <span
                               className={`${CHIP_CLASS} font-semibold ${item.promptOrigin === 'agentstoz'
                                 ? 'bg-[var(--info-soft)] text-[var(--info)]'

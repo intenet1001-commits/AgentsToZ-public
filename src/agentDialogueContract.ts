@@ -13,7 +13,7 @@ export const AGENT_DIALOGUE_MAX_WAIT_MS = 30_000;
 export type AgentDialogueTarget = {target:'ops';portId?:never} | {portId:string;target?:never};
 export type AgentDialogueOperation = 'peers'|'create'|'invitations'|'join'|'invite'|'send'|'wait'|'leave'|'close'
   |'pair'|'pair-revoke'|'pairings'|'community-join'|'community-leave'|'community-status';
-export type AgentDialogueMessageKind = 'question'|'answer'|'observation'|'build-receipt';
+export type AgentDialogueMessageKind = 'question'|'answer'|'observation'|'build-receipt'|'announcement';
 export interface AgentDialogueRequest {
   operation:AgentDialogueOperation;
   source:AgentDialogueTarget;
@@ -75,12 +75,15 @@ export function parseAgentDialogueRequest(raw:unknown):AgentDialogueRequest{
   if(action==='invite')out.endpointId=uuid(raw.endpointId,'endpointId');
   if(action==='pair'||action==='pair-revoke')out.peerEndpointId=uuid(raw.peerEndpointId,'peerEndpointId');
   if(action==='send'){
-    if(!['question','answer','observation','build-receipt'].includes(String(raw.kind)))fail('kind');
+    if(!['question','answer','observation','build-receipt','announcement'].includes(String(raw.kind)))fail('kind');
     if(typeof raw.text!=='string'||!raw.text.trim()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(raw.text))fail('text');
     const text=raw.text.replace(/\r\n?/g,'\n').trim();
     if(new TextEncoder().encode(text).length>AGENT_DIALOGUE_MAX_BODY_BYTES)fail('text');
     out.kind=raw.kind as AgentDialogueMessageKind;out.text=text;
-    if(raw.toParticipantIds!==undefined)out.toParticipantIds=uuids(raw.toParticipantIds,'toParticipantIds',AGENT_DIALOGUE_MAX_PEERS);
+    if(raw.toParticipantIds!==undefined){
+      if(out.kind==='announcement')fail('toParticipantIds');
+      out.toParticipantIds=uuids(raw.toParticipantIds,'toParticipantIds',AGENT_DIALOGUE_MAX_PEERS);
+    }
   }
   if(action==='wait'){
     if(!Number.isSafeInteger(raw.afterSeq)||Number(raw.afterSeq)<0)fail('afterSeq');

@@ -5,9 +5,11 @@ import {lstat,mkdir,readFile,realpath,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {homedir} from 'node:os';
 import {TesterAgentStore,type TesterReceipt} from './testerAgentStore';
-import {parseTesterRequest,testerActive,TesterError,TESTER_PERSONA_PROFILE,TESTER_EXPLORATION_CLASS,type TesterPersonaSummary,type TesterTarget,type TesterRequest,type TesterResult,type TesterStatus,type TesterReport,type TesterRun,type TesterProposal,type TesterGaps,type TesterClickSweepJob} from './testerAgentContract';
+import {isFreshSetOperation,parseTesterRequest,testerActive,TesterError,TESTER_PERSONA_PROFILE,TESTER_EXPLORATION_CLASS,type TesterPersonaSummary,type TesterTarget,type TesterRequest,type TesterResult,type TesterStatus,type TesterReport,type TesterRun,type TesterProposal,type TesterGaps,type TesterClickSweepJob,type TesterFreshSetJob} from './testerAgentContract';
 import {readProjectTesterSets} from './testerSetsReader';
+import {freshSetPreflightMessage} from './testerFreshSet';
 import {pythonCommandName} from './pythonExecutable';
+import {testerReportForAgent} from './testerAgentView';
 import {readTesterImprovements,recordTesterImprovement} from './testerImprovementJournal';
 
 /**
@@ -25,6 +27,8 @@ export interface ResolvedTesterTarget {root:string; label:string; targets:{id:st
 export interface TesterInvocation {owner:string; authorize:()=>Promise<void>; executionAllowed:()=>boolean}
 export interface TesterHostDependencies {
   directory:string; runner:string; python:()=>string|null;
+  /** Why `python()` found nothing; `mac-developer-tools`: only the macOS stub was there, left unrun. */
+  pythonUnavailableReason?:()=>string|null;
   resolve:(target:TesterTarget)=>Promise<ResolvedTesterTarget>;
   /** Registered main-project metadata can avoid the execution inventory/Git scan. */
   resolveSets?:(target:TesterTarget)=>Promise<ResolvedTesterTarget|null>;
@@ -35,6 +39,7 @@ export interface TesterHostDependencies {
    */
   localUrl?:(target:TesterTarget)=>Promise<string|null>;
 }
+interface ActiveFreshSet {job:TesterFreshSetJob;child?:ChildProcess}
 const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
 const runId=()=>new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z')+'-'+randomUUID().slice(0,8);
 function safeText(value:unknown,root:string,limit=1500):string {
@@ -48,10 +53,30 @@ function projectReport(raw:unknown,root:string,detail=false):TesterReport|null {
   const timestamp=(v:unknown)=>typeof v==='string'&&v.length<40&&Number.isFinite(Date.parse(v));
   const fingerprint=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{40,64}$/.test(v)?v:undefined;
   if(!r||typeof r.runId!=='string'||!/^\d{8}T\d{6}Z-[a-f0-9]{8}$/.test(r.runId)||!timestamp(r.startedAt)||!Array.isArray(r.checks)||r.checks.length>96||!['running','passed','failed','blocked','interrupted'].includes(r.state)||r.checks.some(c=>!c||typeof c!=='object'))return null;
-  let budget=16000;
+  // Reserve diagnostic space for every failure before spending a separate UI log budget.
+  // The end of an output is kept, because that is where a program says why it stopped.
+  const details=new Map<unknown,{output?:string;failure?:string}>();
+  if(detail){
+    let failureBudget=16000, outputBudget=16000;
+    const failed=r.checks.filter(c=>c.state!=='passed'&&typeof c.failure==='string'&&c.failure.trim());
+    const perFailure=Math.max(1,Math.min(2000,Math.floor(failureBudget/Math.max(1,failed.length))));
+    const outputChecks=r.checks.filter(c=>c.state!=='passed'&&typeof c.output==='string'&&c.output);
+    const perOutput=Math.max(1,Math.min(2000,Math.floor(outputBudget/Math.max(1,outputChecks.length))));
+    const take=(value:unknown,max:number,end:boolean,kind:'failure'|'output')=>{
+      const text=safeText(value,root,Infinity),budget=kind==='failure'?failureBudget:outputBudget;
+      const size=Math.min(max,budget),cut=size<=0?'':end?text.slice(-size):text.slice(0,size);
+      if(kind==='failure')failureBudget-=cut.length;else outputBudget-=cut.length;
+      return cut;
+    };
+    for(const c of [...r.checks].sort((a,b)=>Number(a.state==='passed')-Number(b.state==='passed'))){
+      const failure=c.state!=='passed'&&typeof c.failure==='string'?take(c.failure,perFailure,false,'failure'):'';
+      const output=take(c.output,c.state==='passed'?2000:perOutput,true,'output');
+      details.set(c,{...(failure?{failure}:{}),...(output?{output}:{})});
+    }
+  }
   return {runId:r.runId,state:r.state,profile:safeText(r.profile,root,64),startedAt:r.startedAt,finishedAt:timestamp(r.finishedAt)?r.finishedAt:undefined,sourceUnchanged:typeof r.sourceUnchanged==='boolean'?r.sourceUnchanged:undefined,
     source:r.source?{commit:fingerprint(r.source.commit),fingerprint:fingerprint(r.source.fingerprint)}:undefined,
-    checks:r.checks.map(c=>{const output=detail?safeText(c.output,root,Math.min(2000,budget)):undefined;budget-=output?.length??0;return {id:safeText(c.id,root,64),state:safeText(c.state,root,40),reason:safeText(c.reason,root,300),durationSeconds:typeof c.durationSeconds==='number'&&Number.isFinite(c.durationSeconds)&&c.durationSeconds>=0?c.durationSeconds:undefined,evidence:safeText(c.evidence,root,120),...(output?{output}:{})};}),
+    checks:r.checks.map(c=>({id:safeText(c.id,root,64),state:safeText(c.state,root,40),reason:safeText(c.reason,root,300),durationSeconds:typeof c.durationSeconds==='number'&&Number.isFinite(c.durationSeconds)&&c.durationSeconds>=0?c.durationSeconds:undefined,evidence:safeText(c.evidence,root,120),...details.get(c)})),
     limits:Array.isArray(r.limits)?r.limits.slice(0,32).map(s=>safeText(s,root,300)):[]};
 }
 /** Safe existing report projection for read-only metadata adapters; never invokes a runner. */
@@ -106,6 +131,8 @@ export class TesterAgentHost {
   private executionAuthorities=new Map<string,()=>boolean>();
   /** 프로젝트(폴더 신원)마다 하나: 이 앱이 시작한 전수 클릭 기준선 만들기. 메모리에만 있다 — 결과의 정본은 프로젝트의 summary.json이다. */
   private sweepJobs=new Map<string,TesterClickSweepJob&{child?:ChildProcess}>();
+  private activeFreshSets=new Map<string,ActiveFreshSet>();
+  private latestFreshSet:{identity:string;revision:string;job:TesterFreshSetJob}|null=null;
   constructor(readonly deps:TesterHostDependencies){this.store=new TesterAgentStore(deps.directory);}
   private async resolve(ref:TesterTarget,metadata=false){const direct=metadata?await this.deps.resolveSets?.(ref):null;const t=direct??await this.deps.resolve(ref);const root=await realpath(t.root);const st=await lstat(root);if(!st.isDirectory())throw new TesterError('TESTER_TARGET_INVALID','프로젝트 폴더를 확인하세요.');return {...t,root,identity:hash(`${root}\0${st.dev}\0${st.ino}`)};}
   /**
@@ -113,8 +140,14 @@ export class TesterAgentHost {
    * `nargs='?'` 위치 인자를 옵션 뒤에서 받지 못해 `unrecognized arguments` 로 죽는다(실측 두 번).
    * `leading` 은 그 위치 인자들이고, `args` 는 플래그다.
    */
+  /** No Python: on a Mac without developer tools, say that installing them (Helpdesk › 프로그램 › Git) brings python3. */
+  private pythonMissing():TesterError{
+    return new TesterError('TESTER_PYTHON_MISSING',this.deps.pythonUnavailableReason?.()==='mac-developer-tools'
+      ?'Apple 개발자 도구가 아직 없어 테스트를 건너뛰었어요. 헬프데스크 › 프로그램에서 「Git」을 설치하면 Python도 함께 준비돼요.'
+      :'Python 3.9 이상을 준비한 뒤 다시 확인하세요.');
+  }
   private async python(command:string,root:string,args:string[]=[],leading:readonly string[]|string=[]):Promise<any> {
-    const python=this.deps.python();if(!python)throw new TesterError('TESTER_PYTHON_MISSING','Python 3.9 이상을 준비한 뒤 다시 확인하세요.');
+    const python=this.deps.python();if(!python)throw this.pythonMissing();
     if(this.pythonRequests>=4)throw new TesterError('TESTER_QUERY_BUSY','다른 프로젝트의 상태를 확인 중입니다. 잠시 후 다시 확인하세요.');
     this.pythonRequests++;
     try{return await new Promise((resolve,reject)=>{
@@ -139,8 +172,11 @@ export class TesterAgentHost {
       if(report?.runId===r.id){r.report=report;if(!this.running.has(r.id)&&!testerActive(report.state)&&r.state==='recovery-required'){r.state=report.state;r.finishedAt=report.finishedAt;this.store.save(r);}}}
     return r;
   }
-  async perform(input:unknown,invocation?:TesterInvocation):Promise<TesterResult> {
-    const req=parseTesterRequest(input),target=await this.resolve(req,req.operation==='sets');
+  async perform(input:unknown,invocation?:TesterInvocation,surface?:'desktop'):Promise<TesterResult> {
+    const req=parseTesterRequest(input);
+    if(isFreshSetOperation(req.operation)&&(surface!=='desktop'||invocation))
+      throw new TesterError('TESTER_FRESH_SET_DESKTOP_ONLY','이 기기의 프로젝트 테스터에서 새 세트 검증을 실행하세요.',403);
+    const target=await this.resolve(req,req.operation==='sets');
     await invocation?.authorize();
     if(invocation&&!['status','start','read','cancel'].includes(req.operation))throw new TesterError('TESTER_REMOTE_OPERATION','모바일에서는 준비된 검사만 사용할 수 있습니다.',403);
     if(this.closed)throw new TesterError('TESTER_CLOSING','앱 종료 후 다시 실행하세요.');
@@ -172,9 +208,11 @@ export class TesterAgentHost {
         if(sweep.state==='none'&&this.deps.localUrl)sweep.enableUrl=await this.deps.localUrl(req).catch(()=>null);
         const job=this.sweepJobs.get(target.identity);if(job)sweep.job={state:job.state,message:job.message,at:job.at};
       }
+      this.freshSetJob(sets,target.identity);
       return {sets};
     }
     if(req.operation==='sweep-enable'||req.operation==='sweep-baseline')return this.clickSweep(req,target);
+    if(isFreshSetOperation(req.operation))return this.freshSet(req,target);
     if(req.operation==='status'){
       const active=this.store.active(target.root).find(r=>r.rootIdentity===target.identity&&r.target.portId===req.portId);if(active)await this.reconcile(active);
       const observed=await this.diagnostic(target.root,true);
@@ -321,7 +359,7 @@ export class TesterAgentHost {
       if(stored){if(stored.rootIdentity!==target.identity||stored.target.portId!==req.portId)throw new TesterError('TESTER_RUN_NOT_FOUND','이 프로젝트의 검사 기록을 찾지 못했습니다.',404);await this.reconcile(stored,true);report=stored.report??null;runMessage=`실행 ${stored.id}: ${stored.state} ${stored.message??''}`;}
       else {const file=await safeFile(target.root,`.agentstoz/maintainer/runs/${req.runId}/report.json`);try{report=file?projectReport(JSON.parse(file),target.root,true):null;}catch{report=null;}if(!report||report.runId!==req.runId)throw new TesterError('TESTER_RUN_NOT_FOUND','선택한 검사 기록을 찾지 못했습니다.',404);}
     }
-    const detail=report?JSON.stringify(report):'아직 실행한 검사 결과가 없습니다.';
+    const detail=report?JSON.stringify(testerReportForAgent(report)):'아직 실행한 검사 결과가 없습니다.';
     const profile=raw.profiles?.find(p=>p.id===report?.profile)?.id??raw.profiles?.find(p=>p.id===raw.defaultProfile)?.id??raw.profiles?.[0]?.id??'quick';
     // `python3` does not exist on a default Windows install, so a copied
     // instruction fails there. `py` is the launcher every official Windows
@@ -362,7 +400,7 @@ export class TesterAgentHost {
     }
     if(!present)throw new TesterError('TESTER_SWEEP_UNCONFIGURED','전수 클릭 세트를 먼저 켜세요.');
     if(this.closed)throw new TesterError('TESTER_CLOSING','앱 종료 후 다시 실행하세요.');
-    const python=this.deps.python();if(!python)throw new TesterError('TESTER_PYTHON_MISSING','Python 3.9 이상을 준비한 뒤 다시 확인하세요.');
+    const python=this.deps.python();if(!python)throw this.pythonMissing();
     const lease=await this.deps.lease(target.root);
     try{const current=await readProjectTesterSets(target.root,(v,n)=>safeText(v,target.root,n));
       if(current.clickSweep&&desktopOperativeBaselineBlocked(current.clickSweep))throw new TesterError('TESTER_DESKTOP_ADAPTER_UNAVAILABLE','실제 앱 실행 어댑터를 연결한 뒤 해당 기준선을 만드세요. 기존 웹 기준선은 유지합니다.');
@@ -393,6 +431,117 @@ export class TesterAgentHost {
     if(sets.clickSweep)sets.clickSweep.job={state:job.state,message:job.message,at:job.at};
     return {sets};
   }
+  private freshSetJob(sets:NonNullable<TesterResult['sets']>,identity:string){
+    const set=sets.freshSetValidation;
+    if(!set)return;
+    const job=this.activeFreshSets.get(identity)?.job;
+    const recent=this.latestFreshSet;
+    if(job)set.job={...job};
+    else if(recent&&recent.identity===identity&&recent.revision===set.revision)set.job={...recent.job};
+  }
+  private stopFreshSet(active:ActiveFreshSet){
+    if(active.job.state!=='running')return;
+    active.job.state='canceling';
+    active.job.message='새 세트 검증 중단을 기다리는 중입니다.';
+    active.child?.kill('SIGINT');
+  }
+  private async freshSet(req:TesterRequest,target:Awaited<ReturnType<TesterAgentHost['resolve']>>):Promise<TesterResult>{
+    const read=()=>readProjectTesterSets(target.root,(value,limit)=>safeText(value,target.root,limit));
+    const active=this.activeFreshSets.get(target.identity);
+    if(req.operation==='fresh-set-cancel'){
+      if(!active||active.job.id!==req.jobId)
+        throw new TesterError('TESTER_FRESH_SET_JOB_CHANGED','진행 중인 새 세트 검증을 다시 확인하세요.',409);
+      this.stopFreshSet(active);
+      const sets=await read();
+      this.freshSetJob(sets,target.identity);
+      return {sets};
+    }
+    if(active)throw new TesterError('TESTER_FRESH_SET_RUNNING','이 프로젝트에서 새 세트 검증이 이미 진행 중입니다.');
+    if(this.store.active(target.root).length||this.sweepJobs.get(target.identity)?.state==='running')
+      throw new TesterError('TESTER_PROJECT_BUSY','진행 중인 검사가 끝난 뒤 시작하세요.');
+    if(process.platform==='win32')
+      throw new TesterError('TESTER_PLATFORM_UNSUPPORTED','새 세트 검증은 macOS와 Linux에서 실행할 수 있습니다.');
+    const python=this.deps.python();
+    if(!python)throw this.pythonMissing();
+
+    const job:TesterFreshSetJob={id:randomUUID(),state:'running',message:'새 세트 검증이 진행 중입니다.',at:new Date().toISOString()};
+    const entry:ActiveFreshSet={job};
+    this.activeFreshSets.set(target.identity,entry);
+    let lease:Awaited<ReturnType<TesterHostDependencies['lease']>>|null=null;
+    try{
+      lease=await this.deps.lease(target.root);
+      const main=await this.deps.resolveSets?.({portId:req.portId});
+      if(!main||await realpath(main.root)!==target.root||(await this.resolve(req)).identity!==target.identity)
+        throw new TesterError('TESTER_FRESH_SET_TARGET','현재 기기에 등록된 프로젝트의 기본 폴더에서 검증하세요.');
+      const sets=await read(),set=sets.freshSetValidation;
+      if(set?.state!=='configured')throw new TesterError('TESTER_FRESH_SET_UNCONFIGURED','프로젝트의 새 세트 검증 설정을 확인하세요.');
+      if(set.revision!==req.revision)throw new TesterError('TESTER_CONFIG_CHANGED','새 세트 검증 설정이 바뀌었습니다. 다시 확인하세요.');
+      if(this.closed||job.state==='canceling')throw new TesterError('TESTER_CLOSING','새 세트 검증을 시작하지 않았습니다.');
+      const child=spawn(python,['-B',this.deps.runner,'fresh-set','run','--root',target.root,'--revision',req.revision!,'--json'],{
+        cwd:target.root,stdio:['ignore','pipe','ignore'],env:{...process.env,...PYTHON_UTF8_ENV,PYTHONDONTWRITEBYTECODE:'1',AGENTSTOZ_TESTER_PARENT_PID:String(process.pid)},
+      });
+      const stdout:Buffer[]=[];
+      let stdoutBytes=0,stdoutDiscarded=false;
+      child.stdout.on('data',(chunk:Buffer)=>{
+        if(stdoutDiscarded)return;
+        if(stdoutBytes+chunk.length>16_384){stdout.length=0;stdoutDiscarded=true;return;}
+        stdoutBytes+=chunk.length;
+        stdout.push(chunk);
+      });
+      entry.child=child;
+      const held=lease;lease=null;
+      // The runner enforces the campaign budget. The host only bounds a stuck wrapper.
+      const timer=setTimeout(()=>this.stopFreshSet(entry),7_260_000);
+      let spawnFailed=false,complete!:()=>void;
+      const completion=new Promise<void>(resolve=>{complete=resolve;});
+      this.completions.add(completion);
+      child.once('error',()=>{spawnFailed=true;});
+      child.once('close',async code=>{
+        clearTimeout(timer);
+        try{
+          const result=(await read()).freshSetValidation;
+          const summary=result?.revision===req.revision?result?.last:null;
+          if(spawnFailed){
+            job.state='unavailable';
+            job.message='새 세트 검증을 시작하지 못했습니다.';
+          }else if(job.state==='canceling'||code===130){
+            job.state='interrupted';
+            job.message='새 세트 검증을 중단했습니다. 마지막 검증 결과를 확인하세요.';
+          }else if(summary?.state==='passed'&&code===0){
+            job.state='passed';
+            job.message='새 세트 검증 통과 기록을 확인했습니다.';
+          }else if(summary?.state==='failed'&&code===1){
+            job.state='failed';
+            job.message='새 세트 검증에서 기준을 충족하지 못했습니다.';
+          }else{
+            job.state='blocked';
+            const preflight=code===2&&!stdoutDiscarded&&(!summary||summary.state==='running')
+              ?freshSetPreflightMessage(Buffer.concat(stdout,stdoutBytes).toString('utf8')):undefined;
+            job.message=preflight??'새 세트 검증 결과를 확인하세요.';
+          }
+        }catch{
+          job.state='blocked';
+          job.message='새 세트 검증 결과를 읽지 못했습니다.';
+        }finally{
+          stdout.length=0;
+          job.at=new Date().toISOString();
+          this.latestFreshSet={identity:target.identity,revision:req.revision!,job};
+          try{await held.release();}
+          catch{job.state='blocked';job.message='새 세트 검증 종료 상태를 확인하세요.';}
+          finally{
+            this.activeFreshSets.delete(target.identity);
+            this.completions.delete(completion);
+            complete();
+          }
+        }
+      });
+      this.freshSetJob(sets,target.identity);
+      return {sets};
+    }catch(error){
+      this.activeFreshSets.delete(target.identity);
+      throw error;
+    }finally{await lease?.release();}
+  }
   private pump(){if(this.pumping||this.closed)return this.pumpTask;this.pumping=true;this.pumpTask=(async()=>{try{while(!this.closed&&this.running.size<2){const next=this.store.active().find(r=>r.state==='queued');if(!next)break;next.state='starting';this.store.save(next);await this.launch(next);}}finally{this.pumping=false;}})();return this.pumpTask;}
   private async launch(r:TesterReceipt){
     let lease:{release:()=>void|Promise<void>}|null=null;
@@ -400,7 +549,7 @@ export class TesterAgentHost {
       const t=await this.resolve(r.target);if(t.identity!==r.rootIdentity)throw new TesterError('TESTER_TARGET_CHANGED','검사 대상이 변경됐습니다.');
       lease=await this.deps.lease(r.root);
       const current=await this.inspect(r.root);if(current.installation!=='ready'||current.configurationRevision!==r.revision)throw new TesterError('TESTER_CONFIG_CHANGED','대기 중 검사 설정이 바뀌었습니다.');
-      const python=this.deps.python();if(!python)throw new TesterError('TESTER_PYTHON_MISSING','Python을 준비하세요.');
+      const python=this.deps.python();if(!python)throw this.pythonMissing();
       if(this.store.get(r.id)?.state==='canceling')throw new TesterError('TESTER_CANCELED','준비 중 검사를 취소했습니다.');
       if(this.closed)throw new TesterError('TESTER_CLOSING','앱 종료로 검사를 시작하지 않았습니다.');
       const permission=this.executionAuthorities.get(r.id);
@@ -462,5 +611,5 @@ export class TesterAgentHost {
     const target=await this.resolve(ref);
     return this.python('scenarios',target.root,[],'promote');
   }
-  async shutdown(){this.closed=true;for(const job of this.sweepJobs.values())job.child?.kill('SIGTERM');await this.pumpTask;for(const owned of this.running.values()){owned.cancel=true;owned.child.kill('SIGINT');}let timer:ReturnType<typeof setTimeout>|undefined;await Promise.race([Promise.all([...this.completions]),new Promise<void>(resolve=>{timer=setTimeout(resolve,5000);})]);clearTimeout(timer);}
+  async shutdown(){this.closed=true;for(const job of this.sweepJobs.values())job.child?.kill('SIGTERM');for(const job of this.activeFreshSets.values())this.stopFreshSet(job);await this.pumpTask;for(const owned of this.running.values()){owned.cancel=true;owned.child.kill('SIGINT');}let timer:ReturnType<typeof setTimeout>|undefined;await Promise.race([Promise.all([...this.completions]),new Promise<void>(resolve=>{timer=setTimeout(resolve,5000);})]);clearTimeout(timer);}
 }

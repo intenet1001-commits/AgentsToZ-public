@@ -17,6 +17,11 @@ create table if not exists public.portmgr_agent_dialogue_endpoints (
   check ((kind='ops' and port_id is null and memory_id is null)
       or (kind='project' and port_id is not null and length(port_id)>0))
 );
+-- The OS of the publishing device (2026-11-07). Only a Mac can receive OPS requests and community control; without
+-- this a Windows PC was listed like a Mac and every request to it failed as «not approved», which no approval fixes.
+-- Null means the device runs an app that does not report it yet. Added here so «create table if not exists» tables get it.
+alter table public.portmgr_agent_dialogue_endpoints
+  add column if not exists platform text check(platform in ('darwin','win32','linux'));
 create unique index if not exists portmgr_agent_dialogue_active_ops
   on public.portmgr_agent_dialogue_endpoints(profile_id,device_id) where kind='ops' and state='active';
 create unique index if not exists portmgr_agent_dialogue_active_project
@@ -62,6 +67,22 @@ create table if not exists public.portmgr_agent_dialogue_events (
 );
 create unique index if not exists portmgr_agent_dialogue_event_request
   on public.portmgr_agent_dialogue_events(room_id,sender_participant_id,request_id) where request_id is not null;
+alter table public.portmgr_agent_dialogue_events
+  drop constraint if exists portmgr_agent_dialogue_events_message_kind_check;
+alter table public.portmgr_agent_dialogue_events
+  add constraint portmgr_agent_dialogue_events_message_kind_check
+  check(message_kind in ('question','answer','observation','build-receipt','announcement'));
+create index if not exists portmgr_agent_dialogue_announcements
+  on public.portmgr_agent_dialogue_events(room_id,seq) where message_kind='announcement';
+create table if not exists public.portmgr_agent_dialogue_announcement_receipts (
+  room_id uuid not null,
+  seq bigint not null,
+  participant_id uuid not null,
+  confirmed_at timestamptz not null default now(),
+  primary key(room_id,seq,participant_id),
+  foreign key(room_id,seq) references public.portmgr_agent_dialogue_events(room_id,seq) on delete cascade,
+  foreign key(room_id,participant_id) references public.portmgr_agent_dialogue_members(room_id,participant_id)
+);
 create table if not exists public.portmgr_agent_dialogue_requests (
   profile_id text not null, endpoint_id uuid not null, request_id uuid not null,
   operation text not null, payload_hash bytea not null, result jsonb,
@@ -117,7 +138,8 @@ begin
   foreach v_name in array array[
     'portmgr_agent_dialogue_device_keys','portmgr_agent_dialogue_endpoints','portmgr_agent_dialogue_rooms',
     'portmgr_agent_dialogue_members','portmgr_agent_dialogue_events','portmgr_agent_dialogue_requests',
-    'portmgr_agent_dialogue_pairings','portmgr_agent_dialogue_controls'
+    'portmgr_agent_dialogue_pairings','portmgr_agent_dialogue_controls',
+    'portmgr_agent_dialogue_announcement_receipts'
   ] loop
     execute format('alter table public.%I enable row level security',v_name);
     execute format('revoke all on table public.%I from public, anon, authenticated',v_name);
@@ -130,7 +152,7 @@ returns jsonb language sql stable security definer
 set search_path = pg_catalog, public, pg_temp as $community_members$
   select coalesce(jsonb_agg(jsonb_build_object('endpointId',e.endpoint_id,'deviceId',e.device_id,
     'kind',e.kind,'displayName',e.display_name,'participantId',m.participant_id,
-    'joinedAt',m.joined_at,'lastSeenAt',e.last_seen_at)
+    'joinedAt',m.joined_at,'lastSeenAt',e.last_seen_at,'platform',e.platform)
     order by e.display_name,e.endpoint_id),'[]'::jsonb)
   from public.portmgr_agent_dialogue_members m
   join public.portmgr_agent_dialogue_endpoints e on e.endpoint_id=m.endpoint_id
@@ -154,6 +176,7 @@ declare
   v_peers uuid[]; v_recipients uuid[]; v_count integer; v_seq bigint; v_after bigint;
   v_pairing public.portmgr_agent_dialogue_pairings%rowtype; v_low uuid; v_high uuid; v_mine_low boolean;
   v_control_ids uuid[];
+  v_confirmed_at timestamptz;
 begin
   if auth.role() is distinct from 'service_role' then raise exception 'AGENT_DIALOGUE_ROLE_REQUIRED'; end if;
   if p_profile_id is null or length(p_profile_id)<8 or p_device_id is null or length(p_device_id)<8
@@ -192,6 +215,10 @@ begin
     )
     update public.portmgr_agent_dialogue_events e set body=null from aged
       where e.ctid=aged.ctid;
+    delete from public.portmgr_agent_dialogue_announcement_receipts a
+      using public.portmgr_agent_dialogue_events e, public.portmgr_agent_dialogue_rooms r
+      where a.room_id=e.room_id and a.seq=e.seq and e.body is null
+        and r.room_id=e.room_id and r.profile_id=p_profile_id;
     with old_bodies as (
       select e.ctid from public.portmgr_agent_dialogue_events e
       join public.portmgr_agent_dialogue_rooms r on r.room_id=e.room_id
@@ -217,6 +244,7 @@ begin
     if found and v_peer.incarnation_id=(p_args->>'incarnationId')::uuid then
       update public.portmgr_agent_dialogue_endpoints set display_name=p_args->>'displayName',
         memory_id=case when kind='project' then nullif(p_args->>'memoryId','') else null end,
+        platform=case when p_args->>'platform' in ('darwin','win32','linux') then p_args->>'platform' else platform end,
         last_seen_at=now() where endpoint_id=v_peer.endpoint_id;
       return jsonb_build_object('endpointId',v_peer.endpoint_id,'kind',v_peer.kind);
     end if;
@@ -228,9 +256,10 @@ begin
       update public.portmgr_agent_dialogue_members set state='revoked'
         where endpoint_id=v_peer.endpoint_id and state in ('invited','joined');
     end if;
-    insert into public.portmgr_agent_dialogue_endpoints(profile_id,device_id,kind,port_id,incarnation_id,display_name,memory_id)
+    insert into public.portmgr_agent_dialogue_endpoints(profile_id,device_id,kind,port_id,incarnation_id,display_name,memory_id,platform)
     values(p_profile_id,p_device_id,p_args->>'kind',case when p_args->>'kind'='project' then p_args->>'portId' else null end,
-      (p_args->>'incarnationId')::uuid,p_args->>'displayName',case when p_args->>'kind'='project' then nullif(p_args->>'memoryId','') else null end)
+      (p_args->>'incarnationId')::uuid,p_args->>'displayName',case when p_args->>'kind'='project' then nullif(p_args->>'memoryId','') else null end,
+      case when p_args->>'platform' in ('darwin','win32','linux') then p_args->>'platform' end)
     returning * into v_peer;
     return jsonb_build_object('endpointId',v_peer.endpoint_id,'kind',v_peer.kind);
   end if;
@@ -332,7 +361,9 @@ begin
   if not found then raise exception 'AGENT_DIALOGUE_SOURCE_UNAVAILABLE'; end if;
 
   if p_operation='heartbeat' then
-    update public.portmgr_agent_dialogue_endpoints set last_seen_at=now()
+    -- Endpoints published before 2026-11-07 are never registered again, so the heartbeat fills in their platform.
+    update public.portmgr_agent_dialogue_endpoints set last_seen_at=now(),
+      platform=case when p_args->>'platform' in ('darwin','win32','linux') then p_args->>'platform' else platform end
       where endpoint_id=v_source.endpoint_id;
     return jsonb_build_object('seenAt',now());
   end if;
@@ -443,7 +474,11 @@ begin
       where r.profile_id=p_profile_id and r.kind='community' and r.state='active' for update;
     if not found then
       insert into public.portmgr_agent_dialogue_rooms(profile_id,kind,expires_at)
-        values(p_profile_id,'community',now()+interval '100 years') returning * into v_room;
+        values(p_profile_id,'community',now()+interval '100 years')
+        on conflict (profile_id) where kind='community' and state='active' do nothing;
+      -- Lock the winning room even when another endpoint created it during our insert.
+      select * into strict v_room from public.portmgr_agent_dialogue_rooms r
+        where r.profile_id=p_profile_id and r.kind='community' and r.state='active' for update;
     end if;
     v_room_id=v_room.room_id;
     select * into v_member from public.portmgr_agent_dialogue_members m
@@ -523,6 +558,72 @@ begin
       'lastMessageAt',(select max(e.created_at) from public.portmgr_agent_dialogue_events e
         where e.room_id=v_room_id and e.kind='message'),
       'members',public.portmgr_agent_dialogue_community_members(v_room_id));
+  end if;
+
+  if p_operation in ('announcement-list','announcement-confirm') then
+    select r.* into v_room from public.portmgr_agent_dialogue_rooms r
+      where r.profile_id=p_profile_id and r.kind='community' and r.state='active';
+    if not found then return jsonb_build_object('inside',false,'pending','[]'::jsonb,'sent','[]'::jsonb); end if;
+    select * into v_member from public.portmgr_agent_dialogue_members m
+      where m.room_id=v_room.room_id and m.endpoint_id=v_source.endpoint_id and m.state='joined' for share;
+    if not found then return jsonb_build_object('inside',false,'pending','[]'::jsonb,'sent','[]'::jsonb); end if;
+
+    if p_operation='announcement-confirm' then
+      if v_room.room_id is distinct from (p_args->>'roomId')::uuid
+      then raise exception 'AGENT_DIALOGUE_ANNOUNCEMENT_UNAVAILABLE'; end if;
+      insert into public.portmgr_agent_dialogue_announcement_receipts(room_id,seq,participant_id)
+      select e.room_id,e.seq,m.participant_id from public.portmgr_agent_dialogue_events e
+      join public.portmgr_agent_dialogue_members m on m.room_id=e.room_id and m.participant_id=any(e.recipient_participant_ids)
+      join public.portmgr_agent_dialogue_endpoints target on target.endpoint_id=m.endpoint_id
+      where e.room_id=v_room.room_id and e.seq=(p_args->>'seq')::bigint
+        and e.message_kind='announcement' and e.body is not null and e.created_at>now()-interval '30 days'
+        and e.seq>m.join_after_seq and m.state='joined' and target.state='active' and target.device_id=p_device_id
+      on conflict(room_id,seq,participant_id) do update
+        set confirmed_at=portmgr_agent_dialogue_announcement_receipts.confirmed_at
+      returning confirmed_at into v_confirmed_at;
+      if not found then raise exception 'AGENT_DIALOGUE_ANNOUNCEMENT_UNAVAILABLE'; end if;
+      return jsonb_build_object('confirmed',true,'roomId',v_room.room_id,'seq',(p_args->>'seq')::bigint,'confirmedAt',v_confirmed_at);
+    end if;
+
+    select coalesce(jsonb_agg(jsonb_build_object('roomId',v_room.room_id,'seq',x.seq,'text',x.body,'from',x.sender_name,
+      'createdAt',x.created_at) order by x.seq),'[]'::jsonb) into v_result
+    from (
+      select e.seq,e.body,e.created_at,sender.display_name sender_name
+      from public.portmgr_agent_dialogue_events e
+      join public.portmgr_agent_dialogue_members author on author.participant_id=e.sender_participant_id
+      join public.portmgr_agent_dialogue_endpoints sender on sender.endpoint_id=author.endpoint_id
+      join public.portmgr_agent_dialogue_members m on m.room_id=e.room_id and m.participant_id=any(e.recipient_participant_ids)
+      join public.portmgr_agent_dialogue_endpoints target on target.endpoint_id=m.endpoint_id
+      where e.room_id=v_room.room_id and e.message_kind='announcement' and e.body is not null
+        and e.created_at>now()-interval '30 days' and e.seq>m.join_after_seq
+        and m.state='joined' and target.state='active' and target.device_id=p_device_id
+        and not exists(select 1 from public.portmgr_agent_dialogue_announcement_receipts a
+          where a.room_id=e.room_id and a.seq=e.seq and a.participant_id=m.participant_id)
+      order by e.seq limit 10
+    ) x;
+    if p_args->'inboxOnly'='true'::jsonb then
+      return jsonb_build_object('inside',true,'pending',v_result,'sent','[]'::jsonb);
+    end if;
+    return jsonb_build_object('inside',true,'pending',v_result,'sent',(
+      select coalesce(jsonb_agg(jsonb_build_object('seq',x.seq,'text',x.body,'createdAt',x.created_at,
+        'recipients',(
+          select coalesce(jsonb_agg(jsonb_build_object('participantId',m.participant_id,'name',t.display_name,
+            'confirmedAt',a.confirmed_at) order by t.display_name,m.participant_id),'[]'::jsonb)
+          from public.portmgr_agent_dialogue_members m
+          join public.portmgr_agent_dialogue_endpoints t on t.endpoint_id=m.endpoint_id
+          left join public.portmgr_agent_dialogue_announcement_receipts a
+            on a.room_id=x.room_id and a.seq=x.seq and a.participant_id=m.participant_id
+          where m.room_id=x.room_id and m.participant_id=any(x.recipient_participant_ids)
+        )) order by x.seq desc),'[]'::jsonb)
+      from (
+        select e.room_id,e.seq,e.body,e.created_at,e.recipient_participant_ids
+        from public.portmgr_agent_dialogue_events e
+        join public.portmgr_agent_dialogue_members author on author.participant_id=e.sender_participant_id
+        join public.portmgr_agent_dialogue_endpoints sender on sender.endpoint_id=author.endpoint_id
+        where e.room_id=v_room.room_id and e.message_kind='announcement' and e.body is not null
+          and e.created_at>now()-interval '30 days' and sender.device_id=p_device_id
+        order by e.seq desc limit 10
+      ) x));
   end if;
 
   if p_operation='peers' then
@@ -655,9 +756,22 @@ begin
       if p_operation='send' then
         if v_room.message_count>=(case when v_room.kind='community' then 20000 else 2000 end)
           or length(coalesce(p_args->>'text',''))=0
-          or octet_length(p_args->>'text')>4000 or p_args->>'kind' not in ('question','answer','observation','build-receipt')
+          or octet_length(p_args->>'text')>4000
+          or coalesce(p_args->>'kind','') not in ('question','answer','observation','build-receipt','announcement')
         then raise exception 'AGENT_DIALOGUE_MESSAGE_INVALID'; end if;
-        if p_args ? 'toParticipantIds' then
+        if p_args->>'kind'='announcement' then
+          if v_room.kind<>'community' or p_args ? 'toParticipantIds'
+          then raise exception 'AGENT_DIALOGUE_ANNOUNCEMENT_COMMUNITY_ONLY'; end if;
+          select coalesce(array_agg(t.participant_id),'{}'::uuid[]) into v_recipients
+          from (
+            select distinct on(e.device_id) m.participant_id
+            from public.portmgr_agent_dialogue_members m
+            join public.portmgr_agent_dialogue_endpoints e on e.endpoint_id=m.endpoint_id
+            where m.room_id=v_room_id and m.state='joined' and e.state='active' and e.device_id<>p_device_id
+            order by e.device_id,(e.kind='ops') desc,m.joined_at desc,m.participant_id
+          ) t;
+          if cardinality(v_recipients)=0 then raise exception 'AGENT_DIALOGUE_ANNOUNCEMENT_NO_RECIPIENTS'; end if;
+        elsif p_args ? 'toParticipantIds' then
           select array_agg(value::uuid) into v_recipients from jsonb_array_elements_text(p_args->'toParticipantIds') value;
           if cardinality(v_recipients) not between 1 and 7
             or (select count(distinct value) from unnest(v_recipients) value)<>cardinality(v_recipients)

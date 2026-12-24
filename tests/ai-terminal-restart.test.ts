@@ -1,31 +1,55 @@
 import {afterEach, describe, expect, test} from 'bun:test';
-import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AiTerminalService} from '../src/aiTerminalService';
 import {normalizeAiTerminalRequest, normalizeAiTerminalResponse, type AiTerminalRequest} from '../src/aiTerminalProtocol';
+import type {ProgramProfileServiceAccounts} from '../src/programProfileProtocol';
 import type {AiTerminalResume, AiTerminalResumeSource} from '../src/aiTerminalResume';
 
 // 「다시 시작」 (VOC 2026-10-02): a real PTY, a fake CLI that records its argv and locale.
 const services: AiTerminalService[] = []; const dirs: string[] = [];
+let preparationRuns = 0;
 afterEach(async () => { await Promise.all(services.splice(0).map(s => s.shutdown())); for (const d of dirs.splice(0)) rmSync(d, {recursive: true, force: true}); });
 const req = (r: Omit<AiTerminalRequest, 'requestId'>): AiTerminalRequest => ({...r, requestId: crypto.randomUUID()});
 const targetId = 'project-restart-123';
 const THREAD = '01a0fa13-f333-7e31-a9a8-7f685b13f5f2';
 
-function fixture(options: {resume?: (source: AiTerminalResumeSource) => Promise<AiTerminalResume | null>; env?: Record<string, string | undefined>; remembered?: string[]} = {}) {
+async function fixture(options: {resume?: (source: AiTerminalResumeSource) => Promise<AiTerminalResume | null>; env?: Record<string, string | undefined>; remembered?: string[];
+  serviceEnvironments?: Array<ProgramProfileServiceAccounts|undefined>;
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agentstoz-restart-')); dirs.push(dir);
   const executable = join(dir, 'cli');
   writeFileSync(executable, `#!/bin/sh
+if [ "$#" -eq 1 ] && [ "$1" = "--agentstoz-fixture-prepare-only" ]; then exit 0; fi
 printf '%s\\n' "$@" > "$PWD/args-$AGENTSTOZ_WORKROOM_SESSION_ID"
 printf 'READY LANG=%s SSH=%s/%s/%s\\n' "\${LANG-unset}" "\${SSH_CONNECTION-unset}" "\${SSH_CLIENT-unset}" "\${SSH_TTY-unset}"
 while IFS= read -r line; do printf 'GOT:%s\\n' "$line"; done
 `); chmodSync(executable, 0o755);
+  // Assess this final owned shell normally before any argv file, output or read.
+  // The preparation child is separate from the service start/restart operations.
+  const canonical = realpathSync(executable), root = realpathSync(dir);
+  expect(root.startsWith(join(realpathSync(tmpdir()), 'agentstoz-restart-'))).toBe(true);
+  expect(canonical).toBe(join(root, 'cli'));
+  expect(readFileSync(canonical, 'utf8').startsWith('#!/bin/sh\nif [ "$#" -eq 1 ] && [ "$1" = "--agentstoz-fixture-prepare-only" ]; then exit 0; fi\n')).toBe(true);
+  const digest = () => createHash('sha256').update(readFileSync(canonical)).digest('hex');
+  const before = digest(); expect(readdirSync(root)).toEqual(['cli']);
+  const prepared = Bun.spawn([canonical, '--agentstoz-fixture-prepare-only'], {cwd: root, env: {PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root}, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe'});
+  const ordinal = ++preparationRuns, started = performance.now();
+  let expired = false; const timer = setTimeout(() => { expired = true; prepared.kill('SIGKILL'); }, 5000);
+  try {
+    const [exit, out, err] = await Promise.all([prepared.exited, new Response(prepared.stdout).text(), new Response(prepared.stderr).text()]);
+    expect(expired).toBe(false); expect(exit).toBe(0); expect(out).toBe(''); expect(err).toBe('');
+    expect(realpathSync(executable)).toBe(canonical); expect(digest()).toBe(before); expect(readdirSync(root)).toEqual(['cli']);
+    console.log(JSON.stringify({restartFixturePreparation: {ordinal, pid: prepared.pid, exitCode: exit, stdoutBytes: Buffer.byteLength(out), stderrBytes: Buffer.byteLength(err), elapsedMilliseconds: performance.now() - started}}));
+  } finally { clearTimeout(timer); if (prepared.exitCode === null) prepared.kill('SIGKILL'); await prepared.exited; }
   const sources: AiTerminalResumeSource[] = [];
   const service = new AiTerminalService({
     resolveTarget: async id => { if (id !== targetId) throw new Error('unregistered'); return {cwd: dir}; },
     executable: () => executable,
     env: options.env ?? {PATH: process.env.PATH, HOME: process.env.HOME},
+    cliAccountEnvironment: async ({profileServices})=>{options.serviceEnvironments?.push(profileServices);return {};},
     rememberEnded: job => options.remembered?.push(job.sessionId),
     resume: async source => { sources.push(source); return options.resume ? options.resume(source) : null; },
   });
@@ -59,7 +83,7 @@ const ptyDescribe = process.platform === 'win32' ? describe.skip : describe;
 ptyDescribe('restart through start + resumeFrom', () => {
   test('a running Codex ends after its thread is read, and the new CLI resumes it in the same permission mode', async () => {
     const remembered: string[] = [];
-    const {service, dir, sources} = fixture({remembered, resume: async () => ({agent: 'codex', conversationId: THREAD})});
+    const {service, dir, sources} = await fixture({remembered, resume: async () => ({agent: 'codex', conversationId: THREAD})});
     const old = (await start(service, 'codex', true)).session!;
     await output(service, old.id, 'READY');
     const restarted = await service.perform(req({operation: 'start', targetId, agent: 'codex', cols: 120, rows: 40, resumeFrom: old.id}));
@@ -77,10 +101,25 @@ ptyDescribe('restart through start + resumeFrom', () => {
     expect(list.sessions!.find(s => s.id === next.id)!.state).toBe('running');
     // A continued conversation did not end, so it is not queued for a memory save.
     expect(remembered).not.toContain(old.id);
-  });
+  }, 15_000);
+
+  test('restart retains the service accounts from the original Workroom launch', async () => {
+    const serviceEnvironments:Array<ProgramProfileServiceAccounts|undefined>=[];
+    const {service}=await fixture({serviceEnvironments,resume:async()=>({agent:'codex',conversationId:THREAD})});
+    const original={accounts:{github:'pcli_default'}};
+    const switched={accounts:{github:'pcli_20000000-0000-4000-a000-000000000001'}};
+    const launch={operation:'start',targetId,agent:'codex',cols:80,rows:24} as const;
+    const initial=(await service.perform(req(launch),undefined,{profileServices:original})).session!;
+    await output(service,initial.id,'READY');
+    const restarted=(await service.perform(req({...launch,resumeFrom:initial.id}),undefined,{profileServices:switched})).session!;
+    await output(service,restarted.id,'READY');
+    const fresh=(await service.perform(req(launch),undefined,{profileServices:switched})).session!;
+    await output(service,fresh.id,'READY');
+    expect(serviceEnvironments).toEqual([original,original,switched]);
+  }, 15_000);
 
   test('Claude continues its own --session-id conversation, and a second restart continues the same one', async () => {
-    const {service, dir, sources} = fixture({resume: async source => source.conversationId ? {agent: 'claude', conversationId: source.conversationId} : null});
+    const {service, dir, sources} = await fixture({resume: async source => source.conversationId ? {agent: 'claude', conversationId: source.conversationId} : null});
     const first = (await start(service, 'claude')).session!;
     await output(service, first.id, 'READY');
     expect(args(dir, first.id)).toEqual(['--session-id', first.id, '--permission-mode', 'default']);
@@ -92,11 +131,11 @@ ptyDescribe('restart through start + resumeFrom', () => {
     // The conversation is still the first one, not the second Workroom session's id.
     expect(args(dir, third.id)).toEqual(['--resume', first.id, '--permission-mode', 'default']);
     expect(sources.map(source => source.conversationId)).toEqual([first.id, first.id]);
-  });
+  }, 30_000);
 
   test('nothing to continue: a fresh CLI, and the ended one is remembered like an ordinary close', async () => {
     const remembered: string[] = [];
-    const {service, dir} = fixture({remembered});
+    const {service, dir} = await fixture({remembered});
     const old = (await start(service, 'codex')).session!;
     await output(service, old.id, 'READY');
     const restarted = await service.perform(req({operation: 'start', targetId, agent: 'codex', cols: 80, rows: 24, resumeFrom: old.id}));
@@ -104,10 +143,10 @@ ptyDescribe('restart through start + resumeFrom', () => {
     await output(service, restarted.session!.id, 'READY');
     expect(args(dir, restarted.session!.id)).toEqual(['-c', 'tui.status_line=["model-with-reasoning","context-remaining"]', '--ask-for-approval', 'on-request', '--sandbox', 'workspace-write']);
     expect(remembered).toContain(old.id);
-  });
+  }, 15_000);
 
   test('an ended session restarts too, with its exit time for the rollout window', async () => {
-    const {service, sources} = fixture();
+    const {service, sources} = await fixture();
     const old = (await start(service, 'codex')).session!;
     await output(service, old.id, 'READY');
     await service.perform(req({operation: 'close', sessionId: old.id}));
@@ -115,10 +154,10 @@ ptyDescribe('restart through start + resumeFrom', () => {
     expect(restarted.session!.state).toBe('running');
     expect(sources[0]!.processGroup).toBeUndefined();
     expect(Date.parse(sources[0]!.exitedAt!)).toBeGreaterThanOrEqual(Date.parse(old.createdAt));
-  });
+  }, 15_000);
 
   test('a restart is refused for another project, another AI, an unknown session or a phone', async () => {
-    const {service} = fixture();
+    const {service} = await fixture();
     const old = (await start(service, 'codex')).session!;
     await output(service, old.id, 'READY');
     await expect(service.perform(req({operation: 'start', targetId, agent: 'claude', cols: 80, rows: 24, resumeFrom: old.id}))).rejects.toThrow('다시 시작할 세션');
@@ -127,7 +166,7 @@ ptyDescribe('restart through start + resumeFrom', () => {
     await expect(service.perform(req({operation: 'start', targetId, agent: 'codex', cols: 80, rows: 24, resumeFrom: old.id}), {owner: 'internet:phone', targets: new Set([targetId])})).rejects.toThrow('Mac의 워크룸에서만');
     const list = await service.perform(req({operation: 'list'}));
     expect(list.sessions!.find(s => s.id === old.id)!.state).toBe('running');
-  });
+  }, 15_000);
 
   test('the protocol keeps a restart as it was: no request, references or new permission mode', () => {
     const base = {requestId: crypto.randomUUID(), operation: 'start', targetId, agent: 'codex', cols: 80, rows: 24, resumeFrom: 'session-abc-123'};
@@ -142,18 +181,18 @@ ptyDescribe('restart through start + resumeFrom', () => {
 
 ptyDescribe('Workroom CLI locale', () => {
   test('an app opened from the Dock has no locale; the CLI gets UTF-8 instead of C', async () => {
-    const {service} = fixture({env: {PATH: process.env.PATH, HOME: process.env.HOME}});
+    const {service} = await fixture({env: {PATH: process.env.PATH, HOME: process.env.HOME}});
     const id = (await start(service, 'codex')).session!.id;
     await output(service, id, 'READY LANG=en_US.UTF-8');
-  });
+  }, 15_000);
   test('a locale the user already has is kept', async () => {
-    const {service} = fixture({env: {PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'ko_KR.UTF-8'}});
+    const {service} = await fixture({env: {PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'ko_KR.UTF-8'}});
     const id = (await start(service, 'codex')).session!.id;
     await output(service, id, 'READY LANG=ko_KR.UTF-8');
-    const {service: other} = fixture({env: {PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'ko_KR.UTF-8'}});
+    const {service: other} = await fixture({env: {PATH: process.env.PATH, HOME: process.env.HOME, LC_ALL: 'ko_KR.UTF-8'}});
     const second = (await start(other, 'codex')).session!.id;
     await output(other, second, 'READY LANG=unset');
-  });
+  }, 30_000);
 });
 
 describe('Workroom CLI and the SSH session that launched the app', () => {
@@ -161,8 +200,8 @@ describe('Workroom CLI and the SSH session that launched the app', () => {
   // SSH_CONNECTION/SSH_CLIENT. Antigravity then skipped the keychain and showed 「not signed in」 while the
   // same agy in a local terminal was signed in. A Workroom is a local terminal; it must not look remote.
   test('SSH_* from the app launch is not passed to the CLI', async () => {
-    const {service} = fixture({env: {PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'ko_KR.UTF-8', SSH_CONNECTION: '100.64.83.5 51000 100.64.0.2 22', SSH_CLIENT: '100.64.83.5 51000 22', SSH_TTY: '/dev/ttys009'}});
+    const {service} = await fixture({env: {PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'ko_KR.UTF-8', SSH_CONNECTION: '100.64.83.5 51000 100.64.0.2 22', SSH_CLIENT: '100.64.83.5 51000 22', SSH_TTY: '/dev/ttys009'}});
     const id = (await start(service, 'claude')).session!.id;
     await output(service, id, 'READY LANG=ko_KR.UTF-8 SSH=unset/unset/unset');
-  });
+  }, 15_000);
 });

@@ -1,5 +1,10 @@
 .workroom-session-directory { width:100%; max-width:1480px; margin:0 auto; padding:24px; padding-bottom:calc(24px + var(--voice-dock-offset, 0px)); color:var(--ink); }
 .session-directory-header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px; }
+/* 2026-11-07: a narrow window broke the header buttons (「새 대화」) mid-word because the buttons shrank before the text. The text
+   column takes the squeeze; a button keeps its label on one line, and on a phone the buttons move to their own row. */
+.session-directory-header > div { flex:1 1 auto; min-width:0; }
+.session-directory-header > .session-directory-button { flex:0 0 auto; white-space:nowrap; }
+@media(max-width:760px) { .session-directory-header { flex-wrap:wrap; } .session-directory-header > div { flex-basis:100%; } }
 /* Screen title scale shared with every tab header (15/700) — this one was 24/650 (UI audit 2026-10-24). */
 .session-directory-header h2 { display:flex; align-items:center; gap:10px; margin:0; font-size:15px; font-weight:700; letter-spacing:-.01em; }
 .session-directory-eyebrow { display:block; margin-bottom:4px; font-size:11px; color:var(--ink-3); font-weight:600; }
@@ -25,6 +30,8 @@
 .session-directory-device h3>svg { color:var(--ink-3); }
 .session-directory-device h3 small { padding:2px 6px; border-radius:4px; background:var(--sunken); color:var(--ink-3); font-size:10px; font-weight:500; }
 .session-directory-device>header>span { color:var(--text-secondary); font-size:11px; }
+/* A reading older than five minutes is said by its age, in the warning tone (src/readingFreshness.ts). */
+.session-directory-device>header>span[data-stale="true"] { color:var(--warn); font-weight:600; }
 .session-directory-projects { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .session-directory-project { border:1px solid var(--border-mild); border-radius:12px; background:var(--bg-card); min-width:0; overflow:hidden; }
 .session-directory-project summary { padding:14px 16px; cursor:pointer; font-size:13px; font-weight:600; overflow-wrap:anywhere; }
@@ -78,8 +85,13 @@
 .session-directory-help>summary:focus-visible,.session-directory-saved>summary:focus-visible,.session-directory-start>summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:4px; }
 .session-directory-help .session-directory-footnote { margin:12px 0; max-width:900px; line-height:1.9; }
 .session-directory-saved>summary:hover,.session-directory-start>summary:hover { background:var(--sunken); }
-.session-directory-pending { margin:14px 0; padding:14px; border:1px solid var(--border-mild); border-radius:10px; background:var(--bg-card); font-size:12px; }
-.session-directory-pending p { color:var(--text-secondary); line-height:1.6; }
+.session-directory-pending { margin:14px 0; padding:10px 14px; border:1px solid var(--border-mild); border-radius:10px; background:var(--bg-card); font-size:12px; }
+.session-directory-pending p { margin:8px 0 0; color:var(--text-secondary); line-height:1.6; }
+.session-directory-pending-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; }
+.session-directory-pending-summary { display:flex; flex:1 1 240px; flex-direction:column; gap:2px; min-width:0; }
+.session-directory-pending-summary>span { min-width:0; overflow:hidden; color:var(--text-secondary); white-space:nowrap; text-overflow:ellipsis; }
+.session-directory-pending-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.session-directory-pending ul[hidden] { display:none; }
 .session-directory-pending ul { list-style:none; margin:10px 0 0; padding:0; }
 .session-directory-pending li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; }
 .session-directory-pending li>span { min-width:0; overflow-wrap:anywhere; }
@@ -97,3 +109,40 @@
 .workroom-history input[type=text],.workroom-history input:not([type]){min-width:0;flex:1;border:1px solid var(--border-mild);border-radius:6px;background:var(--bg-card);padding:8px;color:var(--text-primary);font-size:16px}
 .workroom-history-review,.workroom-history-pending{margin:12px 0;padding:12px;border:1px solid var(--border-mild);border-radius:8px}.workroom-history-review p{line-height:1.6}
 .workroom-session-directory>[data-testid="session-directory-resume-view"] { margin-bottom:12px; }
+/* 2026-12-01 (ux-b): a saved conversation reads as what was asked, with one primary action; renaming and archiving step back. */
+.workroom-history-preview{margin:4px 0 0;font-size:13px;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workroom-history-secondary{display:inline-flex;gap:2px;margin-left:auto}
+.session-directory-button--ghost{min-height:32px;border-color:transparent;background:transparent;color:var(--text-secondary)}
+.session-directory-button--ghost:hover:not(:disabled){background:var(--bg-hover);border-color:transparent;color:var(--text-primary)}
+.workroom-history-hint{font-size:11.5px;color:var(--text-secondary)}
+/* Directory heading row: title, search, device (only with more than one), refresh, new session — one line. */
+.session-directory-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.session-directory-heading h2{margin:0 6px 0 0;font-size:15px;font-weight:700;letter-spacing:-.01em}
+.session-directory-heading .session-directory-search{display:flex;align-items:center;gap:8px;flex:1 1 220px}
+.session-directory-heading select{min-height:40px;border:1px solid var(--border-mild);border-radius:9px;padding:7px 11px;background:var(--bg-card);color:var(--text-primary);font:inherit;font-size:12px}
+.session-directory-heading>.session-directory-button{flex:0 0 auto;white-space:nowrap}
+.session-directory-attention{display:flex;flex-direction:column;gap:6px;margin:0 0 14px;padding:10px 12px;border:1px solid var(--warn);border-radius:10px;background:var(--raised)}
+.session-directory-attention>strong{font-size:12px;color:var(--warn)}
+.session-directory-attention ul{list-style:none;margin:0;padding:0;border:0;background:none}
+.session-directory-attention .session-directory-row{min-height:44px;padding:8px 6px;display:grid;grid-template-columns:8px minmax(0,1fr) max-content 15px;gap:10px}
+.session-directory-row-label{display:flex;flex-direction:column;min-width:0}
+.session-directory-row-label small{font-size:11.5px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.session-directory-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* Rows are grouped by state, so the state word is for screen readers only; the dot stays. */
+.session-directory-live .session-directory-row{grid-template-columns:8px minmax(0,1fr) max-content 15px}
+/* The voice dock sets --voice-dock-offset (its height + 12px) on <html>; the directory's bottom padding already reserves it
+   (top rule), so the last row scrolls clear of the dock. The dock module is never imported here. */
+@media(max-width:760px){.session-directory-live .session-directory-row{grid-template-columns:8px minmax(0,1fr) 15px}}
+
+.session-directory-project-filter,.workroom-conversation-dialog>form label { display:grid; gap:5px; color:var(--text-secondary); font-size:13px; }
+.session-directory-project-filter { max-width:26rem; margin-block:.5rem; }
+.session-directory-project-filter select,.workroom-conversation-dialog>form input { min-width:0; width:100%; padding:8px; border:1px solid var(--border-mild); border-radius:7px; background:var(--bg-card); color:var(--text-primary); font:inherit; }
+.workroom-conversation-dialog { width:min(36rem,calc(100% - 2rem)); max-height:80dvh; overflow:auto; padding:16px; border:1px solid var(--border-mild); border-radius:12px; background:var(--bg-card); color:var(--text-primary); }
+.workroom-conversation-dialog::backdrop { background:rgba(0,0,0,.42); }
+.workroom-conversation-dialog>header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+.workroom-conversation-dialog h3 { font-size:16px; margin:0; }
+.workroom-conversation-dialog>form { display:grid; justify-items:start; gap:10px; }
+.workroom-conversation-dialog>form label { width:100%; }
+.workroom-conversation-dialog>form small { color:var(--text-secondary); }
+.workroom-session-navigation { display:flex; align-items:center; gap:6px; padding-inline:8px; flex:none; }
+.ai-terminal-panel[data-terminal-focus="on"] .workroom-session-navigation { display:none; }

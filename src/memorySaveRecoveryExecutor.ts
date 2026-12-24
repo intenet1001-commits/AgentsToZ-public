@@ -15,7 +15,7 @@ import {memorySaveTextProvider,type MemoryProviderHost} from './memorySaveProvid
 export interface MemoryRecoveryExecution extends Omit<MemorySaveExecution,'sources'> {
  targetId:string;cwd:string;instanceId:string;candidates:readonly MemoryObservationCandidate[];
  /** Host-selected executable/installation only; never accepted from HTTP input. */
- providerHost?:MemoryProviderHost;voiceSource?:(source:MemorySaveSource)=>MemoryInputSource;
+ providerHost?:MemoryProviderHost;voiceSource?:(source:MemorySaveSource)=>MemoryInputSource;hermesSource?:(source:MemorySaveSource)=>MemoryInputSource;agySource?:(source:MemorySaveSource)=>MemoryInputSource;
 }
 const hash=(v:Buffer)=>createHash('sha256').update(v).digest('hex');
 const registration=(c:MemoryRecoveryExecution,memoryId:string)=>saveDigest([c.targetId,memoryId,c.root,c.cwd]);
@@ -27,7 +27,11 @@ export function resolveRecoverySources(c:MemoryRecoveryExecution,candidate:Memor
  if(!candidate.sources.length||candidate.sources.length>8)throw new MemorySaveError('SOURCES_INELIGIBLE');
  let charge=0;
  return candidate.sources.map(({source})=>{
-  if(source.agent==='voice'){if(source.instanceId!==c.instanceId||!c.voiceSource)throw new MemorySaveError('SOURCES_INELIGIBLE');return c.voiceSource(source);}
+  if(source.agent==='voice'||source.agent==='hermes'||source.agent==='agy'){
+   const read=source.agent==='voice'?c.voiceSource:source.agent==='hermes'?c.hermesSource:c.agySource;
+   if(source.instanceId!==c.instanceId||!read)throw new MemorySaveError('SOURCES_INELIGIBLE');
+   return read(source);
+  }
   const matches=c.candidates.filter(v=>v.agent===source.agent&&v.sessionId===source.sessionId);
   charge+=source.endByte-source.startByte+(source.startByte>0?256*1024+1:0);
   if(source.instanceId!==c.instanceId||matches.length!==1||charge>4*1024*1024||!['codex','claude'].includes(source.agent))throw new MemorySaveError('SOURCES_INELIGIBLE');
@@ -83,7 +87,7 @@ async function prepare(c:MemoryRecoveryExecution,parentSaveId:string){
 }
 async function disk(c:MemoryRecoveryExecution,valid:()=>Promise<boolean>){
  if(basename(c.saves.path)!=='memory-save-v2.sqlite'||realpathSync(dirname(c.saves.path))!==realpathSync(c.appDataRoot))throw new MemoryDiskAdmissionError('scope-changed');
- const started=performance.now(),check=await checkMemorySaveDiskAdmission({appDataRoot:c.appDataRoot,memoryRoot:c.root,plannedInputBytes:70000,plannedManifestBytes:20*1024*1024});
+ const started=performance.now(),check=await checkMemorySaveDiskAdmission({appDataRoot:c.appDataRoot,memoryRoot:c.root,plannedInputBytes:70000,plannedManifestBytes:20*1024*1024},c.probeFreeDiskBytes);
  if(!check.allowed)throw new MemoryDiskAdmissionError(check.reason);
  if(!await valid())throw new MemorySaveError('POLICY_CHANGED');
  const age=performance.now()-started;if(!Number.isFinite(age)||age<0||age>5000)throw new MemoryDiskAdmissionError('unavailable');

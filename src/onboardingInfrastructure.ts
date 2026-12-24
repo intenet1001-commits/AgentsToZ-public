@@ -63,8 +63,8 @@ export interface OnboardingToolsResponse {
 }
 
 export const ONBOARDING_GUIDE_URL = (
-  (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_ONBOARDING_GUIDE_URL
-  ?? 'https://agentstoz-guide.vercel.app'
+  (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_ONBOARDING_GUIDE_URL?.trim()
+  || 'https://agentstoz-guide.vercel.app'
 ).replace(/\/$/, '');
 
 export const ONBOARDING_SCENARIOS: OnboardingScenario[] = [

@@ -6,10 +6,13 @@ export function projectRoleLabel(language:Lang,role:ProjectNavigationRole):strin
 }
 import {PROJECT_ROLE_LABELS, type ProjectRoleCandidate, type ProjectNavigationRole} from './projectRole';
 
-export function ProjectRoleBadge({role,language='ko'}: {role: ProjectNavigationRole;language?:Lang}) {
-  return <span data-testid="project-role-badge" data-project-role={role}
+export function ProjectRoleBadge({role,language='ko',compact=false}: {role: ProjectNavigationRole;language?:Lang;compact?:boolean}) {
+  const label = projectRoleLabel(language, role);
+  const shortLabel = role === 'managed' ? t(language, 'roleManagedShort')
+    : role === 'unknown' ? t(language, 'roleUnknownShort') : role.toUpperCase();
+  return <span data-testid="project-role-badge" data-project-role={role} title={compact ? label : undefined}
     className="shrink-0 rounded border border-[var(--line)] px-1 text-[10px] text-[var(--ink-2)]">
-    {projectRoleLabel(language,role)}
+    {compact ? <><span aria-hidden="true">{shortLabel}</span><span className="sr-only">{label}</span></> : label}
   </span>;
 }
 
@@ -63,12 +66,16 @@ export function ProjectRoleFilters({projects, roles, section, onSelect, remoteFo
       <button type="button" data-testid="project-role-open-ops-workroom" onClick={onOpenOpsWorkroom} className={chipClass}>{t(language,'openOps')}</button>
     )}
     {counts.ops === 0 && remoteFound > 0 && (
-      <button type="button" data-testid="project-role-filter-ops-remote"
-        onClick={() => onOpsRemoteFound?.()}
-        title={t(language,'remoteOpsFoundHelp')}
-        className="min-h-11 sm:min-h-6 rounded border border-[var(--accent-line)] bg-[var(--accent-soft)] px-2 py-1 sm:py-0.5 text-[10px] font-semibold text-[var(--accent)]">
-        {t(language,'remoteOpsFound',{count:remoteFound})}
-      </button>
+      <ProjectRemoteOpsButton language={language} count={remoteFound} onClick={onOpsRemoteFound} />
     )}
   </nav>;
+}
+
+export function ProjectRemoteOpsButton({language, count, onClick}: {language: Lang; count: number; onClick?: () => void}) {
+  return <button type="button" data-testid="project-role-filter-ops-remote"
+    onClick={onClick}
+    title={t(language, 'remoteOpsFoundHelp')}
+    className="min-h-11 sm:min-h-6 rounded border border-[var(--accent-line)] bg-[var(--accent-soft)] px-2 py-1 sm:py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+    {t(language, 'remoteOpsFound', {count})}
+  </button>;
 }

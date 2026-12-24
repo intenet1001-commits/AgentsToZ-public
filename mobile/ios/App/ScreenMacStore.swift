@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import ScreenControlCore
 import Security
 
@@ -20,6 +21,8 @@ struct SavedScreenMac: Codable, Identifiable, Hashable {
     var nearbyService: String? = nil
     var relay: ScreenRelayRoute? = nil
     var privateNetwork: ScreenPrivateNetworkRoute? = nil
+    /// This Mac's own route; nil follows the phone's default route (「고급」).
+    var connectionRoute: ScreenConnectionRoute? = nil
     var authentication: ScreenDeviceAuthentication = .biometricsOnly
     /// Ephemeral projection from a current community lease; never persisted as a pairwise registration.
     var communityID: String? = nil
@@ -28,6 +31,13 @@ struct SavedScreenMac: Codable, Identifiable, Hashable {
     var pinned: PinnedMac? {
         guard let key = try? P256.Signing.PublicKey(x963Representation: macPublicKey) else { return nil }
         return try? PinnedMac(publicKey: key, fingerprint: ScreenControlIdentity.fingerprint(of: key))
+    }
+
+    func supports(_ route: ScreenConnectionRoute) -> Bool {
+        route.isAvailable(
+            hasRelay: pinned.map { relay?.matches(fingerprint: $0.fingerprint) == true } ?? false,
+            hasPrivateNetwork: privateNetwork != nil
+        )
     }
 }
 
@@ -49,6 +59,7 @@ extension SavedScreenMac {
            let key = try? P256.Signing.PublicKey(x963Representation: macPublicKey),
            candidate.matches(fingerprint: ScreenControlIdentity.fingerprint(of: key)) { relay = candidate }
         privateNetwork = try? values.decode(ScreenPrivateNetworkRoute.self, forKey: .privateNetwork)
+        connectionRoute = try? values.decode(ScreenConnectionRoute.self, forKey: .connectionRoute)
         authentication = try values.decodeIfPresent(ScreenDeviceAuthentication.self, forKey: .authentication) ?? .biometricsOnly
     }
 }
@@ -111,7 +122,9 @@ enum ScreenMacStore {
             // A renewed key must not silently lose the explicit private-network route for this pinned Mac.
             if let previous = rows.first(where: { $0.id == mac.id && $0.deviceName == mac.deviceName }) {
                 renewed.privateNetwork = mac.privateNetwork ?? previous.privateNetwork
+                renewed.connectionRoute = previous.connectionRoute
             }
+            // A new registration follows the default route until the person picks one for this Mac.
             rows.removeAll { $0.id == mac.id && $0.deviceName == mac.deviceName }
             rows.append(renewed)
         }
@@ -132,5 +145,74 @@ enum ScreenMacStore {
         let rows = try JSONDecoder().decode(Rows.self, from: data)
         guard rows.discarded == 0 else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode)) }
         return rows.macs
+    }
+}
+
+/// The Mac's login password, kept only to unlock that Mac's own lock screen (DESIGN D-3). One keychain item per Mac
+/// fingerprint, on this device only, readable only after Face ID with the faces enrolled now (`biometryCurrentSet`):
+/// no device-passcode fallback, never synced, never in a backup another device can restore. Reading it shows Face ID.
+enum ScreenMacPasswordVault {
+    static let service = "com.intenet.agentstoz.screen.mac-password"
+
+    enum VaultError: Error { case notSaved, cancelled, failed(OSStatus) }
+
+    private static func base(_ macID: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: macID,
+         kSecAttrSynchronizable as String: false]
+    }
+
+    /// Whether a password is saved for this Mac, asked without showing Face ID.
+    static func hasPassword(for macID: String) -> Bool {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        var query = base(macID)
+        query[kSecUseAuthenticationContext as String] = context
+        query[kSecReturnAttributes as String] = true
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        return status == errSecSuccess || status == errSecInteractionNotAllowed
+    }
+
+    /// Saves (replacing) this Mac's password behind Face ID.
+    static func save(_ password: String, for macID: String) throws {
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+                                                           .biometryCurrentSet, &error) else { throw VaultError.failed(errSecParam) }
+        SecItemDelete(base(macID) as CFDictionary)
+        var item = base(macID)
+        item[kSecValueData as String] = Data(password.utf8)
+        item[kSecAttrAccessControl as String] = access
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw VaultError.failed(status) }
+    }
+
+    /// Reads this Mac's password; Face ID is shown with `reason`. Off the main thread: the keychain waits for Face ID.
+    static func read(for macID: String, reason: String) async throws -> String {
+        let query = base(macID)
+        return try await Task.detached(priority: .userInitiated) {
+            let context = LAContext()
+            context.localizedReason = reason
+            context.localizedFallbackTitle = ""
+            var request = query
+            request[kSecUseAuthenticationContext as String] = context
+            request[kSecReturnData as String] = true
+            request[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(request as CFDictionary, &result)
+            defer { context.invalidate() }
+            switch status {
+            case errSecSuccess:
+                guard let data = result as? Data, let password = String(data: data, encoding: .utf8) else { throw VaultError.failed(status) }
+                return password
+            case errSecItemNotFound: throw VaultError.notSaved
+            case errSecUserCanceled, errSecAuthFailed: throw VaultError.cancelled
+            default: throw VaultError.failed(status)
+            }
+        }.value
+    }
+
+    static func delete(for macID: String) {
+        SecItemDelete(base(macID) as CFDictionary)
     }
 }

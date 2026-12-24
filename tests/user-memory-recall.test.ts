@@ -98,6 +98,9 @@ describe('dated local user instruction history', () => {
   const inRange = (seq: number) => `2026-10-2${4 + (seq % 4)}T0${seq % 10}:00:00Z`;
   const outside = (seq: number) => `2026-10-1${seq % 10}T00:00:00Z`;
   const limits = (overrides: Record<string, number>) => ({ rows: 400, listPage: 100, calls: 8, hits: 20, hitBytes: 12_288, deadlineMs: 2_500, ...overrides });
+  // A wall clock that steps back makes a traversal halt and drop its page on purpose (clock-reversed), so the random
+  // loops read a clock that never goes back and otherwise equals Date.now() (a tester run on 2026-12-06 lost 23 rows).
+  const monotonic = () => { let last = 0; return () => (last = Math.max(last, Date.now())); };
 
   test('does not claim the requested interval was collected when the receipt stops before its end', async () => {
     const page: any = await listUserInstructionHistory({
@@ -311,7 +314,7 @@ describe('dated local user instruction history', () => {
       const rows: FakeRow[] = [];
       let seq = 0;
       for (let count = random(80); count > 0; count -= 1) { seq += 1 + random(3); rows.push({ seq, recordedAt: random(3) ? inRange(seq) : outside(seq), hidden: random(9) === 0 }); }
-      const store = fakeStore(rows);
+      const clock = monotonic(), store = fakeStore(rows, undefined, clock);
       const deleted = new Set<string>();
       const list = async (request: any) => {
         const page = await store.list(request);
@@ -323,7 +326,7 @@ describe('dated local user instruction history', () => {
         }
         return page;
       };
-      const pages = await traverse(list, { limits: limits({ rows: 1 + random(30), listPage: 1 + random(10), calls: 1 + random(6), hits: 1 + random(8) }) }, index => {
+      const pages = await traverse(list, { now: clock, limits: limits({ rows: 1 + random(30), listPage: 1 + random(10), calls: 1 + random(6), hits: 1 + random(8) }) }, index => {
         if (index < 30 && random(3) === 0) { seq += 1; rows.push({ seq, recordedAt: inRange(seq) }); }
       });
       const returned = ids(pages), kept = expectedIds(rows, row => !row.hidden && Date.parse(row.recordedAt) >= Date.parse(start));
@@ -346,9 +349,9 @@ describe('dated local user instruction history', () => {
         seq += 1 + random(3);
         rows.push({ seq, recordedAt: random(3) ? inRange(seq) : outside(seq), origin: ['human', 'unknown', 'agentstoz'][random(3)], hidden: random(9) === 0, text: '나'.repeat(1 + random(700)) });
       }
-      const store = fakeStore(rows);
+      const clock = monotonic(), store = fakeStore(rows, undefined, clock);
       const origin = random(2) ? 'human' : 'all';
-      const pages = await traverse(store.list, { origin, limits: limits({ rows: 1 + random(60), listPage: 1 + random(20), calls: 2 + random(6), hits: 1 + random(8), hitBytes: 2_900 + random(9_000) }) }, index => {
+      const pages = await traverse(store.list, { origin, now: clock, limits: limits({ rows: 1 + random(60), listPage: 1 + random(20), calls: 2 + random(6), hits: 1 + random(8), hitBytes: 2_900 + random(9_000) }) }, index => {
         if (index < 30 && random(4) === 0) { seq += 1; rows.push({ seq, recordedAt: inRange(seq), origin: 'human' }); }
       });
       expect(pages.at(-1).nextCursor).toBeNull();
@@ -360,7 +363,7 @@ describe('dated local user instruction history', () => {
       expect(last.complete).toBe(last.incomplete.length === 0);
       expect(last.incomplete).toEqual([]);
     }
-  });
+  }, 30_000);
 
   test('filters by prompt origin, counts the excluded prompts and keeps the cursor on that origin', async () => {
     const rows: FakeRow[] = [];

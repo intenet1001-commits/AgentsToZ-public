@@ -9,6 +9,7 @@ src-tauri/resources/agentstoz-api-sidecar*
 src-tauri/resources/agentstoz-use-mcp*
 src-tauri/resources/agentstoz-agent-runtime-guard*
 src-tauri/resources/agentstoz-windows-contain*
+src-tauri/resources/agentstoz-community-authority.exe
 src-tauri/resources/agentstoz-codex-accessibility-helper*
 src-tauri/resources/templates/
 # Staged by build-sidecar from node_modules/node-pty; never hand-edited.
@@ -107,7 +108,7 @@ agentstoz-e2e-project/
 
 # Playwright 실행 산출물 — 실제 프로젝트명·개인 절대경로가 스크린샷/스냅샷/트레이스에 통째로 박힘
 output/
-native/workroom-browser/target/
+/native/workroom-browser/target
 native/workroom-browser/qa/icons/
 native/workroom-browser/qa/gen/
 experiments/owned-browser-native/gen/
@@ -156,3 +157,8 @@ artifacts/
 
 # Binaries a live process held during a Windows build (build-sidecar displaces them).
 src-tauri/displaced-in-use/
+src-tauri/screen-community/target/
+src-tauri/windows-contain/target/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/

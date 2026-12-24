@@ -21,7 +21,7 @@ import { resolveBuzzAppPath } from "./buzz-project-server";
 import { agentsToZUseCodexMcpAddArgv, classifyAgentsToZUseCodexMcpEntry } from "./src/agentstozUseCodexMcpEntry";
 import { readControlProfileAccess } from "./src/controlProfileStore";
 import { resolveAppDataDirFromEnvironment } from "./src/appDataDir";
-import { runWithTimeout } from "./project-memory-server";
+import { ProjectMemoryError, runWithTimeout } from "./project-memory-server";
 
 export type BuzzAgentRuntimeInspection = {
   id: BuzzAgentRuntime;
@@ -315,8 +315,9 @@ export function parseHermesRuntimeConfiguration(output: string): {
   problem: string | null;
 } {
   const normalized = output.replace(/\x1b\[[0-9;]*m/g, "");
-  const model = normalized.match(/^\s*Model:\s*(.+?)\s*$/mi)?.[1]?.trim() ?? "";
-  if (!model || /^\(not set\)$/i.test(model)) {
+  const model = normalized.match(/^[\t ]*Model:[\t ]*([^\r\n]*)/mi)?.[1]?.trim() ?? "";
+  if (!model) return { state: "unknown", problem: "Hermes 모델 상태를 확인하지 못했습니다." };
+  if (/^\(not set\)$/i.test(model)) {
     return {
       state: "needs-model",
       problem: "Hermes 기본 모델이 설정되지 않았습니다. Buzz에서 검증된 custom model을 선택하거나 Hermes model 설정을 먼저 완료하세요.",
@@ -352,7 +353,10 @@ async function runtimeConfiguration(id: BuzzAgentRuntime): Promise<RuntimeConfig
       const result = await bootstrapCommand([hermes, "status"], 5_000);
       if (result.exitCode !== 0) return { state: "unknown", problem: "Hermes 모델 상태를 확인하지 못했습니다." };
       return parseHermesRuntimeConfiguration(result.stdout);
-    } catch {
+    } catch (error) {
+      if (error instanceof ProjectMemoryError && error.code === "PROJECT_MEMORY_COMMAND_TIMEOUT") {
+        return { state: "unknown", problem: "Hermes 모델 상태 확인 시간이 초과됐습니다. 다시 확인하세요." };
+      }
       return { state: "unknown", problem: "Hermes 모델 상태를 확인하지 못했습니다." };
     }
   })();

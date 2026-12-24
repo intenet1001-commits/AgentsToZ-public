@@ -23,8 +23,29 @@ final class ControlEndpoint: NSObject, AgentsToZControlXPC, @unchecked Sendable 
     }
     func request(_ data: Data, reply: @escaping @Sendable (Data) -> Void) {
         guard data.count <= ControlLimits.requestBytes else { reply(ControlResponse.failure(.invalid)); return }
-        let owner = self.owner
-        Task { @MainActor in reply(await ControlShared.service.handle(data, owner: owner)) }
+        let owner = self.owner, work = ControlBundleUpdate.countsAsWork(data), operation = ControlBundleUpdate.operation(data)
+        Task { @MainActor in
+            ControlRequestActivity.begin()
+            let response = await ControlShared.service.handle(data, owner: owner)
+            ControlRequestActivity.end(work: work, operation: operation)
+            reply(response)
+        }
+    }
+}
+
+/// Requests being answered and when the last piece of work ended, so an update restart never cuts a reply short
+/// (ControlBundleUpdate.mayRestart). Every request is in flight while answered; only work moves `lastEnded`, never a
+/// status read the main app repeats (ControlBundleUpdate.countsAsWork). Counts, plus the name of the last work operation
+/// for the update log; it records nothing else about a request.
+@MainActor enum ControlRequestActivity {
+    private(set) static var inFlight = 0
+    /// Starts at launch: a just-started Control is not restarted again within the quiet period.
+    private(set) static var lastEnded = ProcessInfo.processInfo.systemUptime
+    private(set) static var lastWorkOperation: String?
+    static func begin() { inFlight += 1 }
+    static func end(work: Bool, operation: String?) {
+        inFlight = max(0, inFlight - 1)
+        if work { lastEnded = ProcessInfo.processInfo.systemUptime; lastWorkOperation = operation ?? "unreadable" }
     }
 }
 

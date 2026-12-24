@@ -221,11 +221,14 @@ export function extractOwnedClaudeSessionExcerpts(
  * so its sessions are matched by path rather than by a slugged directory name.
  * Returns null when the file is not a rollout header at all.
  */
-export function codexRolloutCwd(headLine: string): string | null {
+export function codexRolloutCwd(headLine: string, options: { excludeSubagents?: boolean } = {}): string | null {
   try {
     const record = JSON.parse(headLine);
     if (record?.type !== "session_meta") return null;
-    const cwd = record.payload?.cwd;
+    const { cwd, source, thread_source } = record.payload ?? {};
+    if (options.excludeSubagents && (source === 'subagent' || thread_source === 'subagent'
+      || (source && typeof source === 'object' && Object.hasOwn(source, 'subagent'))
+      || (thread_source && typeof thread_source === 'object' && Object.hasOwn(thread_source, 'subagent')))) return null;
     return typeof cwd === "string" && cwd ? cwd : null;
   } catch {
     return null;

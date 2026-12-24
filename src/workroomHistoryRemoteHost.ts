@@ -1,11 +1,14 @@
+import {aiTerminalCoreAgent, type AiTerminalCoreAgent} from './aiTerminalProtocol';
 import { createHash } from 'node:crypto';
 import { HOST_CLI_ACCOUNT_ID } from './cliAccountProtocol';
 import { WORKROOM_HISTORY_VERSION, WORKROOM_RESTART_AVAILABILITY, workroomHistoryErrorMessage, workroomRestartRunnable, type WorkroomHistoryResult, type WorkroomRestartAvailability, type WorkroomRestartOffer } from './workroomConversationProtocol';
 import type { StoredWorkroomConversation, WorkroomResumeReceipt } from './workroomConversationJournal';
 import {
-  REMOTE_HISTORY_PAGE_LIMIT, REMOTE_HISTORY_RESULT_BYTES, REMOTE_RESTART_PARTIAL_DISMISS, isRemoteHistoryAction, normalizeRemoteHistoryRequest, normalizeRemoteHistoryResult,
-  type RemoteHistoryResult, type RemoteHistoryRow, type RemoteHistoryWhy, type RemoteRestartAvailability, type RemoteRestartOffer, type RemoteRestartRow,
+  REMOTE_HISTORY_PAGE_LIMIT, REMOTE_HISTORY_RECENT_LIMIT, REMOTE_HISTORY_RECENT_PAGES, REMOTE_HISTORY_RESULT_BYTES, REMOTE_HISTORY_TURNS_ACTION, REMOTE_RESTART_PARTIAL_DISMISS,
+  isRemoteHistoryAction, normalizeRemoteHistoryRequest, normalizeRemoteHistoryResult,
+  type RemoteHistoryRecentRow, type RemoteHistoryResult, type RemoteHistoryRow, type RemoteHistoryWhy, type RemoteRestartAvailability, type RemoteRestartOffer, type RemoteRestartRow,
 } from './workroomHistoryRemoteProtocol';
+import { WORKROOM_HISTORY_TURNS_PHONE_FIT, type WorkroomHistoryTurns, type WorkroomHistoryTurnsFit } from './workroomHistoryTurnsProtocol';
 
 // Compile-time: every availability the Mac can answer has a phone name (the phone's list is written out on purpose).
 const MAC_AVAILABILITY_ON_PHONE: readonly RemoteRestartAvailability[] = WORKROOM_RESTART_AVAILABILITY;
@@ -22,6 +25,12 @@ export interface RemoteHistoryService {
   availability?(record: StoredWorkroomConversation): WorkroomRestartAvailability;
   /** An offer's state and the projects of its rows, even after a newer restart superseded it (who may close it). */
   restartOfferTargets?(offerId: string): { state: string; targetIds: string[] } | null;
+  /** M5: one list page across several projects (the recent rows). Absent: the recent list is empty. */
+  listTargets?(targetIds: readonly string[], before: string | undefined, limit: number): Promise<{ records: StoredWorkroomConversation[]; nextBefore: string | null }>;
+  /** M5 (host-only): the conversation a session is a segment of. */
+  sessionRecord?(sessionId: string): StoredWorkroomConversation | null;
+  /** M5: one page of a conversation's earlier turns (src/workroomHistoryTurnsHost.ts). */
+  historyTurns?(conversationId: string, options: { fit?: WorkroomHistoryTurnsFit; before?: string; untilSession?: string }): Promise<WorkroomHistoryTurns>;
 }
 export interface RemoteHistoryAccess {
   canResume: boolean; accountSelect: boolean; allowed: () => boolean;
@@ -85,7 +94,7 @@ export function createRemoteWorkroomHistoryHost(service: RemoteHistoryService, n
   /** One phone answer for a row (w14): the Mac's own unless it could open — then the phone's grant decides. */
   const phoneAvailability = (r: StoredWorkroomConversation, mac: WorkroomRestartAvailability, access: RemoteHistoryAccess): RemoteRestartAvailability =>
     !workroomRestartRunnable(mac) ? mac : !access.canResume ? 'grant' : !accountAllowed(r, access) ? 'account' : mac;
-  const row = (r: StoredWorkroomConversation, access: RemoteHistoryAccess, detail = false): RemoteHistoryRow => {
+  const row = (r: StoredWorkroomConversation & {agent: AiTerminalCoreAgent}, access: RemoteHistoryAccess, detail = false): RemoteHistoryRow => {
     const resumable = access.canResume && accountAllowed(r, access) && openable(r);
     const listed: RemoteHistoryRow = { id: r.id, title: r.title, agent: r.agent, state: r.state, updatedAt: r.updatedAt, revision: r.revision, resumable };
     if (!detail) return listed;
@@ -111,7 +120,9 @@ export function createRemoteWorkroomHistoryHost(service: RemoteHistoryService, n
       const project = access.controlIds?.get(offered.targetId), record = service.record(offered.id);
       if (!project || !record || record.targetId !== offered.targetId) { complete = false; continue; }
       if (access.canRead === false) { unlisted++; continue; }
-      rows.push({ id: offered.id, project, title: offered.title, agent: offered.agent, availability: phoneAvailability(record, offered.availability, access),
+      const agent = offered.agent;
+      if (!aiTerminalCoreAgent(agent)) { complete = false; continue; }
+      rows.push({ id: offered.id, project, title: offered.title, agent, availability: phoneAvailability(record, offered.availability, access),
         bypass: offered.bypass, revision: offered.revision, createdAt: offered.createdAt, updatedAt: offered.updatedAt });
     }
     if (access.canRead === false) return unlisted ? { offerId: offer.offerId, revision: offer.revision, update: offer.update, more: false, complete: false, closable: false, unlisted, rows: [] } : null;
@@ -122,6 +133,29 @@ export function createRemoteWorkroomHistoryHost(service: RemoteHistoryService, n
       answer.rows.pop(); answer.more = true;
     }
     return answer;
+  };
+  /**
+   * M5: the recent ended conversations of every project this phone may use, named by its own control ids — the same rule as
+   * the restart offer. Running, restricted (USE) and generic-CLI conversations are never listed; at most four pages are read.
+   */
+  const recentFor = async (access: RemoteHistoryAccess): Promise<RemoteHistoryResult> => {
+    const controlIds = access.controlIds ?? new Map<string, string>(), rows: RemoteHistoryRecentRow[] = [];
+    const targets = [...controlIds.keys()];
+    let before: string | undefined;
+    for (let page = 0; service.listTargets && targets.length && page < REMOTE_HISTORY_RECENT_PAGES && rows.length < REMOTE_HISTORY_RECENT_LIMIT; page++) {
+      const listed = await service.listTargets(targets, before, REMOTE_HISTORY_PAGE_LIMIT);
+      for (const r of listed.records) {
+        if (rows.length >= REMOTE_HISTORY_RECENT_LIMIT) break;
+        const project = controlIds.get(r.targetId);
+        if (!project || r.restricted || r.state === 'running' || !aiTerminalCoreAgent(r.agent)) continue;
+        const item = row(r as StoredWorkroomConversation & {agent: AiTerminalCoreAgent}, access);
+        rows.push({ id: item.id, project, title: item.title, agent: item.agent, state: r.state, resumable: item.resumable, updatedAt: item.updatedAt, revision: item.revision });
+      }
+      if (!listed.nextBefore) break;
+      before = listed.nextBefore;
+    }
+    while (rows.length > 1 && new TextEncoder().encode(JSON.stringify({ turns: { kind: 'recent', rows } })).length > REMOTE_HISTORY_RESULT_BYTES) rows.pop();
+    return { turns: { kind: 'recent', rows } };
   };
   const currentOffer = async () => (await service.perform({ protocolVersion: WORKROOM_HISTORY_VERSION, operation: 'restart.list' })).restart;
   // The new session's id comes from the durable receipt, so a status read after a restart still names it.
@@ -155,7 +189,8 @@ export function createRemoteWorkroomHistoryHost(service: RemoteHistoryService, n
     if (action === 'history.list') {
       if (request.before) ownRecord(request.before, targetId);
       const page = await service.listTarget(targetId, request.before, REMOTE_HISTORY_PAGE_LIMIT);
-      const records = page.records.map(r => row(r, access, request.detail === true));
+      // A phone knows the native four only; a generic agent CLI keeps no history anyway (workroomConversationService.ts).
+      const records = page.records.filter((r): r is StoredWorkroomConversation & {agent: AiTerminalCoreAgent} => aiTerminalCoreAgent(r.agent)).map(r => row(r, access, request.detail === true));
       let nextBefore = page.nextBefore;
       // Long titles are three bytes a character; keep the page within the reply and continue from the last row kept.
       while (records.length > 1 && new TextEncoder().encode(JSON.stringify({ records, nextBefore })).length > REMOTE_HISTORY_RESULT_BYTES) {
@@ -164,6 +199,16 @@ export function createRemoteWorkroomHistoryHost(service: RemoteHistoryService, n
       return normalizeRemoteHistoryResult(action, { records, nextBefore });
     }
     if (action === 'history.resume.status') return normalizeRemoteHistoryResult(action, await statusFor(owner, targetId, request.resumeRequestId!, access));
+    if (action === REMOTE_HISTORY_TURNS_ACTION) {
+      if (request.conversationId === undefined && request.sessionId === undefined) return normalizeRemoteHistoryResult(action, await recentFor(access));
+      if (!service.historyTurns) throw new Error('지원하지 않는 대화 기록 요청입니다.');
+      // A session asks through its own project too: a session of another project, a restricted one or one the journal does
+      // not know (a generic CLI) is «not found», whatever id is sent.
+      const record = ownRecord(request.sessionId !== undefined ? service.sessionRecord?.(request.sessionId)?.id : request.conversationId, targetId);
+      const turns = await service.historyTurns(record.id, { fit: WORKROOM_HISTORY_TURNS_PHONE_FIT, ...(request.before !== undefined ? { before: request.before } : {}),
+        ...(request.sessionId !== undefined ? { untilSession: request.sessionId } : {}) });
+      return normalizeRemoteHistoryResult(action, { turns });
+    }
     // The restart offer (w14) is about all of this device's projects, whichever one the request came through.
     if (action === 'history.restart') return normalizeRemoteHistoryResult(action, { restart: restartFor(await currentOffer(), access) });
     if (action === 'history.restart.dismiss') {

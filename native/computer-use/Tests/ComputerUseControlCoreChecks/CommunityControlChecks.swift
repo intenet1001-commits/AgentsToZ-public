@@ -7,6 +7,29 @@ import ComputerUseApproval
 
 /// Software keys and in-memory saves only. No Keychain, TCC, XPC, real issuer or production action is touched.
 enum CommunityControlChecks {
+    static func testOwnerPresencePolicyVersioning() throws {
+        let f = Fixture(), legacy = try f.lease()
+        try check(legacy.version == 1 && legacy.authenticationPolicy == nil, "V1 remains the implicit BIO-bound certificate")
+        let owner = try f.lease(edit: { $0["version"] = 2; $0["authenticationPolicy"] = "macos-owner-presence-v1" })
+        try check(owner.version == 2 && owner.authenticationPolicy == "macos-owner-presence-v1" && owner.policyDigest != legacy.policyDigest,
+                  "V2 explicitly binds OS-owner verification without claiming biometric success")
+        for edit: (inout [String: Any]) -> Void in [
+            { $0["version"] = 2 },
+            { $0["authenticationPolicy"] = "macos-owner-presence-v1" },
+            { $0["version"] = 2; $0["authenticationPolicy"] = "unknown" },
+            { $0["version"] = 3; $0["authenticationPolicy"] = "macos-owner-presence-v1" },
+            { $0["version"] = 2; $0["authenticationPolicy"] = "macos-owner-presence-v1"; $0["deviceKind"] = "mobile" }
+        ] { try rejected { _ = try f.lease(edit: edit) } }
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("screen-control/Tests/Fixtures/community-macos-owner-presence-v2.json")
+        let vector = try JSONSerialization.jsonObject(with: Data(contentsOf: path)) as! [String: Any]
+        let a = vector["authority"] as! [String: String]
+        let authority = CommunityControlAuthority(issuer: try P256.Signing.PublicKey(x963Representation: CommunityControlLease.decodeURL(a["issuerPublicKey"]!)), profileID: a["profileId"]!)
+        let verified = try CommunityControlLease.verify(envelope: vector["authorizationEnvelope"] as! [String: Any], authority: authority, now: vector["now"] as! Int64)
+        try check(verified.policyDigest == vector["authorizationPolicyDigest"] as? String,
+                  "V2 appends the policy after the unchanged identity/capability digest array across Swift and TypeScript")
+    }
     static func testSharedSoftwareGolden() throws {
         let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("ControlContract/community-component-golden.json")
@@ -41,6 +64,25 @@ enum CommunityControlChecks {
         let signature = try P256.Signing.ECDSASignature(rawRepresentation: CommunityControlLease.decodeURL((vector["signatures"] as! [String: String])["host"]!))
         let key = try P256.Signing.PublicKey(x963Representation: CommunityControlLease.decodeURL(own.controlKey))
         try check(key.isValidSignature(signature, for: bytes), "host software signature verifies without any native private key")
+
+        // The Worker echoes the component-session request ID in the envelope, independently of the live session ID.
+        let issuerScalar = (vector["softwareKeyScalars"] as! [String: UInt8])["issuer"]!
+        let issuer = try P256.Signing.PrivateKey(rawRepresentation: Data(repeating: 0, count: 31) + Data([issuerScalar]))
+        var session = vector["useSession"] as! [String: Any]
+        let requestID = "10000000-0000-4000-8000-000000000042"
+        func controllerSessionEnvelope(_ session: [String: Any]) throws -> [String: String] {
+            let encoded = try JSONSerialization.data(withJSONObject: [2, "session", requestID, now, session])
+            let signature = try issuer.signature(for: Data("agentstoz.community-access.response/v2\0".utf8) + encoded)
+            return ["payload": CommunityControlLease.encodeURL(encoded), "signature": CommunityControlLease.encodeURL(signature.rawRepresentation)]
+        }
+        var lookup = payload
+        lookup["controllerUseSession"] = try controllerSessionEnvelope(session)
+        let lookupBytes = try CommunityComponentProof.mobileHostHandshakeMessage(lookup, authority: authority, own: own, purpose: "mobile-agent", now: now)
+        try check(lookupBytes == bytes, "a live component-session lookup signs the same transcript with an independent request ID")
+        session["sessionId"] = "10000000-0000-4000-8000-000000000043"
+        lookup["controllerUseSession"] = try controllerSessionEnvelope(session)
+        try rejected { _ = try CommunityComponentProof.mobileHostHandshakeMessage(lookup, authority: authority, own: own, purpose: "mobile-agent", now: now) }
+
         for field in ["senderUsePublicKey", "senderPolicyDigest", "receiverPolicyDigest", "senderUsePolicyDigest", "receiverInstance", "senderConnectionId", "purpose", "senderKind"] {
             var t = transcript; t[field] = "changed"; var value = payload; value["transcript"] = t
             try rejected { _ = try CommunityComponentProof.mobileHostHandshakeMessage(value, authority: authority, own: own, purpose: "mobile-agent", now: now) }
@@ -142,6 +184,47 @@ enum CommunityControlChecks {
         try expectCode("community-not-authorized") { _ = try state.authorize(.agentSettings, owner: f.owner, now: f.now, tick: 100, personHoldsControl: false) }
         try expectCode("community-not-authorized") { _ = try state.authorize(.agentSettings, owner: f.owner, now: f.now + 90_000, tick: 12, personHoldsControl: false) }
     }
+    /// 2026-11-06, 3호 measured 0.38 s behind the issuer: a 90 s lease stamped by an issuer whose clock runs ahead of this
+    /// Mac was refused on install whenever it came back faster than that lag. It installs now; local use stays ≤ 90 s.
+    static func testIssuerClockAheadOfThisMacStillInstalls() throws {
+        let f = Fixture(), state = CommunityControlState(binding: f.binding)
+        // The issuer is 400 ms ahead and the reply took 20 ms: this Mac reads now = issuedAt - 380.
+        let ahead = try CommunityControlLease.verify(envelope: f.envelope(at: f.now + 400), requestID: f.id, authority: f.authority, now: f.now + 20)
+        try state.install(ahead, localPublicKey: f.point, owner: f.owner, now: f.now + 20, tick: 10, save: { _ in })
+        _ = try state.authorize(.agentSettings, owner: f.owner, now: f.now + 20, tick: 99.9, personHoldsControl: false)
+        try expectCode("community-not-authorized") { _ = try state.authorize(.agentSettings, owner: f.owner, now: f.now + 20, tick: 100, personHoldsControl: false) }
+        // Still refused: a lease longer than 90 s from its own issuedAt, and one issued more than 60 s in this Mac's future.
+        let long = try CommunityControlLease.verify(envelope: f.envelope(at: f.now), requestID: f.id, authority: f.authority, now: f.now)
+        try check(long.expiresAt == long.issuedAt + 90_000, "the fixture lease is exactly 90 s from its issuedAt")
+        let later = CommunityControlState(binding: f.binding)
+        try expectCode("community-binding-refused") { try later.install(try f.lease(at: f.now + 60_001), localPublicKey: f.point, owner: f.owner, now: f.now, tick: 10, save: { _ in }) }
+    }
+    /// 2026-11-07: two refreshes raced and the older reply reached Control second. It is never installed, but a refresh
+    /// carrying the installed policy is answered as superseded while the newer lease is usable; anything else still refuses.
+    static func testOlderRefreshAfterNewerIsSupersededNotRefused() throws {
+        let f = Fixture(), state = CommunityControlState(binding: f.binding)
+        try state.install(f.lease(at: f.now + 1_000), localPublicKey: f.point, owner: f.owner, now: f.now + 1_000, tick: 10, save: { _ in })
+        var saves = 0
+        let older = try f.lease(at: f.now)
+        try check(try state.install(older, localPublicKey: f.point, owner: f.owner, now: f.now + 1_000, tick: 11,
+                                    allowSuperseded: true, save: { _ in saves += 1 }) == false, "an older refresh is answered as superseded")
+        try check(saves == 0 && state.binding.newestIssuedAt == f.now + 1_000, "the older lease is neither saved nor installed")
+        // The newer lease stays the active one, and the same refresh is accepted again at tick 12 (the control case for
+        // the refusals below, which differ from it in one way each).
+        _ = try state.authorize(.agentSettings, owner: f.owner, now: f.now + 1_000, tick: 11, personHoldsControl: false)
+        try check(try state.install(older, localPublicKey: f.point, owner: f.owner, now: f.now + 1_000, tick: 12,
+                                    allowSuperseded: true, save: { _ in }) == false, "the same refresh is superseded again")
+        // Registration never answers superseded.
+        try expectCode("community-binding-refused") { try state.install(older, localPublicKey: f.point, owner: f.owner, now: f.now + 1_000, tick: 12, save: { _ in }) }
+        // A different policy, another owner, or a newer lease no longer usable: still refused.
+        let otherPolicy = try f.lease(at: f.now, edit: { $0["capabilities"] = ["agent.communicate"] })
+        try expectCode("community-binding-refused") { try state.install(otherPolicy, localPublicKey: f.point, owner: f.owner, now: f.now + 1_000, tick: 12, allowSuperseded: true, save: { _ in }) }
+        try expectCode("community-binding-refused") { try state.install(older, localPublicKey: f.point, owner: ControlOwner(pid: 100, start: 2), now: f.now + 1_000, tick: 12, allowSuperseded: true, save: { _ in }) }
+        try expectCode("community-binding-refused") { try state.install(older, localPublicKey: f.point, owner: f.owner, now: f.now + 1_000, tick: 100, allowSuperseded: true, save: { _ in }) }
+        // After the person turns the connection off, an older refresh cannot claim the lease is fine.
+        try state.disable { _ in }
+        try expectCode("community-binding-refused") { try state.install(older, localPublicKey: f.point, owner: f.owner, now: f.now + 1_000, tick: 13, allowSuperseded: true, save: { _ in }) }
+    }
     static func testRollbackAndLocalOffSurviveRestart() throws {
         let f = Fixture(), state = CommunityControlState(binding: f.binding)
         try state.install(f.lease(revision: 2, epoch: 2), localPublicKey: f.point, owner: f.owner, now: f.now, tick: 10, save: { _ in })
@@ -153,6 +236,36 @@ enum CommunityControlChecks {
         try expectCode("community-binding-refused") { try restarted.install(f.lease(revision: 2, epoch: 2, at: f.now + 10_000), localPublicKey: f.point, owner: f.owner, now: f.now + 10_000, tick: 20, save: { _ in }) }
         try restarted.install(f.lease(revision: 3, epoch: 2, at: f.now + 10_000), localPublicKey: f.point, owner: f.owner, now: f.now + 10_000, tick: 20, save: { _ in })
         _ = try restarted.authorize(.agentSettings, owner: f.owner, now: f.now + 10_000, tick: 21, personHoldsControl: false)
+    }
+    /// 2026-11-06: 「커뮤니티 연결 끄기」 pressed in a second Control process (the settings window opened from Finder) reaches
+    /// the process serving requests through the stored record. A stored record can raise the fence, never lower it, and
+    /// only a new management-approved revision turns the connection back on.
+    static func testStoredOffFenceIsAdoptedNeverLifted() throws {
+        let f = Fixture(), serving = CommunityControlState(binding: f.binding)
+        try serving.install(f.lease(), localPublicKey: f.point, owner: f.owner, now: f.now, tick: 10, save: { _ in })
+        _ = try serving.authorize(.agentSettings, owner: f.owner, now: f.now, tick: 11, personHoldsControl: false)
+        let before = serving.binding, window = CommunityControlState(binding: serving.binding)
+        try check(before.matchesReceivingRegistration(window.binding), "current matching registration can receive")
+        var stored = window.binding
+        try window.disable { stored = $0 }
+        try check(stored.locallyOff && !serving.binding.locallyOff, "the window's off is in the store until the serving process adopts it")
+        try check(!before.matchesReceivingRegistration(stored), "a direct scope request must refuse an off written by another process")
+        let foreign = CommunityControlState(binding: Fixture().binding)
+        var other = foreign.binding
+        try foreign.disable { other = $0 }
+        serving.adoptOffFence(from: other)
+        _ = try serving.authorize(.agentSettings, owner: f.owner, now: f.now, tick: 12, personHoldsControl: false)
+        serving.adoptOffFence(from: stored)
+        try check(serving.binding.locallyOff && serving.status["localOff"] as? Bool == true, "the serving process reports the adopted off")
+        try expectCode("community-not-authorized") { _ = try serving.authorize(.agentSettings, owner: f.owner, now: f.now, tick: 13, personHoldsControl: false) }
+        try check(!serving.mayRefresh(.agentCommunicate), "an adopted off blocks refresh like a local one")
+        try expectCode("community-binding-refused") { try serving.install(f.lease(at: f.now + 1_000), localPublicKey: f.point, owner: f.owner, now: f.now + 1_000, tick: 14, save: { _ in }) }
+        serving.adoptOffFence(from: before)
+        try check(serving.binding.locallyOff, "an older stored record never lowers the fence")
+        try serving.install(f.lease(revision: 2, at: f.now + 2_000), localPublicKey: f.point, owner: f.owner, now: f.now + 2_000, tick: 15, save: { _ in })
+        try check(!serving.binding.locallyOff, "a new approved revision turns it back on")
+        try check(!before.matchesReceivingRegistration(serving.binding), "an earlier revision cannot receive during re-enrollment")
+        _ = try serving.authorize(.agentSettings, owner: f.owner, now: f.now + 2_000, tick: 16, personHoldsControl: false)
     }
     static func testRenewalAndStorageFailure() throws {
         let f = Fixture(), state = CommunityControlState(binding: f.binding)
@@ -179,6 +292,55 @@ enum CommunityControlChecks {
         }
         try check(StandingAllowance.covers(.desktop), "legacy standing remains independent")
         try rejected { _ = try CommunityControlRequest.decode(JSONSerialization.data(withJSONObject: ["v": 3, "channel": "management", "op": "community-authorize", "capability": "screen.control"])) }
+        // The phone-control purposes reach Control (they died as invalid-request until 2026-11-18); the kind stays paired.
+        func sign(_ purpose: String, _ kind: String) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["v": 3, "channel": "management", "op": "community-sign", "purpose": purpose, "payload": ["kind": kind]])
+        }
+        for purpose in ["mobile-agent", "mobile-teams", "mobile-agent-settings", "mobile-browser"] {
+            for kind in ["access", "relay-bind", "mobile-host-handshake"] { _ = try CommunityControlRequest.decode(sign(purpose, kind)) }
+            try rejected { _ = try CommunityControlRequest.decode(sign(purpose, "handshake")) }
+        }
+        for purpose in ["agent", "teams"] {
+            for kind in ["access", "relay-bind", "handshake"] { _ = try CommunityControlRequest.decode(sign(purpose, kind)) }
+            try rejected { _ = try CommunityControlRequest.decode(sign(purpose, "mobile-host-handshake")) }
+        }
+        try rejected { _ = try CommunityControlRequest.decode(sign("mobile-screen", "access")) }
+        // 기기 간 결재: an approval challenge is signed for the phone OPS channel only.
+        _ = try CommunityControlRequest.decode(sign("mobile-agent", "approval-challenge"))
+        for purpose in ["agent", "teams", "mobile-teams", "mobile-agent-settings", "mobile-browser"] {
+            try rejected { _ = try CommunityControlRequest.decode(sign(purpose, "approval-challenge")) }
+        }
+    }
+    /// 기기 간 결재 (2026-12-11): Control rebuilds the receiving Mac's challenge bytes exactly as the Mac's golden file
+    /// (tests/fixtures/cross-device-approval-v1.json) has them, and refuses a challenge for another Mac, a stale one, an
+    /// AI-rooted irreversible step and any extra field — the control key never signs bytes the sidecar chose.
+    static func testApprovalChallengeBytesMatchTheMacGoldenAndAreClosed() throws {
+        var directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent(), fixture: URL?
+        for _ in 0..<8 {
+            let candidate = directory.appendingPathComponent("tests/fixtures/cross-device-approval-v1.json")
+            if FileManager.default.fileExists(atPath: candidate.path) { fixture = candidate; break }
+            directory = directory.deletingLastPathComponent()
+        }
+        let url = fixture ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("tests/fixtures/cross-device-approval-v1.json")
+        guard let file = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
+              let challenge = file["challenge"] as? [String: Any], let golden = file["challengeHex"] as? String else { throw CheckFailure(description: "fixture") }
+        let own = challenge["executorDeviceId"] as! String, now = CommunityControlLease.integer(challenge["issuedAt"])!
+        let bytes = try CommunityComponentProof.approvalChallengeBytes(["kind": "approval-challenge", "challenge": challenge], ownDeviceID: own, now: now)
+        try check(bytes.map { String(format: "%02x", $0) }.joined() == golden, "approval challenge bytes differ from the Mac's golden")
+        let cases: [([String: Any], String, Int64)] = [
+            (challenge, "00000000-0000-4000-8000-000000000099", now),
+            (challenge, own, now + 120_000),
+            (challenge.merging(["rootKind": "agent"]) { $1 }, own, now),
+            (challenge.merging(["extra": 1]) { $1 }, own, now),
+            (challenge.merging(["summary": "조용\u{202E}한"]) { $1 }, own, now),
+            (challenge.merging(["expiresAt": now + 600_000]) { $1 }, own, now),
+            (challenge.merging(["originDeviceId": own]) { $1 }, own, now),
+        ]
+        for (value, device, at) in cases {
+            try rejected { _ = try CommunityComponentProof.approvalChallengeBytes(["kind": "approval-challenge", "challenge": value], ownDeviceID: device, now: at) }
+        }
+        try rejected { _ = try CommunityComponentProof.approvalChallengeBytes(["kind": "approval-challenge", "challenge": challenge, "bytes": "AA"], ownDeviceID: own, now: now) }
+        try rejected { _ = try CommunityComponentProof.approvalChallengeBytes(["kind": "handshake", "challenge": challenge], ownDeviceID: own, now: now) }
     }
     static func testComponentSigningHasClosedPurposeAndSubject() throws {
         let f = Fixture(), lease = try f.lease(), state = CommunityControlState(binding: f.binding)

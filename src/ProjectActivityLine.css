@@ -1,0 +1,44 @@
+/* A project's Workroom sessions (src/ProjectActivityLine.tsx). Tokens only (src/index.css). */
+.project-activity-dot { position:relative; }
+.project-activity-dot > span { width:8px; height:8px; border-radius:50%; background:var(--info); }
+.project-activity-dot[data-tone="needs-answer"] > span { background:var(--warn); box-shadow:0 0 0 3px var(--warn-soft); }
+.project-activity-dot:is([data-tone="finished"], [data-tone="stopped"]) > span { background:var(--ok); }
+.project-activity-dot:is([data-tone="waiting"], [data-tone="unknown"], [data-tone="starting"]) > span { background:var(--ink-3); }
+.project-activity-dot > small { position:absolute; right:1px; bottom:0; color:var(--ink-2); font-size:9px; line-height:1; }
+
+.project-activity-line { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
+.project-activity-chip {
+  display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:26px; padding:2px 10px;
+  border:1px solid var(--line); border-radius:999px; background:var(--sunken); color:var(--ink-2);
+  font:inherit; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;
+}
+.project-activity-chip:hover { border-color:var(--accent); color:var(--ink); }
+.project-activity-chip:focus-visible, .project-activity-dot:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.project-activity-chip-dot { flex:none; width:6px; height:6px; border-radius:50%; background:var(--info); }
+.project-activity-chip[data-tone="needs-answer"] { background:var(--warn-soft); color:var(--warn); font-weight:600; }
+.project-activity-chip[data-tone="needs-answer"] .project-activity-chip-dot { background:var(--warn); }
+.project-activity-chip:is([data-tone="finished"], [data-tone="stopped"]) .project-activity-chip-dot { background:var(--ok); }
+.project-activity-chip:is([data-tone="waiting"], [data-tone="unknown"], [data-tone="starting"]) .project-activity-chip-dot { background:var(--ink-3); }
+.project-activity-more {
+  min-height:26px; padding:2px 8px; border:1px solid transparent; border-radius:999px; background:transparent;
+  color:var(--ink-3); font:inherit; font-size:12px; cursor:pointer;
+}
+.project-activity-more:hover { border-color:var(--line); color:var(--ink); }
+.project-activity-more:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+@media (max-width:640px), (pointer:coarse) {
+  .project-activity-chip, .project-activity-more { min-height:44px; }
+}
+
+/* 「응답 필요 N」 under the main tabs (App.tsx): opens the next waiting session, longest wait first; ⌘J does the same on a Mac. */
+.workspace-attention-jump {
+  display:flex; align-items:center; gap:8px; width:100%; min-height:31px; margin-top:6px; padding:0 10px;
+  border:1px solid transparent; border-radius:8px; background:var(--warn-soft); color:var(--warn);
+  font:inherit; font-size:13px; font-weight:700; cursor:pointer; text-align:left;
+}
+.workspace-attention-jump > span { flex:none; width:7px; height:7px; border-radius:50%; background:var(--warn); }
+.workspace-attention-jump > kbd { margin-left:auto; color:var(--ink-3); font:500 10.5px var(--font-mono); }
+.workspace-attention-jump:hover { border-color:var(--warn); }
+.workspace-attention-jump:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+@media (max-width:640px), (pointer:coarse) {
+  .workspace-attention-jump { min-height:44px; }
+}

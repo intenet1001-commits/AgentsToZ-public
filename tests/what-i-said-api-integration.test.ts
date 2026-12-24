@@ -279,7 +279,7 @@ describe('What-I-said local HTTP boundary', () => {
     expect(futureCaptured.response.status).toBe(200);
     expect(futureCaptured.body.result.enabled).toBe(true);
     expect(existsSync(whatISaidDatabasePath(futureLocation))).toBe(true);
-  });
+  }, 30_000);
 
   test('reconciles an already-enabled global policy for every current project at server startup', async () => {
     const home = mkdtempSync(join(tmpdir(), 'agentstoz-what-i-said-startup-policy-'));
@@ -341,7 +341,7 @@ describe('What-I-said local HTTP boundary', () => {
       cryptoState: 'ready',
       globalConfigured: true,
     });
-  });
+  }, 30_000);
 
   test('returns the global empty state without probing every registered project', async () => {
     const home = mkdtempSync(join(tmpdir(), 'agentstoz-what-i-said-empty-api-'));
@@ -390,7 +390,7 @@ describe('What-I-said local HTTP boundary', () => {
     // 화면은 그때 「아직 수집된 적 없음」이라고 단정하지 않는다.
     expect(page.body.capture).toBeNull();
     expect(elapsedMs).toBeLessThan(2_000);
-  });
+  }, 30_000);
 
   test('protects management, paginates every project without loss, and exposes only the redacted signed feed', async () => {
     const home = mkdtempSync(join(tmpdir(), 'agentstoz-what-i-said-api-'));

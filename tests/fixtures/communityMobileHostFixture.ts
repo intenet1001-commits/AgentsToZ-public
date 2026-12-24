@@ -20,9 +20,11 @@ export function createMobileHostFixture(externalSockets?:CommunityRelaySocketFac
   const state={localOff:false,denyScope:false,throwRun:false,oversize:false,effects:0,prepared:0,lookup:0,ledgerOpens:0,ledgerFailure:null as string|null,ledgerPurposes:[] as CommunityMobileRelayPurpose[],lastGuard:null as CommunityMobileEffectGuard|null,
     block:undefined as undefined|Promise<void>,blockBeforeGuard:false,dropResponses:false};
   const signed=(kind:string,id:string,payload:any,at=now())=>{const bytes=Buffer.from(JSON.stringify([2,kind,id,at,payload]));return {payload:bytes.toString('base64url'),signature:signature(issuer.privateKey,Buffer.concat([Buffer.from('agentstoz.community-access.response/v2\0'),bytes]))};};
-  const body=(p:typeof receiver)=>({version:1,communityId:community,profileId:profile,enrollmentId:p.enrollment,deviceId:p.id,deviceKind:p.mobile?'mobile':'desktop',name:p.mobile?'Mobile fixture':'Main fixture',
+  // One clock read: two reads could straddle a millisecond and issue a 90 001 ms lease, which the validator rightly refuses
+  // (MAX_LEASE_MS = 90 000). Under CPU load that turned ordinary fixture authorizations into INVALID_AUTHORIZATION.
+  const body=(p:typeof receiver)=>{const at=now()-issueDelay;return {version:1,communityId:community,profileId:profile,enrollmentId:p.enrollment,deviceId:p.id,deviceKind:p.mobile?'mobile':'desktop',name:p.mobile?'Mobile fixture':'Main fixture',
     hostPublicKey:point(p.host.publicKey),publicKey:point(p.operation.publicKey),biometricPublicKey:point(p.bio.publicKey),controlKey:p.mobile?null:point(p.control.publicKey),agentDeviceId:p.mobile?null:randomPortal,
-    capabilities:caps,revision:p.revision,keyEpoch:1,issuedAt:now()-issueDelay,expiresAt:now()-issueDelay+90_000});
+    capabilities:caps,revision:p.revision,keyEpoch:1,issuedAt:at,expiresAt:at+90_000};};
   const randomPortal=randomUUID();
   const auth=async(p:typeof receiver)=>{const b=body(p);return CommunityDeviceAuthorization.fromEnvelope(signed('authorization',randomUUID(),b,b.issuedAt),authority,{communityId:community,deviceId:p.id,deviceKind:p.mobile?'mobile':'desktop'},now());};
   const use=async(p:typeof receiver,a:CommunityDeviceAuthorization)=>{if(!p.active)throw Error('SESSION_EXPIRED');const at=now()-issueDelay,b={version:1,communityId:community,enrollmentId:p.enrollment,sessionId:p.sessionId,publicKey:point(p.session.publicKey),capabilities:caps,revision:p.revision,sequence:0,lastHumanAt:at,idleExpiresAt:at+3_600_000,issuedAt:at,expiresAt:at+90_000};
@@ -56,7 +58,7 @@ export function createMobileHostFixture(externalSockets?:CommunityRelaySocketFac
         if(mode==='effect'){++state.effects;const value={outcome:'done',count:state.effects};backend.set(guard.operationId!,value);if(state.throwRun)throw Error('secret/backend/error');if(state.oversize)return {text:'x'.repeat(16_001)};if(state.block&&!state.blockBeforeGuard)await state.block;return value;}if(state.block)await state.block;return {outcome:'value',count:state.effects};}};},
     authorizeReceipt:async()=>!state.denyScope,readReceipt:async(_p,_purpose,_scope,id)=>{++state.lookup;return backend.has(id)?{state:'result',result:backend.get(id)}:{state:'unknown'};}};
   let host:CommunityMobileControlHost;
-  const makeHost=()=>new CommunityMobileControlHost(identity,consumers,sockets,async (own,purpose)=>{++state.ledgerOpens;state.ledgerPurposes.push(purpose);if(state.ledgerFailure)throw Error(state.ledgerFailure);return new CommunityMobileControlLedger(root,{profileId:own.body.profileId,communityId:own.body.communityId,deviceId:own.body.deviceId},dataKey,now);},{clock:now});
+  const makeHost=()=>new CommunityMobileControlHost(identity,consumers,sockets,async (own,purpose)=>{++state.ledgerOpens;state.ledgerPurposes.push(purpose);if(state.ledgerFailure)throw Error(state.ledgerFailure);return CommunityMobileControlLedger.open(root,{profileId:own.body.profileId,communityId:own.body.communityId,deviceId:own.body.deviceId},dataKey,now);},{clock:now});
   host=makeHost();const clients:MobileHostFixtureClient[]=[];
   const client=async(index=0,purpose:CommunityMobileRelayPurpose='mobile-agent')=>{const p=mobiles[index]!;const c=new MobileHostFixtureClient(p,receiver.id,purpose,sockets,()=>auth(p),a=>use(p,a),()=>auth(receiver),id=>ticket(p,purpose,id,'client'),now);clients.push(c);await c.connect();return c;};
   return {issuer,authority,people,receiver,mobiles,state,identity,consumers,root,dataKey,now,auth,use,ticket,signed,get host(){return host;},client,

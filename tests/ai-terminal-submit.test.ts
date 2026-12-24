@@ -36,6 +36,30 @@ describe('how one Workroom input reaches a CLI (shared by typed, routed and MCP 
     }
   });
 
+  test('Hermes frames a long single line with one Enter only when the CLI enables bracketed paste', () => {
+    const long = '한'.repeat(1400);
+    expect(aiTerminalSubmitSteps('hermes', long + '\r', {bracketedPaste: true}))
+      .toEqual([{write: PASTE(long)}, {waitMs: 750}, {write: '\r'}]);
+    expect(aiTerminalSubmitSteps('hermes', long + '\r', {bracketedPaste: false}))
+      .toEqual([{write: long}, {waitMs: 750}, {write: '\r'}]);
+    expect(aiTerminalSubmitSteps('claude', long + '\r', {bracketedPaste: true}))
+      .toEqual([{write: long}, {waitMs: 40}, {write: '\r'}]);
+    const alreadyPasted = PASTE(long);
+    expect(aiTerminalSubmitSteps('hermes', alreadyPasted + '\r', {bracketedPaste: true}))
+      .toEqual([{write: alreadyPasted}, {waitMs: 750}, {write: '\r'}]);
+  });
+
+  test('Antigravity sends a long instruction as one bracketed paste with a separate Enter', () => {
+    const boundary = 'a'.repeat(4096);
+    expect(aiTerminalSubmitSteps('agy', boundary + '\r', {bracketedPaste: true}))
+      .toEqual([{write: boundary}, {waitMs: 40}, {write: '\r'}]);
+    const long = boundary + '한';
+    expect(aiTerminalSubmitSteps('agy', long + '\r', {bracketedPaste: true}))
+      .toEqual([{write: PASTE(long)}, {waitMs: 750}, {write: '\r'}]);
+    expect(aiTerminalSubmitSteps('agy', long + '\r', {bracketedPaste: false}))
+      .toEqual([{write: long}, {waitMs: 750}, {write: '\r'}]);
+  });
+
   test('a long Codex orchestration prompt settles before its single Enter', () => {
     const boundary = 'a'.repeat(CODEX_LONG_SUBMISSION_BYTES);
     expect(aiTerminalSubmitSteps('codex', boundary + '\r')).toEqual([{write: boundary}, {waitMs: 150}, {write: '\r'}]);

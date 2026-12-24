@@ -1,5 +1,5 @@
 import {test,expect} from 'bun:test';
-import {requestWorkroomBrowser} from '../src/workroomBrowserClient';
+import {createWorkroomBrowserRequester,requestWorkroomBrowser} from '../src/workroomBrowserClient';
 import {WORKROOM_BROWSER_PATH} from '../src/workroomBrowserProtocol';
 
 test('only detach accepts an already-released workspace response; status still requires its exact binding',async()=>{
@@ -9,6 +9,15 @@ test('only detach accepts an already-released workspace response; status still r
 test('cleanup never accepts a different workspace or a refused response',async()=>{
  const prior=globalThis.fetch;let refused=false;globalThis.fetch=((input:any,init?:RequestInit)=>input===WORKROOM_BROWSER_PATH?Promise.resolve(refused?Response.json({success:false,error:'refused'},{status:400}):Response.json({success:true,workspace:{id:'another_workspace'}})):prior(input,init)) as typeof fetch;
  try{await expect(requestWorkroomBrowser({operation:'detach',workspaceId:'reaped_workspace'})).rejects.toThrow('Browser workspace changed');refused=true;await expect(requestWorkroomBrowser({operation:'detach',workspaceId:'reaped_workspace'})).rejects.toThrow('refused');}finally{globalThis.fetch=prior;}
+});
+
+test('personal previews use a bounded workspace reference without returning full browser state',async()=>{
+ const request={operation:'personal-preview',workspaceId:'mine',pageId:'active',epoch:2} as const;
+ const bound=createWorkroomBrowserRequester(async()=>({status:200,body:{success:true,previewWorkspaceId:'mine'}}));
+ expect(await bound(request)).toEqual({success:true,previewWorkspaceId:'mine'});
+ const changed=createWorkroomBrowserRequester(async()=>({status:200,body:{success:true,previewWorkspaceId:'other'}}));
+ await expect(changed(request)).rejects.toThrow('Browser workspace changed');
+ await expect(bound({operation:'status',workspaceId:'mine'})).rejects.toThrow('Browser workspace changed');
 });
 
 test('API refusal codes survive the client, with fallback for old or unknown codes',async()=>{

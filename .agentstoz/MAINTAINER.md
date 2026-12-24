@@ -20,6 +20,8 @@ Report the actual current run and verified scope; an earlier pass is not current
 Testing alone does not authorize unrelated changes. When asked to fix a failure,
 reproduce it, add a regression, fix it, and re-run the relevant checks.
 Do not remove tests or weaken assertions simply to pass.
+If the same check still fails after three fixes, stop changing code and report what you tried, what
+you observed and the one decision you need. Ask the person before any step that cannot be undone.
 Read relevant canonical project memory. Save verified reusable lessons through the existing
 remember-session workflow, not raw logs or credentials. Reports remain local under
 `.agentstoz/maintainer/`. Commit the runner, manifest, tests and instructions to this project's

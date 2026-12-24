@@ -1,10 +1,62 @@
 /** Real Chromium/WebKit rendering of shipped cloud panels with owned Git clones and an isolated cloud. */
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {A,C} from './fixtures/common-memory/cloud';
 import {chromium,webkit} from 'playwright';
 import {commonMemoryUiFixture} from './fixtures/common-memory/server.ts';
+async function checkRecommendations(browser) {
+ const fixture=await commonMemoryUiFixture(),page=await browser.newPage();
+ const makeGroup=(groupId,name,sourceMemoryIds=[])=>fixture.service.action({operation:'create',groupId,requestId:crypto.randomUUID(),name,goal:{objective:name},sourceMemoryIds});
+ const first='f0000000-0000-4000-8000-000000000001';
+ const second='f0000000-0000-4000-8000-000000000002';
+ const notification=page.getByTestId('common-memory-followup-notice');
+ const open=notification.getByRole('button',{name:'추천 업데이트 보기',exact:true});
+ const panel=page.getByTestId('common-memory-panel');
+ const context=panel.getByTestId('common-memory-context');
+ const suggestions=panel.getByTestId('common-memory-update-suggestions');
+ page.setDefaultTimeout(10000);
+ try {
+  await makeGroup(first,'첫 번째 추천',[A]);
+  await page.addInitScript(() => { Storage.prototype.setItem = () => { throw new DOMException('Blocked', 'SecurityError'); }; });
+  await page.goto(fixture.url);
+  await notification.getByText(/공통기억 1개/).waitFor();
+  await fetch(fixture.url+'/fixture/fail',{method:'POST',body:JSON.stringify({op:'inspect',on:true})});
+  await open.click();
+  await panel.getByRole('alert').filter({hasText:'fixture failure'}).waitFor();
+  await fetch(fixture.url+'/fixture/fail',{method:'POST',body:JSON.stringify({op:'inspect',on:false})});
+  await suggestions.getByRole('button',{name:/첫 번째 추천/}).click();
+  await context.getByRole('heading',{name:'첫 번째 추천',exact:true}).waitFor();
+  await page.reload();
+  await open.click();
+  await context.getByRole('heading',{name:'첫 번째 추천',exact:true}).waitFor();
+
+  for(let i=0;i<16;i++){
+   const groupId=`10000000-0000-4000-8000-${String(i).padStart(12,'0')}`;
+   const group=await makeGroup(groupId,`다른 공통기억 ${i}`,[A]);
+   await fixture.service.action({operation:'refresh',groupId,expectedVersion:group.version,requestId:crypto.randomUUID()});
+  }
+  await makeGroup(second,'두 번째 추천',[C]);
+  await page.reload();
+  await notification.getByText(/공통기억 2개/).waitFor();
+  const saved=JSON.stringify(fixture.cloud.tables.portmgr_common_memories);
+  await open.click();
+  await suggestions.getByRole('button',{name:/첫 번째 추천/}).waitFor();
+  await suggestions.getByRole('button',{name:/두 번째 추천/}).click();
+  await context.getByRole('heading',{name:'두 번째 추천',exact:true}).waitFor();
+  assert.equal(JSON.stringify(fixture.cloud.tables.portmgr_common_memories),saved);
+
+  await page.reload();
+  await open.waitFor();
+  fixture.cloud.commonMemoryScope='b'.repeat(64);
+  await open.click();
+  await panel.getByText(/클라우드 연결이 바뀌어 이전 추천을 열 수 없습니다/).waitFor();
+  assert.equal(await context.count(),0);
+ } finally { await page.close();fixture.stop(); }
+}
 const report=[];
 for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
- const fixture=await commonMemoryUiFixture(),browser=await engine.launch();
+ const fixture=await commonMemoryUiFixture('127.0.0.1',{staleRegistration:true}),browser=await engine.launch();
  try{
   const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.clock.install();
@@ -39,8 +91,47 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   assert.deepEqual(game.state.sourceMemoryIds.filter(id=>ios.state.sourceMemoryIds.includes(id)),['22222222-2222-4222-8222-222222222222']);assert.match(game.state.items[0].rule,/시간에 독립/);assert.match(ios.state.items[0].rule,/백그라운드/);assert.doesNotMatch(ios.state.items[0].rule,/운전게임/);
   await page.getByLabel('무엇을 만들까요?',{exact:true}).fill('SwiftUI 아이폰 앱');await page.getByRole('button',{name:'목표에 맞는 공통기억 추천',exact:true}).click();await page.getByTestId('project-common-memory-choice').getByRole('checkbox').first().check();assert.match(await page.getByTestId('selection-count').innerText(),/1/);
   await page.getByLabel('무엇을 만들까요?',{exact:true}).fill('새 웹 서비스');assert.match(await page.getByTestId('selection-count').innerText(),/0/);
-  assert.equal(await panel.getByText('다른 기기에 연결 프로젝트 가져오기',{exact:true}).count(),0);assert.equal(await panel.getByTestId('common-memory-projects').count(),0);const projectsGroup=(await (await fetch(fixture.url+'/fixture/stats')).json()).groups.find(g=>g.state.name==='운전게임').state.id;await page.goto(fixture.url+'/?project-tools='+projectsGroup);const collection=page.getByTestId('common-memory-projects');await collection.getByRole('button',{name:'이 기기의 누락 프로젝트 확인',exact:true}).click();await collection.getByLabel('공통기억 프로젝트 작업 루트',{exact:true}).selectOption('root_fixture');await collection.getByRole('button',{name:'등록 상태·추가 계획 확인',exact:true}).click();await collection.getByText(/추가 가능 2/).waitFor();await fetch(fixture.url+'/fixture/restore-failure',{method:'POST'});await collection.getByRole('button',{name:'추가 가능한 프로젝트 모두 가져오기',exact:true}).click();await collection.getByText('추가를 완료하지 못했습니다. 같은 요청으로 결과를 확인하세요.',{exact:true}).waitFor();const partialStats=await (await fetch(fixture.url+'/fixture/stats')).json();if(partialStats.clones!==1)console.error('partial failure UI',await collection.innerText());assert.equal(partialStats.clones,1);await collection.getByRole('button',{name:'같은 프로젝트 추가 결과 확인',exact:true}).click();await collection.getByRole('button',{name:'추가 가능한 프로젝트 모두 가져오기',exact:true}).click();await collection.getByText(/추가 가능한 프로젝트의 처리가 끝났습니다/).waitFor();
-  const clones=await (await fetch(fixture.url+'/fixture/stats')).json();assert.equal(clones.clones,2);assert.equal(new Set(clones.registered).size,2);await page.goto(fixture.url);await panel.getByRole('button',{name:'공통기억 관리',exact:true}).click();
+  // Project Add opens this panel without a preselected common memory.
+  const [rootsResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/common-memory/roots'),
+    page.goto(fixture.url+'/?project-tools='),
+  ]);
+  const projectAdd = page.getByTestId('common-memory-projects');
+  assert.equal((await fetch(fixture.url+'/api/common-memory/roots')).ok,true);
+  await projectAdd.getByLabel('프로젝트를 가져올 장기기억',{exact:true}).waitFor();
+  assert.equal(rootsResponse.request().method(),'POST');
+  assert.equal(rootsResponse.ok(),true);
+  await fetch(fixture.url+'/fixture/fail',{method:'POST',body:JSON.stringify({op:'catalog',on:true})});
+  await page.reload();
+  await projectAdd.getByRole('alert').filter({hasText:'fixture failure'}).waitFor();
+  await fetch(fixture.url+'/fixture/fail',{method:'POST',body:JSON.stringify({op:'catalog',on:false})});
+  await projectAdd.getByRole('button',{name:'다시 조회',exact:true}).click();
+  await projectAdd.getByLabel('프로젝트를 가져올 장기기억',{exact:true}).waitFor();
+  await projectAdd.getByLabel('가져올 대상',{exact:true}).selectOption('common');
+  await projectAdd.getByLabel('프로젝트를 가져올 공통기억',{exact:true}).selectOption(game.state.id);
+  await projectAdd.getByLabel('공통기억 프로젝트 작업 루트',{exact:true}).selectOption('root_fixture');
+  await projectAdd.getByRole('button',{name:'등록 상태·추가 계획 확인',exact:true}).click();
+  await projectAdd.getByText(/추가 가능 2/).waitFor();
+
+  await page.goto(fixture.url);
+  assert.equal(await panel.getByText('다른 기기에 연결 프로젝트 가져오기',{exact:true}).count(),0);assert.equal(await panel.getByTestId('common-memory-projects').count(),0);const projectsGroup=(await (await fetch(fixture.url+'/fixture/stats')).json()).groups.find(g=>g.state.name==='운전게임').state.id;await page.goto(fixture.url+'/?project-tools='+projectsGroup);const collection=page.getByTestId('common-memory-projects');await collection.getByLabel('공통기억 프로젝트 작업 루트',{exact:true}).selectOption('root_fixture');await collection.getByRole('button',{name:'등록 상태·추가 계획 확인',exact:true}).click();await collection.getByText(/추가 가능 2/).waitFor();await fetch(fixture.url+'/fixture/restore-failure',{method:'POST'});await collection.getByRole('button',{name:'추가 가능한 프로젝트 모두 가져오기',exact:true}).click();await collection.getByText('추가를 완료하지 못했습니다. 같은 요청으로 결과를 확인하세요.',{exact:true}).waitFor();const partialStats=await (await fetch(fixture.url+'/fixture/stats')).json();if(partialStats.clones!==1)console.error('partial failure UI',await collection.innerText());assert.equal(partialStats.clones,1);await collection.getByRole('button',{name:'같은 프로젝트 추가 결과 확인',exact:true}).click();await collection.getByRole('button',{name:'추가 가능한 프로젝트 모두 가져오기',exact:true}).click();await collection.getByText('프로젝트 가져오기를 완료했습니다.',{exact:true}).waitFor();
+  const clones=await (await fetch(fixture.url+'/fixture/stats')).json();assert.equal(clones.clones,2);assert.equal(new Set(clones.registered).size,2);
+  await page.goto(fixture.url+'/?project-tools=&import-memory='+C);
+
+  await collection.getByText('선택한 기억',{exact:true}).waitFor();
+  await collection.getByRole('button',{name:'등록 상태·추가 계획 확인',exact:true}).click();
+  const source=(await fixture.service.longTermProjectSources(C)).projects[0];
+  await collection.getByText(source.githubUrl,{exact:true}).waitFor();
+  await collection.getByRole('button',{name:/추가 · Clone·기억 복원/}).click();
+  await collection.getByText('Clone·기존 장기기억 복원·프로젝트 등록 완료',{exact:true}).waitFor();
+  await collection.getByText('등록됨 1 · 추가 가능 0 · 확인 필요 0',{exact:true}).waitFor();
+  const restored=join(fixture.root,source.githubUrl.split('/').at(-1));
+  assert.equal(Bun.spawnSync(['git','remote','get-url','origin'],{cwd:restored}).stdout.toString().trim(),source.githubUrl);
+  assert.equal(JSON.parse(readFileSync(join(restored,'.agent-memory/config.json'),'utf8')).memoryId,C);
+  await collection.getByRole('button',{name:'등록 상태·추가 계획 확인',exact:true}).click();
+  await collection.getByText('이 기기에 이미 등록됨',{exact:true}).waitFor();
+  assert.equal((await (await fetch(fixture.url+'/fixture/stats')).json()).clones,3);
+  await page.goto(fixture.url);await panel.getByRole('button',{name:'공통기억 관리',exact:true}).click();
   await startCreate();await panel.getByLabel('공통기억 이름',{exact:true}).fill('응답 유실 복구');await panel.getByText('주제 설명·세부 설정',{exact:true}).click();await panel.getByLabel('공통기억의 목표',{exact:true}).fill('아이폰 복구 검증');await panel.getByRole('checkbox',{name:'원본 A',exact:true}).check();await fetch(fixture.url+'/fixture/loss',{method:'POST'});await panel.getByRole('button',{name:'만들고 원본 항목 검토',exact:true}).click();await panel.getByText('저장은 완료됐지만 응답이 유실된 시험입니다.',{exact:true}).waitFor();await panel.getByRole('button',{name:'같은 요청으로 결과 확인',exact:true}).waitFor();
   await page.reload();await panel.getByRole('button',{name:'공통기억 관리',exact:true}).click();await panel.getByRole('button',{name:'이전 저장 영수증 확인',exact:true}).click();await panel.getByText('이전 요청의 저장을 확인했습니다.',{exact:true}).waitFor();assert.equal((await (await fetch(fixture.url+'/fixture/stats')).json()).groups.length,3);
   await startCreate();await panel.getByRole('radio',{name:'직접 작성하기',exact:true}).check();const knowledge=panel.getByTestId('meta-common-memory-panel');await knowledge.getByLabel('공통기억 이름',{exact:true}).fill('NHCS 시험 공통기억');await knowledge.getByText('설명·태그',{exact:true}).click();await knowledge.getByLabel('설명',{exact:true}).fill('공통 연동·검증 규칙');await knowledge.getByRole('checkbox',{name:/등록 A/}).check();await knowledge.getByRole('checkbox',{name:/등록 B/}).check();await fetch(fixture.url+'/fixture/loss',{method:'POST'});await knowledge.getByRole('button',{name:'공통기억 만들기',exact:true}).click();await knowledge.getByText('저장은 완료됐지만 응답이 유실된 시험입니다.',{exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'목록으로 돌아가기',exact:true}).isDisabled(),true);await knowledge.getByRole('button',{name:'같은 요청 다시 확인',exact:true}).click();await panel.getByText('직접 기억 항목 작성·수정',{exact:true}).click();await panel.getByTestId('meta-common-memory-panel').getByLabel('공통 항목 제목',{exact:true}).fill('NHCS 호환');await panel.getByTestId('meta-common-memory-panel').getByLabel('공통 항목 내용',{exact:true}).fill('선택한 두 프로젝트가 실제 연동 계약을 검사한다.');await panel.getByTestId('meta-common-memory-panel').getByRole('button',{name:'공통 항목 저장',exact:true}).click();await panel.getByTestId('meta-common-memory-panel').getByText('NHCS 호환 · 확정',{exact:true}).waitFor();
@@ -73,9 +164,14 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   const buttons=await panel.locator('button').evaluateAll(es=>es.filter(e=>e.getClientRects().length).map(e=>e.getBoundingClientRect().height));assert.ok(buttons.every(h=>h>=43.5));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
   const savedBeforeRecommendation=JSON.stringify((await (await fetch(fixture.url+'/fixture/stats')).json()).groups);
   await fetch(fixture.url+'/fixture/accumulate',{method:'POST'});await page.clock.fastForward(300000);
-  const notice=page.getByTestId('common-memory-followup-notice');await notice.getByRole('button',{name:'추천 업데이트 보기',exact:true}).waitFor();
+  const expectedSuggestions=(await fixture.service.updates()).updates.filter(update=>update.suggested).length;
+  assert.ok(expectedSuggestions>0);
+  const notice=page.getByTestId('common-memory-followup-notice');
+  await notice.getByText(`공통기억 ${expectedSuggestions}개에 정리할 내용이 모였습니다.`,{exact:true}).waitFor();
   assert.equal(JSON.stringify((await (await fetch(fixture.url+'/fixture/stats')).json()).groups),savedBeforeRecommendation);
-  await notice.getByRole('button',{name:'추천 업데이트 보기',exact:true}).click();await panel.getByTestId('common-memory-context').waitFor();
+  await notice.getByRole('button',{name:'추천 업데이트 보기',exact:true}).click();
+  if(expectedSuggestions>1)await panel.getByTestId('common-memory-update-suggestions').getByRole('button').first().click();
+  await panel.getByTestId('common-memory-context').waitFor();
   assert.match(await panel.getByTestId('common-memory-context').innerText(),/원본 [12]개가 바뀌었습니다|처음 정리/);
   await panel.getByRole('button',{name:'목록으로 돌아가기',exact:true}).click();
   await panel.getByRole('button',{name:'AI로 공통기억 추천받기',exact:true}).click();
@@ -98,7 +194,8 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   await panel.getByRole('button',{name:'관리 닫기',exact:true}).click();await panel.getByRole('button',{name:'공통기억 관리',exact:true}).click();
   await panel.getByRole('button',{name:'관리 닫기',exact:true}).waitFor();await panel.getByRole('alert').filter({hasText:'목록에서 선택하세요.'}).waitFor();
   await fetch(fixture.url+'/fixture/fail',{method:'POST',body:JSON.stringify({op:'project-links',on:false})});
-  assert.deepEqual(errors,[]);report.push({engine:name,width:390,journeys:['goal-group-shows-open-previous-model-section','knowledge-only-group-hides-previous-model-ui','archived-goal-group-read-only-then-restored','focus-group-and-focus-memory-jumps','focus-memory-without-group-presets-creation','focus-memory-lookup-failure-still-opens-list','periodic-recommendation-and-context-navigation-without-AI-or-writes','recent-project-recommendation-workroom-draft','workroom-context-return-without-memory-mutation','primary-view-hides-advanced-fields','separate-list-create-and-edit-with-single-memory-name','direct-write-unknown-result-blocks-navigation-and-replays-once','first-use','A+B/B+C-goal-selection','goal-change-clears-pins','missing-project-bulk-clone','partial-clone-failure-resume-without-duplicate','unknown-response-reload-receipt','use-projects-save-leaves-sources-untouched','portable-knowledge-create-and-exact-members','unified-search-multiselect-trash-restore','duplicate-source-repository-id-search-preserves-selection','16px-input-44px-touch-no-overflow'],groups:4,clones:2,errors:0});
+  await checkRecommendations(browser);
+  assert.deepEqual(errors,[]);report.push({engine:name,width:390,journeys:['goal-group-shows-open-previous-model-section','knowledge-only-group-hides-previous-model-ui','archived-goal-group-read-only-then-restored','focus-group-and-focus-memory-jumps','focus-memory-without-group-presets-creation','focus-memory-lookup-failure-still-opens-list','periodic-recommendation-and-context-navigation-without-AI-or-writes','recent-project-recommendation-workroom-draft','workroom-context-return-without-memory-mutation','primary-view-hides-advanced-fields','separate-list-create-and-edit-with-single-memory-name','direct-write-unknown-result-blocks-navigation-and-replays-once','first-use','A+B/B+C-goal-selection','goal-change-clears-pins','missing-project-bulk-clone','partial-clone-failure-resume-without-duplicate','unknown-response-reload-receipt','use-projects-save-leaves-sources-untouched','portable-knowledge-create-and-exact-members','unified-search-multiselect-trash-restore','duplicate-source-repository-id-search-preserves-selection','16px-input-44px-touch-no-overflow'],groups:4,clones:3,errors:0});
  }finally{await browser.close();fixture.stop();}
 }
 console.log(JSON.stringify({fixture:true,physicalDevice:false,report},null,2));

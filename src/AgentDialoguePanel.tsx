@@ -3,6 +3,7 @@ import {invoke,isTauri} from '@tauri-apps/api/core';
 import type {AgentDialogueTarget} from './agentDialogueContract';
 import {DeviceNameEditor} from './components/DeviceNameEditor';
 import {validateDeviceName} from './deviceName';
+import {communityDeviceLabel} from './workroomDeviceLabel';
 import {agentDialoguePublishRows,agentDialoguePublishSummary,agentDialogueRowChecked,
   type AgentDialoguePublishIntent,type AgentDialoguePublishRow} from './agentDialoguePublishRows';
 import {agentDialoguePairingRows,agentDialoguePairingSummary,
@@ -44,6 +45,7 @@ export function AgentDialoguePanel({projects,opsProjectId,deviceName,deviceId,on
   const [peerList,setPeerList]=useState<AgentDialoguePairingPeer[]|null>(null);
   const [communityStatus,setCommunityStatus]=useState<AgentDialogueCommunityStatus|null>(null);
   const [communityBusy,setCommunityBusy]=useState(false),[communityError,setCommunityError]=useState('');
+  const [communityLookupError,setCommunityLookupError]=useState('');
   /** 공개된 대상이 하나라도 있으면 이 기기는 이미 동의한 것이다. 사용자가 직접 건드리기 전까지
    *  체크된 상태로 보여 준다 — 40개가 공개 중인데 「동의합니다」가 비어 보이면 고장으로 읽힌다. */
   const consentTouched=useRef(false);
@@ -62,8 +64,8 @@ export function AgentDialoguePanel({projects,opsProjectId,deviceName,deviceId,on
   const publishSummary=agentDialoguePublishSummary(allPublishRows);
   const closeBlocked=busy||inFlight.size>0||!!pairBusy||communityBusy;
   const {limit:publishLimit,showMore:showMorePublish}=useIncrementalRender(publishRows.length,`agent-dialogue:${search}`);
-  const allPairRows=agentDialoguePairingRows({peers:peerList,pairings:pairingList});
-  const pairRows=agentDialoguePairingRows({peers:peerList,pairings:pairingList,search:pairSearch});
+  const allPairRows=agentDialoguePairingRows({peers:peerList,pairings:pairingList,selfDeviceId:deviceId});
+  const pairRows=agentDialoguePairingRows({peers:peerList,pairings:pairingList,search:pairSearch,selfDeviceId:deviceId});
   const pairSummary=agentDialoguePairingSummary(allPairRows);
   const {limit:pairLimit,showMore:showMorePairs}=useIncrementalRender(pairRows.length,`agent-dialogue-pair:${pairSearch}`);
   const refresh=useCallback(async(clearError=true)=>{
@@ -85,16 +87,16 @@ export function AgentDialoguePanel({projects,opsProjectId,deviceName,deviceId,on
   /** One row's publish state. Turning a target off revokes its endpoint; turning it back on issues a
    *  new endpointId that standing invitations, rooms and pairings do not follow. */
   const publish=async(row:AgentDialoguePublishRow,on:boolean)=>{
-    if(inFlight.has(row.id)||busy)return;
-    if(on&&!consent){setError('먼저 아래의 Supabase 저장 동의를 체크해 주세요.');return;}
+    if(inFlight.has(row.id)||busy||communityBusy)return;
+    if(on&&!consent){setError('먼저 위의 Supabase 저장 동의를 체크해 주세요.');return;}
     setIntent(row.id,on?'publish':'unpublish');setError('');setConfirmOff(null);
     try{await manageAgentDialogue(on?'enable':'disable',on?{source:source(row.id),consent:true}:{source:source(row.id)});await refresh();}
     catch(e){errorFromAction.current=true;setError(`${row.name}: ${e instanceof Error?e.message:String(e)}`);}
     finally{setIntent(row.id,null);}
   };
   const publishMany=async(rows:readonly AgentDialoguePublishRow[],on:boolean)=>{
-    if(busy||!rows.length)return;
-    if(on&&!consent){setError('먼저 아래의 Supabase 저장 동의를 체크해 주세요.');return;}
+    if(busy||communityBusy||!rows.length)return;
+    if(on&&!consent){setError('먼저 위의 Supabase 저장 동의를 체크해 주세요.');return;}
     bulkStopRequested.current=false;setBulkStopping(false);setBulkNotice('');
     setBusy(true);setError('');setConfirmOff(null);
     const failed:string[]=[];let processed=0;
@@ -125,18 +127,27 @@ export function AgentDialoguePanel({projects,opsProjectId,deviceName,deviceId,on
   useEffect(()=>{if(!pairTarget)return;setPeerList(null);setPairingList(null);void loadPairing(pairTarget);},
     [loadPairing,activePairSource?.endpointId]);
   const loadCommunity=useCallback(async(target:{target:'ops'}|{portId:string})=>{
-    try{setCommunityStatus(await manageAgentDialogue('community-status',{source:target}) as AgentDialogueCommunityStatus);setCommunityError('');}
-    catch(e){setCommunityStatus({});setCommunityError(e instanceof Error?e.message:String(e));}
+    try{setCommunityStatus(await manageAgentDialogue('community-status',{source:target}) as AgentDialogueCommunityStatus);setCommunityLookupError('');}
+    catch(e){setCommunityStatus({});setCommunityLookupError(e instanceof Error?e.message:String(e));}
   },[]);
   useEffect(()=>{if(!pairTarget)return;setCommunityStatus(null);void loadCommunity(pairTarget);},
     [loadCommunity,activePairSource?.endpointId]);
-  /** 입장 자체가 동의다 — 이 버튼이 그 승인이다. */
+  /** 첫 입장은 동의한 이 기기의 대화 대상만 등록한다. */
   const toggleCommunity=async(action:'join'|'leave')=>{
-    if(!pairTarget||communityBusy)return;
-    setCommunityBusy(true);setCommunityError('');
-    try{await manageAgentDialogue(`community-${action}`,{source:pairTarget});await loadCommunity(pairTarget);setCommunityError('');}
-    catch(e){setCommunityError(e instanceof Error?e.message:String(e));}
-    finally{setCommunityBusy(false);}
+    if(!status||communityBusy||busy||inFlight.size>0)return;
+    if(!pairTarget&&(action!=='join'||!consent))return;
+    const target=pairTarget??{target:'ops' as const};
+    setCommunityBusy(true);setCommunityError('');setCommunityLookupError('');
+    try{
+      if(!pairTarget)await manageAgentDialogue('enable',{source:target,consent:true});
+      await manageAgentDialogue(`community-${action}`,{source:target});
+      if(pairTarget)await loadCommunity(target);
+    }catch(e){setCommunityError(e instanceof Error?e.message:String(e));}
+    finally{
+      // Registration may have succeeded before entry failed. Read it so a retry can just enter.
+      if(!pairTarget)await refresh(false);
+      setCommunityBusy(false);
+    }
   };
   /** A click here is the approval: 「아젠투지 설정」 is where every dialogue approval is given. */
   const togglePairing=async(peerEndpointId:string,connect:boolean)=>{
@@ -146,15 +157,43 @@ export function AgentDialoguePanel({projects,opsProjectId,deviceName,deviceId,on
     catch(e){errorFromAction.current=true;setError(e instanceof Error?e.message:String(e));}
     finally{setPairBusy('');}
   };
+  // The other devices this panel already lists (community members and pairing peers): a new name like one of theirs is confirmed first.
+  const otherDeviceNames=[...(communityStatus?.members??[]),...(peerList??[])].filter(row=>row.deviceId&&row.deviceId!==deviceId&&row.displayName)
+    .map(row=>communityDeviceLabel(row.displayName!));
   const renameDevice=async(name:string)=>{
     await onRenameDevice(name);
     try{await manageAgentDialogue('refresh-labels');await refresh();}
     catch(e){setError(`기기 이름은 저장했습니다. 대화 상대 이름은 연결이 복구되면 갱신됩니다. (${e instanceof Error?e.message:String(e)})`);}
   };
-  return <div role="dialog" aria-modal="true" aria-label="에이전트 기기 간 대화" className="fixed inset-0 z-[300] flex items-center justify-center bg-black/65 p-4" onMouseDown={event=>{if(event.target===event.currentTarget&&!closeBlocked)onClose();}}>
+  const communityView=agentDialogueCommunityView(status&&enabledTargets.length===0?{}:communityStatus,activePairSource?.endpointId);
+  const communityAction=communityView.action;
+  const communityActionBlocked=!status||!communityAction||(!activePairSource&&!consent)||communityBusy||busy||inFlight.size>0;
+  return <div role="dialog" aria-modal="true" aria-label="커뮤니티 입장·승인" className="fixed inset-0 z-[300] flex items-center justify-center bg-black/65 p-4" onMouseDown={event=>{if(event.target===event.currentTarget&&!closeBlocked)onClose();}}>
     <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-2xl">
-      <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold">에이전트 기기 간 대화</h2><p className="mt-1 text-sm text-[var(--ink-2)]">기기마다 아젠투지(OPS)와 프로젝트를 대화 상대로 연결합니다. 아젠투지(OPS)는 이 기기의 OPS 운영 폴더(공유 총괄 프로필)입니다.</p>{closeBlocked&&<p role="status" className="mt-1 text-xs text-[var(--ink-2)]">{progress||'변경 적용 중…'} · 완료 후 닫을 수 있습니다.</p>}</div><button type="button" onClick={onClose} disabled={closeBlocked} className="rounded-lg border border-[var(--line)] px-3 py-2 disabled:opacity-40">닫기</button></div>
-      {/* First, not below the target list: an approval nobody scrolls to looks like a broken feature (VOC 2026-10-04). */}
+      <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold">커뮤니티 입장·승인</h2><p className="mt-1 text-sm text-[var(--ink-2)]">기기마다 아젠투지(OPS)와 프로젝트를 대화 상대로 연결합니다. 아젠투지(OPS)는 이 기기의 OPS 운영 폴더(공유 총괄 프로필)입니다.</p>{closeBlocked&&<p role="status" className="mt-1 text-xs text-[var(--ink-2)]">{progress||'변경 적용 중…'} · 완료 후 닫을 수 있습니다.</p>}</div><button type="button" onClick={onClose} disabled={closeBlocked} className="rounded-lg border border-[var(--line)] px-3 py-2 disabled:opacity-40">닫기</button></div>
+      <section className="mt-4 rounded-xl border border-[var(--accent)] p-3" data-testid="agent-dialogue-community">
+        <h3 className="m-0 font-semibold">아젠투지 대화 · 내 기기·프로젝트 단체방</h3>
+        <p className="mb-0 mt-1 text-xs text-[var(--ink-2)]">같은 운영 프로필에 연결된 각 기기에서 「아젠투지 대화 입장」을 누르면 커뮤니티에 바로 참여합니다.</p>
+        {status&&enabledTargets.length===0?<p className="mb-0 mt-2 text-xs text-[var(--ink-2)]">처음 입장하면 이 기기의 아젠투지(OPS)가 대화 상대로 등록됩니다.</p>:<>
+          <p className="mt-3 mb-0 text-sm font-semibold" data-testid="agent-dialogue-community-headline">{communityView.headline}</p>
+          <p className="mb-0 mt-1 text-xs text-[var(--ink-2)]">{communityView.detail}</p>
+        </>}
+        <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={event=>setConsent(event.target.checked)}/><span>이 대상의 커뮤니티 연결 정보와 메시지가 Supabase에 저장되는 데 동의합니다.</span></label>
+        {communityView.waiting&&<p className="mb-0 mt-2 rounded-lg border border-[var(--accent)] px-2 py-1.5 text-xs font-semibold" role="status" data-testid="agent-dialogue-community-unread">{communityView.waiting}</p>}
+        <button type="button" data-testid="agent-dialogue-community-action" data-state={status?communityView.state:'unknown'}
+          disabled={communityActionBlocked}
+          onClick={()=>{if(communityAction)void toggleCommunity(communityAction);}}
+          className={`mt-3 rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-45 ${communityAction==='leave'?'border border-[var(--line)]':'bg-[var(--accent)] text-white'}`}
+        >{communityBusy?'적용 중…':communityView.actionLabel}</button>
+        {(communityError||communityLookupError)&&<p role="alert" className="mt-2 mb-0 text-xs text-red-300" data-testid="agent-dialogue-community-error">{communityError||communityLookupError}</p>}
+        {communityView.members.length>0&&<div className="mt-3 rounded-xl border border-[var(--line)] p-2" data-testid="agent-dialogue-community-members">
+          {communityView.members.map(member=><div key={member.endpointId} className="flex min-h-8 items-center justify-between gap-2 px-2 text-sm">
+            <span>{agentDialogueCommunityMemberLabel(member,activePairSource?.endpointId)}</span>
+            <span className="text-xs text-[var(--ink-2)]">{member.kind==='ops'?'총괄':'프로젝트'}{member.joinedAt?` · ${new Date(member.joinedAt).toLocaleDateString()} 입장`:''}</span>
+          </div>)}
+        </div>}
+      </section>
+      {/* Keep approvals above the publication list so requests are easy to find (VOC 2026-10-04). */}
       <section data-testid="agent-dialogue-pending" className={`mt-4 rounded-xl border p-3 ${status?.pending.length?'border-[var(--accent)]':'border-[var(--line)]'}`}>
         <div className="flex items-center justify-between"><h3 className="font-semibold">승인 대기{status?.pending.length?` · ${status.pending.length}건`:''}</h3><button type="button" aria-label="승인 대기 새로고침" onClick={()=>void refresh()} className="text-sm underline">새로고침</button></div>
         {status?.pending.length?status.pending.map(item=><div key={item.id} data-testid="agent-dialogue-pending-item" className="mt-2 rounded-xl border border-[var(--line)] p-3 text-sm">
@@ -171,55 +210,30 @@ export function AgentDialoguePanel({projects,opsProjectId,deviceName,deviceId,on
       {bulkNotice&&<p role="status" className="mt-4 rounded-lg border border-[var(--line)] p-3 text-sm" data-testid="agent-dialogue-bulk-notice">{bulkNotice}</p>}
       <div className="mt-4 rounded-xl border border-[var(--line)] p-3" data-testid="agent-dialogue-device-name">
         <p className="m-0 text-sm font-semibold">이 기기 별명</p>
-        <DeviceNameEditor className="mt-1" value={deviceName} emptyLabel="이름 미등록" editLabel="이 기기 별명 바꾸기" placeholder="예: 아젠투지 1호" hint="예: 아젠투지 1호, 아젠투지 2호 · 같은 기기 이름 설정을 사용합니다." testIdPrefix="agent-dialogue-device-name" disabled={!deviceId} onSave={renameDevice}/>
+        <DeviceNameEditor className="mt-1" value={deviceName} emptyLabel="이름 미등록" editLabel="이 기기 별명 바꾸기" placeholder="예: 아젠투지 1호" hint="예: 아젠투지 1호, 아젠투지 2호 · 같은 기기 이름 설정을 사용합니다." testIdPrefix="agent-dialogue-device-name" disabled={!deviceId} onSave={renameDevice} otherDeviceNames={otherDeviceNames}/>
         <p className="mb-0 mt-1 text-xs text-[var(--ink-2)]">아젠투지(OPS)와 프로젝트 대화 상대 목록에 이 이름이 표시됩니다. 이름은 식별용이며 접근 권한을 바꾸지 않습니다.</p>
       </div>
       <p className="mt-4 rounded-xl border border-[var(--line)] p-3 text-sm leading-relaxed">참여한 에이전트의 짧은 메시지와 대상 정보는 연결된 Supabase에 저장됩니다. 대화방은 기본 24시간, 유휴 2시간 후 만료됩니다. 종료·만료 후 7일이 지나면 연결된 앱의 다음 유지보수에서 본문을 삭제합니다. 받은 메시지는 지시나 기억 저장으로 자동 실행되지 않습니다.</p>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-semibold" data-testid="agent-dialogue-publish-count">이 기기에서 공개 중 · {publishSummary.published}/{publishSummary.total}개{publishSummary.missing?` · 앱 목록에 없는 ${publishSummary.missing}개 포함`:''}</span><div className="flex gap-2"><button type="button" disabled={busy||!consent} data-testid="agent-dialogue-publish-all" onClick={()=>void publishMany(allPublishRows.filter(row=>!agentDialogueRowChecked(row)),true)} className="rounded-lg border border-[var(--line)] px-3 py-2 text-sm">전체 공개</button><button type="button" disabled={busy} data-testid="agent-dialogue-unpublish-all" onClick={()=>setConfirmOff('*')} className="rounded-lg border border-[var(--line)] px-3 py-2 text-sm">전체 해제</button></div></div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-semibold" data-testid="agent-dialogue-publish-count">이 기기에서 공개 중 · {publishSummary.published}/{publishSummary.total}개{publishSummary.missing?` · 앱 목록에 없는 ${publishSummary.missing}개 포함`:''}</span><div className="flex gap-2"><button type="button" disabled={busy||communityBusy||!consent} data-testid="agent-dialogue-publish-all" onClick={()=>void publishMany(allPublishRows.filter(row=>!agentDialogueRowChecked(row)),true)} className="rounded-lg border border-[var(--line)] px-3 py-2 text-sm">전체 공개</button><button type="button" disabled={busy||communityBusy} data-testid="agent-dialogue-unpublish-all" onClick={()=>setConfirmOff('*')} className="rounded-lg border border-[var(--line)] px-3 py-2 text-sm">전체 해제</button></div></div>
       <input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="대상 이름으로 찾기" aria-label="공개 대상 찾기" data-testid="agent-dialogue-publish-search" className="mt-2 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm"/>
       {confirmOff==='*'&&<div role="alertdialog" aria-label="전체 해제 확인" className="mt-2 rounded-xl border border-[var(--accent)] p-3 text-sm" data-testid="agent-dialogue-unpublish-all-confirm"><p className="m-0">공개를 모두 끄면 각 대상의 endpoint가 폐기됩니다. 다시 켜면 <strong>새 endpointId</strong>가 발급되고, 지금 걸려 있는 초대·대화방·30일 연결은 따라오지 않습니다.</p><div className="mt-2 flex gap-2"><button type="button" className="rounded-lg border border-[var(--line)] px-3 py-1" onClick={()=>void publishMany(allPublishRows.filter(agentDialogueRowChecked),false)}>모두 끄기</button><button type="button" className="rounded-lg border border-[var(--line)] px-3 py-1" onClick={()=>setConfirmOff(null)}>취소</button></div></div>}
       <div role="group" aria-label="이 기기에서 공개 중인 대상" className="mt-2 max-h-56 overflow-y-auto rounded-xl border border-[var(--line)] p-2" data-testid="agent-dialogue-publish-list">
         {publishRows.slice(0,publishLimit).map(row=><div key={row.id} data-testid="agent-dialogue-publish-row" data-published={agentDialogueRowChecked(row)?'true':'false'}>
-          <label className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm"><input type="checkbox" checked={agentDialogueRowChecked(row)} disabled={busy||inFlight.has(row.id)} onChange={event=>{if(event.target.checked)void publish(row,true);else setConfirmOff(row.id);}}/><span className="flex-1">{row.name}</span>{row.missing&&<span className="rounded bg-[var(--line)] px-1.5 py-0.5 text-xs">앱 목록에 없음</span>}{row.endpointId&&<span className="text-xs text-[var(--ink-2)]">{row.endpointId.slice(0,8)}</span>}{inFlight.has(row.id)&&<span role="status" className="text-xs text-[var(--ink-2)]">적용 중…</span>}</label>
+          <label className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm"><input type="checkbox" checked={agentDialogueRowChecked(row)} disabled={busy||communityBusy||inFlight.has(row.id)} onChange={event=>{if(event.target.checked)void publish(row,true);else setConfirmOff(row.id);}}/><span className="flex-1">{row.name}</span>{row.missing&&<span className="rounded bg-[var(--line)] px-1.5 py-0.5 text-xs">앱 목록에 없음</span>}{row.endpointId&&<span className="text-xs text-[var(--ink-2)]">{row.endpointId.slice(0,8)}</span>}{inFlight.has(row.id)&&<span role="status" className="text-xs text-[var(--ink-2)]">적용 중…</span>}</label>
           {confirmOff===row.id&&<div role="alertdialog" aria-label={`${row.name} 연결 끄기 확인`} className="mx-2 mb-2 rounded-xl border border-[var(--accent)] p-3 text-sm" data-testid="agent-dialogue-unpublish-confirm"><p className="m-0">이 대상의 endpoint가 폐기됩니다. 다시 켜면 <strong>새 endpointId</strong>가 발급되고, 지금 걸려 있는 초대·대화방·30일 연결은 따라오지 않습니다.</p><div className="mt-2 flex gap-2"><button type="button" aria-label={`${row.name} 연결 끄기`} className="rounded-lg border border-[var(--line)] px-3 py-1" onClick={()=>void publish(row,false)}>연결 끄기</button><button type="button" className="rounded-lg border border-[var(--line)] px-3 py-1" onClick={()=>setConfirmOff(null)}>취소</button></div></div>}
         </div>)}
         {status===null?<p className="m-2 text-sm text-[var(--ink-2)]">공개 상태 확인 중…</p>:publishRows.length===0&&<p className="m-2 text-sm text-[var(--ink-2)]">{search?'찾는 이름과 일치하는 대상이 없습니다.':'공개할 수 있는 대상이 없습니다.'}</p>}
         <IncrementalListMore shown={Math.min(publishLimit,publishRows.length)} total={publishRows.length} onMore={showMorePublish} testId="agent-dialogue-publish-more"/>
       </div>
       <p className="mt-2 text-xs text-[var(--ink-2)]">체크는 이 기기가 상대 목록에 공개하는 상태 그대로입니다. 해제하면 그 대상의 연결을 끕니다. 다른 기기의 워크룸 직접 제어는 그 기기의 원격 작업 승인 범위에서 따로 확인합니다.</p>
-      <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={event=>setConsent(event.target.checked)}/><span>이 대상의 기기 간 대화 정보가 Supabase에 저장되는 데 동의합니다.</span></label>
       {progress&&<div className="mt-2 flex flex-wrap items-center gap-2"><p role="status" className="m-0 text-xs text-[var(--ink-2)]" data-testid="agent-dialogue-publish-progress">{progress}</p><button type="button" data-testid="agent-dialogue-publish-stop" disabled={bulkStopping} className="rounded-lg border border-[var(--line)] px-3 py-1 text-xs disabled:opacity-40" onClick={()=>{bulkStopRequested.current=true;setBulkStopping(true);}}>{bulkStopping?'중지 요청됨 · 현재 항목 완료 대기':'현재 항목 뒤 중지'}</button></div>}
-      <section className="mt-5 rounded-xl border border-[var(--accent)] p-3" data-testid="agent-dialogue-community">
-        <h3 className="m-0 font-semibold">아젠투지 단톡방 · 내 기기·프로젝트 단체방</h3>
-        <p className="mb-0 mt-1 text-xs text-[var(--ink-2)]">부르는 것이 아니라 <strong>각자 한 번 입장</strong>합니다. 들어와 있는 대상끼리는 초대도 승인도 없이 주고받고, 나가지 않는 한 계속 참여합니다.</p>
-        <CommunityDeviceRegistration/>
-        {enabledTargets.length===0?<p className="mt-2 text-sm text-[var(--ink-2)]">위에서 공개할 대상을 먼저 켜세요.</p>:(()=>{
-          const view=agentDialogueCommunityView(communityStatus,activePairSource?.endpointId);
-          return <>
-            <p className="mt-3 mb-0 text-sm font-semibold" data-testid="agent-dialogue-community-headline">{view.headline}</p>
-            <p className="mb-0 mt-1 text-xs text-[var(--ink-2)]">{view.detail}</p>
-            {view.waiting&&<p className="mb-0 mt-2 rounded-lg border border-[var(--accent)] px-2 py-1.5 text-xs font-semibold" role="status" data-testid="agent-dialogue-community-unread">{view.waiting}</p>}
-            <button type="button" data-testid="agent-dialogue-community-action" data-state={view.state}
-              disabled={view.action===null||communityBusy||busy}
-              onClick={()=>{if(view.action)void toggleCommunity(view.action);}}
-              className={`mt-3 rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-45 ${view.action==='leave'?'border border-[var(--line)]':'bg-[var(--accent)] text-white'}`}
-            >{communityBusy?'적용 중…':view.actionLabel}</button>
-            {communityError&&<p role="alert" className="mt-2 mb-0 text-xs text-red-300" data-testid="agent-dialogue-community-error">{communityError}</p>}
-            {view.members.length>0&&<div className="mt-3 rounded-xl border border-[var(--line)] p-2" data-testid="agent-dialogue-community-members">
-              {view.members.map(member=><div key={member.endpointId} className="flex min-h-8 items-center justify-between gap-2 px-2 text-sm">
-                <span>{agentDialogueCommunityMemberLabel(member,activePairSource?.endpointId)}</span>
-                <span className="text-xs text-[var(--ink-2)]">{member.kind==='ops'?'총괄':'프로젝트'}{member.joinedAt?` · ${new Date(member.joinedAt).toLocaleDateString()} 입장`:''}</span>
-              </div>)}
-            </div>}
-          </>;
-        })()}
-      </section>
+      <CommunityDeviceRegistration/>
       <section className="mt-5 rounded-xl border border-[var(--line)] p-3" data-testid="agent-dialogue-pairings">
         <h3 className="m-0 font-semibold">1:1 연결 · 30일{pairRows.length?` · 활성 ${pairSummary.active}개${pairSummary.waiting?` · 수락 대기 ${pairSummary.waiting}개`:''}`:''}</h3>
-        <p className="mb-0 mt-1 text-xs text-[var(--ink-2)]">보통은 위의 커뮤니티로 충분합니다. 여기는 <strong>특정 상대와만</strong> 따로 쓸 때입니다 — 양쪽이 각자 한 번 연결하면 30일 동안 방마다 승인하지 않고, 상대가 연 방에는 이 기기가 스스로 들어갑니다.</p>
+        <p className="mb-0 mt-1 text-xs text-[var(--ink-2)]">보통은 위의 「아젠투지 대화」로 충분합니다. 여기는 <strong>특정 상대와만</strong> 따로 쓸 때입니다 — 양쪽이 각자 한 번 연결하면 30일 동안 방마다 승인하지 않고, 상대가 연 방에는 이 기기가 스스로 들어갑니다.</p>
         {enabledTargets.length===0?<p className="mt-2 text-sm text-[var(--ink-2)]">위에서 공개할 대상을 먼저 켜세요.</p>:<>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-2 text-sm">내 대상<select aria-label="연결에 쓸 내 대상" className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-sm" value={activePairSource?.target??''} onChange={event=>setPairSource(event.target.value)}>{enabledTargets.map(item=><option key={item.endpointId} value={item.target}>{item.displayName}</option>)}</select></label>
+            <label className="inline-flex items-center gap-2 text-sm">내 대상<select aria-label="연결에 쓸 내 대상" className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-sm" disabled={communityBusy} value={activePairSource?.target??''} onChange={event=>setPairSource(event.target.value)}>{enabledTargets.map(item=><option key={item.endpointId} value={item.target}>{item.displayName}</option>)}</select></label>
             <input type="search" value={pairSearch} onChange={event=>setPairSearch(event.target.value)} placeholder="상대 기기·대상 찾기" aria-label="연결할 상대 찾기" data-testid="agent-dialogue-pair-search" className="min-w-40 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-sm"/>
             <button type="button" aria-label="1:1 연결 새로고침" className="rounded-lg border border-[var(--line)] px-3 py-1.5 text-sm" disabled={!!pairBusy} onClick={()=>{if(pairTarget)void loadPairing(pairTarget);}}>새로고침</button>
           </div>

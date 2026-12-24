@@ -16,7 +16,7 @@ const button='min-h-11 rounded-xl border border-[var(--line)] px-4 py-2 text-sm 
 export function FoldSection({id,title,open,onToggle,summary,children,testId,foldable=true}:{
  id:string;title:string;open:boolean;onToggle:()=>void;summary?:ReactNode;children?:ReactNode;testId?:string;foldable?:boolean}){
  return <section data-testid={testId} aria-labelledby={`${id}-heading`} className="mt-4 border-t border-[var(--line)] pt-2">
-  <h3 id={`${id}-heading`} className="font-bold">{foldable
+  <h3 id={`${id}-heading`} tabIndex={-1} className="font-bold">{foldable
    ?<button type="button" id={`${id}-toggle`} aria-expanded={open} aria-controls={`${id}-body`} onClick={onToggle} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg text-left">
      <span className="min-w-0 break-words">{title}</span>
      <span aria-hidden="true" className="shrink-0 text-xs font-normal text-[var(--ink-3)]">{open?'접기':'펼치기'}</span>
@@ -44,7 +44,7 @@ export type CandidateView={id:string;title:string;body:string;evidence:string};
 
 /**
  * A memory candidate waiting for a person. A long one opens as its title and a preview; the full body and evidence open
- * in place, and saving stays off until the full text has been shown — a saved entry is only appended and this screen
+ * in place, and the save button appears only once the full text has been shown — a saved entry is only appended and this screen
  * has no way to correct it (docs/control-profile.md). What was shown is tied to the exact text: if the candidate's text
  * changes, it folds and must be read again. Excluding never needs the full text. The save and exclude buttons keep
  * their names, and the panel sends the same reviewed request as before.
@@ -62,11 +62,11 @@ export function CandidateCard({candidate,busy,saveDisabled,onSave,onReject}:{
    <p className="mt-2 whitespace-pre-wrap break-words text-sm">{full?candidate.body:body.text}</p>
    <p className="mt-2 whitespace-pre-wrap break-words text-xs">근거: {full?candidate.evidence:evidence.text}</p>
   </div>
-  {gated&&<p id={`${id}-gate`} data-testid="control-profile-candidate-gate" className="mt-2 text-xs text-[var(--ink-3)]">전체 내용을 펼쳐 확인한 뒤 저장할 수 있습니다.</p>}
   <div className="mt-3 flex flex-wrap gap-2">
    {folds&&<button type="button" data-testid="control-profile-candidate-toggle" className={button} aria-expanded={open} aria-controls={`${id}-text`}
     onClick={()=>{if(open){setOpenText(null);return;}setOpenText(text);setSeenText(text);}}>{open?'접기':body.truncated?`전체 보기 · ${body.length}자`:'근거 전체 보기'}</button>}
-   <button type="button" className={button} disabled={busy||saveDisabled||gated} aria-describedby={gated?`${id}-gate`:undefined} onClick={onSave}>운영 기억에 저장</button>
+   {/* 2026-11-13: the save appears once the whole text has been shown, instead of a disabled button and a sentence why. */}
+   {!gated&&<button type="button" className={button} disabled={busy||saveDisabled} onClick={onSave}>운영 기억에 저장</button>}
    <button type="button" className={button} disabled={busy} onClick={onReject}>제외</button>
   </div>
  </article>;

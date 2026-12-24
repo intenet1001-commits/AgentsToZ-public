@@ -1,0 +1,1346 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-bank-sites-v2",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 1
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "site",
+    "host": "www.bybit.com",
+    "title": "Bybit"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "site",
+    "host": "us.etrade.com",
+    "title": "E*TRADE"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "site",
+    "host": "www.alipay.com",
+    "title": "支付宝"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "site",
+    "host": "www.pepperbank.kr",
+    "title": "페퍼저축은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "site",
+    "host": "www.hanaw.com",
+    "title": "하나증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "site",
+    "host": "www.gopax.co.kr",
+    "title": "고팍스"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "site",
+    "host": "www.okx.com",
+    "title": "OKX"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "site",
+    "host": "www.rakuten-bank.co.jp",
+    "title": "楽天銀行"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "site",
+    "host": "www.kisb.co.kr",
+    "title": "한국투자저축은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "site",
+    "host": "www.hanwhawm.com",
+    "title": "한화투자증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "site",
+    "host": "www.imbank.co.kr",
+    "title": "iM뱅크"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "site",
+    "host": "direct.bk.mufg.jp",
+    "title": "三菱UFJダイレクト"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "site",
+    "host": "www.etoro.com",
+    "title": "eToro"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "site",
+    "host": "www.kbstar.com",
+    "title": "KB국민은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "site",
+    "host": "venmo.com",
+    "title": "Venmo"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "site",
+    "host": "investor.vanguard.com",
+    "title": "Vanguard"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "site",
+    "host": "www.starlingbank.com",
+    "title": "Starling Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "site",
+    "host": "www.ocbc.com",
+    "title": "OCBC Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "site",
+    "host": "www.jbbank.co.kr",
+    "title": "전북은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "site",
+    "host": "www.shinhan.com",
+    "title": "신한은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "site",
+    "host": "www.eugenefn.com",
+    "title": "유진투자증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "site",
+    "host": "www.payco.com",
+    "title": "PAYCO"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "site",
+    "host": "www.citibank.co.kr",
+    "title": "한국씨티은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "site",
+    "host": "www.sks.co.kr",
+    "title": "SK증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "site",
+    "host": "www.interactivebrokers.com",
+    "title": "Interactive Brokers"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "site",
+    "host": "www.citi.com",
+    "title": "Citi"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "site",
+    "host": "www.capitalone.com",
+    "title": "Capital One"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "site",
+    "host": "card.nonghyup.com",
+    "title": "NH농협카드"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "site",
+    "host": "www.usbank.com",
+    "title": "U.S. Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "site",
+    "host": "pay.google.com",
+    "title": "Google Pay"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "site",
+    "host": "www.dbs.com.sg",
+    "title": "DBS Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "site",
+    "host": "www.welcomebank.co.kr",
+    "title": "웰컴저축은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "site",
+    "host": "www.kraken.com",
+    "title": "Kraken"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "site",
+    "host": "www.acuonsb.co.kr",
+    "title": "애큐온저축은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "site",
+    "host": "www.korbit.co.kr",
+    "title": "코빗"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c036",
+   "input": {
+    "kind": "site",
+    "host": "www.rbcroyalbank.com",
+    "title": "RBC Royal Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c037",
+   "input": {
+    "kind": "site",
+    "host": "www.e-jejubank.com",
+    "title": "제주은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c038",
+   "input": {
+    "kind": "site",
+    "host": "www.shinhansec.com",
+    "title": "신한투자증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c039",
+   "input": {
+    "kind": "site",
+    "host": "www.knbank.co.kr",
+    "title": "BNK경남은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c040",
+   "input": {
+    "kind": "site",
+    "host": "monzo.com",
+    "title": "Monzo"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c041",
+   "input": {
+    "kind": "site",
+    "host": "www.kjbank.com",
+    "title": "광주은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c042",
+   "input": {
+    "kind": "site",
+    "host": "www.ls-sec.co.kr",
+    "title": "LS증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c043",
+   "input": {
+    "kind": "site",
+    "host": "home.imeritz.com",
+    "title": "메리츠증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c044",
+   "input": {
+    "kind": "site",
+    "host": "www.hsbc.co.uk",
+    "title": "HSBC UK"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c045",
+   "input": {
+    "kind": "site",
+    "host": "ibs.kfcc.co.kr",
+    "title": "MG새마을금고 인터넷뱅킹"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c046",
+   "input": {
+    "kind": "site",
+    "host": "www.smbc.co.jp",
+    "title": "三井住友銀行"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c047",
+   "input": {
+    "kind": "site",
+    "host": "www.kakaopaysec.com",
+    "title": "카카오페이증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c048",
+   "input": {
+    "kind": "site",
+    "host": "www.ally.com",
+    "title": "Ally Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c049",
+   "input": {
+    "kind": "site",
+    "host": "www.yuantakorea.com",
+    "title": "유안타증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c050",
+   "input": {
+    "kind": "site",
+    "host": "www.hanacard.co.kr",
+    "title": "하나카드"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c051",
+   "input": {
+    "kind": "site",
+    "host": "openbank.cu.co.kr",
+    "title": "신협 인터넷뱅킹"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c052",
+   "input": {
+    "kind": "site",
+    "host": "cash.app",
+    "title": "Cash App"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c053",
+   "input": {
+    "kind": "site",
+    "host": "www.daishin.com",
+    "title": "대신증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c054",
+   "input": {
+    "kind": "site",
+    "host": "www.pnc.com",
+    "title": "PNC Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c055",
+   "input": {
+    "kind": "site",
+    "host": "www.natwest.com",
+    "title": "NatWest Online"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c056",
+   "input": {
+    "kind": "site",
+    "host": "www.wooricard.com",
+    "title": "우리카드"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c057",
+   "input": {
+    "kind": "site",
+    "host": "app.webull.com",
+    "title": "Webull"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c058",
+   "input": {
+    "kind": "site",
+    "host": "www.wellsfargo.com",
+    "title": "Wells Fargo"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c059",
+   "input": {
+    "kind": "site",
+    "host": "app.n26.com",
+    "title": "N26"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c060",
+   "input": {
+    "kind": "site",
+    "host": "www.iprovest.com",
+    "title": "교보증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c061",
+   "input": {
+    "kind": "site",
+    "host": "www.discover.com",
+    "title": "Discover Card"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c062",
+   "input": {
+    "kind": "site",
+    "host": "exchange.gemini.com",
+    "title": "Gemini Exchange"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c063",
+   "input": {
+    "kind": "site",
+    "host": "www.wooribank.com",
+    "title": "우리은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c064",
+   "input": {
+    "kind": "site",
+    "host": "www.commbank.com.au",
+    "title": "CommBank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c065",
+   "input": {
+    "kind": "site",
+    "host": "www.suhyup-bank.com",
+    "title": "Sh수협은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c066",
+   "input": {
+    "kind": "site",
+    "host": "www.lloydsbank.com",
+    "title": "Lloyds Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c067",
+   "input": {
+    "kind": "site",
+    "host": "www.kbsec.com",
+    "title": "KB증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c068",
+   "input": {
+    "kind": "site",
+    "host": "www.barclays.co.uk",
+    "title": "Barclays"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c069",
+   "input": {
+    "kind": "site",
+    "host": "www.oksavingsbank.com",
+    "title": "OK저축은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "c070",
+   "input": {
+    "kind": "site",
+    "host": "www.ibk.co.kr",
+    "title": "IBK기업은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": false
+    }
+   ]
+  }
+ ]
+}

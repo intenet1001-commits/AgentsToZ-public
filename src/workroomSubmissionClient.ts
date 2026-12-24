@@ -1,7 +1,8 @@
+import {isGenericAgentCliId} from './genericAgentCli';
 import type {AiTerminalRequest,AiTerminalResponse} from './aiTerminalProtocol';
 import {normalizeSubmissionReceipt,submissionDigest,validateSubmissionText,type WorkroomSubmissionLaunch,type WorkroomSubmissionReceipt} from './workroomSubmissionProtocol';
-import {COMMUNITY_CONTROL_TERMINAL_ONLY_ERROR} from './agentDialogueControl';
-import {AI_TERMINAL_REQUEST_INVALID_CODE,AI_TERMINAL_UNKNOWN_REQUEST_ERROR} from './aiTerminalProtocol';
+import {COMMUNITY_CONTROL_TERMINAL_ONLY_ERROR} from './communityControlFailureText';
+import {AI_TERMINAL_PROJECT_GRANT_DENIED,AI_TERMINAL_REQUEST_INVALID_CODE,AI_TERMINAL_UNKNOWN_REQUEST_ERROR} from './aiTerminalProtocol';
 export const WORKROOM_SUBMISSION_UNSUPPORTED_NOTICE='이 기기는 전체 요청 제출을 아직 받지 않습니다. 다시 보내면 기존 입력 방식으로 보냅니다.';
 /**
  * The receiver advertised terminal-submission-v1 but refused the first `submission` request with the community
@@ -15,6 +16,10 @@ export class WorkroomSubmissionUnsupportedError extends Error {constructor(){sup
  * to a plain `start` — an older forwarding Mac may still take submissions into a running session.
  */
 export class WorkroomLaunchUnsupportedError extends Error {constructor(){super(WORKROOM_SUBMISSION_UNSUPPORTED_NOTICE);this.name='WorkroomLaunchUnsupportedError';}}
+/** The remote gateway rejects the opening request before handing it to the terminal service. */
+export class WorkroomLaunchProjectDeniedError extends Error {
+ constructor(){super(`${AI_TERMINAL_PROJECT_GRANT_DENIED} Mac에서 이 기기의 프로젝트 권한을 확인하세요. 작성 중인 내용은 유지했습니다.`);}
+}
 /**
  * After a status check: a written receipt settles the request, and so does one that definitively never ran (`rejected`
  * before the write fence, or `held` from before a host restart — see launchNeverStarted): that id can never be written,
@@ -60,7 +65,7 @@ export function pendingLaunchKey(scope:string){return 'agentstoz:pending-launch:
 const PENDING_LAUNCH_ERROR='이전 새 세션 시작 기록을 확인하지 못했습니다. 자동으로 다시 시작하지 않습니다.';
 function pendingLaunchRecord(r:PendingWorkroomLaunch):PendingWorkroomLaunch{
  const ok=(x:unknown)=>typeof x==='string'&&/^[A-Za-z0-9_-]{8,160}$/.test(x);
- if(!r||typeof r!=='object'||Array.isArray(r)||Object.keys(r).length!==4||Object.keys(r).some(k=>!['id','targetId','agent','receipt'].includes(k))||!ok(r.id)||r.targetId!==null&&!ok(r.targetId)||r.agent!==null&&!['codex','claude','hermes','agy'].includes(r.agent)||(r.targetId===null)!==(r.agent===null)||r.receipt!==null&&normalizeSubmissionReceipt(r.receipt).id!==r.id)throw Error(PENDING_LAUNCH_ERROR);
+ if(!r||typeof r!=='object'||Array.isArray(r)||Object.keys(r).length!==4||Object.keys(r).some(k=>!['id','targetId','agent','receipt'].includes(k))||!ok(r.id)||r.targetId!==null&&!ok(r.targetId)||r.agent!==null&&!['codex','claude','hermes','agy'].includes(r.agent)&&!isGenericAgentCliId(r.agent)||(r.targetId===null)!==(r.agent===null)||r.receipt!==null&&normalizeSubmissionReceipt(r.receipt).id!==r.id)throw Error(PENDING_LAUNCH_ERROR);
  return r;
 }
 /** The single-record shape (one unsettled launch). A list written by this release reads as unreadable here: fail-closed. */
@@ -225,7 +230,11 @@ export async function submitWorkroomDraft(input:{id:string;text:string;reference
  const invoke=async(submission:AiTerminalRequest['submission'],references?:string[])=>{
   let result:AiTerminalResponse;
   try{result=await input.request({operation:'submission',...(input.launch?{}:{sessionId:input.sessionId}),submission,...(references?.length?{references}:{})});}
-  catch(error){if(!answered&&(error instanceof Error&&error.message===COMMUNITY_CONTROL_TERMINAL_ONLY_ERROR||input.launch&&submissionRequestUnparsed(error)))throw new WorkroomSubmissionUnsupportedError();throw error;}
+  catch(error){
+   if(!answered&&input.launch&&error instanceof Error&&error.message===AI_TERMINAL_PROJECT_GRANT_DENIED)throw new WorkroomLaunchProjectDeniedError();
+   if(!answered&&(error instanceof Error&&error.message===COMMUNITY_CONTROL_TERMINAL_ONLY_ERROR||input.launch&&submissionRequestUnparsed(error)))throw new WorkroomSubmissionUnsupportedError();
+   throw error;
+  }
   answered=true;
   const receipt=normalizeSubmissionReceipt(result.submission);
   if(receipt.id!==input.id)throw Error('다른 요청의 제출 영수증입니다. 자동으로 다시 보내지 않습니다.');

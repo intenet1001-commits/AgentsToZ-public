@@ -11,7 +11,7 @@ import {
 } from './workroomHistoryRemoteProtocol';
 import {
   REMOTE_RESTART_AVAILABILITY_PHRASE, REMOTE_RESTART_DISMISS_HINT, REMOTE_RESTART_GRANT_SENTENCE, REMOTE_RESTART_HIDE_HINT, REMOTE_RESTART_MORE_HINT,
-  REMOTE_RESTART_NONE_REASON, REMOTE_RESTART_OFFER_NONE_SENTENCE, REMOTE_RESTART_OFFER_SENTENCE, REMOTE_RESTART_READ_SENTENCE, RESTART_BYPASS_LINE, RESTART_ROW_BYPASS, WORKROOM_RESTART_CONFIRM_GUARD_MS,
+  REMOTE_RESTART_NONE_REASON, REMOTE_RESTART_OFFER_NONE_SENTENCE, REMOTE_RESTART_GRANT_SCREEN_SENTENCE, REMOTE_RESTART_READ_SCREEN_SENTENCE, REMOTE_RESTART_OFFER_SENTENCE, REMOTE_RESTART_READ_SENTENCE, RESTART_BYPASS_LINE, RESTART_ROW_BYPASS, WORKROOM_RESTART_CONFIRM_GUARD_MS,
   remoteRestartCollapsedLabel, restartConfirmOneText, restartConfirmText, restartProgressText, restartRowLabeler, restartRowStarted,
 } from './workroomRestartText';
 import './WorkroomRestartBanner.css';
@@ -28,6 +28,8 @@ export interface RemoteRestartBannerViewProps {
   /** Conversations this phone sent and has not settled: 「결과 확인」, never 「이어 열기」. */
   pendingIds: ReadonlySet<string>;
   online: boolean;
+  /** The Mac was opened by its Screen registration: no history grant is offered there, so the sentences say what works. */
+  screenRegistered?: boolean;
   /** A row's name alone (its header); its start time is on the line under it. */
   name?(row: RemoteRestartRow): string;
   /** A row named alone (a confirmation, a summary): two of one project and AI carry their start time. */
@@ -70,8 +72,8 @@ export function RemoteRestartBannerView(props: RemoteRestartBannerViewProps) {
       <p className="workroom-restart-text">{runnable.length ? REMOTE_RESTART_OFFER_SENTENCE + (bypass ? ` ${RESTART_BYPASS_LINE}` : '')
         : REMOTE_RESTART_OFFER_NONE_SENTENCE + (countOnly || noResume || pendingIds.size ? '' : ` ${REMOTE_RESTART_NONE_REASON}`)}</p>
       {offer.more && <p className="workroom-restart-text" data-testid="remote-workroom-restart-more">{REMOTE_RESTART_MORE_HINT}</p>}
-      {countOnly && <p className="workroom-restart-text workroom-restart-text--strong" role="status" data-testid="remote-workroom-restart-read">{REMOTE_RESTART_READ_SENTENCE}</p>}
-      {noResume && <p className="workroom-restart-text workroom-restart-text--strong" role="status" data-testid="remote-workroom-restart-grant">{REMOTE_RESTART_GRANT_SENTENCE}</p>}
+      {countOnly && <p className="workroom-restart-text workroom-restart-text--strong" role="status" data-testid="remote-workroom-restart-read">{props.screenRegistered ? REMOTE_RESTART_READ_SCREEN_SENTENCE : REMOTE_RESTART_READ_SENTENCE}</p>}
+      {noResume && <p className="workroom-restart-text workroom-restart-text--strong" role="status" data-testid="remote-workroom-restart-grant">{props.screenRegistered ? REMOTE_RESTART_GRANT_SCREEN_SENTENCE : REMOTE_RESTART_GRANT_SENTENCE}</p>}
       {!countOnly && <ul className="workroom-restart-rows">{offer.rows.map(row => {
         const pending = pendingIds.has(row.id), open = remoteRestartRunnable(row.availability) && !pending;
         const phrase = pending ? '이어 열기 결과 확인 필요' : REMOTE_RESTART_AVAILABILITY_PHRASE[row.availability], started = restartRowStarted(row.createdAt);
@@ -111,8 +113,10 @@ export function RemoteRestartBannerView(props: RemoteRestartBannerViewProps) {
  * the Mac online, when the phone comes back online and after each action — never on a timer. A Mac without the feature
  * gets nothing rendered and no request. Every reopen is the existing per-row path (`resumeRemoteHistory`), one at a time.
  */
-export function RemoteWorkroomRestartBanner({ available, visible, online, host, pairing = null, controlId, projects, transport, storage: suppliedStorage, onResumed }: {
+export function RemoteWorkroomRestartBanner({ available, visible, online, host, pairing = null, controlId, projects, transport, storage: suppliedStorage, onResumed, screenRegistered = false }: {
   available: boolean; visible: boolean; online: boolean; host: string;
+  /** See RemoteRestartBannerViewProps.screenRegistered. */
+  screenRegistered?: boolean;
   /** This phone's current pairing with `host` (`remoteHistoryPairing`); null when it cannot be named. */
   pairing?: string | null;
   /** The project the offer is asked through (any of this phone's: the Mac answers for all of them). */
@@ -217,7 +221,7 @@ export function RemoteWorkroomRestartBanner({ available, visible, online, host, 
     </section>;
   }
   return <RemoteRestartBannerView offer={offer} expanded={expanded} armed={armed} progress={progress} summary={summary} notice={notice} pendingIds={pendingIds}
-    online={online} name={name} label={label} onToggle={() => { setExpanded(open => !open); setArmed(null); }} onArm={arm} onConfirm={confirm} onCancel={cancel}
+    online={online} screenRegistered={screenRegistered} name={name} label={label} onToggle={() => { setExpanded(open => !open); setArmed(null); }} onArm={arm} onConfirm={confirm} onCancel={cancel}
     onDismiss={() => void dismiss()} onHide={hide} onCheck={row => void check(row)}
     confirmRef={element => { confirmText.current = element; }}
     armRef={(key, element) => { if (element) armButtons.current.set(key, element); else armButtons.current.delete(key); }}/>;

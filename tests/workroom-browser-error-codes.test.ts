@@ -3,11 +3,11 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {BROWSER_ERROR_CODES,WorkroomBrowserError,classifyWorkroomBrowserError} from '../src/workroomBrowserErrorCodes';
 
 test('the stable code vocabulary is bounded, unique and typed errors take precedence over messages',()=>{
- expect(BROWSER_ERROR_CODES.length).toBeLessThanOrEqual(30);expect(new Set(BROWSER_ERROR_CODES).size).toBe(BROWSER_ERROR_CODES.length);
+ expect(BROWSER_ERROR_CODES.length).toBeLessThanOrEqual(40);expect(new Set(BROWSER_ERROR_CODES).size).toBe(BROWSER_ERROR_CODES.length);
  for(const code of BROWSER_ERROR_CODES){const error=new WorkroomBrowserError(code,'Take control before navigating.');expect(error).toBeInstanceOf(Error);expect(error.message).toBe('Take control before navigating.');expect(classifyWorkroomBrowserError(error)).toBe(code);}
 });
 test('every native Err literal and Tauri browser command rejection has an exact non-generic classification',()=>{
- for(const file of ['../native/workroom-browser/src/lib.rs','../src-tauri/src/workroom_browser.rs']){
+ for(const file of ['../native/workroom-browser/src/lib.rs','../native/workroom-browser/src/recently_closed.rs','../src-tauri/src/workroom_browser.rs']){
   const source=readFileSync(new URL(file,import.meta.url),'utf8');
   const literals=[...source.matchAll(/\bErr\(\s*("(?:\\.|[^"\\])*")/g)].map(m=>JSON.parse(m[1]!));
   expect(literals.length).toBeGreaterThan(0);

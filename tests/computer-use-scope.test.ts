@@ -1,3 +1,4 @@
+import {ComputerUseMcpConnection} from '../src/computerUseMcp';
 import {describe,expect,test} from 'bun:test';
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {mkdtempSync,readFileSync,rmSync,statSync} from 'node:fs';
@@ -5,7 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {ComputerCallerRegistry} from '../src/computerUseCaller';
 import {ComputerScopeApprovalVerifier,computerScopeApprovalBytes} from '../src/computerUseScopeApproval';
-import {COMPUTER_USE_REMOTE_CALLER_REFUSED,COMPUTER_USE_REMOTE_DESKTOP_CLIENTS,COMPUTER_USE_REMOTE_REFUSALS,COMPUTER_USE_SCOPE_LIMITS,COMPUTER_USE_SCOPE_OPERATIONS,COMPUTER_USE_SCOPE_PERMISSIONS,COMPUTER_USE_SCOPE_PROTECTED_BUNDLES,COMPUTER_USE_SCOPE_PROTECTED_PREFIXES,COMPUTER_USE_SCOPE_SECURITY_SURFACES,computerUseRemoteRefusal,parseComputerUseScope,parseComputerScopeAgentRequest,protectedScopeBundle,remoteDesktopClientBundle} from '../src/computerUseScopeProtocol';
+import {COMPUTER_USE_REMOTE_CALLER_REFUSED,COMPUTER_USE_REMOTE_DESKTOP_CLIENTS,COMPUTER_USE_REMOTE_REFUSALS,COMPUTER_USE_SCOPE_LIMITS,COMPUTER_USE_SCOPE_OPERATIONS,COMPUTER_USE_SCOPE_PERMISSIONS,COMPUTER_USE_SCOPE_PROTECTED_BUNDLES,COMPUTER_USE_SCOPE_PROTECTED_PREFIXES,COMPUTER_USE_SCOPE_SECURITY_SURFACES,COMPUTER_USE_SCOPE_VIEWER_BUNDLE,computerUseRemoteRefusal,parseComputerUseScope,parseComputerScopeAgentRequest,protectedScopeBundle,remoteDesktopClientBundle} from '../src/computerUseScopeProtocol';
 import {COMPUTER_USE_LIMITS,COMPUTER_USE_REFUSED_BUNDLE_PREFIXES,COMPUTER_USE_REFUSED_BUNDLES,COMPUTER_USE_REFUSED_TEAMS,isRefusedComputerTarget} from '../src/computerUseProtocol';
 import {ComputerUseRecovery} from '../src/computerUseRecovery';
 import {ComputerUseRuntime} from '../src/computerUseRuntime';
@@ -24,6 +25,86 @@ const elsewhere={callerHost:async():Promise<ComputerCallerHost>=>({state:'known'
 const caller=()=>{const registry=new ComputerCallerRegistry();const identity=registry.authenticate(registry.issue({sessionId:'mcp_test_session',lane:'connection'}))!;return {registry,identity};};
 const keys=()=>{const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'});const jwk=pair.publicKey.export({format:'jwk'});return {...pair,point:Buffer.concat([Buffer.from([4]),Buffer.from(jwk.x!,'base64url'),Buffer.from(jwk.y!,'base64url')])};};
 const signed=(r:any,k:ReturnType<typeof keys>,issuedAt=Date.now())=>{const payload={version:2 as const,approvalId:r.approvalId,scope:r.scope,permissions:[...COMPUTER_USE_SCOPE_PERMISSIONS],caller:r.caller,owner:r.owner,issuedAt,expiresAt:r.expiresAt};return {...payload,signature:sign('sha256',computerScopeApprovalBytes(payload),k.privateKey).toString('base64')};};
+
+test.each([true,false])('the Claude Code draft witness is private and negotiated per native grant (%s)',async feature=>{
+  const recovery=new ComputerUseRecovery(':memory:'),k=keys(),{identity}=caller();
+  const application={...app,bundleId:'com.anthropic.claudefordesktop'};
+  const target={kind:'application' as const,application};
+  const operations=[...COMPUTER_USE_SCOPE_OPERATIONS,'scope-act'];
+  let pending:any,approved=false;const observed:any[]=[];
+  const elements=[{role:'textarea',ref:'e1',name:'프롬프트',focused:true,conversationKey:'a'.repeat(64),draftDigest:'b'.repeat(64)}];
+  const channel={available:true,dispose(){},retire(){},async request(body:Record<string,unknown>):Promise<any>{
+    if(body.operation==='scope-status')return {success:true,scopeProtocolVersion:2,operations,accessibility:true,screenRecording:true,secureInput:false,owner};
+    if(body.operation==='scope-request-approval'){pending={...body,owner};return {success:true,state:'pending'};}
+    if(body.operation==='scope-approval-status')return approved?{success:true,state:'approved',approval:signed(pending,k),helperPublicKey:k.point.toString('base64')}:{success:true,state:'pending'};
+    if(body.operation==='scope-open-grant')return {success:true,bound:true,grant:'b'.repeat(32),expiresAt:Date.now()+590000,
+      scopeProtocolVersion:2,operations,scope:body.scope,permissions:[...COMPUTER_USE_SCOPE_PERMISSIONS],elementFeatures:feature?['claude-code-draft']:[]};
+    if(body.operation==='scope-observe'){
+      observed.push(body);
+      return {success:true,snapshotId:'snap_1',scope:target,applications:[{id:'app_1',name:'Claude',bundleId:application.bundleId}],
+        displays:[],foreground:null,elementsApplicationId:'app_1',elements:body.claudeCode===true?elements:[{role:'textarea',ref:'e1',name:'프롬프트',focused:true}]};
+    }
+    return {success:true};
+  }};
+  const scope=new ComputerUseScopeHost(channel,recovery,Date.now,elsewhere.callerHost);
+  try{
+    await scope.requestApproval(identity,'claude-fixture-connection',target,'test');
+    approved=true;
+    const {grant,epoch}=(await scope.agentStatus(identity)).grants[0]!;
+    if(!grant)throw Error('fixture scope grant missing');
+    await scope.agent(identity,{operation:'scope-observe',grant,epoch,elements:true});
+    expect(observed[0]).not.toHaveProperty('claudeCode');
+    await expect(scope.agent(identity,{operation:'scope-observe',grant,epoch,elements:true,claudeCode:true})).rejects.toThrow();
+    const read=scope.observeClaudeCode(identity,grant,epoch);
+    if(feature)expect((await read).observation.elements).toEqual(elements);
+    else await expect(read).rejects.toThrow('업데이트');
+    expect(observed.map(v=>v.claudeCode??false)).toEqual(feature?[false,true]:[false]);
+  }finally{scope.dispose();recovery.close();}
+});
+
+test('a Paseo composer witness carries the server and conversation together',async()=>{
+  const recovery=new ComputerUseRecovery(':memory:'),k=keys(),{identity}=caller();
+  const application={...app,bundleId:'sh.paseo.desktop'};
+  const target={kind:'application' as const,application};
+  const agentId='3ee8b689-1893-43e3-bdcb-d2b43494ca92';
+  const serverId='srv_original';
+  const operations=[...COMPUTER_USE_SCOPE_OPERATIONS,'scope-act'];
+  let pending:any,approved=false;
+  let witness:Record<string,string>={paseoServerId:serverId,paseoAgentId:agentId};
+  const channel={available:true,dispose(){},retire(){},async request(body:Record<string,unknown>):Promise<any>{
+    if(body.operation==='scope-status')return {success:true,scopeProtocolVersion:2,operations,accessibility:true,screenRecording:true,secureInput:false,owner};
+    if(body.operation==='scope-request-approval'){pending={...body,owner};return {success:true,state:'pending'};}
+    if(body.operation==='scope-approval-status')return approved?{success:true,state:'approved',approval:signed(pending,k),helperPublicKey:k.point.toString('base64')}:{success:true,state:'pending'};
+    if(body.operation==='scope-open-grant')return {success:true,bound:true,grant:'b'.repeat(32),expiresAt:Date.now()+590000,
+      scopeProtocolVersion:2,operations,scope:body.scope,permissions:[...COMPUTER_USE_SCOPE_PERMISSIONS]};
+    if(body.operation==='scope-observe')return {success:true,snapshotId:'snap_1',scope:target,
+      applications:[{id:'app_1',name:'Paseo',bundleId:application.bundleId}],displays:[],foreground:null,
+      elementsApplicationId:'app_1',elements:[],...witness};
+    return {success:true};
+  }};
+  const scope=new ComputerUseScopeHost(channel,recovery,Date.now,elsewhere.callerHost);
+  try{
+    await scope.requestApproval(identity,'paseo-fixture-connection',target,'test');
+    approved=true;
+    const {grant,epoch}=(await scope.agentStatus(identity)).grants[0]!;
+    if(!grant)throw Error('fixture scope grant missing');
+    const observe=()=>scope.agent(identity,{operation:'scope-observe',grant,epoch,elements:true});
+    expect((await observe()).observation).toMatchObject({paseoServerId:serverId,paseoAgentId:agentId});
+    witness={paseoAgentId:agentId};
+    expect((await observe()).observation).not.toHaveProperty('paseoAgentId');
+    witness={paseoServerId:serverId};
+    await expect(observe()).rejects.toThrow('Paseo 작성창');
+    witness={paseoServerId:'not-a-paseo-server',paseoAgentId:agentId};
+    await expect(observe()).rejects.toThrow('Paseo 작성창');
+    const paseoDraftDigest='a'.repeat(64);
+    witness={paseoServerId:serverId,paseoAgentId:agentId,paseoDraftDigest};
+    expect((await observe()).observation).toMatchObject(witness);
+    witness={paseoAgentId:agentId,paseoDraftDigest};
+    await expect(observe()).rejects.toThrow('Paseo 작성창의 초안');
+    witness={paseoServerId:serverId,paseoAgentId:agentId,paseoDraftDigest:'invalid'};
+    await expect(observe()).rejects.toThrow('Paseo 작성창의 초안');
+  }finally{scope.dispose();recovery.close();}
+});
 
 describe('scoped v2 closed parsing and signed consent',()=>{
   test('matches Swift desktop and application golden approval bytes',()=>{
@@ -68,6 +149,14 @@ describe('scoped v2 closed parsing and signed consent',()=>{
     exactly(COMPUTER_USE_SCOPE_PROTECTED_BUNDLES,golden.scope.bundles);exactly(COMPUTER_USE_SCOPE_SECURITY_SURFACES,golden.scope.securitySurfaces);
     exactly(COMPUTER_USE_SCOPE_PROTECTED_PREFIXES,golden.scope.prefixes);
     exactly(COMPUTER_USE_REMOTE_DESKTOP_CLIENTS,golden.scope.remoteDesktopClients);
+    expect(COMPUTER_USE_SCOPE_VIEWER_BUNDLE).toBe(golden.scope.viewerBundle);
+    for(const bundleId of ['COM.INTENET.AGENTSTOZBYCS.VIEWER','com.p5sys.jump.mac.viewer','com.p5sys.jump.mac.viewer.web']){
+      expect(protectedScopeBundle(bundleId)).toBe(false);
+      expect(remoteDesktopClientBundle(bundleId)).toBe(false);
+      expect(parseComputerUseScope({kind:'application',application:{...app,bundleId}})).toMatchObject({kind:'application'});
+    }
+    expect(protectedScopeBundle('com.intenet.agentstozbycs.viewer.helper')).toBe(true);
+    expect(protectedScopeBundle('com.intenet.agentstozbycs.screen')).toBe(true);
     exactly(COMPUTER_USE_REFUSED_BUNDLES,golden.window.bundles);exactly(COMPUTER_USE_REFUSED_BUNDLE_PREFIXES,golden.window.prefixes);
     expect([...COMPUTER_USE_REFUSED_TEAMS].sort()).toEqual([...golden.window.teams].sort());
     for(const id of [...COMPUTER_USE_SCOPE_PROTECTED_BUNDLES,...COMPUTER_USE_SCOPE_SECURITY_SURFACES,...COMPUTER_USE_SCOPE_PROTECTED_PREFIXES])expect(id).toBe(id.toLowerCase());
@@ -117,6 +206,44 @@ describe('durable cross-mode recovery',()=>{
       expect(()=>a.begin({...old,bundleId:'com.example.Other'})).toThrow();expect(a.unresolvedScope(other)).toBe(true);
       reopened.close();const restarted=new ComputerUseRecovery(path);expect(restarted.pendingScope()).toMatchObject([{id:broad,scopeKind:'desktop',bundleId:null,state:'unknown'}]);expect(restarted.reviewScope(broad)).toBe(true);restarted.close();
     }finally{a.close();try{b.close();}catch{}rmSync(dir,{recursive:true,force:true});}
+  });
+  // 2026-11-18: a desktop grant's press in one app timed out (AX cannotComplete) and its unknown row stopped every app until
+  // a person reached the Mac. The person's decision: the grant is the consent — a new observe settles the row instead.
+  test('an aimed unknown is held as its app until a new observe settles it; its request ID is never sent again',()=>{
+    const dir=mkdtempSync(join(tmpdir(),'scope-aimed-')),path=join(dir,'ledger.sqlite');const r=new ComputerUseRecovery(path);
+    const entry={sessionId:'mcp_test_session',lane:'connection'},slack='com.tinyspeck.slackMacGap',other={kind:'application' as const,application:{...app,bundleId:'com.apple.Notes'}};
+    const slackScope={kind:'application' as const,application:{...app,bundleId:slack}};
+    try{
+      const held=r.beginScope({scope:desktop,operation:'scope-act',requestId:'request_lost',...entry,target:slack});
+      expect(r.pendingScope()).toMatchObject([{id:held,scopeKind:'application',bundleId:'com.tinyspeck.slackmacgap',operation:'scope-act',state:'unknown'}]);
+      // Until then: another app's aimed input is recorded; the held app's and any unaimed one are refused atomically.
+      expect(r.unresolvedScope(slackScope)).toBe(true);expect(r.unresolvedScope(other)).toBe(false);expect(r.unresolvedScope(desktop)).toBe(true);
+      r.settleScope(r.beginScope({scope:desktop,operation:'scope-act',requestId:'request_notes',...entry,target:'com.apple.Notes'}));
+      for(const blocked of [{target:slack},{target:'COM.TINYSPECK.SLACKMACGAP'},{}])
+        expect(()=>r.beginScope({scope:desktop,operation:'scope-key',requestId:'request_again',...entry,...blocked})).toThrow('결과를 모르는 작업이 이미 있습니다');
+      expect(r.blockedByScope(slack)).toBe(true);expect(r.blockedByScope('com.apple.Notes')).toBe(false);
+      // A target belongs to a whole-Mac grant only, and is one bundle token.
+      expect(()=>r.beginScope({scope:other,operation:'scope-act',requestId:'request_x',...entry,target:slack})).toThrow('복구 기록 항목');
+      expect(()=>r.beginScope({scope:desktop,operation:'scope-act',requestId:'request_x',...entry,target:'has space'})).toThrow('복구 기록 항목');
+      // It survives a restart. Another app's observe settles nothing of Slack's; an observe that covers Slack settles it.
+      r.close();const reopened=new ComputerUseRecovery(path);
+      expect(reopened.settleObservedScope(other)).toEqual([]);expect(reopened.unresolvedScope(slackScope)).toBe(true);
+      expect(reopened.settleObservedScope(slackScope).map(row=>row.id)).toEqual([held]);
+      expect(reopened.pendingScope()).toEqual([]);expect(reopened.unresolvedScope(desktop)).toBe(false);
+      // Settled is not forgotten: the lost request ID is refused for that connection, a new one goes.
+      expect(()=>reopened.beginScope({scope:desktop,operation:'scope-act',requestId:'request_lost',...entry,target:slack})).toThrow('새 requestId');
+      reopened.settleScope(reopened.beginScope({scope:desktop,operation:'scope-act',requestId:'request_redo',...entry,target:slack}));
+      // An unaimed whole-Mac unknown: an app grant's observe settles it too, and a whole-Mac observe settles every row.
+      const broad=reopened.beginScope({scope:desktop,operation:'scope-click',requestId:'request_broad',...entry});
+      expect(reopened.settleObservedScope(other).map(row=>row.id)).toEqual([broad]);
+      const a=reopened.beginScope({scope:desktop,operation:'scope-act',requestId:'request_a',...entry,target:slack});
+      const b=reopened.beginScope({scope:other,operation:'scope-key',requestId:'request_b',...entry});
+      expect(reopened.settleObservedScope(desktop).map(row=>row.id).sort()).toEqual([a,b].sort());
+      // A legacy v1 row is left to its own host (it keeps its in-flight rows in that table) and still holds its app.
+      const legacy=reopened.begin({bundleId:slack,windowId:3,operation:'press',requestId:'request_v1',...entry});
+      expect(reopened.settleObservedScope(desktop)).toEqual([]);expect(reopened.unresolvedScope(slackScope)).toBe(true);
+      reopened.review(legacy);reopened.close();
+    }finally{try{r.close();}catch{}rmSync(dir,{recursive:true,force:true});}
   });
 });
 
@@ -265,7 +392,7 @@ describe('scoped authenticated runtime',()=>{
       await expect(runtime.manage({operation:'scope-request-approval',connectionId:initial.connection.id,scope:desktop,label:'test'})).rejects.toThrow('Control: approval-limit');
     }finally{runtime.dispose();recovery.close();}
   });
-  test('the person holding the Mac from the Control bar refuses agent work without halting, and the bar alone hands it back',async()=>{
+  test.each(['before admission','during admission'])('Control bar handoff %s refuses dispatch without halting and resumes only after hand-back',async(handoff)=>{
     const k=keys(),recovery=new ComputerUseRecovery(':memory:');let pending:any,approved=false,control:'agent'|'person'='agent',keys_=0,revoked=0,now=Date.now();
     const held={success:false,code:'person-has-control',notDispatched:true,halted:false};
     const channel={available:true,dispose(){},retire(_body:any){revoked++;},async request(body:any):Promise<any>{
@@ -274,7 +401,14 @@ describe('scoped authenticated runtime',()=>{
       if(body.operation==='scope-approval-status')return approved?{success:true,state:'approved',approval:signed(pending,k),helperPublicKey:k.point.toString('base64')}:{success:true,state:'pending'};
       if(body.operation==='scope-open-grant')return {success:true,bound:true,grant:'b'.repeat(32),expiresAt:Date.now()+590000,scopeProtocolVersion:2,operations:[...COMPUTER_USE_SCOPE_OPERATIONS],scope:body.scope,permissions:[...COMPUTER_USE_SCOPE_PERMISSIONS]};
       if(body.operation==='scope-observe')return control==='person'?held:{success:true,snapshotId:'snap_1',scope:desktop,applications:[],displays:[],foreground:null};
-      if(body.operation==='scope-key'){if(control==='person')return held;keys_++;return {success:true,receipt:{requestId:body.requestId,state:'confirmed'}};}
+      if(body.operation==='scope-key'){
+        if(control==='person')return held;
+        if(handoff==='during admission'&&body.requestId==='request_key_held'){
+          control='person';
+          return {success:true,halted:false,receipt:{requestId:body.requestId,state:'refused',reason:'person-has-control'}};
+        }
+        keys_++;return {success:true,receipt:{requestId:body.requestId,state:'confirmed'}};
+      }
       return {success:true};
     }};
     const runtime=new ComputerUseRuntime(channel,recovery,{...elsewhere,now:()=>now}),instance='7'.repeat(64);try{
@@ -282,7 +416,8 @@ describe('scoped authenticated runtime',()=>{
       const ready=await runtime.agent(instance,'Codex',{operation:'scope-status'}),{grant,epoch}=ready.grants[0];expect(ready.grants[0].owner).toBe('agent');expect(ready.guidance).not.toContain('person-has-control');
       const obs=await runtime.agent(instance,'Codex',{operation:'scope-observe',grant,epoch});
       // 「직접 하기」 after the observation: the action is refused before dispatch, settled, and the grant stays open.
-      control='person';const sent={operation:'scope-key',grant,epoch,observationId:obs.observationId,requestId:'request_key_held',key:'Enter',modifiers:[]};
+      if(handoff==='before admission')control='person';
+      const sent={operation:'scope-key',grant,epoch,observationId:obs.observationId,requestId:'request_key_held',key:'Enter',modifiers:[]};
       const refused=await runtime.agent(instance,'Codex',sent);
       expect(refused).toMatchObject({success:true,owner:'person',receipt:{state:'refused',reason:'person-has-control'}});expect(refused.guidance).toContain('request-access를 다시 하지 말고');
       expect(keys_).toBe(0);expect(recovery.pendingScope()).toHaveLength(0);expect(revoked).toBe(0);
@@ -298,6 +433,29 @@ describe('scoped authenticated runtime',()=>{
       control='agent';now+=11000;const back=await runtime.agent(instance,'Codex',{operation:'scope-status'});expect(back.grants[0].owner).toBe('agent');expect(back.guidance).not.toContain('person-has-control');
       const fresh=await runtime.agent(instance,'Codex',{operation:'scope-observe',grant,epoch});
       expect((await runtime.agent(instance,'Codex',{...sent,requestId:'request_key_back',observationId:fresh.observationId})).receipt.state).toBe('confirmed');expect(keys_).toBe(1);expect(revoked).toBe(0);
+    }finally{runtime.dispose();recovery.close();}
+  });
+  test('a grant Control no longer holds after it restarted ends, so request-access opens a new one',async()=>{
+    const k=keys(),recovery=new ComputerUseRecovery(':memory:');let pending:any,approved=false,restarted=false,opened=0,now=Date.now();
+    const channel={available:true,dispose(){},retire(_body:any){},async request(body:any):Promise<any>{
+      if(body.operation==='scope-status')return {success:true,scopeProtocolVersion:2,operations:[...COMPUTER_USE_SCOPE_OPERATIONS],accessibility:true,screenRecording:true,secureInput:false,owner,control:approved?'agent':null};
+      if(body.operation==='scope-request-approval'){pending={...body,owner};approved=false;return {success:true,state:'pending'};}
+      if(body.operation==='scope-approval-status')return approved?{success:true,state:'approved',approval:signed(pending,k),helperPublicKey:k.point.toString('base64')}:{success:true,state:'pending'};
+      if(body.operation==='scope-open-grant'){opened++;return {success:true,bound:true,grant:String(opened).repeat(32),expiresAt:Date.now()+590000,scopeProtocolVersion:2,operations:[...COMPUTER_USE_SCOPE_OPERATIONS],scope:body.scope,permissions:[...COMPUTER_USE_SCOPE_PERMISSIONS]};}
+      if(body.operation==='scope-observe')return restarted&&body.grant==='1'.repeat(32)?{success:false,code:'grant-unknown',notDispatched:true}:{success:true,snapshotId:'snap_1',scope:desktop,applications:[],displays:[],foreground:null};
+      return {success:true};
+    }};
+    const runtime=new ComputerUseRuntime(channel,recovery,{...elsewhere,now:()=>now}),instance='8'.repeat(64);try{
+      await runtime.manage({operation:'scope-access-set',enabled:true,scope:desktop});const initial=await runtime.agent(instance,'Codex',{operation:'scope-status'});await runtime.manage({operation:'scope-request-approval',connectionId:initial.connection.id,scope:desktop,label:'test'});approved=true;
+      const ready=await runtime.agent(instance,'Codex',{operation:'scope-status'}),{grant,epoch}=ready.grants[0];
+      await runtime.agent(instance,'Codex',{operation:'scope-observe',grant,epoch});
+      restarted=true;
+      await expect(runtime.agent(instance,'Codex',{operation:'scope-observe',grant,epoch})).rejects.toThrow('request-access를 한 번 보내고');
+      now+=11000;const after=await runtime.agent(instance,'Codex',{operation:'scope-status'});
+      expect(after.grants.every((g:any)=>g.halted)).toBe(true);
+      // Not shown as a person holding the Mac: a lost grant is gone, not taken over.
+      expect(after.grants.some((g:any)=>g.owner==='human')).toBe(false);
+      expect((await runtime.agent(instance,'Codex',{operation:'scope-request-access'})).state).not.toBe('granted');
     }finally{runtime.dispose();recovery.close();}
   });
   test('known dispatch returns its receipt once and requires fresh observation; human takeover remains for review',async()=>{
@@ -570,6 +728,145 @@ describe('caller host: a connection never drives the app its own AI runs in',()=
     }};
     return {state,channel};
   }
+  test('a native empty witness belongs only to a referenced, nonsecure input with no display value',async()=>{
+    const recovery=new ComputerUseRecovery(':memory:'),{identity}=caller();
+    const {channel,state}=scoped(keys(),appScope);
+    const native=channel.request.bind(channel);
+    let field:Record<string,unknown>={};
+    channel.request=async body=>{
+      const result=await native(body);
+      if(body.operation==='scope-status'||body.operation==='scope-open-grant')result.operations.push('scope-act');
+      if(body.operation==='scope-observe')return {...result,elementsApplicationId:'app_1',elements:[field]};
+      return result;
+    };
+    const host=new ComputerUseScopeHost(channel,recovery,Date.now,elsewhere.callerHost);
+    try{
+      await host.requestApproval(identity,'field-observation',appScope,'test');
+      state.approved=true;
+      const {grant,epoch}=(await host.agentStatus(identity)).grants[0]!;
+      const observe=()=>host.agent(identity,{operation:'scope-observe',grant,epoch,elements:true});
+      for(const role of ['textfield','textarea','searchfield','combobox']){
+        field={role,ref:'e1',empty:true};
+        expect((await observe()).observation.elements).toEqual([field]);
+      }
+      for(const patch of [{role:'button'},{secure:true},{dialog:true},{value:' '},{empty:false},{ref:undefined}]){
+        field={role:'textfield',ref:'e1',empty:true,...patch};
+        await expect(observe()).rejects.toThrow('요소 읽기');
+      }
+    }finally{host.dispose();recovery.close();}
+  });
+  test('Hands keeps the original connection and grant and gets an actual scope receipt exactly once',async()=>{
+    const k=keys(),recovery=new ComputerUseRecovery(':memory:'),{channel,state}=scoped(k,appScope);
+    const native=channel.request.bind(channel);
+    channel.request=async body=>{
+      const result=await native(body);
+      if(body.operation==='scope-status'||body.operation==='scope-open-grant')result.operations.push('scope-act');
+      if(body.operation==='scope-observe')return {...result,elementsApplicationId:'app_1',
+        elements:[{role:'window',name:'Test'},{role:'button',name:'Next',ref:'e1'}]};
+      if(body.operation==='scope-act')return {success:true,receipt:{requestId:body.requestId,state:'confirmed'}};
+      return result;
+    };
+    const runtime=new ComputerUseRuntime(channel,recovery,elsewhere),instance='1'.repeat(64);
+    try{
+      const initial=await runtime.agent(instance,'Codex',{operation:'scope-status'});
+      await runtime.manage({operation:'scope-request-approval',connectionId:initial.connection.id,scope:appScope,label:'test'});
+      state.approved=true;
+      const {grant,epoch}=(await runtime.agent(instance,'Codex',{operation:'scope-status'})).grants[0];
+      const input={operation:'hands-press',grant,epoch,bundleId:app.bundleId,label:'Next',requestId:'hands_scope_1'};
+      expect(await runtime.agent('2'.repeat(64),'Other',input)).toMatchObject({success:false});
+      expect(await runtime.agent(instance,'Codex',{...input,epoch:epoch+1})).toMatchObject({success:false});
+      expect(await runtime.agent(instance,'Codex',input)).toMatchObject({success:true,state:'confirmed'});
+      const receipt=await runtime.agent(instance,'Codex',{operation:'scope-receipt',grant,epoch,requestId:input.requestId});
+      expect(receipt.receipt.state).toBe('confirmed');
+      await runtime.agent(instance,'Codex',input);
+      expect(state.sent.filter(op=>op==='scope-act')).toHaveLength(1);
+    }finally{runtime.dispose();recovery.close();}
+  });
+  test('any agent works an app step by step with Hands, on its own approval and never on another connection\'s',async()=>{
+    const recovery=new ComputerUseRecovery(':memory:'),notes={...app,bundleId:'com.apple.TextEdit'},noteScope={kind:'application' as const,application:notes},{channel,state}=scoped(keys(),noteScope),did:string[]=[],opened:string[]=[];
+    const native=channel.request.bind(channel);
+    let label='Next',holds:'person'|undefined;
+    channel.request=async body=>{
+      const result=await native(body);
+      if(holds&&body.operation==='scope-status')result.control=holds;
+      if(body.operation==='scope-status'||body.operation==='scope-open-grant')result.operations.push('scope-act');
+      if(body.operation==='scope-observe')return {...result,applications:[{id:'app_1',name:'Test',bundleId:notes.bundleId}],elementsApplicationId:'app_1',elements:[{role:'window',name:'Test'},{role:'button',name:label,ref:'e1'},{role:'button',name:'Delete',ref:'e2'}]};
+      if(body.operation==='scope-act'){did.push(`${body.action} ${body.ref}`);label='Page 2';return {success:true,receipt:{requestId:body.requestId,state:'confirmed'}};}
+      return result;
+    };
+    const runtime=new ComputerUseRuntime(channel,recovery,{...elsewhere,handsApps:{wait:async()=>{},running:async name=>name==='Test'?{name,bundleId:notes.bundleId}:undefined,front:async()=>undefined,
+      open:async name=>{opened.push(name);return {opened:true,notice:`핸즈 · ${name} 앱을 열었습니다.`};},openUrl:async()=>({opened:true,notice:'핸즈 · 열었습니다.'}),volume:async()=>'소리 크기는 10에서 20으로 바뀌었습니다.'}});
+    const codex='1'.repeat(64),other='2'.repeat(64);let n=0;
+    const tool=(who:string)=>new ComputerUseMcpConnection(body=>runtime.agent(who,who===codex?'Codex':'Other',body as never));
+    const tools={[codex]:tool(codex),[other]:tool(other)};
+    const hands=({operation,step}:{operation:string;step?:Record<string,unknown>},who=codex):Promise<any>=>tools[who]!.hands({operation,...step,requestId:'hands_step_'+n++});
+    const numberOf=(elements:string,name:string)=>Number(elements.split('\n').find(l=>l.includes(`"${name}"`))!.match(/(\d+) /)![1]);
+    try{
+      const initial=await runtime.agent(codex,'Codex',{operation:'scope-status'});
+      expect(await hands({operation:'look',step:{app:'Test'}})).toMatchObject({success:false,state:'invalid'});
+      await runtime.manage({operation:'scope-request-approval',connectionId:initial.connection.id,scope:noteScope,label:'test'});state.approved=true;
+      await runtime.agent(codex,'Codex',{operation:'scope-status'});
+      // Opening and sound touch no window, but they too need this connection's own approval.
+      for(const asked of [{operation:'open',step:{app:'Test'}},{operation:'url',step:{url:'https://www.naver.com'}},{operation:'volume',step:{by:10}}])
+        expect(await hands(asked,other)).toMatchObject({success:false,state:'blocked',message:expect.stringContaining('request-access')});
+      expect(opened).toEqual([]);
+      expect(await hands({operation:'open',step:{app:'Test'}})).toMatchObject({success:true,state:'opened'});
+      expect(opened).toEqual(['Test']);
+      const look=await hands({operation:'look',step:{app:'Test'}});
+      expect(look).toMatchObject({success:true,state:'read',window:'Test'});expect(look).not.toHaveProperty('notice');
+      expect(await hands({operation:'act',step:{app:'Test',element:numberOf(look.elements,'Next'),action:'press',effect:'none'}},other)).toMatchObject({success:false});
+      expect(did).toEqual([]);
+      const acted=await hands({operation:'act',step:{app:'Test',element:numberOf(look.elements,'Next'),action:'press',effect:'none'}});
+      expect(acted).toMatchObject({success:true,state:'done'});expect(acted.elements.split('\n')[0]).toContain('Page 2');
+      const asked=await hands({operation:'act',step:{app:'Test',element:numberOf(acted.elements,'Delete'),action:'press',effect:'none'}});
+      expect(asked).toMatchObject({success:true,state:'ask-person'});expect(did).toEqual(['press e1']);
+      expect(await hands({operation:'confirm'},other)).toMatchObject({success:false,state:'nothing-asked'});
+      expect(await hands({operation:'confirm'})).toMatchObject({success:true,state:'done'});
+      expect(await hands({operation:'confirm'})).toMatchObject({success:false,state:'nothing-asked'});
+      expect(did).toEqual(['press e1','press e2']);
+      holds='person';
+      for(const asked of [{operation:'open',step:{app:'Test'}},{operation:'url',step:{url:'https://www.naver.com'}},{operation:'volume',step:{by:10}}])
+        expect(await hands(asked)).toMatchObject({success:false,state:'blocked',message:expect.stringContaining('직접 조작 중')});
+      expect(opened).toEqual(['Test']);
+      await runtime.agent(codex,'Codex',{operation:'disconnect'});
+      expect((await hands({operation:'look',step:{app:'Test'}})).success).toBe(false);
+    }finally{for(const t of Object.values(tools))await t.close?.();runtime.dispose();recovery.close();}
+  });
+  test('Hands sees a revoked grant during Jev resolution before dispatch, even while the connection stays open',async()=>{
+    const {channel,state}=scoped(keys(),appScope);
+    const recovery=new ComputerUseRecovery(':memory:'),native=channel.request.bind(channel);
+    channel.request=async body=>{
+      const result=await native(body);
+      if(body.operation==='scope-status'||body.operation==='scope-open-grant')result.operations.push('scope-act');
+      if(body.operation==='scope-observe')return {...result,elementsApplicationId:'app_1',
+        elements:[{role:'window',name:'Test'},{role:'text',value:'오른쪽 위'},{role:'button',name:'Next',ref:'e1'}]};
+      return result;
+    };
+    const gate=Promise.withResolvers<()=>boolean>(),finish=Promise.withResolvers<void>();
+    const runtime=new ComputerUseRuntime(channel,recovery,{...elsewhere,handsDecision:{ready:()=>true,
+      resolve:async(_p,_signal,_source,_owner,authorized)=>{
+        gate.resolve(authorized!);await finish.promise;
+        return {corner:'upperRight',current:()=>true};
+      },
+    }});
+    const instance='1'.repeat(64);
+    try{
+      const initial=await runtime.agent(instance,'Codex',{operation:'scope-status'});
+      await runtime.manage({operation:'scope-request-approval',connectionId:initial.connection.id,scope:appScope,label:'test'});
+      state.approved=true;
+      const {grant,epoch,id}=(await runtime.agent(instance,'Codex',{operation:'scope-status'})).grants[0];
+      const input={operation:'hands-press',grant,epoch,bundleId:app.bundleId,label:'Next',requestId:'hands_scope_2',
+        position:'오른쪽 위',mode:'jev'};
+      const run=runtime.agent(instance,'Codex',input);
+      const current=await gate.promise;
+      expect(current()).toBe(true);
+      await runtime.manage({operation:'scope-revoke',id});
+      expect(current()).toBe(false);
+      finish.resolve();
+      expect((await run).success).toBe(false);
+      expect(state.sent).not.toContain('scope-act');
+    }finally{finish.resolve();runtime.dispose();recovery.close();}
+  });
   test('the host is read once at registration from the server-side origin; an application scope on it never reaches Control',async()=>{
     const k=keys(),recovery=new ComputerUseRecovery(':memory:'),{state,channel}=scoped(k,appScope),origins:(ComputerCallerOrigin|null)[]=[];
     let host:ComputerCallerHost={state:'known',bundleIds:[codexApp.bundleId]};
@@ -626,6 +923,36 @@ describe('caller host: a connection never drives the app its own AI runs in',()=
       expect(blind.state.sent).not.toContain('scope-key');
     }finally{unknown.dispose();blindRecovery.close();}
   });
+  test('input aimed with applicationId goes to that app while the person keeps the AI host in front; the host and unseen apps stay refused',async()=>{
+    // 2026-11-07: the person kept watching this terminal (the AI's host) while the AI worked in Grok Bot behind it.
+    const k=keys(),recovery=new ComputerUseRecovery(':memory:'),{state,channel}=scoped(k,desktop);
+    const runtime=new ComputerUseRuntime(channel,recovery,{callerHost:async()=>({state:'known',bundleIds:[codexApp.bundleId]})}),instance='5'.repeat(64);
+    const input=['scope-click','scope-type-text','scope-key','scope-focus-app'];
+    try{
+      const initial=await runtime.agent(instance,'Codex',{operation:'scope-status'});await runtime.manage({operation:'scope-request-approval',connectionId:initial.connection.id,scope:desktop,label:'test'});state.approved=true;
+      const {grant,epoch}=(await runtime.agent(instance,'Codex',{operation:'scope-status'})).grants[0];
+      state.foreground={applicationId:'app_2',bundleId:codexApp.bundleId,pid:codexApp.pid,processStart:codexApp.processStart};
+      const fresh=async(capture=false)=>{const obs=await runtime.agent(instance,'Codex',{operation:'scope-observe',grant,epoch,...capture?{capture:true}:{}});return {grant,epoch,observationId:obs.observationId};};
+      // Aimed at the app behind: key, text and a click all go, carrying the aim to Control.
+      expect((await runtime.agent(instance,'Codex',{operation:'scope-key',...await fresh(),requestId:'request_aim_key',key:'v',modifiers:['cmd'],applicationId:'app_1'})).receipt.state).toBe('confirmed');
+      expect((await runtime.agent(instance,'Codex',{operation:'scope-type-text',...await fresh(),requestId:'request_aim_text',text:'hello',applicationId:'app_1'})).receipt.state).toBe('confirmed');
+      expect((await runtime.agent(instance,'Codex',{operation:'scope-click',...await fresh(true),displayId:'display_1',requestId:'request_aim_click',x:10,y:10,button:'left',clickCount:1,applicationId:'app_1'})).receipt.state).toBe('confirmed');
+      expect(state.bodies.filter(b=>input.includes(b.operation)).map(b=>[b.operation,b.applicationId])).toEqual([['scope-key','app_1'],['scope-type-text','app_1'],['scope-click','app_1']]);
+      // Aimed at the host itself: refused whether or not it is in front.
+      await expect(runtime.agent(instance,'Codex',{operation:'scope-key',...await fresh(),requestId:'request_aim_host',key:'Enter',modifiers:[],applicationId:'app_2'})).rejects.toThrow('자기 호스트');
+      state.foreground={applicationId:'app_1',bundleId:app.bundleId,pid:app.pid,processStart:app.processStart};
+      await expect(runtime.agent(instance,'Codex',{operation:'scope-type-text',...await fresh(),requestId:'request_aim_host2',text:'x',applicationId:'app_2'})).rejects.toThrow('자기 호스트');
+      // An app this observation did not list.
+      await expect(runtime.agent(instance,'Codex',{operation:'scope-key',...await fresh(),requestId:'request_aim_unseen',key:'Enter',modifiers:[],applicationId:'app_9'})).rejects.toThrow('앱을 새로 관찰하세요');
+      // Without an aim the foreground rule stands: the host in front refuses un-aimed input.
+      state.foreground={applicationId:'app_2',bundleId:codexApp.bundleId,pid:codexApp.pid,processStart:codexApp.processStart};
+      await expect(runtime.agent(instance,'Codex',{operation:'scope-key',...await fresh(),requestId:'request_plain_host',key:'Enter',modifiers:[]})).rejects.toThrow('자기 호스트');
+      expect(state.sent.filter(op=>input.includes(op))).toHaveLength(3);
+      // A coordinate without capture:true names what is missing.
+      await expect(runtime.agent(instance,'Codex',{operation:'scope-click',...await fresh(),displayId:'display_1',requestId:'request_no_capture',x:10,y:10,button:'left',clickCount:1,applicationId:'app_1'})).rejects.toThrow('capture:true');
+      await expect(runtime.agent(instance,'Codex',{operation:'scope-click',...await fresh(true),displayId:'display_9',requestId:'request_bad_display',x:10,y:10,button:'left',clickCount:1,applicationId:'app_1'})).rejects.toThrow('displayId와 좌표');
+    }finally{runtime.dispose();recovery.close();}
+  });
   // ---- AIs of other Macs (docs/design/remote-computer-use-2026-11-01/DESIGN.md RC-3, RC-4, RC-17, §7.4) ----
   const screenSharing={id:'app_3',name:'Screen Sharing',bundleId:'com.apple.ScreenSharing'},terminal={id:'app_4',name:'Terminal',bundleId:'com.apple.Terminal'};
   const calculator={id:'app_5',name:'Calculator',bundleId:'com.apple.calculator'};
@@ -661,7 +988,25 @@ describe('caller host: a connection never drives the app its own AI runs in',()=
     expect(refusal.code).toBe('REMOTE_PEER_NOT_READY');expect(refusal.message).toBe(`${COMPUTER_USE_REMOTE_REFUSALS.REMOTE_PEER_NOT_READY} 그 Mac의 Control 화면 기록 권한이 꺼져 있습니다.`);
     expect(Object.keys(COMPUTER_USE_REMOTE_REFUSALS)).not.toContain('REMOTE_POINTER_DISABLED');
   });
-  test('no AI types, keys, clicks or focuses into a remote desktop client; a local AI may still click another app beside one',async()=>{
+  test('an approved desktop grant can focus and send input to Jump Desktop and AgentsToZ Viewer',async()=>{
+    const viewers=[
+      {id:'app_6',name:'Jump Desktop',bundleId:'com.p5sys.jump.mac.viewer.web'},
+      {id:'app_7',name:'AgentsToZ Viewer',bundleId:COMPUTER_USE_SCOPE_VIEWER_BUNDLE},
+    ];
+    const f=await desktopGrant({state:'known',bundleIds:[codexApp.bundleId]},[calculator,...viewers]);
+    try{
+      for(const viewer of viewers){
+        const focus=await f.scope.agent(f.identity,{operation:'scope-focus-app',...await f.look(calculator),
+          requestId:`request_focus_${viewer.id}`,applicationId:viewer.id});
+        expect(focus.receipt.state).toBe('confirmed');
+        const input=await f.scope.agent(f.identity,{operation:'scope-key',...await f.look(viewer),
+          requestId:`request_key_${viewer.id}`,key:'Escape',modifiers:[],applicationId:viewer.id});
+        expect(input.receipt.state).toBe('confirmed');
+      }
+      expect(f.sentInput()).toEqual(['scope-focus-app','scope-key','scope-focus-app','scope-key']);
+    }finally{f.close();}
+  });
+  test('protected remote desktop clients refuse input; a local AI may still click another app beside one',async()=>{
     const f=await desktopGrant({state:'known',bundleIds:[codexApp.bundleId]},[screenSharing,calculator]);try{
       let from=await f.look(screenSharing);
       await expect(f.scope.agent(f.identity,{operation:'scope-type-text',...from,requestId:'request_rd_text',text:'hello'})).rejects.toThrow(COMPUTER_USE_REMOTE_REFUSALS.REMOTE_DESKTOP_CLIENT);

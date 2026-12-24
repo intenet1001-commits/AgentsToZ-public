@@ -66,7 +66,20 @@
   한 번에 읽혀 같은 증상이 났다(실제 Codex: 200ms 정지 0/6, 크기 변경과 무관). `writeAiTerminalInput`은 기다리기 전에 타이머 한
   차례를 양보한다 — 빼지 말 것.
 
+## `@봇이름` — 프로젝트 대신 이 Mac의 아젠투지봇이 받는다 (2026-11-08)
+
+`@` 메뉴는 프로젝트 뒤에 이 Mac의 **켜진** 봇을 함께 낸다(`src/workroomBotRoute.ts`). 봇 칩과 프로젝트 칩은 동시에 서지 않는다 —
+`routeTo`가 언제나 봇을 지운다. 보내기는 대화 창과 같은 `POST /api/control-profile/bots` `send`이고 **새 대화**다(대화 ID·revision 없음).
+- 결과를 모르면 글·칩·요청 ID를 그대로 둔다. 같은 글을 같은 봇에 다시 누르면 같은 요청 ID — 결과 모르는 요청을 새 ID로 다시 보내지 않는 규칙.
+- 봇에게는 글만 간다. 첨부·브라우저 넘기기가 있으면 보내지 않고 그렇게 말한다. 봇 글은 워크룸 세션에 **입력되지 않는다**.
+- 휴대폰(`remote`)·다른 Mac을 모는 화면(`useRunsHere=false`)은 봇을 내지 않고 봇 목록도 읽지 않는다 — 그 화면엔 이 Mac의 봇 API가 맞지 않는다.
+  휴대폰 봇은 4단계(`bots.*`, 프로토콜 상승)다.
+- 영수증의 「대화 창 열기」는 봇 키로만 창을 연다. 이미 열린 창이면 `opened` 카운터가 대화 목록을 다시 읽어 가장 최근 대화(방금 것)를 고른다.
+- 검증: `tests/workroom-bot-route.test.ts`, `tests/workroom-bot-mention-ui.mjs`(실제 패널, `check-maintainer-web.ts user-memory`).
+
 ## 워크룸 작성 내용 보관 — 암호화·opt-in·정지된 대기열 (S3-8, 2026-10-15)
+
+휴대폰의 세션 화면에서 「더 보기 → 작성 내용 보관」을 누르면 보관 안내와 선택란을 바로 연다. 보관은 「이 기기에서 작성 내용 보관하기」를 선택한 뒤에 시작한다.
 
 작성칸 아래 「작성 내용 보관」(`workroom-draft-vault-settings`)을 켜면 보관함에 넣은 요청과 **보내는 요청**을 이 브라우저(앱) origin의
 IndexedDB에 암호화해 둔다. 정본: `src/workroomDraftVault.ts`(보관)·`src/workroomDraftQueue.ts`(복원·보내기)·`src/WorkroomDraftQueuePanel.tsx`(화면).
@@ -159,7 +172,9 @@ IndexedDB에 암호화해 둔다. 정본: `src/workroomDraftVault.ts`(보관)·`
   요청 하나가 4,000바이트 조각이라 어느 연결이든 24,000바이트까지 첫 요청이다. 답을 잃으면 읽기 전용 status 한 번(다시 보내지 않음),
   미확정이면 `uncertain`·`receiver:null`이고 **받는 쪽 패널의 launch 배너**(이 패널, 또는 그 기기의 `sessionScope`)에 기록을 남긴다.
   그 기록이 같은 프로젝트·AI에 있으면 확인창 전에 거절한다. 실행 전 거절 중 「첫 요청을 받을 수 없음」(참고 폴더 24,000바이트 초과 등)만
-  예전처럼 일반 시작 + 준비 뒤 입력으로 이어 가고, 그 밖의 거절은 그대로 보고한다. 기능이 없는 곳·24,000바이트 초과는 요청 순서까지 예전 그대로다.
+  예전처럼 일반 시작 + 준비 뒤 입력으로 이어 가고, 그 밖의 거절은 그대로 보고한다. 기능이 없는 곳은 요청 순서까지 예전 그대로다.
+  24,000바이트를 넘어 첫 요청으로 실릴 수 없고 제출 경로로 입력해야 하는 글은, 제출을 지원하는 곳에서 **확인창·세션 시작 전에 거절한다**
+  (2026-11-10 — 예전에는 빈 새 세션을 연 뒤에야 실패해 재시도마다 CLI가 하나씩 남았다). 작성 내용은 유지한다.
 - ⚠️ **launch를 파싱 못 하는 경로의 거절은 `WorkroomLaunchUnsupportedError`다** — 아무것도 실행되지 않았고 **launch만** 일반 `start`로
   돌아간다(다음 클릭에). `WorkroomSubmissionUnsupportedError`로 뭉치면 실행 중 세션으로의 제출까지 꺼진다.
 - **LAN 페이지**: `lanWorkroomSubmissionClient`가 launch를 `submitWorkroomDraft`와 요청 단위로 같게 보낸다(골든 테스트). 미확정 launch는
@@ -268,3 +283,148 @@ launch 영수증만 「울타리 전 거절 = rejected」였다. 입력 제출�
 이제 입력 제출도 작성기가 `start` 전에 던지면 `rejected`다(`WorkroomSubmissions.refuseUnwritten`). 같은 id는 그 거절만 다시 답한다.
 클라이언트(`pendingAfterStatus`)는 rejected·held를 정리하되 **초안은 남긴다** — written처럼 비우지 않는다. 원인(에포트 자동의 60초 쓰기 전 대기)과
 검증은 [workroom.md](workroom.md) 「에포트 자동은 전송을 붙잡지 않는다」.
+
+## AI가 쓴 지시는 진행 중인 턴의 CLI 대기열에 치지 않는다 — 호스트가 보관한다 (2026-12-13)
+
+`agentstoz-use`·`workroom-team`·봇 대화·`schedule:`·`thread:`·`managed-session:`(`workroomDeliveryWaitsForTurnEnd`)의 지시가 Claude·Codex 세션의 화면이
+턴 진행 중일 때 오면(에포트 자동 `auto`), `submitHostInstruction`이 제출을 시작하지 않고 세션별 보관 줄(`src/workroomTurnHold.ts`)에 넣는다.
+- 보관 중에는 제출 조립(`WorkroomSubmissions`)이 없다 — 사람의 직접 입력을 막지 않고, 영수증 상태 열거(`WorkroomSubmissionReceipt.state`, 휴대폰
+  판독기와 공유)도 바꾸지 않았다. 보관 상태 `waiting-for-turn`은 호스트 안의 반환값과 MCP 응답(`effect: held-workroom-instruction`, `held.position·heldAt·until`;
+  reuse 시작은 `instruction.held`)에만 있다.
+- 턴이 끝나면 원래 인자 그대로 `#submitWhole`을 부른다 — 영수증·울타리·`beforeInput`·revision 확인은 그때 평가된다. 그때 거절되면(아무것도 치지 않음)
+  `rejected` 영수증과 같은 뜻으로 그 이유가 남는다. 결과를 모르는 지시는 다시 보내지 않는다.
+- 같은 (소유자, 세션, id) 재질문: 보관 중 → 같은 순번, 보낸 뒤 → 저널 영수증, 못 보냄(30분·세션 종료·서비스 종료·전달 직전 거절) → 같은 이유(최근 512개를
+  메모리에 기억). 내용이 다르면 거절. 상세와 근거는 [workroom.md](workroom.md) 「턴 보관」.
+
+## Hermes 새 워크룸의 첫 요청 — Hermes 1.0 화면도 「준비됨」으로 읽는다 (2026-12-21)
+
+실기기(설치 4857, 「Hermes · Claude」, AgentsToZ-Workroom-QA): 첫 요청을 담아 연 Hermes 워크룸이 12초 뒤 「Hermes가 입력을 받을 준비가
+되지 않아 첫 요청을 보내지 않았습니다」로 끝났는데, 세션은 이미 입력을 받고 있었다(같은 글을 다시 보내면 동작). 원인은 시간이 아니라 **준비 판정**이다.
+Hermes 첫 요청은 인자로 가지 않고(`chat -q`는 한 번 답하고 끝나는 모드) 화면이 입력칸을 보일 때 한 번 타이핑한다(`#typeFirstRequest`,
+`hermesFirstRequestReady`). 그 판정은 0.20.5의 classic CLI 화면만 알았다 — 입력칸 `❯` 두 줄 **위**에 `│`로 나뉜 ⚕ 상태줄. 설치된 Hermes 1.0.7의
+classic CLI(에포트 단계가 붙는 모든 워크룸 시작이 `--cli`다 — 기본 켬, 변형 무관)는 상태줄을 입력칸 **아래**(규칙선 다음 줄)에 `·`로 나눠 그린다:
+
+```
+────────────────────
+❯ Set a reminder or schedule a recurring task      ← 커서는 「❯ 」 바로 뒤
+────────────────────
+ ☤ claude-opus-5-5 · ctx -- · [░░░░░░░░░░] -- · 1s · ⏲ 0s · ⚠ YOLO · …
+```
+
+그래서 준비 판정이 한 번도 참이 되지 않았고, 모든 `--cli` 시작이 12초를 다 기다린 뒤 첫 요청을 버렸다. TUI(`display.interface: tui`, 단계 없음)는
+「─ ready │」 상태를 그대로 읽어 영향이 없었다.
+
+- **고침**: classic 판정은 두 화면을 모두 받는다 — 규칙선 사이 `❯`, 커서가 표지 바로 뒤, 그리고 위쪽 `│` 상태줄(0.20.5) **또는** 아래쪽
+  `[⚕☤] <모델> ·|│` 상태줄(1.0.x). 질문 화면(`workroomScreenAwaitsAnswer` — 로그인·폴더 신뢰·y/n)이면 여전히 거짓이다. 시간(12초,
+  `hermesFirstRequestWaitMs`)은 바꾸지 않았다: 실제 PTY에서 준비까지 3.6–6.4초(부하 80–450)였다. → 이 12초를 **스폰부터** 세던 것은 아래
+  「첫 요청 대기는 첫 화면부터 센다」 절에서 고쳤다.
+- **못 보낸 경우는 그대로**: 12초 안에 입력칸을 못 보이면(배너만·질문 화면·종료) 아무것도 치지 않고 세션은 열어 둔 채 「첫 요청을 보내지 않았습니다 …
+  작성 내용은 유지했습니다」 — 위 「준비되지 않았거나 질문 화면이면 입력하지 않고 초안을 둔다」와 같은 규칙이다. 자동으로 나중에 치지 않는다
+  (사람이 그 사이 화면에 답했을 수 있다). 한 번 친 요청은 다시 치지 않는다.
+- **증거**: 실제 `hermes`(1.0.7, `~/.local/bin/hermes` — 워크룸은 ai-shim을 건너뛴다)를 서비스와 같은 headless 화면(DA/CPR 응답)으로 PTY에서
+  돌려 100ms마다 판정: 고치기 전 classic `--cli`는 90초 동안 한 번도 준비되지 않음(화면은 3.0초에 입력칸), 고친 뒤 3.8초에 준비 → `reply with OK`
+  한 번 타이핑 → 11.6초에 `OK`. Claude·Codex·자기 설정 변형 모두 같은 화면이다.
+- 회귀: `tests/hermes-first-request.test.ts`(1.0 화면 세 변형, 느린 배너, 입력칸 없는 배너, 질문 화면, 실제 PTY의 셸 가짜 — 느린 배너·로그인 질문).
+  셸 가짜용 1.0 입력칸: `tests/fixtures/hermes-ready-screen.ts`의 `writeHermesReadyScreen(dir,'status-below')`/`hermesComposerShell(…,'status-below')`.
+- 같은 0.20.5 전제가 남아 있던 나머지 판독기는 아래 절에서 고쳤다.
+
+## Hermes 1.0 classic 화면의 나머지 판독기 — 바쁨·보관·작성칸·에포트·`/compress` (2026-12-21)
+
+첫 요청 판정을 고친 뒤에도 classic(`--cli`) 화면을 읽는 다른 판독기는 0.20.5 배치(상태줄이 입력칸 **위**, `│`)만 알았다. 1.0.7 화면에서는
+`hermesClassicStash`·`hermesClassicBusy`·`hermesClassicComposerVisible`·`externalHermesClassicDraft`가 늘 거짓/null이었고, `cliInfoFromScreen`은
+아래쪽 꼬리줄(` ☤ <모델> · 46.3K/1M · …`)에서 모델을 못 읽었으며, `workroomTurnStillRunning`은 Hermes에 표지가 없었다.
+
+- **한 곳에서 읽는다**: `src/hermesClassicScreen.ts`의 `hermesClassicComposerAt`/`hermesClassicComposerOnCursor`가 두 배치를 모두 받는다 —
+  `status-above`(0.20.5, 1.0의 `display.cli_layout: classic`: 상태줄 → 규칙선 → `❯` → 규칙선) / `status-below`(1.0 기본 modern: 위 규칙선 → `❯` →
+  규칙선 → 자동완성 줄 → 꼬리줄 ` ☤ <모델> · …`, 그 아래는 빈 줄뿐). 위 규칙선은 맨 규칙선, 세션 제목이 붙은 규칙선(「──── Count from 1 to 40 ─」), 턴이
+  도는 동안의 상태 규칙선(「── ⠦ Working… · 0s ──…」) 셋 중 하나다. 프롬프트가 상태를 말한다: `❯ ` 쉼, `☤ ❯ ` 턴 진행(1.0), 앞에 기호가 붙으면
+  모달(`⚠ ❯` 승인, `? ❯` 질문, `🔐`/`🔑` 비밀번호·비밀값, `⚙` 연결, 스피너 = 명령 실행 — `/compress` 중 「⠋ ❯ ⠋ Compressing context...」).
+  **쉬는 입력칸은 `❯ `뿐**이다 — 승인·질문·로그인·신뢰 화면이나 명령 실행 중은 비었다/쉰다로 읽지 않는다.
+- **바쁨**: 1.0은 `☤ ❯ ` + 기울임 문구(「type to redirect this turn · Tab queues it for after」, 언어마다 다름)로, 0.20.5는 `❯ ` + 「msg=interrupt ·
+  /queue · /bg · /steer」로. 1.0에서 턴 중 사람이 친 글은 `externalHermesBusyDraft`로 판단에만 쓰고, 보관(Ctrl+S)·재입력 없이 Enter만 넘긴다
+  (Hermes의 busy-input 처리 그대로).
+- **보관**: 「❯ Ctrl+S to restore: …」(하나)·「❯ Ctrl+S to browse N stashed drafts」(여럿). 1.0 꼬리줄의 「📌」을 headless 화면(Unicode 6 폭)이 1칸,
+  Hermes가 2칸으로 세서 Ctrl+S 직후 커서가 1열, `❯` 뒤 공백이 사라질 수 있다 — 실제 프레임 그대로 받는다.
+- **에포트 자동의 쉼 판정**(`workroomSettingsIdle`): 1.0 배치는 화면이 직접 쉼을 증명한다(`❯ ` + 상태 없는 위 규칙선). 실제 PTY에서 턴이 끝나고 약
+  2초 뒤 Hermes가 힌트를 다음 요청 제안(「❯ Give a short code example …  Tab」)으로 다시 그려, 활동 추적기의 3초 정적이 턴 끝 5–6초 뒤에야 왔고 사람
+  Enter의 준비 대기(4초)를 넘겨 **턴 뒤의 단계 변경이 늘 실패**했다(high→low가 4.0초 뒤 `WorkroomEffortNotReadyError`, 요청은 high로 감). 시간은
+  늘리지 않았다. 0.20.5는 턴 중에도 `❯ `를 그리므로 추적기를 그대로 쓴다.
+- **모델·단계 읽기**: `cliInfoFromScreen('hermes')`가 꼬리줄의 `·` 구분과 「46.3K/1M」 문맥 표기를 읽는다(`☤ ❯`는 모델이 아니다). `/status`
+  블록(「Hermes CLI Status」·「Context: 95% left · 46,265 / 1,000,000 tokens used」·「Agent Running: No」)은 1.0.7에서도 같은 모양이라 묶인 Compress
+  (`submitBoundHermesCompaction`)가 그대로 읽는다(턴 전에는 Context 줄이 없다 — 「Tokens: 0」).
+- **증거**(실제 `hermes` 1.0.7 `chat -m claude-opus-5-5 --provider anthropic --cli`, AiTerminalService 그대로, AgentsToZ-Workroom-QA, 부하 35–60):
+  고치기 전 high→low 자동 변경 4.0초 뒤 실패; 고친 뒤 launch low → `/reasoning high` 적용 0.65초 → `/reasoning low` 적용 0.50초(화면 「effort low」),
+  `/compress` 입력 0.17초·영수증 1.5초. 프레임: `~/.hermes/cache/scratch/hermes107/`(snaps-*.json, realcheck*.log).
+  ⚠️ 이 Mac 부하에서 Hermes 첫 화면이 7–27초 걸려, 실검사 스크립트만 `hermesFirstRequestWaitMs`를 45초로 두었다(앱 값 12초는 그대로).
+- 회귀: `tests/hermes-107-screens.test.ts`(실제 프레임 `tests/fixtures/hermes-107-screens.ts` — 세션 ID·경로는 자리표시자), `tests/hermes-107-workroom.test.ts`
+  (가짜 PTY로 서비스 전체: 에포트 자동 `/reasoning low` 한 번 → 요청 한 번, 저장 뒤 자동 Compress 한 번), `tests/external-cli-multiline-effort.test.ts`
+  (두 배치 모두).
+
+## Hermes 첫 요청 대기는 첫 화면부터 센다 · 막 연 Hermes의 에포트는 실행 인자로 읽는다 (2026-12-21)
+
+설치 4881 실검사에서 남은 두 결함. (A) 첫 요청 대기 12초를 **스폰부터** 셌다. 부하 35–80에서 `--cli` Hermes가 첫 화면을 그리기까지 7–27초가
+걸려 9번 중 3번이 「첫 요청을 보내지 않았습니다」로 끝났다(글은 유지, 세션은 입력을 받는 상태). (B) 막 연 Hermes 1.0.7 워크룸은 첫 요청이 돌기
+전까지 에포트 조회가 `supported:false`·`effort-not-shown`이었다 — 1.0.7은 실행 시 단계를 화면 어디에도 그리지 않는다(꼬리줄에도 배너에도 없음).
+앱이 직접 `--reasoning <level>`로 띄웠으니 단계는 알고 있었다.
+
+- **(A) 근거로 센다**(`src/hermesFirstRequestWait.ts`, `#typeFirstRequest`): 실제 1.0.7(부하 36)에서 첫 바이트 1.1–1.6초, 첫 화면 행 1.8–2.4초,
+  입력칸 준비는 **첫 화면 행 0.10–0.16초 뒤**였다. 느린 것은 프로세스 시작이지 화면이 아니다. 그래서
+  - 입력칸 대기 `HERMES_FIRST_REQUEST_READY_WAIT_MS` 12초는 headless 화면에 **처음 글자가 보인 때**(Hermes에서는 배너)부터 센다.
+  - 아무것도 그리지 않는 프로세스는 따로 `HERMES_FIRST_REQUEST_START_CAP_MS` 30초(스폰부터)에서 그만둔다. 그래서 시작은 늘 끝난다 — 최악 42초.
+  - 준비 판정(`hermesFirstRequestReady`)과 규칙은 그대로다: 질문 화면(로그인·폴더 신뢰·y/n)에는 치지 않는다, 한 번 친 요청은 다시 치지 않는다,
+    못 보내면 세션은 열어 둔 채 「첫 요청을 보내지 않았습니다 … 작성 내용은 유지했습니다」, 포기한 뒤 입력칸이 나타나도 나중에 치지 않는다.
+  - Codex·Claude와의 일관성: 둘은 첫 요청을 인자로 넘겨 기다림이 없다. 인자로 못 실은 첫 요청을 화면 준비 뒤 치는 패널 경로
+    (`waitForWorkroomReady`)도 **출력이 시작된 뒤** 1.5초 정적을 준비로 본다 — 같은 원칙(출력이 근거)이다.
+  - **답을 기다리는 쪽의 창**: 시작은 첫 요청을 치거나 포기한 뒤에야 답한다(그 전에 「안 보냄」이라 답하고 나중에 치면 사람이 다시 쳐 두 번 간다).
+    그래서 Hermes 첫 요청이 실린 시작(`start`+`prompt`, `launch` 제출)만 앱 프록시(`agent_runtime_response_timeout`, 20→60초)·브라우저
+    클라이언트(`terminalRequestTimeoutMs`, 15→60초)·MCP `start_workroom_session`+`instruction`(20→60초)이 더 기다린다. 다른 요청은 그대로다.
+    LAN QR 페이지·휴대폰 포털은 15초 그대로다 — 느린 시작에서 답을 잃으면 기존 규칙(「입력이 전달되었을 수 있으니 화면을 확인」, launch 영수증은
+    `unknown`으로 다시 보내지 않음)대로이고, 요청은 한 번만 간다.
+- **(B) 실행 인자가 현재 단계다**(`workroomEffortChoiceView`의 `launchEffort`, 세션의 `hermesLaunchReasoning`): 스폰한 argv에 실제로
+  `--cli --reasoning <level>`이 있을 때만 그 단계를 기록한다(계획한 단계·복구한 세션·`--reasoning` 없는 시작은 아님). 화면이 단계를 보이기 전까지
+  `current`=그 단계, `currentFrom: 'launch-argument'`. 화면의 영수증(「✓ Reasoning effort set to …」)·`/status`·전에 본 값이 늘 이긴다. 화면(또는
+  마지막으로 본) 모델이 실행 모델과 다르면 인자를 쓰지 않는다. 바꾸기는 오늘처럼 `/reasoning <level>`을 치고 **영수증으로만** 확인한다(`applied`,
+  `readbackFrom: screen`, `transition.previousEffortFrom: launch-argument`). 같은 단계를 고르면 아무것도 치지 않고 `held`(`readbackFrom:
+  launch-argument` — 화면에서 본 값으로 바꿔 적지 않는다). `read_team`의 팀원 설정은 실행 인자를 화면 값으로 싣지 않고 팀 기록(`team-record`)을
+  쓴다(MCP 계약 그대로). MCP 스키마는 바뀌지 않았다(`currentFrom`에 값 하나가 늘었을 뿐, 출력 스키마 없음).
+- **증거**(실제 `~/.local/bin/hermes` 1.0.7, AiTerminalService 그대로, AgentsToZ-Workroom-QA, 부하 17–27): 막 연 워크룸(`launchEffort`로 low,
+  첫 요청 없음) — 조회 즉시 `supported:true`·`low`·`launch-argument`, 요청 전에 high 선택 → `/reasoning high`·Enter 한 번, 0.5초 뒤 영수증
+  「✓ Reasoning effort set to 'high'」로 `applied`. 첫 요청을 15초 늦게 시작하는 래퍼(`sleep 15; exec hermes`) — 고친 뒤 첫 바이트 16.7초, 요청은
+  18.0초에 한 번 쳐지고 `OK` 답; origin/main은 12.1초에 「첫 요청을 보내지 않았습니다」(아무것도 치지 않음). 원본 판독 기록:
+  `~/.hermes/cache/scratch/hermesready/`(timing.ts, realcheck*.json/log).
+- 회귀: `tests/hermes-launch-ready.test.ts`(앱 값 그대로 첫 출력 15초·입력칸 18초 → 한 번, launch 영수증, 아무것도 안 그림 → 상한에서 끝·안 침·글
+  유지, 느린 로그인 질문 → 안 침, 기다리는 쪽의 창, 실행 인자 단계·영수증 확인·같은 단계 held·인자 없음), `src-tauri/src/lib.rs`
+  `only_a_hermes_start_with_a_first_request_waits_for_its_composer`.
+
+## 첫 요청 없이 연 Hermes의 에포트는 「모름」으로 읽고 고를 수 있다 (2026-12-21)
+
+설치 4883 실검사: 에포트 자동(이 Mac 설정)으로 **첫 요청 없이** 연 새 Hermes · Claude 워크룸은 argv에 `--reasoning`이 없다(자동은 판단할 요청이
+없으면 아무 단계도 넘기지 않는다 — 영수증 `skipped: no-request` 「에포트 자동 · 첫 요청이 없어 CLI 기본값」). 단계가 없으면 `--cli`도 없어서 Hermes
+1.0.7은 **전체 화면 TUI**(대체 화면)로 열린다. 거기서도 단계를 읽을 곳이 없어 조회가 `supported:false`·`effort-not-shown`, 고르기는
+`UNSUPPORTED`였다 — 첫 요청 전에는 에포트를 정할 수 없었다(위 절의 실행 인자 경로는 첫 요청이 있을 때만 탄다).
+
+- **결정(코디네이터)**: 현재 단계를 지어내지 않고 `~/.hermes` 설정도 읽거나 고치지 않는다. 단계가 넘겨지지도 보이지도 않은 Hermes는
+  `supported:true`, `current` 없음, `currentFrom: 'unknown'`(사람에게는 「현재 수준 모름 · Hermes 기본값」 — `workroomEffortCurrentLabel`,
+  MCP ask 폼·음성 도크 문구). 선택지는 그 모델이 받는 단계 그대로다. Hermes만이다: Codex·Claude·agy는 출발 단계 없이 단계 수를 셀 수 없어
+  여전히 `effort-not-shown`이다. `/reasoning <level>`은 단계를 이름으로 지정하고 영수증이 그 이름을 돌려주므로 출발 단계가 필요 없다.
+- **고르기**(`chooseEffort` → `changeWorkroomEffort`, 바뀐 것 없음): 입력칸이 비어 있고 idle일 때만 `/reasoning <level>`을 한 번 치고 Enter를 따로
+  한 번. **Hermes 자신의 영수증**이 화면에 보여야만 `applied`(`readbackFrom: screen`, `transition.previousEffortFrom: unknown`, `previousEffort`
+  없음) — classic은 「✓ Reasoning effort set to '…'」, TUI는 명령 결과 줄 「·  reasoning: <level>」(파서 `cliInfoFromScreen`이 이미 둘 다 영수증으로
+  읽고, TUI 상태줄의 「opus 5.5 high」는 설정 기본값이라 영수증으로 읽지 않는다). 그 뒤 단계는 화면 값(`currentFrom: screen`). 단계가 모르는
+  상태에서 고르면 **절대 `held`가 아니다**(모르는 값은 고른 값과 같지 않다 — 치고 영수증으로 확인한다).
+- **영수증이 없으면 적용이 아니다**: 친 뒤 영수증이 안 보이면 오늘처럼 `OUTCOME_UNKNOWN`(`keysTyped: true`), 그 CLI 프로세스는
+  `previous-outcome-unknown`으로 더 바꾸지 않는다. 같은 requestId는 첫 결과만 다시 답한다 — 두 번 치지 않는다. 질문·로그인 화면에는 치지 않는다
+  (`typed: false`).
+- **따르는 곳**: MCP `agentstoz_use_set_workroom_effort` 읽기·적용(`effort`에 그대로), ask=true 폼 문구 「지금: 현재 수준 모름 · Hermes 기본값」,
+  음성 도크 `read_agent_effort`/`prepare_agent_effort`, 팀 단계 경계(`teamPhaseEffortSwitch` — `previousEffort` 없이 적용), `read_team`(단계를 싣지
+  않고 팀 기록). MCP 스키마·버전은 그대로다(`currentFrom`은 출력 스키마가 없는 값 하나가 늘었을 뿐).
+- **증거**(실제 `~/.local/bin/hermes` 1.0.7, AiTerminalService 그대로, AgentsToZ-Workroom-QA, 부하 27–45): argv `chat -m claude-opus-5-5 --provider
+  anthropic`(자동·요청 없음과 같음, `--cli`·`--reasoning` 없음). origin/main — 조회 `supported:false`·`effort-not-shown`, high 선택 `UNSUPPORTED`
+  (아무것도 안 침). 고친 뒤 — 조회 `supported:true`·`currentFrom: unknown`·선택지 low…max, high 선택 → `/reasoning high`·Enter 한 번, 0.5초 뒤
+  영수증 「·  reasoning: high」로 `applied`(`readbackFrom: screen`, `previousEffortFrom: unknown`), 다시 조회 `high`·`screen`·`chosen: high`.
+  실제 TUI 프레임은 `tests/fixtures/hermes-107-tui-screens.ts`(경로·세션 ID·전역 에이전트 줄은 자리표시자). 원본 기록:
+  `~/.hermes/cache/scratch/hermesunknown/`(probe.ts, realcheck.ts, realcheck-*.json/log).
+- 남은 것: TUI 상태줄 「─ ready │ opus 5.5 high │ …」의 단계는 읽지 않는다 — 영수증과 구분되지 않는 설정 기본값이라 이 결정(모름)대로 둔다.
+- 회귀: `tests/hermes-effort-unknown.test.ts`(모름 조회, TUI·classic 가짜 PTY에서 한 번 치고 영수증으로 applied·화면 readback, 영수증 없음 →
+  OUTCOME_UNKNOWN·더 안 침, 질문·로그인 화면 → 안 침), `tests/hermes-launch-ready.test.ts`(인자 없음 → 모름), `tests/workroom-effort-choice.test.ts`
+  (ask 폼 문구).

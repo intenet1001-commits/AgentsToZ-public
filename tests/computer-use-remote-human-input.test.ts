@@ -154,6 +154,22 @@ describe('computer use while a person controls this Mac from another device',()=
       expect(f.sentInput()).toHaveLength(0);expect(f.recovery.pendingScope()).toHaveLength(0);
     }finally{f.close();}
   });
+  test('the person\'s own Hands request, perhaps typed on that device, goes to Control, while an AI is still held',async()=>{
+    const f=await fixture();try{
+      f.person.value={session:'phone',lastInputAt:Date.now()};
+      const key=async(requestId:string)=>({operation:'scope-key',...(await f.look()),requestId,key:'Enter',modifiers:[]});
+      expect((await f.scope.agent(f.identity,await key('request_ai_key'))).receipt.reason).toBe('person-has-control');
+      expect(f.sentInput()).toHaveLength(0);
+      expect((await f.scope.personAskedAgent(f.identity,await key('request_hands_key'))).receipt.state).toBe('confirmed');
+      expect(f.sentInput()).toEqual(['scope-key']);
+    }finally{f.close();}
+    // Only the call window's Hands path may say so: the phone's other app input and every AI tool keep the hold.
+    const runtime=readFileSync(join(import.meta.dir,'..','src','computerUseRuntime.ts'),'utf8');
+    const hands=runtime.slice(runtime.indexOf('async liveHandsApplicationInput('));
+    expect(runtime.match(/personAskedAgent\(/g)).toHaveLength(2);
+    expect(hands.slice(0,hands.indexOf('\n  }\n')).match(/personAskedAgent\(|allowed,undefined,undefined,true\)/g)).toHaveLength(2);
+    expect(runtime.match(/allowed,undefined,undefined,true\)/g)).toHaveLength(1);
+  });
   test('observe and capture go on, and the file is not even read for them',async()=>{
     const f=await fixture();try{
       f.person.value={session:'phone',lastInputAt:Date.now()};

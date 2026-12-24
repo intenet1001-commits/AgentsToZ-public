@@ -27,7 +27,15 @@ try {
     const browser = await engine.launch();
     try {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
-      await page.route('**/*', route => { if (new URL(route.request().url()).origin !== server.url.origin) { external++; return route.abort(); } return route.continue(); });
+      await page.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin === 'http://localhost:3001' && url.pathname === '/api/voc/logs/prepare') {
+          return route.fulfill({json: {success: true, id: 'fixture', sections: [], content: '', chars: 0, configured: true},
+            headers: {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}});
+        }
+        if (url.origin !== server.url.origin) { external++; return route.abort(); }
+        return route.continue();
+      });
       page.on('pageerror', error => errors.push(error.message)); await page.goto(server.url.href);
       const target = await page.getByTestId('report-target').boundingBox(); await page.mouse.click(target.x + 20, target.y + 20);
       const form = page.getByTestId('voc-form'); await form.waitFor();
@@ -58,6 +66,21 @@ try {
       await report.locator('summary').click();
       await page.getByTestId('voc-save').click(); await page.waitForFunction(() => window.__reports.length === 1);
       assert.equal((await page.evaluate(() => window.__reports[0])).sendRemote, false);
+      await page.goto(new URL('?automatic', server.url).href);
+      const consent = page.getByTestId('automatic-error-consent');
+      await consent.waitFor();
+      assert.equal(await consent.textContent(), '동의하고 자동 보고 켜기');
+      assert.equal(await consent.getAttribute('aria-pressed'), 'false');
+      assert.deepEqual(await page.evaluate(() => window.__reports), []);
+      await consent.click();
+      await page.getByText('자동 보고 켜짐', {exact: true}).waitFor();
+      assert.equal(await consent.getAttribute('aria-pressed'), 'true');
+      await consent.click();
+      await page.getByText('자동 보고 꺼짐', {exact: true}).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.__reports), [
+        {operation: 'consent', version: 1, enabled: true},
+        {operation: 'consent', version: 1, enabled: false},
+      ]);
       assert.equal(external, 0); assert.deepEqual(errors, []);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
       results.push({ engine: engineName, width, passed: true, fakeBrowserOpens: opens.length, externalRequests: external, realSubmission: false });

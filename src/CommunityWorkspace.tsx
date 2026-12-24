@@ -6,7 +6,7 @@ import {ArrowLeft,ArrowUpRight,AtSign,Bot,ChevronDown,Hash,Info,Loader2,MessageS
 import type {WorkroomTransport} from './WorkroomSessionFooter';
 import type {WorkroomMentionProject} from './workroomProjectMention';
 import {normalizeMobileWorkspaceResult} from './mobileWorkspaceProtocol';
-import {normalizeWorkroomThreadResult,workroomThreadStateLabel,workroomThreadText,type WorkroomThreadAction,type WorkroomThreadRequest,type WorkroomThreadResult,type WorkroomThreadSummary} from './workroomThreadProtocol';
+import {normalizeWorkroomThreadResult,workroomThreadStateLabel,workroomThreadText,type WorkroomThreadAction,type WorkroomThreadRequest,type WorkroomThreadResult,type WorkroomThreadSummary,type WorkroomReportMode} from './workroomThreadProtocol';
 import {phoneDateTime} from './phoneTime';
 import {CommunityThreadMemory} from './CommunityThreadMemory';
 import {workroomMentionCandidates,workroomMentionQuery,selectWorkroomMention} from './workroomProjectMention';
@@ -31,7 +31,12 @@ import {validateAppUseAction} from './appUseCatalog';
 import {CommunityDeviceRegistration} from './CommunityDeviceRegistration';
 
 export interface CommunityWorkspaceChannel {
- id:string;label:string;projectRevision?:string;projects():Promise<WorkroomMentionProject[]>;transport:WorkroomTransport;projectState?:ProjectStateRequester;
+ id:string;label:string;completionReports?:boolean;projectRevision?:string;projects():Promise<WorkroomMentionProject[]>;transport:WorkroomTransport;projectState?:ProjectStateRequester;
+ /** The phone's device channel while the connected Mac's own list is not in yet (R1): show 「확인하고 있습니다」, ask once it clears. */
+ projectsPending?:boolean;
+ /** A listed device whose current operating system cannot receive community work. */
+ unavailable?:string;
+ retryProjects?:()=>void;
  /** Local-only P2 read batch on an existing DEV thread; peer channels never receive it. */
  readToolBatch?:ReadToolBatchRequester;
  /** Local-only P3 work packs attached to this device's 규격 명령. */
@@ -59,38 +64,54 @@ interface Pending {id:string;threadId:string;kind:'create'|'reply'}
 const pendingKey=(scope:string)=>'agentstoz:community-pending:'+scope;
 function readPending(scope:string):Pending|null {try{const r=JSON.parse(sessionStorage.getItem(pendingKey(scope))??'null');return r&&typeof r.id==='string'&&typeof r.threadId==='string'&&['create','reply'].includes(r.kind)?r:null;}catch{return null;}}
 function savePending(scope:string,value:Pending|null){try{value?sessionStorage.setItem(pendingKey(scope),JSON.stringify(value)):sessionStorage.removeItem(pendingKey(scope));}catch{/* The current view still fences this intent. */}}
-/** The channel chooses a device; a project chip chooses exactly where its task and memory belong. */
-export function CommunityWorkspace({channels,visible=true,online=true,onOpenWorkroom}:{channels:CommunityWorkspaceChannel[];visible?:boolean;online?:boolean;onOpenWorkroom:(channelId:string,targetId:string,thread:WorkroomThreadSummary)=>void}){
- const [selected,setSelected]=useState(channels[0]?.id??'');
+/**
+ * The channel chooses a device; a project chip chooses exactly where its task and memory belong.
+ *
+ * The phone opens this as 「작업 맡기기」 from a device room of its 「아젠투지 대화」 (2026-11-08): `focus` selects that device's
+ * channel (a new nonce each tap, so the same device can be chosen again) and `heading` replaces the 「커뮤니티」 header with its
+ * own way back. Without them — the Mac's hub — nothing changes.
+ */
+export interface CommunityWorkspaceFocus {channel:string;nonce:number;targetId?:string;threadId?:string}
+export function CommunityWorkspace({channels,visible=true,online=true,onOpenWorkroom,focus,heading}:{channels:CommunityWorkspaceChannel[];visible?:boolean;online?:boolean;onOpenWorkroom:(channelId:string,targetId:string,thread:WorkroomThreadSummary)=>void;focus?:CommunityWorkspaceFocus;heading?:React.ReactNode}){
+ const [selected,setSelected]=useState(focus?.channel??channels[0]?.id??'');
+ // A new focus is applied while rendering (React's 「adjust state on a prop change」), so the screen never shows the previous
+ // device's channel for a frame. Keyed on the nonce: the same device chosen again is applied again.
+ const [appliedFocus,setAppliedFocus]=useState(focus?.nonce);
  const channel=channels.find(c=>c.id===selected)??channels[0];
  const channelRef=useRef(channel);channelRef.current=channel;
  const [projects,setProjects]=useState<{id:string;rows:WorkroomMentionProject[]}|null>(null),[loadError,setLoadError]=useState(''),[retry,setRetry]=useState(0);
- const [targets,setTargets]=useState<Record<string,string>>({});
+ const [targets,setTargets]=useState<Record<string,string>>(()=>focus?.targetId?{[focus.channel]:focus.targetId}:{});
+ if(focus&&focus.nonce!==appliedFocus){
+  setAppliedFocus(focus.nonce);setSelected(focus.channel);
+  if(focus.targetId)setTargets(prior=>({...prior,[focus.channel]:focus.targetId!}));
+ }
  const stateAttachments=useRef(new Map<string,ProjectStateAttachment>());
  const drafts=useRef(new Map<string,string>()),recipients=useRef(new Map<string,string[]>());
  const projectCache=useRef(new Map<string,{revision:string;retry:number;at:number;rows:WorkroomMentionProject[]}>());
- useEffect(()=>{if(!visible||!online||!channel)return;let alive=true;setLoadError('');
+ useEffect(()=>{if(!visible||!online||!channel||channel.unavailable)return;let alive=true;setLoadError('');
   const cached=projectCache.current.get(channel.id),revision=channel.projectRevision??'';
   setProjects(prior=>prior?.id===channel.id?prior:cached?{id:channel.id,rows:cached.rows}:null);
+  if(channel.projectsPending)return;
   if(cached&&cached.revision===revision&&cached.retry===retry&&Date.now()-cached.at<60000)return;
   void channel.projects().then(rows=>{if(alive){projectCache.current.set(channel.id,{revision,retry,at:Date.now(),rows});setProjects({id:channel.id,rows});setTargets(prior=>prior[channel.id]?prior:{...prior,[channel.id]:rows[0]?.targetId??''});}}).catch(e=>{if(alive)setLoadError(e instanceof Error?e.message:String(e));});
   return()=>{alive=false;};
- },[channel?.id,channel?.projectRevision,visible,online,retry]);
+ },[channel?.id,channel?.projectRevision,channel?.projectsPending,channel?.unavailable,visible,online,retry]);
  const rows=projects&&projects.id===channel?.id?projectMentionChoices(projects.rows).filter(p=>channel.productUse!==false||p.executionRole!=='use'):[],target=targets[channel?.id??'']??rows[0]?.targetId??'';
  const choice=rows.find(p=>projectMentionKey(p)===target);
  return <section className="community-workspace" data-testid="community-workspace">
-  <header className="community-heading"><div><span className="community-eyebrow">기기별 프로젝트 업무</span><h2>커뮤니티</h2><p>프로젝트에 업무를 맡기고, 질문과 결과를 한 스레드에서 이어가세요.</p></div><span className="community-channel-count"><Monitor size={15} aria-hidden="true"/>{channels.length}개 채널</span></header>
+  {heading??<header className="community-heading"><div><span className="community-eyebrow">기기별 프로젝트 업무</span><h2>커뮤니티</h2><p>프로젝트에 업무를 맡기고, 질문과 결과를 한 스레드에서 이어가세요.</p></div><span className="community-channel-count"><Monitor size={15} aria-hidden="true"/>{channels.length}개 채널</span></header>}
   <CommunityDeviceRegistration visible={visible}/>
   <div className="community-layout">
    <aside className="community-sidebar">
     <div className="community-sidebar-heading"><Monitor size={14} aria-hidden="true"/>기기 채널</div>
-    <nav className="community-channels" aria-label="아젠투지 채널">{channels.map(c=><button type="button" key={c.id} aria-label={'# '+c.label} aria-pressed={channel?.id===c.id} onClick={()=>setSelected(c.id)}><Hash size={16} aria-hidden="true"/><span>{c.label}</span></button>)}</nav>
+    <nav className="community-channels" aria-label="아젠투지 채널">{channels.map(c=><button type="button" key={c.id} aria-label={'# '+c.label} aria-pressed={channel?.id===c.id} onClick={()=>setSelected(c.id)}><Hash size={16} aria-hidden="true"/><span>{c.label}{c.unavailable?' · 준비 중':''}</span></button>)}</nav>
     <p className="community-channel-hint">선택한 기기에서 업무를 실행합니다.</p>
    </aside>
    <div className="community-main">
-   {!online?<p className="community-feedback" role="status">기기에 연결하면 업무 스레드를 확인할 수 있습니다.</p>:!channel?<p className="community-feedback">연결된 아젠투지가 없습니다.</p>:<>
+   {!online?<p className="community-feedback" role="status">기기에 연결하면 업무 스레드를 확인할 수 있습니다.</p>:!channel?<p className="community-feedback">연결된 아젠투지가 없습니다.</p>:channel.unavailable
+    ?<p className="community-feedback" role="status" data-testid="community-channel-unavailable">{channel.unavailable}</p>:<>
    <div className="community-project-bar"><label className="community-project"><span>업무를 맡길 프로젝트</span><span className="community-select"><select aria-label="기준 프로젝트" value={target} onChange={e=>setTargets(prior=>({...prior,[channel.id]:e.target.value}))} disabled={!rows.length}><option value="">프로젝트 선택</option>{rows.map(p=><option key={projectMentionKey(p)} value={projectMentionKey(p)}>@{p.label}</option>)}</select><ChevronDown size={15} aria-hidden="true"/></span></label><span className="community-project-device"><Monitor size={14} aria-hidden="true"/>{channel.label}</span></div>
-   {loadError?<p className="community-feedback community-error" role="alert">{loadError} <button type="button" onClick={()=>setRetry(v=>v+1)}>다시 확인</button></p>:projects?.id!==channel.id?<p className="community-feedback" role="status">채널의 프로젝트를 확인하고 있습니다…</p>:!rows.length?<p className="community-feedback">이 기기에 허용된 프로젝트가 없습니다.</p>:choice?<CommunityThreadView key={channel.id+':'+target} scope={channel.id+':'+target} targetId={choice.targetId} label={choice.label} initialRole={choice.executionRole} serviceKey={choice.serviceKey} transport={channel.transport} projectState={channel.projectState} readToolBatch={channel.readToolBatch} workPacks={channel.workPacks} stateAttachments={stateAttachments.current} visible={visible} drafts={drafts.current} recipients={recipients.current} projects={rows} useAvailable={channel.productUse!==false} usePhones={channel.usePhones} teamAccounts={channel.teamAccounts}
+   {loadError?<p className="community-feedback community-error" role="alert">{loadError} <button type="button" onClick={()=>{if(channel.retryProjects)channel.retryProjects();else setRetry(v=>v+1);}}>다시 확인</button></p>:projects?.id!==channel.id?<p className="community-feedback" role="status">채널의 프로젝트를 확인하고 있습니다…</p>:!rows.length?<p className="community-feedback">이 기기에 허용된 프로젝트가 없습니다.</p>:choice?<CommunityThreadView key={channel.id+':'+target} scope={channel.id+':'+target} targetId={choice.targetId} label={choice.label} initialRole={choice.executionRole} serviceKey={choice.serviceKey} transport={channel.transport} projectState={channel.projectState} readToolBatch={channel.readToolBatch} workPacks={channel.workPacks} stateAttachments={stateAttachments.current} visible={visible} drafts={drafts.current} recipients={recipients.current} projects={rows} useAvailable={channel.productUse!==false} usePhones={channel.usePhones} teamAccounts={channel.teamAccounts} completionReports={channel.completionReports} focusThread={focus?.channel===channel.id&&focus.targetId===choice.targetId?focus:undefined}
     onSelectTarget={(p,text)=>{const key=projectMentionKey(p);drafts.current.set(channel.id+':'+key+':new',text);setTargets(prior=>({...prior,[channel.id]:key}));}}
     onOpen={(thread,participantTarget)=>onOpenWorkroom(channel.id,participantTarget??choice.targetId,thread)}/>:<p role="status">선택했던 프로젝트가 현재 허용 목록에 없습니다. 위에서 프로젝트를 선택하세요.</p>}
    </>}
@@ -99,10 +120,12 @@ export function CommunityWorkspace({channels,visible=true,online=true,onOpenWork
  </section>;
 }
 const emptyStateAttachments=new Map<string,ProjectStateAttachment>();
-export function CommunityThreadView({scope,targetId,label,transport,visible,drafts,recipients,onOpen,projects,initialRole='dev',serviceKey='default',initialDraft='',onSelectTarget,onAccepted,onDraftChange,projectState,readToolBatch,workPacks,stateAttachments=emptyStateAttachments,useAvailable=true,usePhones,teamAccounts}:{scope:string;targetId:string;label:string;transport:WorkroomTransport;visible:boolean;drafts:Map<string,string>;recipients:Map<string,string[]>;projects:WorkroomMentionProject[];onOpen:(thread:WorkroomThreadSummary,targetId?:string)=>void;initialRole?:'dev'|'use';serviceKey?:string;initialDraft?:string;onSelectTarget?:(project:WorkroomMentionProject,text:string)=>void;onAccepted?:()=>void;onDraftChange?:()=>void;projectState?:ProjectStateRequester;readToolBatch?:ReadToolBatchRequester;workPacks?:WorkPackClient;stateAttachments?:Map<string,ProjectStateAttachment>;useAvailable?:boolean;usePhones?:CommunityWorkspaceChannel['usePhones'];teamAccounts?:CommunityWorkspaceChannel['teamAccounts']}){
+export function CommunityThreadView({scope,targetId,label,transport,visible,drafts,recipients,onOpen,projects,initialRole='dev',serviceKey='default',initialDraft='',onSelectTarget,onAccepted,onDraftChange,projectState,readToolBatch,workPacks,stateAttachments=emptyStateAttachments,useAvailable=true,usePhones,teamAccounts,completionReports,focusThread}:{scope:string;targetId:string;label:string;transport:WorkroomTransport;visible:boolean;drafts:Map<string,string>;recipients:Map<string,string[]>;projects:WorkroomMentionProject[];onOpen:(thread:WorkroomThreadSummary,targetId?:string)=>void;initialRole?:'dev'|'use';serviceKey?:string;initialDraft?:string;onSelectTarget?:(project:WorkroomMentionProject,text:string)=>void;onAccepted?:()=>void;onDraftChange?:()=>void;projectState?:ProjectStateRequester;readToolBatch?:ReadToolBatchRequester;workPacks?:WorkPackClient;stateAttachments?:Map<string,ProjectStateAttachment>;useAvailable?:boolean;usePhones?:CommunityWorkspaceChannel['usePhones'];teamAccounts?:CommunityWorkspaceChannel['teamAccounts'];completionReports?:boolean;focusThread?:CommunityWorkspaceFocus}){
  const [language]=useAppLanguage(),stateCopy=projectStateCopy(language),teamCopy=workroomTeamCopy(language);
  // 팀 작전 (src/workroomTeam.ts): a new single-project DEV task whose 「작업 AI」 leads; the builder only fills this draft.
  const [teamOpen,setTeamOpen]=useState(false);
+ const [reportMode,setReportMode]=useState<WorkroomReportMode|''>('');
+ const appliedThreadFocus=useRef<number|null>(null);
  const teamAccountChoices=useTeamAccountChoices(teamAccounts?cli=>teamAccounts(targetId,cli):undefined,targetId,teamOpen);
  const [,renderStateAttachment]=useState(0);
  const fixedUse=initialRole==='use'&&!onSelectTarget;
@@ -161,6 +184,11 @@ export function CommunityThreadView({scope,targetId,label,transport,visible,draf
  useEffect(()=>{if(!visible)return;void refreshRef.current();const timer=setInterval(()=>{if(!document.hidden)void refreshRef.current();},8000);return()=>clearInterval(timer);},[visible,selected,beforeThread,beforeMessage]);
  const open=async(id:string)=>{epoch.current++;setBeforeMessage(undefined);setSelected(id);selectedRef.current=id;setDetail(null);setError('');setLoading(true);const mine=epoch.current;
   try{const r=await call('workroom.threads.read',{threadId:id});if(alive.current&&mine===epoch.current){show(r);requestAnimationFrame(()=>{if(alive.current&&mine===epoch.current)heading.current?.focus({preventScroll:true});});}}catch(e){if(alive.current&&mine===epoch.current)setError(e instanceof Error?e.message:String(e));}finally{if(alive.current&&mine===epoch.current)setLoading(false);}};
+ useEffect(()=>{
+  if(!visible||!focusThread?.threadId||appliedThreadFocus.current===focusThread.nonce||busy||pending)return;
+  appliedThreadFocus.current=focusThread.nonce;
+  if(selectedRef.current!==focusThread.threadId)void open(focusThread.threadId);
+ },[visible,focusThread,busy,pending]);
  const remember=(p:Pending|null)=>{savePending(scope,p);setPending(p);};
  const send=async()=>{
   if(mutating.current||pending||!outgoing.trim()||support!=='ready')return;
@@ -179,8 +207,8 @@ export function CommunityThreadView({scope,targetId,label,transport,visible,draf
   mutating.current=true;setBusy(true);setError('');epoch.current++;
   const id=requestUuid(),current=detail?.thread,operation=current?'reply':'create',p:Pending={id,threadId:current?.id??id,kind:operation};remember(p);
   try{
-   const r=operation==='create'?await call('workroom.threads.create',{agent,text:outgoing,...projectStateContext,...(use?{use}:{}),...(called.length>1?{targetIds:called}:{})},id):await call('workroom.threads.reply',{threadId:current!.id,text:outgoing,...projectStateContext,expectedRevision:current!.revision,...(use?{use}:{}),...(current!.participants?{recipientTargetId:replyMember!.targetId}:{})},id);
-   if(!alive.current)return;if(r.refusal){if(r.thread)show(r);remember(null);if(attached){stateAttachments.set(draftKey,{...attached,invalid:true,invalidReason:'context'});renderStateAttachment(value=>value+1);}setError(r.refusal.message);return;}show(r);remember(null);stateAttachments.delete(draftKey);setDraft('');onAccepted?.();
+   const r=operation==='create'?await call('workroom.threads.create',{agent,text:outgoing,...projectStateContext,...(use?{use}:{}),...(called.length>1?{targetIds:called}:{}),...(reportAvailable&&reportMode?{reportMode}:{})},id):await call('workroom.threads.reply',{threadId:current!.id,text:outgoing,...projectStateContext,expectedRevision:current!.revision,...(use?{use}:{}),...(current!.participants?{recipientTargetId:replyMember!.targetId}:{})},id);
+   if(!alive.current)return;if(r.refusal){if(r.thread)show(r);remember(null);if(attached){stateAttachments.set(draftKey,{...attached,invalid:true,invalidReason:'context'});renderStateAttachment(value=>value+1);}setError(r.refusal.message);return;}show(r);remember(null);stateAttachments.delete(draftKey);setDraft('');setReportMode('');onAccepted?.();
   }catch(e){if(alive.current)setError((e instanceof Error?e.message:String(e))+' 전송 결과를 확인한 뒤 이어가세요.');}
   finally{mutating.current=false;if(alive.current)setBusy(false);}
  };
@@ -191,6 +219,7 @@ export function CommunityThreadView({scope,targetId,label,transport,visible,draf
  }catch(e){if(alive.current)setError(e instanceof Error?e.message:String(e));}finally{mutating.current=false;if(alive.current)setBusy(false);}};
  const thread=detail?.thread;
  const useMode=!!thread?.execution||!selected&&executionRole==='use';
+ const reportAvailable=completionReports&&!selected&&!useMode&&called.length===1;
  const catalogKey=targetId+'\0'+(thread?.execution?.serviceKey??serviceKey),catalog=useCatalog?.key===catalogKey?useCatalog.catalog:undefined;
  // USE tools other than materials.generate ignore the text; an empty memo sends the action's own label.
  const optionalMemo=useMode&&useFields.tool!=='materials.generate',outgoing=useMode?serviceUseRequestText(useFields,draft,catalog):draft;
@@ -286,6 +315,10 @@ export function CommunityThreadView({scope,targetId,label,transport,visible,draf
    <div className="community-compose-heading"><label htmlFor={fieldId}>{optionalMemo?'메모 (선택)':thread?'스레드에 답변':'업무 내용'}</label>{!selected&&<>{(useAvailable||initialRole==='use')&&<label>역할<select aria-label="업무 역할" className="min-h-11 bg-[var(--surface)]" value={executionRole} disabled={busy||!!pending||initialRole==='use'&&!onSelectTarget} onChange={e=>setExecutionRole(e.target.value as 'dev'|'use')}><option value="dev">DEV · 제품 개발</option><option value="use">USE · 제품 사용·운영</option></select></label>}{!useMode&&<label className="community-agent">작업 AI<span className="community-select"><select aria-label="업무 AI" value={agent} disabled={busy||!!pending} onChange={e=>setAgent(e.target.value as typeof agent)}><option value="codex">Codex</option><option value="claude">Claude</option><option value="hermes">Hermes</option><option value="agy">Antigravity</option></select><ChevronDown size={14} aria-hidden="true"/></span></label>}{!useMode&&called.length<=1&&<button type="button" className="community-team-open" data-testid="community-team-open" aria-expanded={teamOpen} title={teamCopy.openTitle} disabled={busy||!!pending} onClick={()=>setTeamOpen(open=>!open)}><Users size={14} aria-hidden="true"/>{teamCopy.open}</button>}</>}</div>
    {!selected&&!useMode&&called.length<=1&&teamOpen&&<WorkroomTeamBuilder leader={agent} initialGoal={draft} disabled={busy||!!pending} accounts={teamAccountChoices.accounts} accountsLoading={teamAccountChoices.loading} onClose={()=>{setTeamOpen(false);field.current?.focus();}}
     onCompose={text=>{if(setDraft(text)!==false){setTeamOpen(false);requestAnimationFrame(()=>field.current?.focus());}}}/>}
+   {reportAvailable&&<label className="community-agent">완료 보고 <span className="community-select">
+     <select aria-label="완료 보고" value={reportMode} disabled={busy||!!pending} onChange={event=>setReportMode(event.currentTarget.value as WorkroomReportMode|'')}>
+       <option value="">업무 스레드에서 보기</option><option value="notice">알림으로 보고</option><option value="live">라이브로 보고</option>
+     </select><ChevronDown size={15} aria-hidden="true"/></span>{reportMode&&<small>모바일 앱을 열면 받을 수 있습니다.</small>}</label>}
    {thread?.execution&&<p role="status">USE · 제품 사용·운영 · {thread.execution.serviceKey} · 원래 실행 문맥 유지</p>}
    {useMode&&<><ServiceUseOperationFields value={useFields} onChange={setUseFields} disabled={busy||!!pending||!catalog?.executionReady} catalog={catalog} phones={usePhoneList?.key===catalogKey?usePhoneList.phones:undefined}/>{useCatalog?.key===catalogKey&&useCatalog.error&&<p role="alert">앱의 USE 동작 목록을 확인하지 못했습니다. <button type="button" onClick={()=>setCatalogRetry(n=>n+1)}>동작 목록 다시 확인</button></p>}</>}
    <textarea id={fieldId} ref={field} aria-label={optionalMemo?'USE 메모 (선택)':thread?'스레드 답변':'프로젝트에 맡길 업무'} aria-describedby={fieldId+'-hint'+(textError?' '+fieldId+'-error':'')} aria-invalid={!!textError} value={draft} onChange={e=>{setDraft(e.target.value);setCaret(e.target.selectionStart);}} onSelect={e=>setCaret(e.currentTarget.selectionStart)} onCompositionStart={()=>{composing.current=true;}} onCompositionEnd={()=>{composing.current=false;}} onKeyDown={e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&!e.nativeEvent.isComposing&&!composing.current){e.preventDefault();void send();}}} disabled={busy||!!pending} rows={4} placeholder={optionalMemo?`비워 두면 「${serviceUseRequestText(useFields,'',catalog)}」로 기록합니다.`:useMode?'자료로 만들 내용을 적어 주세요.':thread?'답변이나 추가 요청을 남겨 주세요.':`무엇을 해야 하나요? @로 프로젝트를 추가 호출할 수 있습니다.`}/>

@@ -1,4 +1,5 @@
 import {workroomMentionQuery, type WorkroomMentionKind, type WorkroomMentionProject} from './workroomProjectMention';
+import {deviceNameKey} from './deviceNameKey';
 import {projectMentionChoices, useReferenceId} from './projectUseMention';
 
 /**
@@ -40,7 +41,9 @@ export interface CommunityMentionTargets {
 
 const projectKey = (value: string) => value.normalize('NFKC').toLocaleLowerCase().trim();
 /** 기기 이름은 공백·가운뎃점·대시를 무시하고 맞춘다 — 「아젠투지 2호」와 「아젠투지2호」는 같은 기기다. */
-const deviceKey = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/[\s·_/-]+/gu, '');
+// The shared device-name key (src/deviceNameKey.ts) first; a typed mention may also drop the separators people skip
+// when they say a name aloud (「3호 회사」 for 「3호-회사」). The loosening is for matching what was typed, never for joining rows.
+const deviceKey = (value: string) => deviceNameKey(value).replace(/[·_/-]+/gu, '');
 /**
  * 맞춰 볼 이름들: 이름 전체와 그 **조각**(공백·대시·가운뎃점·슬래시로 나눈 것). 실측 기기 이름이
  * 「아젠투지3호-회사」라서, 전체 이름의 꼬리만 보면 사람이 부르는 `3호`가 걸리지 않는다.

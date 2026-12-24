@@ -10,11 +10,11 @@ const screen = (patch: Partial<ScreenHelperStatus> = {}): ScreenHelperStatus => 
 const running = (state: ScreenHelperStatus['state']): ScreenHelperStatus => screen({running: true, state});
 
 test('the panel says where AgentsToZ Screen is before anything about its state', () => {
-  expect(screenHelperLines(screen({installed: false}), ko)).toEqual({line: ko.screenMissing, notes: [], canOpen: true});
+  expect(screenHelperLines(screen({installed: false}), ko)).toEqual({line: ko.screenMissing, notes: [], canOpen: true, restart: null});
   expect(screenHelperLines(screen({supported: false, installed: false}), ko).canOpen).toBe(false);
-  expect(screenHelperLines(screen(), ko)).toEqual({line: ko.screenStopped, notes: [], canOpen: true});
+  expect(screenHelperLines(screen(), ko)).toEqual({line: ko.screenStopped, notes: [], canOpen: true, restart: null});
   // An expected process can outlive its bundle; an unreadable state is said as such.
-  expect(screenHelperLines(screen({installed: false, running: true}), ko)).toEqual({line: ko.screenUnknown, notes: [], canOpen: true});
+  expect(screenHelperLines(screen({installed: false, running: true}), ko)).toEqual({line: ko.screenUnknown, notes: [], canOpen: true, restart: null});
 });
 
 test('on, off and starting, with what still needs doing', () => {
@@ -44,24 +44,39 @@ test('on but off an approved network is not shown as ready for devices', () => {
 });
 
 test('a deferred Screen update remains pending while running, closed or unreadable and never claims the new copy is ready', () => {
-  for (const status of [screen({updatePending: true}), screen({updatePending: true, running: true}),
-    {...running({power: 'on', viewing: true, devices: 2, capture: true, control: true, loginItem: 'off'}), updatePending: true}]) {
+  const on = {power: 'on', devices: 2, capture: true, control: true, loginItem: 'off'} as const;
+  // Closed or unreadable: no button, so the note says how to finish by hand.
+  for (const status of [screen({updatePending: true}), screen({updatePending: true, running: true})]) {
     const lines = screenHelperLines(status, ko);
-    expect(lines.notes).toContain(ko.screenUpdatePending);
+    expect(lines.notes).toContain(ko.screenUpdatePendingQuit);
     expect(lines.canOpen).toBe(true);
+    expect(lines.restart).toBeNull();
   }
-  expect(ko.screenUpdatePending).toContain('현재 연결을 마친 뒤');
-  expect(ko.screenUpdatePending).toContain('앱을 완전히 종료');
-  expect(ko.screenUpdatePending).toContain('여기서 다시');
-  expect(ko.screenUpdatePending).not.toContain('창을 닫');
+  // Running with a readable status: one button 「새 버전으로 다시 열기」, off while someone views this Mac.
+  const quiet = screenHelperLines({...running({...on, viewing: false}), updatePending: true}, ko);
+  expect(quiet.restart).toBe('ready');
+  expect(quiet.notes).toContain(ko.screenUpdatePending);
+  expect(quiet.notes).not.toContain(ko.screenUpdatePendingQuit);
+  expect(screenHelperLines({...running({...on, viewing: true}), updatePending: true}, ko).restart).toBe('viewing');
+  expect(screenHelperLines(running({...on, viewing: false}), ko).restart).toBeNull();
+  expect(ko.screenUpdatePending).toContain(`「${ko.screenRestart}」`);
+  expect(ko.screenUpdatePendingQuit).toContain('현재 연결을 마친 뒤');
+  expect(ko.screenUpdatePendingQuit).toContain('앱을 완전히 종료');
+  expect(ko.screenUpdatePendingQuit).toContain('여기서 다시');
+  expect(ko.screenUpdatePendingQuit).not.toContain('창을 닫');
+  for (const copy of Object.values(workModeMessages)) {
+    // Every language names the button it shows.
+    expect(copy.screenUpdatePending).toContain(copy.screenRestart);
+    expect(copy.screenRestarting).not.toBe(copy.screenRestart);
+  }
 });
 
 test('a different-path or unobserved Screen instance blocks opening without pretending the installed copy is ready', () => {
   const stale = running({power: 'on', viewing: true, devices: 2, capture: true, control: true, loginItem: 'off'});
   expect(screenHelperLines({...stale, otherInstanceRunning: true, updatePending: true}, ko))
-    .toEqual({line: ko.screenOtherInstance, notes: [ko.screenUpdatePending, ko.screenViewing], canOpen: false});
+    .toEqual({line: ko.screenOtherInstance, notes: [ko.screenUpdatePendingQuit, ko.screenViewing], canOpen: false, restart: null});
   expect(screenHelperLines({...stale, instanceStatusUnknown: true}, ko))
-    .toEqual({line: ko.screenInstanceUnknown, notes: [], canOpen: false});
+    .toEqual({line: ko.screenInstanceUnknown, notes: [], canOpen: false, restart: null});
   expect(ko.screenInstanceUnknown).not.toBe(ko.screenOtherInstance);
   expect(screenHelperLines(screen(), ko).canOpen).toBe(true);
 });
@@ -70,7 +85,11 @@ test('every language has the device count slot and says where to tap on the phon
   for (const copy of Object.values(workModeMessages)) {
     expect(copy.screenOn).toContain('{n}');
     expect(copy.screenHint).toContain('Mac 화면');
-    for (const text of [copy.screenUpdatePending, copy.screenOtherInstance, copy.screenInstanceUnknown]) expect(text).toContain('AgentsToZ Screen');
+    // 2026-11-09: no control is called 「기기 등록…」; the hint names the Mac's real QR button and the phone's scanner.
+    expect(copy.screenHint).not.toContain('기기 등록…');
+    expect(copy.screenHint).toContain('이 Mac의 QR 열기…');
+    expect(copy.screenHint).toContain('「QR 스캔」');
+    for (const text of [copy.screenUpdatePending, copy.screenUpdatePendingQuit, copy.screenOtherInstance, copy.screenInstanceUnknown]) expect(text).toContain('AgentsToZ Screen');
     for (const text of [copy.viewerOtherInstance, copy.viewerInstanceUnknown]) expect(text).toContain('AgentsToZ Viewer');
   }
 });
@@ -105,13 +124,36 @@ test('Viewer instances from other paths and unknown observations are separate fr
   expect(viewerHelperLines(viewer({running: true}), ko)?.line).toBe(ko.viewerRunning);
 });
 
+// 2026-11-09: 3호 ran the installed Viewer and the copy carried inside the app; the line said only 「다른 위치의 …」, so the
+// person could not tell which copy to quit. It now names the copy and the one step that works for both look-alike copies.
+test('the Viewer line says which copy runs and the one step to take, in every language', () => {
+  expect(viewerHelperLines(viewer({otherInstanceRunning: true, embeddedInstanceRunning: true, running: true}), ko))
+    .toEqual({line: ko.viewerEmbeddedInstance, notes: []});
+  expect(viewerHelperLines(viewer({otherInstanceRunning: true, embeddedInstanceRunning: false}), ko)?.line).toBe(ko.viewerOtherInstance);
+  // Only together with another copy.
+  expect(viewerHelperLines(viewer({embeddedInstanceRunning: true}), ko)?.line).toBe(ko.viewerStopped);
+  expect(viewerHelperLines(viewer({otherInstanceRunning: true, embeddedInstanceRunning: true, instanceStatusUnknown: true}), ko)?.line).toBe(ko.viewerInstanceUnknown);
+  expect(ko.viewerEmbeddedInstance).toBe('앱 안의 AgentsToZ Viewer 사본이 따로 실행 중이에요 · 연결을 마친 뒤 Viewer를 모두 ⌘Q로 끝내고 여기서 다시 여세요.');
+  for (const text of [ko.viewerEmbeddedInstance, ko.viewerOtherInstance, ko.screenOtherInstance]) {
+    expect(text).not.toContain('다른 위치의');
+    expect(text.split(' · ').length).toBe(2);
+  }
+  for (const copy of Object.values(workModeMessages)) {
+    expect(copy.viewerEmbeddedInstance).toContain('AgentsToZ Viewer');
+    for (const text of [copy.viewerEmbeddedInstance, copy.viewerOtherInstance]) expect(text).toContain('⌘Q');
+    expect(copy.viewerEmbeddedInstance).not.toBe(copy.viewerOtherInstance);
+    for (const text of [copy.viewerEmbeddedInstance, copy.viewerOtherInstance, copy.screenOtherInstance]) expect(text).toContain(' · ');
+  }
+});
+
 test('every language names the Viewer, its button and where connecting is confirmed', () => {
   expect(ko.viewerOpen).toBe('다른 Mac 화면 보기');
   for (const copy of Object.values(workModeMessages)) {
     for (const text of [copy.viewerMissing, copy.viewerStopped, copy.viewerRunning, copy.viewerUnverified]) expect(text).toContain('AgentsToZ Viewer');
     expect(copy.viewerHint).toContain('Touch ID');
-    expect(copy.viewerHint).toContain('AgentsToZ Screen');
-    expect(copy.viewerHint).toContain('다른 Mac 추가…');
+    // Revision 5 (2026-11-07): one entry request per Mac, approved once — not the old two-Macs-in-front pairing.
+    expect(copy.viewerHint).toContain('모든 기능으로 등록 요청');
+    expect(copy.viewerHint).not.toContain('다른 Mac 추가…');
     expect(copy.viewerUpdatePending).toContain('10');
     expect(copy.viewerOpen).not.toBe(copy.screenOpen);
   }
@@ -127,10 +169,13 @@ test('only the work-mode button opens the Viewer: no arguments, no HTTP route, M
   const root = join(import.meta.dir, '..');
   const sources = [...new Bun.Glob('src/**/*.{ts,tsx}').scanSync(root), ...new Bun.Glob('*.ts').scanSync(root)];
   const users = sources.filter(file => /(?:open|get)_viewer_helper/.test(readFileSync(join(root, file), 'utf8'))).sort();
-  expect(users).toEqual(['src/useViewerHelper.ts']);
+  // The SDK's typed client is the one place that invokes the commands; the work-mode hook goes through it.
+  expect(users).toEqual(['src/remoteScreenClient.ts']);
+  const client = readFileSync(join(root, 'src/remoteScreenClient.ts'), 'utf8');
+  expect(client.match(/invoke\('open_viewer_helper'\)/g)).toHaveLength(1);
+  expect(client).not.toMatch(/'open_viewer_helper',/);
   const hook = readFileSync(join(root, 'src/useViewerHelper.ts'), 'utf8');
-  expect(hook.match(/invoke<[^>]*>\('open_viewer_helper'\)/g)).toHaveLength(1);
-  expect(hook).not.toMatch(/'open_viewer_helper',/);
+  expect(hook).toContain('createRemoteScreenClient');
   const rust = readFileSync(join(root, 'src-tauri/src/screen_helper.rs'), 'utf8');
   expect(rust).toContain('pub(crate) async fn open_viewer_helper() -> Result<OpenResult, String>');
   expect(rust).toContain('pub(crate) async fn get_viewer_helper() -> Result<ViewerHelperStatus, String>');

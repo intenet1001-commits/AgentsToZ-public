@@ -7,8 +7,12 @@ struct QRScannerSheet: View {
     /// with 「등록 QR이 아닙니다」 (2026-10-25, iPad mini).
     var accepts: ((String) -> Bool)? = nil
     var rejectedHint: String? = nil
+    /// Where this scan can be typed instead when there is no camera (the home address field). nil: the sheet offers no
+    /// manual way and does not claim one (device lane 2026-12-21: it said 「직접 입력」 with only 「닫기」 below).
+    var manualEntry: (() -> Void)? = nil
     var scanned: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var unavailable = false
     @State private var rejected = false
     var body: some View {
@@ -27,13 +31,33 @@ struct QRScannerSheet: View {
                             }
                         }
                 } else {
-                    ContentUnavailableView("카메라를 사용할 수 없습니다", systemImage: "camera",
-                                           description: Text("설정에서 카메라 권한을 확인하거나 연결 주소를 직접 입력해 주세요."))
+                    ContentUnavailableView {
+                        Label("카메라를 사용할 수 없습니다", systemImage: "camera")
+                    } description: {
+                        Text(Self.cameraUnavailableText(manualEntry: manualEntry != nil))
+                    } actions: {
+                        // Large controls: ≥ 44 pt touch targets. No identifier on the container — it would replace these two.
+                        if let manualEntry {
+                            Button(Self.manualEntryAction) { manualEntry() }
+                                .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("scannerManualEntry")
+                        }
+                        Button("설정 열기") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }.buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("scannerOpenSettings")
+                    }
                 }
             }
             .navigationTitle("Mac의 QR 스캔")
             .toolbar { Button("닫기") { dismiss() } }
         }
+    }
+
+    static let manualEntryAction = "주소 직접 입력"
+    /// Names only the ways this sheet really offers below it.
+    static func cameraUnavailableText(manualEntry: Bool) -> String {
+        manualEntry
+            ? "「설정 열기」에서 AgentsToZ의 카메라를 켜거나, 「\(manualEntryAction)」으로 Mac에서 받은 연결 주소를 넣으세요."
+            : "「설정 열기」에서 AgentsToZ의 카메라를 켠 뒤 다시 찍어 주세요."
     }
 }
 

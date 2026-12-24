@@ -11,9 +11,11 @@ const tests=[
   "./tests/work-pack-host.test.ts",
   "./tests/work-pack-http.test.ts",
   "./tests/computer-use.test.ts",
+  "./tests/computer-use-effort.test.ts",
   "./tests/computer-use-scope.test.ts",
   "./tests/computer-use-scope-mcp.test.ts",
   "./tests/computer-use-access-switch.test.ts",
+  "./tests/computer-use-secret-entry.test.ts",
   "./tests/workroom-schedules.test.ts",
   "./tests/workroom-schedule-terminal.test.ts",
   "./tests/workroom-schedule-integration.test.ts",
@@ -26,6 +28,7 @@ const tests=[
   "./tests/computer-use-session-lifecycle.test.ts",
   "./tests/computer-use-control-hooks.test.ts",
   "./tests/computer-use-control-bundle.test.ts",
+  "./tests/computer-use-community-registration.test.ts",
   "./tests/computer-use-signing-profile.test.ts",
   "./tests/computer-use-control-native.test.ts",
   "./tests/computer-use-main-link.test.ts",
@@ -46,7 +49,8 @@ async function run(args:string[]){
 }
 await run([process.execPath,'test','--max-concurrency=1',...tests]);
 // Compile the actual AX collector with deterministic drivers, and the v2 OS guard's target resolution against a
-// real-shaped window list (Dock sheet, own floating panel, protected app beneath); no TCC prompt, window or grant.
+// real-shaped window list (Dock sheet, own floating panel, protected app beneath) and the bounded focus search; no TCC
+// prompt, window or grant.
 if(process.platform==='darwin')await run(['swift','test','--package-path','native/computer-use',
-  '--disable-automatic-resolution','--filter','ExactAXTreeTests|ScopedOSGuardTests']);
+  '--disable-automatic-resolution','--filter','ExactAXTreeTests|ScopedOSGuardTests|FocusSearchTests|ScopedPickerActionTests']);
 await run([process.execPath,'scripts/check-maintainer-web.ts','computer-use']);

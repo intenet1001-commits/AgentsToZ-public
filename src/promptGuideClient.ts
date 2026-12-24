@@ -6,7 +6,7 @@ export interface PromptGuideEntry { id: string; title: string; body: string; pin
 export interface PromptGuideSnapshot { revision: string; entries: PromptGuideEntry[] }
 export interface PromptGuideHumanPage {
   items: Array<{
-    id: string; seq: string; recordedAt: string; text: string; agent: 'claude' | 'codex';
+    id: string; seq: string; recordedAt: string; text: string; agent: 'claude' | 'codex' | 'antigravity';
     memoryId?: string | null; projectId: string | null; projectName: string | null;
     deviceId: string | null; deviceName: string | null;
     promptOrigin: 'human' | 'agentstoz' | 'unknown'; storage?: 'local' | 'supabase';
@@ -43,7 +43,7 @@ export function normalizePromptGuideHumanPage(raw: unknown): PromptGuideHumanPag
     if (!item || typeof item.id !== 'string' || !item.id.trim() || item.id.length > 512
       || typeof item.seq !== 'string' || !/^(?:0|[1-9][0-9]*)$/.test(item.seq)
       || typeof item.recordedAt !== 'string' || !Number.isFinite(Date.parse(item.recordedAt))
-      || typeof item.text !== 'string' || (item.agent !== 'claude' && item.agent !== 'codex')
+      || typeof item.text !== 'string' || (item.agent !== 'claude' && item.agent !== 'codex' && item.agent !== 'antigravity')
       || (item.memoryId != null && (typeof item.memoryId !== 'string' || item.memoryId.length > 512))) throw invalidPage();
     const optional = (key: string) => typeof item[key] === 'string' && item[key].trim() ? item[key].trim() as string : null;
     return {id: item.id, seq: item.seq, recordedAt: item.recordedAt, text: item.text, agent: item.agent,

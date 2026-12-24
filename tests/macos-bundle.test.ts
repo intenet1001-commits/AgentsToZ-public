@@ -45,11 +45,13 @@ describe('macOS app bundle', () => {
     expect(buildScript).toContain('process.exit(64)');
   });
 
-  test('bundles project-memory installer templates beside the compiled sidecar', () => {
+  test('bundles the project-memory installer, Hermes Desktop and Paseo plugin templates beside the compiled sidecar', () => {
     expect(config.bundle.resources).toContain('resources/templates/');
     expect(sidecarBuildScript).toContain('cpSync');
-    expect(sidecarBuildScript).toContain('["hermes", "hermes-plugin"]');
+    expect(sidecarBuildScript).toContain('["hermes", "hermes-plugin", "hermes-desktop-plugin", "paseo-plugin"]');
     expect(sidecarBuildScript).toContain('join(projectRoot, "templates", name)');
+    const hermesDesktopPlugin=readFileSync(new URL('../templates/hermes-desktop-plugin/agentstoz-live/plugin.js',import.meta.url),'utf8');
+    expect(hermesDesktopPlugin).toContain("'@hermes/plugin-sdk'");
   });
 
   test('bundles the bounded AgentsToZ USE MCP bridge beside the API sidecar', () => {

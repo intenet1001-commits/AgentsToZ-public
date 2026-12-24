@@ -6,6 +6,7 @@ import {
   normalizePortalCollectionData,
   resolveBookmarkCategoryId,
   sortedPortalCategories,
+  appendUnseenPortalItems,
 } from '../src/portalBookmarkModel';
 
 describe('portal bookmark category model', () => {
@@ -83,7 +84,7 @@ describe('portal bookmark category model', () => {
   test('카테고리 생성 성공 후 화면 선택과 다음 북마크 기본값을 같은 id로 연결한다', () => {
     const manager = readFileSync(new URL('../src/PortalManager.tsx', import.meta.url), 'utf8');
     expect(manager).toContain('setSelectedCat(newCat.id);');
-    expect(manager).toContain('resolveBookmarkCategoryId(defaultCat ?? selectedCat, data.categories)');
+    expect(manager).toContain('categoryForNewBookmark(defaultCat ?? selectedCat, new Set(data.categories.map(category => category.id)))');
   });
 
   test('Supabase 삭제 실패는 로컬 큐에 남고 Pull 전에 재시도한다', () => {
@@ -102,6 +103,25 @@ describe('portal bookmark category model', () => {
     expect(manager).toContain('이 브라우저에 저장된 북마크 데이터를 읽을 수 없습니다');
     expect(manager).toContain('htmlFor="portal-bookmark-name"');
     expect(manager).toContain('id="portal-bookmark-name"');
-    expect(manager).toContain('aria-pressed={selectedCat === cat.id}');
+    expect(readFileSync(new URL('../src/PortalBookmarkList.tsx', import.meta.url), 'utf8')).toContain('aria-pressed={active}');
+  });
+});
+
+describe('a bookmark the built-in browser added while this page was open', () => {
+  test('is appended once; an item this page saw and removed stays removed', () => {
+    const items = [{ id: 'a', name: 'A' }];
+    const known = new Set(['a', 'removed-here']);
+    const from = [{ id: 'a', name: 'A on disk' }, { id: 'removed-here' }, { id: 'from-browser', name: 'B' }, { id: 'from-browser' }, null, 7, { id: '' }, { name: 'no id' }];
+    const next = appendUnseenPortalItems(items, from, known);
+    expect(next).toEqual([{ id: 'a', name: 'A' }, { id: 'from-browser', name: 'B' }]);
+    // Nothing new: the same array, so the caller can skip a render.
+    expect(appendUnseenPortalItems(next, from, known)).toBe(next);
+    expect(appendUnseenPortalItems(items, undefined, known)).toBe(items);
+  });
+  test('the page names the ids it has seen when it saves, and shows what the save kept', () => {
+    const source = readFileSync(new URL('../src/PortalManager.tsx', import.meta.url), 'utf8');
+    expect(source).toContain("invoke<unknown>('save_portal', { data: safeData, knownItemIds })");
+    expect(source).toContain('listenPortalChanged(');
+    expect(source).toContain('appendUnseenPortalItems(');
   });
 });

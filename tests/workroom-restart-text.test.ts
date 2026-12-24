@@ -27,6 +27,14 @@ test('the batch summary counts what opened, groups the reasons and names the row
   }, r => r.title || r.id);
   expect(text).toBe('2개를 다시 열었습니다 — 작업 세션 목록에서 여세요 · 1개는 첫 요청을 보내기 전에 끝나 저장된 대화가 없습니다 · 배포 정리의 결과를 확인하지 못해 멈췄습니다. 요청을 다시 보내지 않았습니다.');
 });
+test('desk review 3921 ⑥b: one reopened row that this window moves to is named, not sent to the list', () => {
+  const one = { opened: [{ row: { ...row('conversation-0005'), title: '배포 정리' }, sessionId: 'session-new-0005' }], skipped: [], stopped: null };
+  expect(restartBatchSummary(one, r => r.title || r.id, { selecting: true })).toBe('「배포 정리」 대화를 다시 열었습니다 — 그 세션으로 이동합니다.');
+  // Without a session to move to (or a batch) the summary is the list sentence it always was.
+  expect(restartBatchSummary(one, r => r.title || r.id)).toBe('1개를 다시 열었습니다 — 작업 세션 목록에서 여세요.');
+  const two = { opened: [one.opened[0]!, { row: row('conversation-0006'), sessionId: 'session-new-0006' }], skipped: [], stopped: null };
+  expect(restartBatchSummary(two, r => r.title || r.id, { selecting: true })).toBe('2개를 다시 열었습니다 — 작업 세션 목록에서 여세요.');
+});
 test('the banner carries one guide entry and keeps literal colours out of its stylesheet', () => {
   expect(GUIDE_CONTENT['workroom-restart']?.body).toContain('권한 우회 없이');
   const css = readFileSync(new URL('../src/WorkroomRestartBanner.css', import.meta.url), 'utf8');

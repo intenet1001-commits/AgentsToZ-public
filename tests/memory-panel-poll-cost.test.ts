@@ -89,7 +89,9 @@ describe("long-lived sidecar caches stay bounded", () => {
     expect(apiServer).toContain("CLAUDE_SESSION_METADATA_INDEX_MAX = 512");
     expect(apiServer).toContain(".slice(0, CLAUDE_SESSION_METADATA_INDEX_MAX)");
     expect(apiServer).toContain("claudeSessionMetadataCache.delete(sessionId)");
-    const contextUsage = sliceFrom(apiServer, 'if (url.pathname === "/api/context-usage"', '// Codex stores session metadata');
+    // The route answers with readContextUsageSnapshot(), which project_status openSessions also reads (2026-11-07).
+    expect(sliceFrom(apiServer, 'if (url.pathname === "/api/context-usage"', 'catch')).toContain('await readContextUsageSnapshot()');
+    const contextUsage = sliceFrom(apiServer, 'async function readContextUsageSnapshot()', '// Codex stores session metadata');
     expect(contextUsage).toContain(".slice(0, 256)");
   });
 

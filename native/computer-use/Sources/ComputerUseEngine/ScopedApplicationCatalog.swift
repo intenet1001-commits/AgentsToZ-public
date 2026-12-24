@@ -18,16 +18,26 @@ public enum ScopedApplicationCatalog {
               !app.isTerminated else { throw ControlError.refuse("identity-unavailable") }
         return identity
     }
-    @MainActor public static func list(limit: Int = 100) -> [[String: Any]] {
+    /// The public picker and an observation share one verified identity per process.
+    /// For an application grant, other processes are never candidates. Do not inspect them.
+    @MainActor static func entries(limit: Int = 100, only pid: Int32? = nil) -> [(name: String, app: ScopeApplicationIdentity)] {
         let maxCount = max(0, min(100, limit))
-        var entries: [[String: Any]] = []
-        for app in NSWorkspace.shared.runningApplications where entries.count < maxCount {
+        let running: [NSRunningApplication]
+        if let pid {
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return [] }
+            running = [app]
+        } else { running = NSWorkspace.shared.runningApplications }
+        var result: [(String, ScopeApplicationIdentity)] = []
+        for app in running where result.count < maxCount {
             guard let identity = try? identity(pid: app.processIdentifier) else { continue }
-            entries.append(["name": String((app.localizedName ?? identity.bundleId).prefix(100)),
-                            "application": ["bundleId": identity.bundleId, "teamId": identity.teamId,
-                                            "codeHash": identity.codeHash, "pid": identity.pid,
-                                            "processStart": identity.processStart]])
+            result.append((String((app.localizedName ?? identity.bundleId).prefix(100)), identity))
         }
-        return entries
+        return result
+    }
+    @MainActor public static func list(limit: Int = 100) -> [[String: Any]] {
+        entries(limit: limit).map { name, identity in
+            ["name": name, "application": ["bundleId": identity.bundleId, "teamId": identity.teamId,
+              "codeHash": identity.codeHash, "pid": identity.pid, "processStart": identity.processStart] as [String: Any]]
+        }
     }
 }

@@ -24,7 +24,9 @@ export function isCodexLoginUrl(value:string):boolean{
    &&[...p.keys()].every(k=>allowed.includes(k)&&p.getAll(k).length===1)
    &&p.get('scope')==='openid profile email offline_access api.connectors.read api.connectors.invoke'
    &&p.get('response_type')==='code'&&p.get('client_id')==='app_EMoamEEZ73f0CkXaXp7hrann'
-   &&p.get('redirect_uri')==='http://localhost:1455/auth/callback'
+   // Codex 0.177 uses the literal IPv4 loopback address for the same callback.
+   &&(p.get('redirect_uri')==='http://localhost:1455/auth/callback'
+     ||p.get('redirect_uri')==='http://127.0.0.1:1455/auth/callback')
    &&p.get('code_challenge_method')==='S256'&&/^[A-Za-z0-9_-]{43}$/.test(p.get('code_challenge')??'')
    &&/^[A-Za-z0-9_-]{43}$/.test(p.get('state')??'');
  }catch{return false;}

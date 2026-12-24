@@ -244,3 +244,26 @@ grant execute on function public.portmgr_screen_push_sync(text, text[], jsonb) t
 grant execute on function public.portmgr_screen_push_queue(text, text, text, text, text, timestamptz) to service_role;
 grant execute on function public.portmgr_screen_push_status(text) to service_role;
 `;
+
+/**
+ * The relay's request kinds after 2026-11-30: adds `live` (the live-report route already admits it, and the live table's
+ * check refused it — read-only check 2026-11-30) and `workroom` (Workroom activity notices, their own budget apart from
+ * `usage`). `create table if not exists` never changes a table that is already there, so the check is dropped and added
+ * again by name; applying twice is harmless. Identical to supabase/migrations/20261130010000_screen_push_kinds.sql, which a
+ * person applies. Written, not applied.
+ */
+export const SCREEN_PUSH_KINDS_SQL = String.raw`
+alter table public.portmgr_screen_push_requests drop constraint if exists portmgr_screen_push_requests_kind_check;
+alter table public.portmgr_screen_push_requests add constraint portmgr_screen_push_requests_kind_check
+  check (kind in ('register', 'unregister', 'notify', 'fetch', 'command', 'result', 'usage', 'live', 'workroom'));
+`;
+
+/**
+ * The whole relay setup, in order. `SCREEN_PUSH_SQL` alone (the 2026-10-25 migration, already applied live and kept
+ * byte-equal to it) still refuses `live` and `workroom`; a fresh database needs both steps, base first. Every setup path —
+ * a person in the SQL editor, the test kit — applies this list, not one file of it.
+ */
+export const SCREEN_PUSH_SQL_STEPS = [
+  {migration: '20261025010000_screen_push.sql', sql: SCREEN_PUSH_SQL},
+  {migration: '20261130010000_screen_push_kinds.sql', sql: SCREEN_PUSH_KINDS_SQL},
+] as const;

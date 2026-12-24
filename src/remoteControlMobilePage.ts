@@ -1,4 +1,5 @@
 import {mountLanTester} from './mobileTesterLan';
+import {BRAND_MARK_DATA_URI,BRAND_MARK_ICON_DATA_URI} from './brandMarkDataUri';
 import {createProjectCreationIntentStore,projectCreationIntentFingerprint} from './projectLaunchIntent';
 import {createCodexNewConversationIntentStore} from './codexNewConversationIntent';
 import appearanceTokens from './appearanceTokens.css' with {type:'text'};
@@ -6,15 +7,17 @@ import {LAN_XTERM_JS,LAN_XTERM_CSS} from './lanTerminalAssets';
 import { REMOTE_CONTROL_PROTOCOL_VERSION } from './remoteControlCore';
 import {defaultWorkroomRouteAgent,planWorkroomRoute,workroomDeliveryInstruction,workroomRouteConfirmation,workroomRouteUncertainReceipt} from './workroomProjectMention';
 import {legacyRouteRetryConfirmation,legacyRouteRetryHeldReceipt,legacyStartGuard,legacyRouteSuspects,legacyRouteSessionSendConfirmation,legacyRouteSessionSendHeld} from './workroomLegacyStartGuard';
-import {readWorkroomScreen,renderWorkroomScreenLines,workroomScreenAwaitsAnswer,workroomScreenExcerpt} from './workroomRouteDelivery';
+import {readWorkroomScreen,renderWorkroomScreenLines,workroomScreenInputBlock,workroomScreenExcerpt} from './workroomRouteDelivery';
 import {workroomSessionLabels} from './workroomSessionLabel';
 import {communityDeviceLabel} from './workroomDeviceLabel';
-import {opsStatusText,remoteActionErrorHint,remoteControlActionConfirm,remoteControlActionDone,remoteControlActionLabel,remoteProjectStatusLabel,workroomSessionStateLabel} from './remoteControlScreenText';
+import {communityFailureOnPhone,opsStatusText,remoteActionErrorHint,remoteControlActionConfirm,remoteControlActionDone,remoteControlActionLabel,remoteProjectStatusLabel,workroomSessionStateLabel} from './remoteControlScreenText';
+import {communityControlSentences} from './communityControlFailureText';
 import {phoneDateTime} from './phoneTime';
 import {phoneIsOnline,phoneOfflineLabel,phoneOfflineLanNotice} from './phoneNetwork';
 import {remoteProjectMentionClipboard} from './workroomProjectMention';
 import {WORKROOM_AGENT_NAMES} from './workroomPopout';
 import {REMOTE_CONTROL_LAN_PAGE_MESSAGE_BUDGET_BYTES} from './remoteControlLanLimits';
+import {LAN_BINDING_NOTICES,LAN_BINDING_STORAGE_PREFIX,lanBindingClient,lanBindingKit} from './remoteControlLanBinding';
 import {draftAfterWrittenStatus,pendingAfterStatus,submissionStateLabel,SUBMISSION_UNPARSED_MESSAGES,WORKROOM_SUBMISSION_UNSUPPORTED_NOTICE} from './workroomSubmissionClient';
 import {WORKROOM_LAUNCH_SUBMISSION_FEATURE,WORKROOM_SUBMISSION_FEATURE} from './workroomSubmissionProtocol';
 import {COMMUNITY_CONTROL_TERMINAL_ONLY_ERROR} from './agentDialogueControl';
@@ -136,15 +139,28 @@ export function lanWorkroomSubmissionClient(deps:{sha256Hex:(text:string)=>strin
   return {submit,status,receipt,validate,key,read,write,launchStatus,neverStarted,launchKey,readLaunch,writeLaunch};
 }
 
+/**
+ * The few colours this page needs outside CSS — the browser's theme colour, the home-screen manifest and the icon
+ * cannot read a CSS variable. They mirror src/appearanceTokens.css by token name, from the light theme the page draws
+ * (`data-app-theme="gray"`); tests/remote-control-mobile-page-colors.test.ts reads the token file and keeps them equal.
+ * Until 2026-11-09 these were the old navy and teal brand colours, beside a page already drawn in copper.
+ */
+export const LAN_PAGE_THEME = 'gray' as const;
+export const LAN_PAGE_TOKEN_VALUES = Object.freeze({
+  '--bg': '#f3f1ed',
+  '--accent': '#c2410c',
+  '--on-accent': '#ffffff',
+} as const);
+
 export const REMOTE_CONTROL_MOBILE_HTML = `<!doctype html>
-<html lang="ko" data-app-theme="gray">
+<html lang="ko" data-app-theme="${LAN_PAGE_THEME}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="theme-color" content="#07111f" />
+    <meta name="theme-color" content="${LAN_PAGE_TOKEN_VALUES['--bg']}" />
     <meta name="referrer" content="no-referrer" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="manifest" href="/remote/manifest.webmanifest" />
     <link rel="icon" href="/remote/icon.svg" />
     <link rel="stylesheet" href="/remote/styles.css" /><link rel="stylesheet" href="/remote/xterm.css" />
@@ -153,20 +169,24 @@ export const REMOTE_CONTROL_MOBILE_HTML = `<!doctype html>
   <body>
     <main>
       <header>
-        <div class="brand-mark">AZ</div>
+        <img class="brand-mark" src="${BRAND_MARK_DATA_URI}" alt="" aria-hidden="true" />
         <div>
-          <p class="eyebrow">SAME-LAN CONTROL</p>
+          <p class="eyebrow">같은 Wi‑Fi 연결</p>
           <h1 id="host-name">AgentsToZ 원격 제어</h1>
         </div>
         <span id="connection" class="status waiting">연결 중</span>
       </header>
-      <nav class="workspace-tabs" aria-label="작업 공간">
-        <button data-workspace-tab="projects" aria-pressed="true">프로젝트</button>
-        <button data-workspace-tab="workroom" aria-pressed="false">워크룸</button>
-      </nav>
+      <div class="workspace-tabs" role="tablist" aria-label="작업 공간">
+        <button type="button" role="tab" id="workspace-tab-projects" data-workspace-tab="projects" aria-selected="true">프로젝트</button>
+        <button type="button" role="tab" id="workspace-tab-workroom" data-workspace-tab="workroom" aria-selected="false">워크룸</button>
+      </div>
       <section id="intro" class="panel intro">
         <h2>이 Mac과 같은 신뢰 가능한 Wi-Fi에서만 사용하세요</h2>
         <p id="intro-message">QR 연결 정보를 확인하고 있습니다.</p>
+        <div id="intro-actions" class="intro-actions" hidden>
+          <button type="button" id="intro-rescan" data-native-lan-exit="rescan">QR로 다시 연결</button>
+          <button type="button" class="secondary" id="intro-home" data-native-lan-exit="home">처음 화면으로</button>
+        </div>
       </section>
       <section class="toolbar" hidden id="toolbar">
         <button type="button" class="secondary" id="refresh">상태 새로고침</button>
@@ -174,11 +194,11 @@ export const REMOTE_CONTROL_MOBILE_HTML = `<!doctype html>
       </section>
       <section class="panel" id="ops-panel" hidden>
         <h2>아젠투지(OPS)</h2>
-        <p id="ops-status">운영기억 상태를 아직 확인하지 않았습니다.</p>
-        <button type="button" class="secondary" id="ops-refresh" data-action="ops.status" data-available="true">운영기억 상태 확인</button>
-        <button type="button" class="secondary" id="ops-candidates-refresh" data-action="ops.memory.pending" data-available="true">저장 후보 확인</button>
+        <p id="ops-status">아젠투지가 기억하는 내용(운영 기억)을 아직 확인하지 않았습니다.</p>
+        <button type="button" class="secondary" id="ops-refresh" data-action="ops.status" data-available="true">기억 상태 보기</button>
+        <button type="button" class="secondary" id="ops-candidates-refresh" data-action="ops.memory.pending" data-available="true">저장 기다리는 기억 보기</button>
         <button type="button" id="ops-open" data-available="true">아젠투지(OPS) 워크룸 열기</button>
-        <p>후보 접수는 저장이 아닙니다. 같은 Wi-Fi 화면에서는 조회만 가능하며, 저장 승인은 SAS 승인된 개인 포털 또는 Mac OPS 패널에서 진행하세요.</p>
+        <p>AI가 기억해 달라고 올린 내용은 아직 저장된 것이 아닙니다. 이 화면에서는 보기만 할 수 있고, 저장할지는 Mac의 「아젠투지 설정」이나 6자리 코드를 맞춰 연결한 개인 포털에서 정합니다.</p>
         <div id="ops-candidates"></div>
       </section>
       <section class="panel" id="project-create" hidden>
@@ -212,8 +232,8 @@ export const REMOTE_CONTROL_MOBILE_HTML = `<!doctype html>
         <select id="terminal-device" aria-label="워크룸 기기" hidden><option value="">이 기기</option></select>
         <select id="terminal-project" aria-label="터미널 프로젝트"></select>
         <select id="terminal-agent" aria-label="터미널 AI"><option value="codex">Codex CLI</option><option value="claude">Claude Code</option><option value="hermes">Hermes</option><option value="agy">Antigravity</option></select>
-        <details id="terminal-launch-options"><summary id="terminal-launch-summary">실행 옵션 · Bypass ON</summary>
-          <label class="terminal-bypass-label"><input id="terminal-bypass" type="checkbox" checked />Bypass 권한</label>
+        <details id="terminal-launch-options"><summary id="terminal-launch-summary">실행 옵션 · 승인 없이 실행 켜짐</summary>
+          <label class="terminal-bypass-label"><input id="terminal-bypass" type="checkbox" checked />승인 없이 실행 (권한 우회)</label>
           <p>다음에 만드는 터미널에 적용됩니다. 켜면 AI가 개별 승인 없이 도구를 실행합니다. 끄면 CLI의 기존 권한 설정을 따릅니다.</p>
         </details>
         <button id="terminal-start">작업 시작</button><button id="terminal-refresh">작업 세션 새로고침</button>
@@ -278,7 +298,7 @@ const terminalRouteConfirmation=${workroomRouteConfirmation.toString()};
 const terminalDeliveryInstruction=${workroomDeliveryInstruction.toString()};
 const terminalRouteUncertain=${workroomRouteUncertainReceipt.toString()};
 // Reading a receiving session's screen before typing into it (src/workroomRouteDelivery.ts, not a copy).
-const terminalScreenAwaits=${workroomScreenAwaitsAnswer.toString()};
+const terminalScreenAwaits=lines=>(${workroomScreenInputBlock.toString()})(lines)!==null;
 const terminalScreenExcerpt=${workroomScreenExcerpt.toString()};
 const terminalScreenRender=${renderWorkroomScreenLines.toString()};
 const terminalScreenRead=${readWorkroomScreen.toString()};
@@ -294,6 +314,9 @@ const statusLabel=${remoteProjectStatusLabel.toString()};
 const errorNextStep=${remoteActionErrorHint.toString()};
 const sessionStateLabel=${workroomSessionStateLabel.toString()};
 const opsStatusLine=${opsStatusText.toString()};
+// The paired Mac's community refusal, said from the phone's side (its 「이 기기」 is that Mac, not this phone).
+const communityFailureText=${communityFailureOnPhone.toString()};
+const MAC_COMMUNITY_SENTENCES=${JSON.stringify(communityControlSentences())};
 const projectMentionClipboard=${remoteProjectMentionClipboard.toString()};
 // The phone's own network (src/phoneNetwork.ts, shared with the internet portal).
 const phoneOnline=${phoneIsOnline.toString()};
@@ -383,10 +406,18 @@ function terminalRequest(request,group){
   const send=async()=>{
     if(ticket.cancelled)throw terminalCancelled();
     if(group&&group.failed)throw group.cancelled?terminalCancelled():Object.assign(new Error('partial'),{quiet:true});
-    // Reserve starts independently of response latency so close is not trapped
-    // behind a stalled read. The same 180 ms wire spacing still applies.
-    const slot=terminalAdmission.catch(()=>{}).then(async()=>{const delay=terminalNextAt-performance.now();if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay));if(ticket.cancelled)throw terminalCancelled();terminalNextAt=performance.now()+180;});
-    terminalAdmission=slot;await slot;if(ticket.cancelled)throw terminalCancelled();ticket.sent=true;return terminalWireRequest(request);
+    // Pace the transport calls, including a close during an outstanding response.
+    const slot=terminalAdmission.catch(()=>{}).then(async()=>{
+      for(let delay=terminalNextAt-performance.now();delay>0;delay=terminalNextAt-performance.now()){
+        await new Promise(resolve=>setTimeout(resolve,Math.ceil(delay)));
+      }
+      if(ticket.cancelled)throw terminalCancelled();
+      ticket.sent=true;
+      try{return {response:terminalWireRequest(request)};}
+      finally{terminalNextAt=performance.now()+180;}
+    });
+    terminalAdmission=slot;
+    return (await slot).response;
   };
   const result=request.operation==='close'?send():terminalWire.catch(()=>{}).then(send);
   if(request.operation!=='close')terminalWire=result;
@@ -493,7 +524,9 @@ function terminalUseDevice(ref){
     terminalReady(terminalRemoteRows);
     terminalError.textContent=page.hasMore?'이 화면은 '+page.deviceName+'에서 실행됩니다. 프로젝트가 '+page.total+'개라 처음 '+page.projects.length+'개만 보입니다.':'이 화면은 '+page.deviceName+'에서 실행됩니다.';
     return terminalList();
-  }).catch(error=>{if(terminalDevice!==ref)return;terminalError.textContent=error.message;terminalUseDevice('');});
+  }).catch(error=>{if(terminalDevice!==ref)return;
+    const device=terminalDeviceRows.find(row=>row.ref===ref),mac=hostName.textContent==='AgentsToZ 원격 제어'?'':hostName.textContent;
+    terminalError.textContent=communityFailureText(error.message,{mac,peer:device?terminalDeviceLabel(device.name):''},MAC_COMMUNITY_SENTENCES);terminalUseDevice('');});
 }
 function terminalReady(projectRows){
   terminalBindSelection();
@@ -512,7 +545,7 @@ function terminalReady(projectRows){
 }
 const terminalBypass=document.querySelector('#terminal-bypass');
 try{terminalBypass.checked=localStorage.getItem('agentstoz.lan.workroom.bypass')!=='false';}catch{terminalBypass.checked=true;}
-function terminalShowLaunchOptions(){document.querySelector('#terminal-launch-summary').textContent='실행 옵션 · Bypass '+(terminalBypass.checked?'ON':'OFF');}
+function terminalShowLaunchOptions(){document.querySelector('#terminal-launch-summary').textContent='실행 옵션 · 승인 없이 실행 '+(terminalBypass.checked?'켜짐':'꺼짐');}
 terminalBypass.onchange=()=>{terminalShowLaunchOptions();try{localStorage.setItem('agentstoz.lan.workroom.bypass',String(terminalBypass.checked));}catch{}};
 terminalShowLaunchOptions();
 function terminalViewport(){document.querySelector('#terminal-panel').style.setProperty('--workroom-viewport-height',(window.visualViewport?.height||window.innerHeight)+'px');}
@@ -1005,19 +1038,34 @@ try{workspaceTab=localStorage.getItem(WORKSPACE_TAB_STORAGE_KEY)==='workroom'?'w
 function showWorkspaceTab(tab){
   workspaceTab=tab==='workroom'?'workroom':'projects';document.body.dataset.workspaceTab=workspaceTab;
   try{localStorage.setItem(WORKSPACE_TAB_STORAGE_KEY,workspaceTab);}catch{}
-  for(const button of document.querySelectorAll('[data-workspace-tab]'))button.setAttribute('aria-pressed',String(button.dataset.workspaceTab===workspaceTab));
+  // Tabs, not toggles: VoiceOver read the two as switches (device lane 2026-12-21).
+  for(const button of document.querySelectorAll('[data-workspace-tab]'))button.setAttribute('aria-selected',String(button.dataset.workspaceTab===workspaceTab));
   if(workspaceTab==='workroom'&&terminalInstance){requestAnimationFrame(()=>{terminalInstance.refresh(0,terminalInstance.rows-1);});}
   if(workspaceTab==='workroom'&&sessionToken)void terminalDeviceRefresh();
 }
 for(const button of document.querySelectorAll('[data-workspace-tab]'))button.onclick=()=>showWorkspaceTab(button.dataset.workspaceTab);
 showWorkspaceTab(workspaceTab);
 let disconnectInFlight=null;
+/** After 연결 해제 nothing else on this page works: its controls are hidden and disabled, and the intro names the way back.
+ * In an app that listens for them (LANWorkroomView, in its own script world) the two buttons hand over to its QR scanner or
+ * first screen; elsewhere there is no such screen, so only the sentence is shown (device lane 2026-12-21). */
+function showDisconnectedPage(){
+  document.body.dataset.lanSession='ended';
+  for(const control of document.querySelectorAll('main button, main input, main select, main textarea'))if(!control.closest('#intro'))control.disabled=true;
+  // Set by the app's own script (LANWorkroomView) only when it listens for these buttons; an older app or a browser never sets it.
+  const inApp=document.documentElement.dataset.nativeLanExit==='1';
+  introMessage.textContent=inApp
+    ?'이 기기의 연결을 해제했습니다. Mac에서 실행 중인 AI는 계속 실행됩니다. 다시 쓰려면 「QR로 다시 연결」을 누르고 Mac에서 새로 띄운 QR을 찍으세요.'
+    :'이 기기의 연결을 해제했습니다. Mac에서 실행 중인 AI는 계속 실행됩니다. 다시 쓰려면 Mac에서 새 QR을 띄우고 카메라로 찍으세요.';
+  document.querySelector('#intro-actions').hidden=!inApp;
+  intro.hidden=false;
+}
 window.agentstozDisconnect=()=>{
   if(disconnectInFlight)return disconnectInFlight;
   intentionalClose=true;cancelReconnect();
   const closingSocket=socket,closingToken=sessionToken;
   clearSavedSession();sessionToken='';terminalDisconnected();setStatus('연결 해제됨','offline');
-  intro.hidden=false;introMessage.textContent='이 기기의 연결을 해제했습니다. 다시 사용하려면 Mac의 QR로 연결하세요.';
+  showDisconnectedPage();
   disconnectInFlight=new Promise(resolve=>{
     if(!closingSocket||closingSocket.readyState!==WebSocket.OPEN||!closingToken){resolve(false);return;}
     let timer;
@@ -1146,29 +1194,127 @@ let lastCloseCode = 0;
 // from the same browser don't collide.
 const SESSION_STORAGE_KEY = "agentstoz-remote-session-" + location.host;
 
-// The whole point of a resumable session is that a phone paired tonight works in the morning, and
-// sessionStorage cannot deliver that: it dies with the tab, and iOS discards backgrounded tabs on
-// its own. The Mac restoring the session was useless while the phone had already forgotten its
-// half. The token is a bearer credential either way — it lived in web storage before this — and it
-// still expires on the host's own idle/absolute deadlines and can be revoked from the Mac.
-function saveSession() {
-  if (!sessionToken) return;
-  try { localStorage.setItem(SESSION_STORAGE_KEY, sessionToken); } catch {}
-  // Kept in step so a tab open across the change does not read a stale copy back.
-  try { sessionStorage.setItem(SESSION_STORAGE_KEY, sessionToken); } catch {}
-}
-function loadSavedSession() {
+// The pairing is bound to the Mac's identity, not to this address (src/remoteControlLanBinding.ts, embedded as it
+// is). This origin is plain HTTP on a private address: whoever answers here can read what is stored. So what is
+// stored is one half of a secret that is never sent, changes on every reconnect, and is discarded only when the
+// Mac that proved itself says the session is over. A second key, because a tab still running the older page clears
+// the first one when it is displaced.
+const HOST_BINDING_STORAGE_KEY = ${JSON.stringify(LAN_BINDING_STORAGE_PREFIX)} + location.host;
+const LAN_BINDING_NOTICES = ${JSON.stringify(LAN_BINDING_NOTICES)};
+const lanBinding = (${lanBindingClient.toString()})((${lanBindingKit.toString()})(), {
+  protocolVersion: PROTOCOL_VERSION,
+  random: length => crypto.getRandomValues(new Uint8Array(length)),
+  read: () => {
+    try {
+      const stored = localStorage.getItem(HOST_BINDING_STORAGE_KEY);
+      if (stored) return stored;
+    } catch {}
+    try { return sessionStorage.getItem(HOST_BINDING_STORAGE_KEY) || ""; } catch { return ""; }
+  },
+  write: value => {
+    // Local storage is what survives a discarded tab. One copy only: the secret changes on every reconnect, and a
+    // second copy left behind would be read back as an older generation — which the Mac takes for a second holder.
+    try {
+      localStorage.setItem(HOST_BINDING_STORAGE_KEY, value);
+      try { sessionStorage.removeItem(HOST_BINDING_STORAGE_KEY); } catch {}
+      return true;
+    } catch {}
+    // A browser that refuses local storage: the per-tab copy. When that fails too nothing changed, and the record
+    // already stored stays as it is — it is still the one the Mac is on, because nothing is sent after a failed write.
+    try { sessionStorage.setItem(HOST_BINDING_STORAGE_KEY, value); } catch { return false; }
+    try { localStorage.removeItem(HOST_BINDING_STORAGE_KEY); } catch {}
+    return true;
+  },
+  remove: () => {
+    try { localStorage.removeItem(HOST_BINDING_STORAGE_KEY); } catch {}
+    try { sessionStorage.removeItem(HOST_BINDING_STORAGE_KEY); } catch {}
+  },
+});
+// Set when this page has already explained why it stopped; the close that follows neither clears nor retries.
+let lanBindingHalted = false;
+
+// What an older page left behind: the session token itself, a bearer credential. Read once, to prove knowledge of it
+// to the Mac without sending it; removed as soon as the session is bound.
+function loadLegacySession() {
   try {
     const stored = localStorage.getItem(SESSION_STORAGE_KEY);
     if (stored) return stored;
   } catch {}
-  // A session paired before this change still lives in the per-tab store; adopt it once.
   try { return sessionStorage.getItem(SESSION_STORAGE_KEY) || ""; } catch { return ""; }
+}
+// lanBinding.accept() has stored the pairing by the time this runs. A phone paired tonight still works in the
+// morning: the record lives in local storage, and the Mac keeps its half for 30 days.
+function saveSession() {
+  if (!sessionToken || lanBinding.savedToken() !== sessionToken) return;
+  try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
+  try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
+}
+// The session token of the saved pairing ('' when there is none): which session the remembered choices belong to.
+// For a bound session it is an identifier, not something that resumes anything.
+function loadSavedSession() {
+  return lanBinding.savedToken() || loadLegacySession();
 }
 function clearSavedSession() {
   terminalForgetSelection();
+  lanBinding.forget();
   try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
   try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
+}
+// A device that merely holds the Mac's address can close a socket or send an error. Only the Mac that proved
+// itself on this connection gets to end the stored pairing.
+function clearSavedSessionIfProved() {
+  if (lanBinding.authenticated()) clearSavedSession();
+}
+// What to say when reconnecting is given up while a pairing pinned to the Mac is stored ('' when none is: an older
+// page's token, not yet upgraded, is still dropped as it always was). A dropped socket is not a revocation; such a
+// pairing is forgotten on the Mac's proved word or by pairing again, never because nobody answered.
+function pinnedPairingKeptNotice() {
+  return lanBinding.savedToken() ? LAN_BINDING_NOTICES.unreachable : "";
+}
+// What an error means when it was said before the Mac proved itself on this connection. The text is this page's,
+// chosen by code: whatever the responder wrote is not shown, because anything at this address can write it. The
+// codes are the refusals a real Mac gives at this point that a person can act on; the rest get the last line.
+function unprovedErrorText(code) {
+  if (code === "INVALID_PAIRING") return "QR 연결 정보가 올바르지 않습니다.";
+  if (code === "PAIRING_EXPIRED") return "QR 연결 시간이 만료되었습니다.";
+  if (code === "SESSION_LIMIT") return "이 Mac에 연결된 휴대폰이 너무 많습니다. Mac에서 쓰지 않는 연결을 먼저 해제하세요.";
+  if (code === "REMOTE_CONTROL_DISABLED") return "Mac에서 원격 제어가 꺼져 있습니다.";
+  if (code === "GATEWAY_UNAVAILABLE") return "Mac이 프로젝트 목록을 불러오지 못했습니다.";
+  if (code === "RESUME_SUPERSEDED") return "다른 연결이 먼저 다시 연결했습니다.";
+  if (code === "RATE_LIMITED") return "원격 제어 요청이 너무 빠릅니다.";
+  return "Mac에 연결하지 못했습니다.";
+}
+// The Mac moved this session to another connection without ending it (close 1000 with no session.closed before it):
+// another tab of this phone, or a device holding a copy of what is stored here. Kept, not cleared — reconnecting
+// from here is what lets the Mac notice two holders — and not retried, or two tabs would take turns forever.
+function lanSessionMoved() {
+  sessionToken = "";
+  setStatus("연결 종료", "offline");
+  introMessage.textContent = LAN_BINDING_NOTICES.moved;
+  intro.hidden = false;
+}
+// The handshake stopped for a reason the person should read. Nothing is retried: reloading asks the Mac again.
+function lanBindingStopped(step) {
+  const ended = step.kind === "ended";
+  // Another tab changed what is stored while this one was reconnecting. The pairing is that tab's now; kept as it is.
+  const moved = step.kind === "moved";
+  terminalDisconnected();
+  sessionToken = "";
+  setBusy(false);
+  cancelReconnect();
+  setStatus(ended || moved ? "연결 종료" : step.kind === "storage-failed" ? "저장 실패" : "Mac 확인 실패", "offline");
+  introMessage.textContent = moved ? LAN_BINDING_NOTICES.moved : step.kind === "storage-failed" ? LAN_BINDING_NOTICES.storage : LAN_BINDING_NOTICES[step.notice];
+  intro.hidden = false;
+  // An "ended" step was said by the paired Mac (or, for a pairing not yet upgraded, changes nothing a device at
+  // this address could not already do) and the client has dropped its record; the older copy goes with it.
+  if (ended) {
+    terminalForgetSelection();
+    try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
+    try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
+  }
+  lanBindingHalted = true;
+  intentionalClose = true;
+  try { socket.close(); } catch {}
 }
 
 function reconnectDelay() {
@@ -1216,8 +1362,12 @@ function scheduleReconnect() {
   if (!phoneOnline()) { waitForPhoneNetwork(true); return; }
   if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
     setStatus("연결 실패", "offline");
-    introMessage.textContent = "여러 번 재연결을 시도했지만 Mac에 연결할 수 없습니다. QR을 다시 스캔하세요.";
     intro.hidden = false;
+    // A pairing pinned to the Mac is kept: five unanswered attempts prove nothing (a sleeping Mac does this, and so
+    // does any device at the address that drops the socket). Only the retrying stops.
+    const kept = pinnedPairingKeptNotice();
+    if (kept) { introMessage.textContent = kept; return; }
+    introMessage.textContent = "여러 번 재연결을 시도했지만 Mac에 연결할 수 없습니다. QR을 다시 스캔하세요.";
     clearSavedSession();
     return;
   }
@@ -1661,7 +1811,7 @@ function handleActionResult(message) {
     }
     if(message.opsCandidates){
       const container=document.querySelector("#ops-candidates");container.replaceChildren();
-      if(!message.opsCandidates.candidates.length){const empty=document.createElement("p");empty.textContent="검토할 OPS 운영기억 후보가 없습니다.";container.append(empty);}
+      if(!message.opsCandidates.candidates.length){const empty=document.createElement("p");empty.textContent="저장을 기다리는 기억이 없습니다.";container.append(empty);}
       for(const candidate of message.opsCandidates.candidates){const article=document.createElement("article"),title=document.createElement("strong"),body=document.createElement("p"),evidence=document.createElement("small");title.textContent=candidate.title;body.textContent=candidate.body;evidence.textContent="근거: "+candidate.evidence;article.append(title,body,evidence);container.append(article);}
       notify(done);return;
     }
@@ -1788,14 +1938,12 @@ function connect() {
     return;
   }
   intentionalClose = false;
+  lanBindingHalted = false;
   const wsProtocol = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(wsProtocol + "//" + location.host + "/remote/ws");
   socket.addEventListener("open", () => {
-    socket.send(JSON.stringify({
-      type: "controller.pair",
-      protocolVersion: PROTOCOL_VERSION,
-      token: pairToken,
-    }));
+    // pairing.begin: the QR token keys the exchange and stays on this phone (the older controller.pair sent it).
+    socket.send(JSON.stringify(lanBinding.beginPairing(pairToken)));
     pairToken = "";
   });
   socket.addEventListener("message", (event) => {
@@ -1803,16 +1951,22 @@ function connect() {
     try { message = JSON.parse(String(event.data)); }
     catch { setStatus("응답 오류", "offline"); socket.close(); return; }
     if(message.type === "terminal.result"){terminalReply(message);return;}
+    const step = lanBinding.receive(message);
+    if (step.send) socket.send(JSON.stringify(step.send));
+    if (step.kind === "wait") return;
+    if (step.kind !== "pass") { lanBindingStopped(step); return; }
     if (message.type === "error" && message.code === "PROTOCOL_MISMATCH") {
       setStatus("버전 불일치", "offline");
       introMessage.textContent = "Mac의 AgentsToZ 앱을 업데이트한 뒤 QR을 다시 스캔하세요.";
       intro.hidden = false;
       intentionalClose = true;
-      clearSavedSession();
+      lanBindingHalted = true;
       socket.close();
       return;
     }
     if (message.type === "session.ready" || message.type === "session.restored") {
+      // Kept only when the Mac proved it holds the QR on this connection.
+      if (!lanBinding.accept(message)) { lanBindingStopped({ kind: "wrong-host", notice: "wrongHostPairing" }); return; }
       testerSupported=false;
       sessionToken = message.sessionToken;
       terminalReady(message.projects||[]);
@@ -1852,8 +2006,10 @@ function connect() {
       sessionToken = "";
       setBusy(false);
       setStatus("연결 종료", "offline");
-      clearSavedSession();
-      notify(message.reason || message.message || "연결이 종료되었습니다.");
+      // Asked before the clearing below, which also forgets that this connection was proved.
+      const proved = lanBinding.authenticated();
+      clearSavedSessionIfProved();
+      notify(proved ? (message.reason || message.message || "연결이 종료되었습니다.") : message.type === "error" ? unprovedErrorText(message.code) : "연결이 종료되었습니다.");
       intentionalClose = true;
     }
   });
@@ -1863,11 +2019,13 @@ function connect() {
     cancelEnumerationRetry();
     lastCloseCode = event.code;
     setBusy(false);
+    if (lanBindingHalted) { lanBindingHalted = false; sessionToken = ""; return; }
+    if (!intentionalClose && event.code === 1000 && lanBinding.authenticated()) { lanSessionMoved(); return; }
     if (intentionalClose || event.code === 1000 || event.code === 1001 || event.code === 1008) {
       // Intentional close or explicit session end — don't reconnect
       sessionToken = "";
       setStatus("연결 종료", "offline");
-      clearSavedSession();
+      clearSavedSessionIfProved();
       notify(closeReasonMessage(event.code));
       return;
     }
@@ -1878,46 +2036,62 @@ function connect() {
 }
 
 function attemptReconnect() {
-  const saved = loadSavedSession();
-  if (!saved) {
+  // session.resume: a handle and a fresh public key. The older session.restore sent the token itself to whoever
+  // answered at this address; a token an older page stored is used here only to key the proof that upgrades it.
+  const resume = lanBinding.beginResume(loadLegacySession());
+  if (!resume) {
     setStatus("QR 필요", "offline");
     introMessage.textContent = "저장된 세션이 없습니다. Mac의 AgentsToZ 앱에서 QR을 스캔하세요.";
     intro.hidden = false;
     return;
   }
   intentionalClose = false;
+  lanBindingHalted = false;
   const wsProtocol = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(wsProtocol + "//" + location.host + "/remote/ws");
   socket.addEventListener("open", () => {
-    socket.send(JSON.stringify({
-      type: "session.restore",
-      protocolVersion: PROTOCOL_VERSION,
-      sessionToken: saved,
-    }));
+    socket.send(JSON.stringify(resume));
   });
   socket.addEventListener("message", (event) => {
     let message;
     try { message = JSON.parse(String(event.data)); }
     catch { setStatus("응답 오류", "offline"); socket.close(); return; }
     if(message.type === "terminal.result"){terminalReply(message);return;}
+    const step = lanBinding.receive(message);
+    if (step.send) socket.send(JSON.stringify(step.send));
+    if (step.kind === "wait") return;
+    if (step.kind !== "pass") { lanBindingStopped(step); return; }
     if (message.type === "error" && message.code === "PROTOCOL_MISMATCH") {
+      // This page came from the Mac, so a mismatch means the tab outlived an update: a reload fetches the new page.
       setStatus("버전 불일치", "offline");
-      introMessage.textContent = "Mac의 AgentsToZ 앱을 업데이트한 뒤 QR을 다시 스캔하세요.";
+      introMessage.textContent = "Mac의 AgentsToZ 앱을 업데이트한 뒤 이 화면을 새로 고치세요.";
       intro.hidden = false;
       intentionalClose = true;
-      clearSavedSession();
+      lanBindingHalted = true;
       socket.close();
       return;
     }
-    if (message.type === "error" && (message.code === "SESSION_EXPIRED" || message.code === "SESSION_INVALID")) {
+    if (message.type === "error" && (message.code === "SESSION_EXPIRED" || message.code === "SESSION_INVALID") && lanBinding.hostProved()) {
       setStatus("세션 만료", "offline");
       introMessage.textContent = "이전 세션이 만료되었습니다. Mac의 AgentsToZ 앱에서 QR을 다시 스캔하세요.";
       intro.hidden = false;
       intentionalClose = true;
+      lanBindingHalted = true;
       clearSavedSession();
       return;
     }
+    if (message.type === "error" && !lanBinding.authenticated()) {
+      // Said before any session was attached: it ends nothing and is not proof of anything. Shown, and kept.
+      setStatus("연결 오류", "offline");
+      introMessage.textContent = unprovedErrorText(message.code) + " 저장된 연결 정보는 지우지 않았습니다. 이 화면을 새로 고치면 다시 시도합니다.";
+      intro.hidden = false;
+      intentionalClose = true;
+      lanBindingHalted = true;
+      try { socket.close(); } catch {}
+      return;
+    }
     if (message.type === "session.restored") {
+      if (!lanBinding.accept(message)) { lanBindingStopped({ kind: "wrong-host", notice: "wrongHost" }); return; }
       testerSupported=false;
       sessionToken = message.sessionToken;
       terminalReady(message.projects||[]);
@@ -1955,8 +2129,10 @@ function attemptReconnect() {
       sessionToken = "";
       setBusy(false);
       setStatus("연결 종료", "offline");
-      clearSavedSession();
-      notify(message.reason || message.message || "연결이 종료되었습니다.");
+      // Asked before the clearing below, which also forgets that this connection was proved.
+      const proved = lanBinding.authenticated();
+      clearSavedSessionIfProved();
+      notify(proved ? (message.reason || message.message || "연결이 종료되었습니다.") : message.type === "error" ? unprovedErrorText(message.code) : "연결이 종료되었습니다.");
       intentionalClose = true;
     }
   });
@@ -1966,10 +2142,18 @@ function attemptReconnect() {
     cancelEnumerationRetry();
     lastCloseCode = event.code;
     setBusy(false);
+    if (lanBindingHalted) { lanBindingHalted = false; sessionToken = ""; return; }
+    if (!lanBinding.authenticated() && !intentionalClose && (event.code === 1000 || event.code === 1001 || event.code === 1008)) {
+      // Closed on purpose before proving anything: not what the paired Mac does to a phone it knows.
+      lanBindingStopped({ kind: "wrong-host", notice: "wrongHost" });
+      lanBindingHalted = false;
+      return;
+    }
+    if (!intentionalClose && event.code === 1000 && lanBinding.authenticated()) { lanSessionMoved(); return; }
     if (intentionalClose || event.code === 1000 || event.code === 1001 || event.code === 1008) {
       sessionToken = "";
       setStatus("연결 종료", "offline");
-      clearSavedSession();
+      clearSavedSessionIfProved();
       return;
     }
     // Unexpected close — schedule another reconnect attempt
@@ -2008,11 +2192,13 @@ export const REMOTE_CONTROL_MOBILE_CSS = (appearanceTokens as unknown as string)
 [hidden]{display:none!important;}
 .workspace-tabs{display:flex;gap:6px;margin-bottom:18px;padding:5px;border:1px solid var(--border);border-radius:14px;background:var(--panel);}
 .workspace-tabs button{flex:1;min-height:44px;background:transparent;color:inherit;border:0;border-radius:10px;font:inherit;}
-.workspace-tabs button[aria-pressed="true"]{background:var(--mint);color:var(--on-accent);font-weight:750;}
+.workspace-tabs button[aria-selected="true"]{background:var(--accent);color:var(--on-accent);font-weight:750;}
+body[data-lan-session="ended"] :is(.workspace-tabs,#toolbar,#ops-panel,#project-create,#filter,#error-log,#tester-panel,#projects,#terminal-panel){display:none !important;}
+.intro-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;}.intro-actions[hidden]{display:none;}.intro-actions button{min-height:44px;}
 body[data-workspace-tab="projects"] #terminal-panel,body[data-workspace-tab="workroom"] #projects,body[data-workspace-tab="workroom"] #filter,body[data-workspace-tab="workroom"] #project-create,body[data-workspace-tab="workroom"] #tester-panel{display:none;}
-.workroom-open{width:100%;min-height:44px;background:var(--mint);color:var(--on-accent);border:0;border-radius:12px;font:inherit;font-weight:750;}
+.workroom-open{width:100%;min-height:44px;background:var(--accent);color:var(--on-accent);border:0;border-radius:12px;font:inherit;font-weight:750;}
 .project-mention-copy{width:100%;min-height:44px;margin-top:8px;border:1px solid var(--border);border-radius:12px;background:transparent;color:var(--ink);font:inherit;font-weight:700;}
-button:focus-visible{outline:3px solid var(--mint);outline-offset:3px;}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:3px;}
 /* iOS focuses the remember draft. Keep editable controls at 16px so focus does
    not zoom/crop the Workroom; do not disable the user's pinch zoom. */
 #terminal-panel{min-width:0;padding:16px;border-radius:20px;margin-top:16px;overflow-wrap:anywhere;}
@@ -2023,7 +2209,7 @@ button:focus-visible{outline:3px solid var(--mint);outline-offset:3px;}
 #terminal-panel textarea{display:block;box-sizing:border-box;min-height:64px;max-height:40vh;resize:vertical;font-family:inherit;line-height:1.45;}
 #terminal-panel .terminal-keys{display:flex;flex-wrap:wrap;gap:0;margin-top:4px;}
 #terminal-panel .terminal-close{border-color:var(--danger);color:var(--danger);}
-#terminal-route button{max-width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--mint);border-radius:999px;background:var(--accent-soft);color:var(--ink);overflow-wrap:anywhere;}
+#terminal-route button{max-width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--accent);border-radius:999px;background:var(--accent-soft);color:var(--ink);overflow-wrap:anywhere;}
 #terminal-route-agent-field{display:grid;gap:2px;margin:4px 0;font-size:14px;color:var(--ink-2);}
 #terminal-mentions{display:grid;gap:4px;max-height:220px;margin:6px 0;padding:6px;border:1px solid var(--line-2);border-radius:12px;background:var(--bg);overflow:auto;}
 #terminal-mentions button{width:100%;margin:0;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:var(--ink);text-align:left;overflow-wrap:anywhere;}
@@ -2033,13 +2219,13 @@ button:focus-visible{outline:3px solid var(--mint);outline-offset:3px;}
 #terminal-panel .terminal-bypass-label{display:flex;align-items:center;gap:10px;min-height:44px;font-size:16px;}
 #terminal-panel #terminal-bypass{width:22px;height:22px;min-height:22px;margin:0;flex:none;}
 #terminal-launch-options p{font-size:13px;line-height:1.5;color:var(--ink-2);}#terminal-panel #terminal-error{color:var(--danger);font-size:12px;}#terminal-submission{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;}#terminal-submission[hidden]{display:none;}#terminal-submission p{flex:1 1 100%;margin:0;color:var(--ink-2);}
-:root {color-scheme:light;font-family:var(--font-sans);background:var(--bg);color:var(--ink);--mint:var(--accent);--panel:var(--surface);--border:var(--line-2);}
+:root {color-scheme:light;font-family:var(--font-sans);background:var(--bg);color:var(--ink);--panel:var(--surface);--border:var(--line-2);}
 * { box-sizing: border-box; }
 body { margin:0;min-height:100dvh;background:var(--bg); }
 /* 좌/우 inset도 본다 — 가로 모드에서 노치 쪽 ~47px가 본문을 덮었다. */
 main { width: min(760px, 100%); margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right, 0px)) calc(44px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left, 0px)); }
 header { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; margin-bottom: 24px; }
-.brand-mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: var(--mint); color: var(--on-accent); font-weight: 900; }
+.brand-mark { display: block; width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
 .eyebrow { margin: 0 0 3px; color: var(--ink-3); font-size: 10px; font-weight: 800; letter-spacing: .16em; }
 h1 { margin: 0; font-size: 18px; }
 .status { padding: 7px 10px; border-radius: 99px; font-size: 11px; font-weight: 800; }
@@ -2063,7 +2249,7 @@ h1 { margin: 0; font-size: 18px; }
 .filter:not([hidden]) { display: grid; }
 .filter label { color: var(--ink-3); font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 .filter input, .filter select { min-height: 44px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--bg-input); color: var(--ink); font-size: 16px; }
-.filter input:focus, .filter select:focus { outline: 2px solid var(--mint); outline-offset: 1px; }
+.filter input:focus, .filter select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .filter span { color: var(--ink-3); font-size: 11px; font-weight: 700; }
 .errors { margin-bottom: 14px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--danger-soft); padding: 12px 14px; }
 .errors-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -2075,7 +2261,7 @@ h1 { margin: 0; font-size: 18px; }
 .error-message { margin: 3px 0 0; color: var(--danger); font-size: 14px; font-weight: 650; line-height: 1.45; }
 .error-code { margin: 4px 0 0; color: var(--danger); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 .error-paths { margin: 6px 0 0; padding-left: 16px; color: var(--danger); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.6; word-break: break-all; }
-.error-hint { margin: 6px 0 0; color: var(--accent); font-size: 13px; font-weight: 650; line-height: 1.45; }
+.error-hint { margin: 6px 0 0; color: var(--ink-2); font-size: 13px; font-weight: 650; line-height: 1.45; }
 /* 워크트리 묶음 — 어느 프로젝트의 워크트리인지 화면에서 읽히게 한다.
    규칙 정본은 src/remoteControlWorktreeGrouping.ts 이고 인터넷 포털도 같은 모양을 쓴다. */
 .worktree-group { display: grid; gap: 12px; padding: 12px; border: 1px dashed rgb(var(--accent-rgb) / .22); border-radius: 22px; background: rgb(var(--accent-rgb) / .035); }
@@ -2092,7 +2278,7 @@ h1 { margin: 0; font-size: 18px; }
 .actions-first button { border: 1px solid rgb(var(--accent-rgb) / .34); background: rgb(var(--accent-rgb) / .13); color: var(--accent); }
 .actions-reopen button { border: 1px solid rgb(var(--violet-rgb) / .3); background: rgb(var(--violet-rgb) / .1); color: var(--violet); }
 .actions-git button { border: 1px solid rgb(var(--accent-rgb) / .24); background: rgb(var(--accent-rgb) / .08); color: var(--accent); }
-button { min-height: 44px; border: 0; border-radius: 12px; background: var(--mint); color: var(--on-accent); font-weight: 850; font-size: 13px; cursor: pointer; }
+button { min-height: 44px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-weight: 850; font-size: 13px; cursor: pointer; }
 button.secondary { padding: 0 14px; border: 1px solid var(--line-2); background: var(--bg-input); color: var(--ink-2); }
 button:disabled { opacity: .38; cursor: not-allowed; }
 .empty { padding: 24px; border: 1px dashed var(--line-2); border-radius: 18px; color: var(--ink-2); text-align: center; }
@@ -2112,17 +2298,14 @@ export const REMOTE_CONTROL_MOBILE_MANIFEST = JSON.stringify({
   start_url: '/remote/',
   scope: '/remote/',
   display: 'standalone',
-  background_color: '#07111f',
-  theme_color: '#07111f',
+  background_color: LAN_PAGE_TOKEN_VALUES['--bg'],
+  theme_color: LAN_PAGE_TOKEN_VALUES['--bg'],
   icons: [{ src: '/remote/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
 });
 
-export const REMOTE_CONTROL_MOBILE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#07111f"/>
-  <path d="M147 120h218a42 42 0 0 1 42 42v142a42 42 0 0 1-42 42H147a42 42 0 0 1-42-42V162a42 42 0 0 1 42-42Z" fill="#5eead4"/>
-  <path d="M198 392h116M256 346v46" stroke="#5eead4" stroke-width="28" stroke-linecap="round"/>
-  <circle cx="182" cy="233" r="27" fill="#07111f"/>
-  <path d="M302 211v44m-22-22h44" stroke="#07111f" stroke-width="20" stroke-linecap="round"/>
+// The same 「AZ」 mark as the page header (.brand-mark) and the app icons (scripts/render-brand-mark.py).
+export const REMOTE_CONTROL_MOBILE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 512 512">
+  <image width="512" height="512" href="${BRAND_MARK_ICON_DATA_URI}" xlink:href="${BRAND_MARK_ICON_DATA_URI}"/>
 </svg>`;
 
 export type RemoteControlMobileAsset = {

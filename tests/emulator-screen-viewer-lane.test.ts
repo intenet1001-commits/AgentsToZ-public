@@ -338,7 +338,7 @@ describe('check-ui.py --screen-gestures', () => {
     const script = readFileSync(checkUi, 'utf8');
     expect(script).toContain('command(build_args(derived), timeout=900 if device else 600, log="build.log")');
     expect(script).toContain('timeout=480, log="boot.log"');
-    expect(script).toContain('"-resultBundlePath", str(result), *only_boundary], timeout=600, log="test.log", allow_failure=True)');
+    expect(script).toContain('"-resultBundlePath", str(result), *selection], timeout=600, log="test.log", allow_failure=True)');
   });
 
   test('the unmeasured combined ios-ui budget keeps viewer tests in the opt-in J2 lane', () => {

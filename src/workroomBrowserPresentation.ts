@@ -1,5 +1,5 @@
 import {appLocale,readAppLanguage,type Lang} from './i18n';
-import type {BrowserActivity,BrowserOwner,BrowserReceipt,BrowserWaiting} from './workroomBrowserProtocol';
+import type {BrowserActing,BrowserActivity,BrowserAgentOperation,BrowserDialog,BrowserOwner,BrowserReceipt,BrowserWaiting,BrowserWorkspace} from './workroomBrowserProtocol';
 import type {BrowserErrorCode} from './workroomBrowserErrorCodes';
 
 /**
@@ -39,7 +39,7 @@ export interface BrowserMessage {
 }
 
 /** What a button does. The component maps the action to its own handler; this module never calls anything. */
-export type BrowserActionKind='handoff'|'take'|'reconnect'|'retry-grant'|'close-popup'|'settle'|'retry-connect'|'open-address';
+export type BrowserActionKind='handoff'|'take'|'reconnect'|'retry-grant'|'close-popup'|'settle'|'retry-connect'|'open-address'|'approve'|'pick-file';
 export interface BrowserAction {
   action:BrowserActionKind;
   group:'owner'|'waiting'|'activity';
@@ -54,12 +54,14 @@ export interface BrowserAction {
 
 export interface BrowserControlView {
   tone:BrowserTone;
-  /** The state line: 「직접 사용 중」, 「AI가 사용 중」… Always a key, never a sentence. */
+  /** The state line: 「내가 사용 중」, 「AI가 사용 중」… Always a key, never a sentence. */
   labelKey:BrowserCopyKey;
   labelGroup:'owner';
   /** The dimmed detail beside the label (the last activity, or why the verb is off). The last activity also carries
    *  when it happened, and whether the page named its element (else the component says so instead of printing 「」). */
-  detail:{group:'owner'|'activity';textKey:BrowserCopyKey;params?:BrowserParams;named?:boolean;time?:string;timeTitle?:string}|null;
+  detail:{group:'owner'|'activity';textKey:BrowserCopyKey;params?:BrowserParams;named?:boolean;time?:string;timeTitle?:string;
+    /** The AI's request in flight (r4): the sentence says what it is doing now, and `tab` names an AI background tab it runs in. */
+    acting?:true;tab?:string}|null;
   message:BrowserMessage;
   primary:BrowserAction|null;
   secondary:BrowserAction|null;
@@ -89,15 +91,27 @@ export interface BrowserControlInput {
   blockedAt?:number|null;
   /** A refusal already classified by C1 (`classifyWorkroomBrowserError`). */
   errorCode?:BrowserErrorCode|null;
+  /** When that refusal was seen (r5). An error older than an open wait is stale: the wait outranks it until it ends.
+   *  Without a time an error counts as older than any wait, except a failed connect, which always stays first. */
+  errorAt?:number|null;
+  /** A page dialog other than an alert (confirm, prompt, beforeunload) is open (r5): the wait is a question to answer. */
+  dialog?:boolean;
   /** The grant could not be made: the AI keeps the page without one, and nothing is retried automatically. */
   grantFailed?:boolean;
   /** The handoff message is in the composer and waiting to be sent. */
   handoffReady?:boolean;
   /** One of our own calls is in flight. */
   busy?:boolean;
+  /** The verb the person pressed whose call is that one in flight (Q7). 「직접 하기」 then reads as the take it is — the
+   *  transition line and a spinning button — never as 「이전 동작을 마치는 중입니다」 about the press just made. */
+  pressed?:BrowserActionKind|null;
   /** The connect (not a navigation) failed and may be finished again. */
   connectFailed?:boolean;
   activity?:readonly BrowserActivity[];
+  /** The agent request the host is running now (`workspace.acting`, local UI only). */
+  acting?:BrowserActing|null;
+  /** r8: the person took the page to sign in for the AI (`workspace.returnTo`). */
+  returnTo?:{reason:'login';at:number}|null;
   now?:number;
   lang?:Lang;
 }
@@ -129,17 +143,35 @@ const disabledReason=(input:BrowserControlInput,unknownReceipt:boolean):BrowserC
  * The whole bar as one decision. Deterministic: the same input always yields the same view, so the screen checks and
  * these unit tests fix the matrix of owner × source × message × receipt.
  */
+/** The request the bar's 「허용」 allows: a paused sensitive action or a paused file. Every surface that shows the bar (the
+ * Workroom frame and the 「브라우저」 hub) wires its approve verb from this, so a wait that offers 「허용」 always has one. */
+export function browserApprovalRequestId(waiting:Pick<BrowserWaiting,'approve'|'file'>|null|undefined):string|null{
+  return (waiting?.approve??waiting?.file)?.requestId??null;
+}
+/** The bar as it reads once its dismissible message was closed: every dismissible notice's cause is taken out, so the
+ * next message (or the plain owner line) shows. Nothing in the workspace changes. */
+export function browserControlDismissedInput(input:BrowserControlInput):BrowserControlInput{
+  return {...input,errorCode:null,connectFailed:false,handoffReady:false,fileNotice:false,blockedAt:null,returnTo:null};
+}
+/** What a dismissal is remembered against, beyond the sentence itself: a new sign-in takeover shows its note again. */
+export function browserControlDismissStamp(input:BrowserControlInput,view:BrowserControlView):string{
+  return view.message.kind==='blocked'?String(input.blockedAt??''):view.message.textKey==='signInReturn'?String(input.returnTo?.at??''):'';
+}
 export function browserControlView(input:BrowserControlInput):BrowserControlView{
   const connection=input.connection??'connected';
-  const owner:BrowserOwner=connection==='disconnected'?'disconnected':input.owner;
+  // The person's own 「직접 하기」 is in flight: the page is being taken, as when the host already says 'taking'.
+  const ownTake=!!input.busy&&input.pressed==='take'&&input.owner==='agent';
+  const owner:BrowserOwner=connection==='disconnected'?'disconnected':ownTake?'taking':input.owner;
   const unknownReceipt=input.receipt?.state==='unknown';
   const unverified=input.source==='chrome'&&input.profileVerification==='unverified'&&owner!=='disconnected';
   const humanControlsEnabled=owner==='human'&&connection==='connected';
   const showTake=owner==='agent'||owner==='taking'||owner==='observing';
   const reason=disabledReason(input,unknownReceipt);
 
+  // While the take itself runs ('taking') the button is off without a reason: the line already says what is happening,
+  // and 「이전 동작」 would name the person's own press. Only another call in flight gives that reason.
   const take=(primary:boolean,disabled=owner==='taking'||!!input.busy):BrowserAction=>
-    ({action:'take',group:'owner',labelKey:'takeOver',disabled,...(disabled?{disabledReasonKey:'disabledBusy' as const}:{}),tone:'neutral',primary});
+    ({action:'take',group:'owner',labelKey:'takeOver',disabled,...(disabled&&owner!=='taking'?{disabledReasonKey:'disabledBusy' as const}:{}),tone:'neutral',primary});
   const handoff=(primary=true):BrowserAction=>
     ({action:'handoff',group:'owner',labelKey:'handToAi',disabled:!!reason||owner==='observing',
       ...(reason??owner==='observing'?{disabledReasonKey:reason??'disabledBusy' as const}:{}),tone:'ai',primary});
@@ -155,13 +187,19 @@ export function browserControlView(input:BrowserControlInput):BrowserControlView
   let tone:BrowserTone=unverified?'warn':OWNER_TONE[owner];
   let message:BrowserMessage={kind:'owner',tone,group:'owner',textKey:labelKey,role:'status',dismissible:false};
   const last=lastActivity(input.activity),lang=input.lang??readAppLanguage();
-  let detail:BrowserControlView['detail']=owner==='agent'&&last?{group:'activity',textKey:receiptSentenceKey(last),params:{target:targetName(last),role:last.target?.role??''},
+  const step=browserActingStep(input.acting,{owner,now:input.now});
+  let detail:BrowserControlView['detail']=step?{group:'activity',textKey:step.textKey,params:step.params,named:step.named,acting:true,...(step.tab?{tab:step.tab}:{})}
+    :owner==='agent'&&last?{group:'activity',textKey:receiptSentenceKey(last),params:{target:targetName(last),role:last.target?.role??''},
     named:!!targetName(last),time:browserRelativeTime(last.at,{now:input.now,lang}),timeTitle:browserAbsoluteTime(last.at,lang)}
-    :reason?{group:'owner',textKey:reason}:null;
+    // The take running now is not 「이전 동작」: no busy reason beside 「AI의 마지막 동작을 마치는 중…」.
+    :reason&&!(owner==='taking'&&reason==='disabledBusy')?{group:'owner',textKey:reason}:null;
 
   // Priority, highest first. Each branch may also change the verbs, because what a person should press is part of the
-  // same decision as what the bar says.
-  if(input.errorCode){
+  // same decision as what the bar says. r5: an open wait (request-human, the sensitive gate, a page dialog) outranks an
+  // error seen before it began — a stale refusal must not hide what the AI is waiting for — but not a failed connect.
+  const staleError=!!input.errorCode&&!!input.waiting&&!input.connectFailed&&owner!=='disconnected'
+    &&!(typeof input.errorAt==='number'&&input.errorAt>input.waiting.at);
+  if(input.errorCode&&!staleError){
     message={kind:'error',tone:'danger',group:'owner',textKey:'',errorCode:input.errorCode,role:'alert',dismissible:true};
     tone='danger';
     if(input.connectFailed)primary={action:'retry-connect',group:'owner',labelKey:'retryConnect',disabled:!!input.busy,tone:'danger',primary:true};
@@ -184,14 +222,36 @@ export function browserControlView(input:BrowserControlInput):BrowserControlView
     secondary={action:'close-popup',group:'owner',labelKey:'closePopup',disabled:!!input.busy,tone:'warn',primary:false};
   }else if(input.waiting){
     // The AI asked for a person (C3). For 「페이지를 열어 달라」 the verb is 「직접 열기」: taking control, then a human navigation.
-    const openPage=input.waiting.reason==='open-page';
-    message={kind:'waiting',tone:'warn',group:'waiting',textKey:WAITING_KEY[input.waiting.reason],role:'status',dismissible:false};
+    const openPage=input.waiting.reason==='open-page',approve=input.waiting.approve&&owner==='agent'?input.waiting.approve:null;
+    // A paused sensitive action (the host's gate) names what it would press; its verb is 「허용」, with 「직접 하기」 beside it.
+    const target=(input.waiting.note??'').trim();
+    // r8: one paused file (a download or an upload). Its sentence names the file; the facts stand above the bar.
+    const file=input.waiting.file&&owner==='agent'?input.waiting.file:null,gated=!!approve||!!file;
+    // r9: an upload with no file named waits for the person's choice: its verb is 「파일 고르기」 (the native chooser).
+    const pick=!!file?.pick&&file.kind==='upload';
+    message=file
+      ?pick?{kind:'waiting',tone:'warn',group:'waiting',textKey:'filePick',role:'status',dismissible:false}
+      :{kind:'waiting',tone:'warn',group:'waiting',textKey:file.kind==='download'?'fileDownload':'fileUpload',params:{target:file.name},role:'status',dismissible:false}
+      :approve
+      ?{kind:'waiting',tone:'warn',group:'waiting',textKey:target?'approveNamed':'approveUnnamed',...(target?{params:{target}}:{}),role:'status',dismissible:false}
+      :{kind:'waiting',tone:'warn',group:'waiting',textKey:WAITING_KEY[input.waiting.reason],role:'status',dismissible:false};
     tone='warn';
-    primary=openPage
+    // r5: one verb, worded for what the wait is. 「직접 답하기」 only when there is a question to answer — a page dialog, or a
+    // confirm wait that is not the gate; 「직접 하기」 for login, captcha, file and beside the gate's 「허용」 (taking the page
+    // to do it yourself); 「직접 열기」 for open-page. All of them take the page.
+    const asks=!!input.dialog||(input.waiting.reason==='confirm'&&!input.waiting.approve);
+    const personVerb=(primary:boolean):BrowserAction=>({...take(primary,!!input.busy),...(asks&&!gated?{group:'waiting' as const,labelKey:'answerAction'}:{}),...(primary?{tone:'warn' as const}:{})});
+    if(gated)secondary=personVerb(false);
+    primary=pick?{action:'pick-file',group:'waiting',labelKey:'filePickAction',disabled:!!input.busy,tone:'warn',primary:true}
+      :gated?{action:'approve',group:'waiting',labelKey:'approveAction',disabled:!!input.busy,tone:'warn',primary:true}:openPage
       ?{action:'take',group:'waiting',labelKey:'openPageAction',disabled:!!input.busy,tone:'warn',primary:true}
-      :take(true,!!input.busy);
+      :personVerb(true);
   }else if(input.handoffReady){
     message={kind:'notice',tone:'info',group:'owner',textKey:'handoffReady',role:'status',dismissible:true};
+    tone='info';
+  }else if(owner==='human'&&input.returnTo){
+    // r8: the person is signing in for the AI. Nothing is sent for them: the bar only says how the AI gets the page back.
+    message={kind:'notice',tone:'info',group:'waiting',textKey:'signInReturn',role:'status',dismissible:true};
     tone='info';
   }else if(input.fileNotice){
     message={kind:'notice',tone:'info',group:'owner',textKey:'fileNotice',role:'status',dismissible:true};
@@ -205,6 +265,27 @@ export function browserControlView(input:BrowserControlInput):BrowserControlView
   if(message.kind!=='owner'&&detail?.group==='owner'&&detail.textKey===message.textKey)detail=null;
   return {tone,labelKey,labelGroup:'owner',detail,message,primary,secondary,humanControlsEnabled,showTake,resendBlocked:unknownReceipt,
     activityCount:input.activity?.length??0};
+}
+
+/** What an open wait shows besides its sentence (r5): the AI's own note and, for a page dialog, the page's real question.
+ *  Both are untrusted text (the note from request-human, the message from the page) and are rendered as quoted text only.
+ *  The note a dialog wait carries is a cut copy of the dialog's message, and a sensitive gate's note is the target its
+ *  sentence already names, so neither is repeated. */
+export function browserWaitDetails(waiting:BrowserWaiting|null|undefined,dialog?:Pick<BrowserDialog,'type'|'message'>|null):{note:string;page:{key:'dialogConfirm'|'dialogPrompt'|'dialogLeave';text:string}|null;file?:{kind:'download'|'upload';origin:string;path:string;bytes:number|null;pick:boolean}}|null{
+  if(!waiting)return null;
+  const clean=(text:string|undefined)=>(text??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim();
+  const page=dialog&&dialog.type!=='alert'?{key:dialog.type==='prompt'?'dialogPrompt' as const:dialog.type==='beforeunload'?'dialogLeave' as const:'dialogConfirm' as const,text:clean(dialog.message)}:null;
+  // r8: a paused file shows its facts (site, exact path of an upload, size when known); its note is the name the sentence says.
+  const f=waiting.file,file=f?{kind:f.kind,origin:clean(f.origin).slice(0,200),path:f.kind==='upload'?clean(f.path).slice(0,4096):'',bytes:typeof f.bytes==='number'&&Number.isFinite(f.bytes)&&f.bytes>=0?f.bytes:null,pick:f.kind==='upload'&&f.pick===true}:undefined;
+  let note=waiting.approve||file?'':clean(waiting.note);
+  // Only two non-empty strings can be copies of each other: an empty dialog message (beforeunload) keeps the AI's note.
+  if(note&&page?.text&&(page.text.startsWith(note)||note.startsWith(page.text)))note='';
+  return note||page||file?{note,page,...(file?{file}:{})}:null;
+}
+
+/** A wait is open (r5): the badge on the view switch and the rail row shows exactly while this holds. */
+export function browserWaitOpen(workspace:Pick<BrowserWorkspace,'connection'|'waiting'>|null|undefined):boolean{
+  return !!workspace&&workspace.connection==='connected'&&!!workspace.waiting;
 }
 
 const blockedVisible=(input:BrowserControlInput):boolean=>{
@@ -225,7 +306,33 @@ export function targetName(receipt:Pick<BrowserReceipt,'target'>):string{
 export function receiptSentenceKey(receipt:Pick<BrowserReceipt,'state'|'action'>):BrowserCopyKey{
   if(receipt.state==='unknown')return 'unknown';
   if(receipt.state==='rejected')return 'rejected';
-  return receipt.action==='click'?'clickDone':receipt.action==='fill'?'fillDone':receipt.action==='select'?'selectDone':'done';
+  return DONE_KEY[receipt.action??'']??'done';
+}
+const DONE_KEY:Readonly<Record<string,BrowserCopyKey>>={click:'clickDone',fill:'fillDone',select:'selectDone',type:'typeDone',press:'pressDone',hover:'hoverDone',navigate:'navigateDone','open-tab':'openTabDone',download:'downloadDone',upload:'uploadDone'};
+
+/** How long an `acting` the bar last read stays believable. The longest agent request (a 10 s wait plus its observation)
+ * ends well inside the MCP call's 25 s; anything older is a status read that stopped refreshing, never a live action. */
+export const BROWSER_ACTING_STALE_MS=30000;
+const ACTING_KEY:Readonly<Partial<Record<BrowserAgentOperation,BrowserCopyKey>>>={
+  observe:'actingObserve',click:'actingClick',fill:'actingFill',select:'actingSelect',type:'actingType',press:'actingPress',hover:'actingHover',
+  navigate:'actingNavigate',scroll:'actingScroll',wait:'actingWait',screenshot:'actingScreenshot',tabs:'actingTab','switch-tab':'actingTab',
+  'open-tab':'actingTab','close-tab':'actingTab',dialog:'actingDialog',download:'actingFile',upload:'actingFile',
+};
+/**
+ * What the bar says while the AI's request runs (r4): 「「결제하기」 누르는 중」, 「페이지를 읽는 중」. Only while the AI holds the
+ * page, only for a request that does something a person would want to watch (a receipt read or request-human is instant),
+ * and never from a stale read. `tab` is the AI background tab's title when the request runs there — the person's own tab
+ * is the one in view, so it needs no name.
+ */
+export function browserActingStep(acting:BrowserActing|null|undefined,options:{owner?:BrowserOwner;now?:number}={}):{textKey:BrowserCopyKey;params:{target:string};named:boolean;role:string;tab:string}|null{
+  if(!acting||options.owner!=='agent')return null;
+  const now=options.now??Date.now();
+  if(!(now-acting.at<BROWSER_ACTING_STALE_MS))return null;
+  const key=ACTING_KEY[acting.operation];if(!key)return null;
+  const target=acting.target?.name?.trim()??'';
+  // An element operation the observation could not name still says what it does (「이름 없는 버튼」), like the activity rows.
+  const element=['click','fill','select','type','press','hover'].includes(acting.operation);
+  return {textKey:key,params:{target},named:!!target||!element,role:acting.target?.role??'',tab:acting.tab?.agent?acting.tab.title.trim()||'AI':''};
 }
 
 export interface BrowserActivityRow {
@@ -251,6 +358,9 @@ export interface BrowserActivityRow {
   timeTitle:string;
   at:number|null;
   actions:BrowserAction[];
+  /** The request still running (r4): its write-ahead `unknown` receipt is not an unknown outcome yet, so the row says what
+   *  it is doing and offers nothing to check or settle until it ends. */
+  acting?:true;
 }
 
 type ActivityItem=Pick<BrowserReceipt,'id'|'state'|'action'|'target'>&{at?:number};
@@ -264,7 +374,7 @@ type ActivityItem=Pick<BrowserReceipt,'id'|'state'|'action'|'target'>&{at?:numbe
  * 「직접 하기」 is never offered to someone who already has the page. With `receipt` the workspace's current receipt joins
  * the rows when the activity has no entry for it, and only that row can be settled.
  */
-export function browserActivityRows(activity:readonly ActivityItem[]|undefined,options:{now?:number;lang?:Lang;owner?:BrowserOwner;receipt?:ActivityItem|null;busy?:boolean}={}):BrowserActivityRow[]{
+export function browserActivityRows(activity:readonly ActivityItem[]|undefined,options:{now?:number;lang?:Lang;owner?:BrowserOwner;receipt?:ActivityItem|null;busy?:boolean;acting?:BrowserActing|null}={}):BrowserActivityRow[]{
   const lang=options.lang??readAppLanguage(),now=options.now??Date.now(),{owner,receipt}=options;
   const items=[...(activity??[])];
   if(receipt){
@@ -280,15 +390,27 @@ export function browserActivityRows(activity:readonly ActivityItem[]|undefined,o
     const settle:BrowserAction={action:'settle',group:'activity',labelKey:'checkedIt',disabled:!!options.busy,
       ...(options.busy?{disabledReasonKey:'disabledBusy'}:{}),tone:'neutral',primary:false};
     if(owner===undefined)return [take,settle];
-    // The host settles only for a person: while the AI holds the page the second step waits, saying why.
-    if(aiHolds)return [take,{...settle,disabled:true,disabledReasonKey:'blockedClick'}];
+    // r5: one clear button at a time. While the AI holds the page it is 「직접 확인하기」 (take the page and look; nothing is
+    // sent again); once a person holds it, 「확인했어요」 (settle — the host settles only for a person). A disabled second
+    // step beside the first read as two choices.
+    if(aiHolds)return [take];
     return [{...settle,primary:true}];
   };
   const order=(item:ActivityItem)=>item.at??Number.POSITIVE_INFINITY;
   return items.sort((a,b)=>order(b)-order(a)).map(item=>{
-    const unknown=item.state==='unknown',name=targetName(item),at=typeof item.at==='number'&&Number.isFinite(item.at)?item.at:null;
+    // A `receipt` read of that requestId is only a lookup of the earlier outcome: the row stays unknown with its check and
+    // settle actions, and never takes the original action's in-progress wording (r4 fix).
+    const act=options.acting,running=item.state==='unknown'&&!!act?.requestId&&act.requestId===item.id&&now-act.at<BROWSER_ACTING_STALE_MS
+      &&act.operation!=='receipt'&&(item.action===undefined||act.operation===item.action);
+    const unknown=item.state==='unknown'&&!running,name=targetName(item),at=typeof item.at==='number'&&Number.isFinite(item.at)?item.at:null;
+    if(running)return {
+      id:item.id,icon:item.action==='click'||item.action==='fill'||item.action==='select'?item.action:'other',group:'activity' as const,
+      textKey:ACTING_KEY[item.action as BrowserAgentOperation]??'actingWork',params:{target:name},role:item.target?.role??'',named:!!name,tone:'ai' as const,
+      reviewed:false,current:!!receipt&&item.id===receipt.id,state:item.state,time:at===null?'':browserRelativeTime(at,{now,lang}),timeTitle:at===null?'':browserAbsoluteTime(at,lang),at,
+      actions:[],acting:true as const,
+    };
     return {
-      id:item.id,icon:item.action??'other',group:'activity' as const,textKey:receiptSentenceKey(item),
+      id:item.id,icon:item.action==='click'||item.action==='fill'||item.action==='select'?item.action:'other',group:'activity' as const,textKey:receiptSentenceKey(item),
       params:{target:name},role:item.target?.role??'',named:!!name,
       tone:unknown?'warn':item.state==='rejected'?'info':'neutral',
       reviewed:item.state==='reviewed',current:!!receipt&&item.id===receipt.id,state:item.state,
@@ -323,6 +445,10 @@ export interface BrowserRecoveryCard {
   /** pageTitle, else the host, else the profile name. The recovery store keeps no title or URL (local metadata only),
    *  so only a caller holding a live tab can pass them; a stored task falls back to its profile name. */
   title:string;
+  /** The title came from the page (its title or host), not from the profile name. Only such a card is offered as a chip
+   *  on the start card; the others stay counted and listed in 「최근 작업」 (a chip of a profile name, 「Chromium」, names
+   *  nothing the person saw). */
+  named:boolean;
   host:string;
   time:string;
   timeTitle:string;
@@ -338,10 +464,16 @@ export function browserRecoveryCard(summary:{id:string;profileName:string;source
   const lang=options.lang??readAppLanguage();
   let host='';
   if(summary.pageUrl){try{host=new URL(summary.pageUrl).host;}catch{host='';}}
-  const title=(summary.pageTitle??'').trim()||host||summary.profileName;
-  return {id:summary.id,monogram:[...title][0]?.toUpperCase()??'?',title,host,
+  const page=(summary.pageTitle??'').trim()||host,title=page||summary.profileName;
+  return {id:summary.id,monogram:[...title][0]?.toUpperCase()??'?',title,named:!!page,host,
     time:browserRelativeTime(summary.updatedAt,{now:options.now,lang}),timeTitle:browserAbsoluteTime(summary.updatedAt,lang),
     unknown:Math.max(0,Math.trunc(summary.unknown)||0),sourceKey:summary.source==='chrome'?'sourceChrome':'sourceOwned'};
+}
+
+/** The start card's 「최근 작업」 chips: the newest `limit` saved tasks titled by their page. A task known only by its
+ *  profile name is left out here, not dropped — 「최근 작업 n · 모두 보기」 still counts and lists it. */
+export function browserRecentChips<T extends Parameters<typeof browserRecoveryCard>[0]>(records:readonly T[],limit:number,options:{now?:number;lang?:Lang}={}):{record:T;card:BrowserRecoveryCard}[]{
+  return records.map(record=>({record,card:browserRecoveryCard(record,options)})).filter(chip=>chip.card.named).slice(0,Math.max(0,limit));
 }
 
 /** A copy sentence with its `{name}` parameters filled; an unknown parameter is left as written. */
@@ -355,4 +487,23 @@ export function pickBrowserText(group:object,...keys:string[]):string{
   const record=group as Readonly<Record<string,unknown>>;
   for(const key of keys){const value=record[key];if(typeof value==='string'&&value)return value;}
   return '';
+}
+
+/**
+ * When the bar's current error was captured (r5: an error older than an open wait ranks below it). The stamp is taken
+ * the first time a new error is seen by `browserErrorStamp` — the frame calls it on every render, also while the browser
+ * is folded away, so an error the hidden status poll caught is not dated to the moment the person opened the view.
+ */
+export function browserErrorStamp(seen:{key:string;at:number|null},code:string|null,text:string,now:number):{key:string;at:number|null}{
+  const key=code?`${code}:${text}`:'';
+  return seen.key===key?seen:{key,at:key?now:null};
+}
+
+/** A file size for the approval facts: binary units, one decimal below 10. */
+export function browserFileSize(bytes:number):string{
+  if(!Number.isFinite(bytes)||bytes<0)return '';
+  if(bytes<1024)return `${Math.round(bytes)} B`;
+  const units=['KB','MB','GB'];let value=bytes/1024,i=0;
+  while(value>=1024&&i<units.length-1){value/=1024;i++;}
+  return `${value<10?value.toFixed(1):Math.round(value)} ${units[i]}`;
 }

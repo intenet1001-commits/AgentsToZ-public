@@ -131,3 +131,48 @@ test('community actions carry only a cursor, a message and a device reference',(
    communityProjects:{deviceName:'3호 맥',opsTargetId:'p-00000001',projects:[{targetId:'p-00000001',label:'OPS'}],page:0,hasMore:true,total:40}})
    .communityProjects?.hasMore).toBe(true);
 });
+
+test('copy identity reads only one directly granted project or its current session',async()=>{
+  const sessionNumber='atzs_'+'b'.repeat(32),ref='ag_'+'4'.repeat(32);
+  let files=false,live=true,selected:unknown;
+  const gateway=createMobileWorkspaceGateway({
+    terminal:async()=>({}),active:()=>true,resolve:async()=>[
+      {controlId:'control_1234',runtimeTargetId:'runtime_1234'},
+      {controlId:'control_5678',runtimeTargetId:'runtime_5678'},
+    ],
+    consent:async()=>({targetIds:new Set(['runtime_1234']),workspaceScopes:files?['files.read']:[],isActive:()=>live,requestOwner:'phone'}),
+    perform:async()=>{throw Error('unexpected generic operation');},
+    agents:{
+      list:async()=>({rows:[]}),open:async()=>{throw Error('unexpected open');},
+      managedExternalIdentity:async(owner,agentRef,targetId,grant)=>{
+        expect(owner).toBe('owner\u0000phone');expect(agentRef).toBe(ref);expect([...grant.keys()]).toEqual([targetId]);
+        return {targetId,identity:'codex-thread',agent:'codex',title:null,route:{surface:'codex-app',threadId:'codex-thread'}};
+      },
+    },
+    managedIdentity:async(targetId,selector)=>{
+      selected=selector;expect(targetId).toBe('runtime_1234');
+      return selector.sessionId||selector.external?{kind:'session',value:sessionNumber}:{kind:'project',value:'registered-project-id'};
+    },
+  });
+  const base={...request,workspace:{action:'identity.read' as const}};
+  await expect(gateway(base,[],'owner')).rejects.toThrow();
+  files=true;
+  expect(await gateway(base,[],'owner')).toEqual({kind:'workspace',action:'identity.read',identity:{kind:'project',value:'registered-project-id'}});
+  expect(await gateway({...base,workspace:{...base.workspace,agentRef:ref}},[],'owner')).toEqual({kind:'workspace',action:'identity.read',identity:{kind:'session',value:sessionNumber}});
+  expect(selected).toMatchObject({external:{targetId:'runtime_1234',route:{threadId:'codex-thread'}}});
+  await expect(gateway({...base,targetId:'control_5678'},[],'owner')).rejects.toThrow();
+  await expect(gateway(base,[],'owner',()=>true,'peer-device')).rejects.toThrow();
+  live=false;
+  await expect(gateway(base,[],'owner')).rejects.toThrow();
+  expect(()=>normalizeMobileWorkspaceRequest({...base,workspace:{...base.workspace,agentRef:ref,sessionId:'room_1234'}})).toThrow();
+  expect(()=>normalizeMobileWorkspaceResult({kind:'workspace',action:'identity.read',identity:{kind:'project',value:'/private/path'}})).toThrow();
+});
+
+// iPhone 13 (2026-12-12): 내가 한 말 showed the raw origin 「human」 and toLocaleString times (「2026. 12. 12. 오전 9:07:08」).
+test('내가 한 말 names who typed it in Korean and uses the phone date format', async () => {
+  const {utteranceOriginLabel} = await import('../src/MobileWorkspacePanel');
+  expect(['human', 'agentstoz', 'unknown', 'other'].map(utteranceOriginLabel)).toEqual(['직접 입력', '아젠투지 전달', '출처 미상', '출처 미상']);
+  const source = (await import('node:fs')).readFileSync(new URL('../src/MobileWorkspacePanel.tsx', import.meta.url), 'utf8');
+  expect(source).not.toContain('toLocaleString');
+  expect(source).toContain('{utteranceOriginLabel(record.origin)}');
+});

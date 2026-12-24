@@ -1,3 +1,4 @@
+import type {ComputerUseApplicationOccupancy} from './computerUseScopeHost';
 import {useState} from 'react';
 import type {ComputerScopeApplication,ComputerUseScope} from './computerUseScopeProtocol';
 import type {ComputerUseManagementRequest,ComputerUseManagementRequester} from './computerUseClient';
@@ -26,6 +27,10 @@ export function ComputerUseScopeForm({mode,state,applications,request,refresh,bu
   const [applicationKey,setApplicationKey]=useState('');
   const selected=applications.find(a=>`${a.application.pid}/${a.application.processStart}`===applicationKey);
   const access=state?.access,on=access?.enabled===true,standing=Number.isSafeInteger(access?.standing?.since)?new Date(access.standing.since):null;
+  const pausedUntil=state?.scoped?.native?.standingPausedUntil;
+  const paused=!!standing&&Number.isSafeInteger(pausedUntil)&&pausedUntil>Date.now();
+  const coversApplications=state?.scoped?.native?.standingScopes?.includes('application')===true;
+  const pauseSupported=Array.isArray(state?.scoped?.native?.standingScopes);
   const supported=supportsComputerScopes(state),permissionsMissing=state?.scoped?.native?.accessibility!==true||state?.scoped?.native?.screenRecording!==true,permissionsReady=state?.restartRequired!==true&&!permissionsMissing&&state?.scoped?.native?.secureInput!==true,activeLegacy=!!state?.grants?.some((g:any)=>!g.halted);
   const onScope=on?(access.scope?.kind==='desktop'?'전체 Mac':applications.find(a=>a.application.pid===access.scope?.application?.pid&&a.application.processStart===access.scope?.application?.processStart)?.name??access.scope?.application?.bundleId):'';
   const title=mode==='desktop'?'이 Mac 전체를 AI에 맡기기':'선택한 앱을 AI에 맡기기',remote=computerUseRemoteView(state);
@@ -34,8 +39,11 @@ export function ComputerUseScopeForm({mode,state,applications,request,refresh,bu
   return <section className="mt-5" aria-label={title}><h3 className="font-semibold">{title}</h3>
     <p className="mt-2 text-sm text-[var(--text-muted)]">{mode==='desktop'?'켜 두면 AI가 이 Mac의 여러 화면과 앱에서 화면 보기·마우스·키보드 작업을 요청할 수 있습니다.':'켜 두면 AI가 선택한 앱의 여러 창에서 화면 보기·마우스·키보드 작업을 요청할 수 있습니다. 앱을 다시 실행하거나 업데이트하면 다시 켜야 합니다.'}</p>
     {mode==='desktop'&&standing
-      ?<p className="mt-2 text-xs text-[var(--text-muted)]" data-testid="computer-use-standing">상시 허용 켜짐({standing.toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'})}부터): {computerUseStandingWho(remote)} 앱·Control을 다시 시작하거나 업데이트해도 유지되고, 끄거나 Control 막대의 「중단」을 누르면 상시 허용도 꺼집니다.</p>
-      :<p className="mt-2 text-xs text-[var(--text-muted)]">AI가 요청할 때마다 Control에서 직접 인증하며, 승인은 끌 때까지 유지됩니다(앱·Control을 다시 실행하거나 그 AI 연결이 끝나도 끝납니다). 끄면 모든 허용과 대기 중인 요청이 바로 끝납니다. 앱을 다시 실행하면 꺼집니다. 시스템 인증과 Control 자체 승인 화면은 직접 처리합니다.{mode==='desktop'&&' 매번 승인하지 않으려면 Control 승인 화면의 「항상 허용…」이나 메뉴 막대 Control의 「상시 허용 켜기…」를 누르세요(Touch ID 한 번).'}</p>}
+      ?<p className="mt-2 text-xs text-[var(--text-muted)]" data-testid="computer-use-standing">
+        {paused?'자동 승인 일시 중단 · Control 막대에서 「다시 맡기기」를 누를 수 있습니다.':<>상시 허용 켜짐({standing.toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'})}부터) · {computerUseStandingWho(remote)} {coversApplications?'이 Mac의 AI는 선택한 앱 범위도 자동 승인합니다. ':''}{pauseSupported?'「중단」은 자동 승인을 10분 멈춥니다.':'이 Control에서 「중단」을 누르면 상시 허용도 꺼집니다.'}</>}
+      </p>
+      :<p className="mt-2 text-xs text-[var(--text-muted)]">AI 요청을 Control에서 승인합니다. 승인은 끌 때까지 유지됩니다(앱·Control을 다시 실행하거나 그 AI 연결이 끝나도 끝납니다). {mode==='desktop'?'전체 Mac 스위치는 앱을 다시 실행해도 유지됩니다. 매번 승인하지 않으려면 Control에서 「상시 허용 켜기…」를 누르세요.':'앱 범위는 선택한 프로세스가 종료되면 다시 선택해야 합니다.'}</p>}
+    {access?.unreadable===true&&<p role="status" className="mt-2 text-sm">컴퓨터 유즈 설정을 읽지 못해 꺼졌습니다. 설정을 확인한 뒤 다시 켜 주세요.</p>}
     {supported&&!permissionsReady&&state?.restartRequired!==true&&<p role="status" className="mt-2 text-sm">{permissionsMissing?'위의 「권한 켜기」를 누르고, 열리는 시스템 설정에서 AgentsToZ Control 스위치만 켜세요.':'보안 입력(암호 입력란 등)을 마친 뒤 상태 다시 확인을 누르세요.'}</p>}
     {activeLegacy&&!on&&<p role="status" className="mt-2 text-sm">현재 한 창 허용을 먼저 종료한 뒤 켜 주세요.</p>}
     <div className="mt-3 grid gap-3">
@@ -51,7 +59,7 @@ export function ComputerUseScopeForm({mode,state,applications,request,refresh,bu
           }
           await refresh();
         })}><span>컴퓨터 유즈</span><span className="font-semibold">{on?'켜짐':'꺼짐'}</span></button>
-      <p className="text-xs text-[var(--text-muted)]" data-testid="computer-use-access-state">{on?`켜짐 · ${onScope} · ${standing&&access.scope?.kind==='desktop'?'상시 허용 · AI 요청을 바로 허용합니다.':'AI의 요청을 받습니다.'}`:'꺼짐 · AI의 컴퓨터 유즈 요청을 받지 않습니다.'}</p>
+      <p className="text-xs text-[var(--text-muted)]" data-testid="computer-use-access-state">{on?`켜짐 · ${onScope} · ${paused?'자동 승인 일시 중단':standing&&(access.scope?.kind==='desktop'||coversApplications)?'상시 허용 · AI 요청을 바로 허용합니다.':'AI의 요청을 받습니다.'}`:'꺼짐 · AI의 컴퓨터 유즈 요청을 받지 않습니다.'}</p>
     </div>
   </section>;
 }
@@ -62,8 +70,25 @@ export function ComputerUseScopeForm({mode,state,applications,request,refresh,bu
 export function ComputerUseScopeGrants({state,busy,run,request,refresh}:{state:Record<string,any>|null;busy:boolean;run:(action:()=>Promise<void>)=>Promise<void>;request:ComputerUseManagementRequester;refresh:()=>Promise<void>}){
   const [reviewed,setReviewed]=useState<Record<string,boolean>>({});const scoped=state?.scoped;
   const remoteIds=new Set(computerUseRemoteView(state)?.rows.map(r=>r.connectionId)??[]);
-  const grants:any[]=(Array.isArray(scoped?.grants)?scoped.grants:[]).filter((g:any)=>!remoteIds.has(g?.caller?.sessionId));
+  const claims:ComputerUseApplicationOccupancy[]=Array.isArray(scoped?.applicationClaims)?scoped.applicationClaims:[];
+  const claimedGrants=new Set(claims.map(claim=>claim.grantId).filter(Boolean));
+  const grants:any[]=(Array.isArray(scoped?.grants)?scoped.grants:[]).filter((g:any)=>!remoteIds.has(g?.caller?.sessionId)&&!claimedGrants.has(g.id));
   return <>
+    {!!claims.length&&<section className="mt-5" aria-label="앱 점유">
+      <h3 className="font-semibold">앱 점유</h3>
+      {claims.map(claim=><div key={claim.id} className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] p-3">
+        <div className="min-w-0">
+          <p className="break-words text-sm">{claim.label}</p>
+          <p className="break-words text-xs text-[var(--text-muted)]">{claim.source==='live'?'아젠투지 라이브':'아젠투지 유즈'} · {claim.bundleId}</p>
+          <p className="text-sm">{claim.state==='person'?'내가 사용 중':claim.state==='agent'?'AI가 사용 중':claim.state==='halted'?'제어가 중지됨':'점유 중 · 입력 권한 대기'}</p>
+          {claim.grantId&&claim.state==='person'&&<p className="text-xs text-[var(--text-muted)]">Control 막대에서 「AI에게 넘기기」를 누르면 이어집니다.</p>}
+        </div>
+        <button type="button" className={button+' shrink-0'} disabled={busy} onClick={()=>void run(async()=>{
+          await request({operation:claim.state==='person'?'scope-application-release':'scope-application-take-back',id:claim.id});
+          await refresh();
+        })}>{claim.state==='person'?'점유 해제':'직접 하기'}</button>
+      </div>)}
+    </section>}
     {!!grants.length&&<section className="mt-5" aria-label="전체 Mac·앱 제어 허용"><h3 className="font-semibold">현재 범위 허용</h3>{grants.map((g:any)=><div key={g.id} className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-[var(--line)] p-3"><div className="min-w-0"><p className="break-words text-sm">{g.label}</p><p className="break-words text-xs text-[var(--text-muted)]">{g.scope?.kind==='desktop'?'전체 Mac':g.scope?.application?.bundleId} · 화면·마우스·키보드 · {g.halted?'중지됨':g.owner==='person'?'직접 사용 중 · Control 막대에서 「AI에게 넘기기」':'AI가 사용 중 · 끌 때까지 유지'}</p></div><button type="button" className={button+' shrink-0'} disabled={busy} onClick={()=>void run(async()=>{await request({operation:'scope-revoke',id:g.id});await refresh();})}>제어 종료</button></div>)}</section>}
     {!!scoped?.recovery?.length&&<section className="mt-5" aria-label="범위 제어 결과 확인 필요"><h3 className="font-semibold">결과를 확인할 범위 작업</h3><p className="mt-1 text-sm text-[var(--text-muted)]">현재 화면과 작업 결과를 직접 확인한 뒤 검토해 주세요. 자동으로 재실행하지 않습니다.</p>{scoped.recovery.map((r:any)=><div key={r.id} className="mt-2 rounded-xl border border-[var(--line)] p-3"><p className="break-words text-sm">{r.scopeKind==='desktop'?'전체 Mac':r.bundleId} · {r.operation}</p><label className="mt-2 flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={reviewed[r.id]===true} onChange={e=>setReviewed(v=>({...v,[r.id]:e.target.checked}))}/>현재 작업 결과를 직접 확인했습니다</label><button type="button" className={button} disabled={busy||reviewed[r.id]!==true} onClick={()=>void run(async()=>{await request({operation:'scope-review-recovery',id:r.id,confirmed:true});await refresh();})}>범위 작업 검토 완료</button></div>)}</section>}
   </>;
@@ -87,7 +112,9 @@ type RemoteSet=Omit<Extract<ComputerUseManagementRequest,{operation:'scope-remot
 export type ComputerUseRemoteGrantState='agent'|'person'|'halted';
 export interface ComputerUseRemoteRow {connectionId:string;code:string;deviceId:string;deviceName:string;deviceCode:string;connection:string;grant:{id:string;state:ComputerUseRemoteGrantState}|null}
 export interface ComputerUseRemoteView {
-  permissionsReady:boolean|null;nativeAuthorized:boolean|null;restorationSupported:boolean;receptionReview:string|null;accepting:boolean;allowRemote:boolean;unreadable:boolean;profileReady:boolean|null;noticeShown:boolean;standing:boolean;appScope:boolean;
+  permissionsReady:boolean|null;nativeAuthorized:boolean|null;restorationSupported:boolean;receptionReview:string|null;accepting:boolean;allowRemote:boolean;unreadable:boolean;profileReady:boolean|null;noticeShown:boolean;standing:boolean;paused:boolean;pauseSupported:boolean;appScope:boolean;
+  /** This Mac registered again: receiving is off for the new registration until the person turns it on (one Control prompt). */
+  rebindable:boolean;
   rows:ComputerUseRemoteRow[];blockedDevices:{deviceId:string;name:string;since:number|null}[];
   /** Connections cut with 「끊기」, grouped by a device that is not blocked as a whole. */
   blockedConnections:{deviceId:string;name:string|null;count:number;until:number}[];
@@ -121,10 +148,11 @@ export function computerUseRemoteView(state:Record<string,any>|null,now=Date.now
   const access=state?.access,accepting=r.accepting===true,unreadable=r.settingsUnreadable===true,noticeShown=r.noticeShown===true;
   const scoped=state?.scoped?.native,permissionsReady=typeof scoped?.accessibility==='boolean'&&typeof scoped?.screenRecording==='boolean'&&typeof state?.native?.success==='boolean'?state.native.success===true&&state.native.accessibility===true&&state.native.secureInput!==true&&supportsComputerScopes(state)&&scoped.accessibility&&scoped.screenRecording&&scoped.secureInput!==true&&state?.restartRequired!==true:null;
   return {permissionsReady,nativeAuthorized:typeof r.nativeAuthorized==='boolean'?r.nativeAuthorized:null,restorationSupported:r.restorationSupported===true,receptionReview:typeof r.receptionReview?.state==='string'?r.receptionReview.state:null,accepting,allowRemote:r.allowRemote,unreadable,profileReady:typeof r.profileReady==='boolean'?r.profileReady:null,noticeShown,
-    standing:Number.isSafeInteger(access?.standing?.since)&&access.standing.since>=0&&access.standing.since<=now,appScope:access?.enabled===true&&access.scope?.kind==='application',
-    rows,blockedDevices,blockedConnections:[...cut.values()],noticeDue:accepting&&!unreadable&&r.allowRemote&&!noticeShown};
+    standing:Number.isSafeInteger(access?.standing?.since)&&access.standing.since>=0&&access.standing.since<=now,
+    paused:Number.isSafeInteger(scoped?.standingPausedUntil)&&scoped.standingPausedUntil>now,pauseSupported:Array.isArray(scoped?.standingScopes),appScope:access?.enabled===true&&access.scope?.kind==='application',
+    rebindable:r.rebindable===true&&r.restorationSupported===true,rows,blockedDevices,blockedConnections:[...cut.values()],noticeDue:accepting&&!unreadable&&r.allowRemote&&!noticeShown};
 }
-export function computerUseRemotePrepared(v:ComputerUseRemoteView|null):boolean{return !!v&&v.allowRemote&&v.accepting&&!v.unreadable&&v.profileReady===true&&v.nativeAuthorized===true&&v.permissionsReady===true&&v.standing&&!v.appScope&&v.receptionReview!=='pending';}
+export function computerUseRemotePrepared(v:ComputerUseRemoteView|null):boolean{return !!v&&v.allowRemote&&v.accepting&&!v.unreadable&&v.profileReady===true&&v.nativeAuthorized===true&&v.permissionsReady===true&&v.standing&&!v.paused&&!v.appScope&&v.receptionReview!=='pending';}
 /** Who the standing allowance lets in, as D1 decided (2026-11-01): this Mac's AIs, and other Macs' AIs while received. */
 export function computerUseStandingWho(remote:ComputerUseRemoteView|null){
   if(!remote||!remote.accepting)return '이 Mac의 모든 AgentsToZ AI가 다시 묻지 않고 전체 Mac을 씁니다.';
@@ -136,8 +164,10 @@ export function computerUseStandingWho(remote:ComputerUseRemoteView|null){
 /** The receiving switch's state line: why nothing of another Mac arrives, or that it does. */
 export function computerUseRemoteStateText(v:ComputerUseRemoteView){
   if(v.unreadable)return '확인 필요 · 수신 설정을 읽지 못했습니다. 공통 등록·권한관리에서 현재 수신 상태를 확인하세요.';
-  if(!v.allowRemote)return '꺼짐 · 다른 Mac의 AI를 받지 않습니다. 이 Mac의 AI는 그대로 씁니다.';
+  if(!v.allowRemote)return v.rebindable?'꺼짐 · 이 Mac을 다시 등록해 받기가 멈췄습니다. 다시 받으려면 스위치를 켜고 Control에서 한 번 인증하세요.'
+    :'꺼짐 · 다른 Mac의 AI를 받지 않습니다. 이 Mac의 AI는 그대로 씁니다.';
   if(v.receptionReview==='pending')return '승인 대기 · 공통 권한관리의 수신 복구 인증을 기다립니다.';
+  if(v.paused)return '켜짐 · 자동 승인 일시 중단 · Control 막대에서 「다시 맡기기」를 누를 수 있습니다.';
   if(!v.accepting&&v.nativeAuthorized!==false)return '켜짐 · 받을 준비 필요 · 서명된 Mac 앱의 수신 연결을 확인하세요.';
   if(v.profileReady===false)return '켜짐 · 받을 준비 필요 · 아젠투지 설정에서 공유 총괄 폴더 연결을 확인하세요.';
   if(!v.standing)return '켜짐 · 받을 준비 필요 · Control 메뉴의 「상시 허용 켜기…」를 직접 확인하세요. 이 상태에서는 아직 받지 않습니다.';
@@ -178,15 +208,15 @@ export function ComputerUseRemoteReceive({state,...p}:{state:Record<string,any>|
   return <section className="mt-5" aria-label="다른 Mac의 AI" data-testid="computer-use-remote">
     <h3 className="font-semibold">다른 Mac의 AI</h3>
     <p className="mt-2 text-sm text-[var(--text-muted)]">같은 커뮤니티의 다른 Mac에 있는 AI가 이 Mac의 상시 허용 아래 전체 Mac만 씁니다. 그 AI는 터미널·AI 앱·스크립트 도구·원격 데스크톱 앱에는 입력하지 않습니다.</p>
-    <p className="mt-1 text-xs text-[var(--text-muted)]">오른쪽·두 번 클릭, 스크롤, 끌기도 받습니다. 그 동작이 결과 불명이나 사람 개입으로 끝나면 여기서 결과를 검토할 때까지 이 Mac의 AI 컴퓨터 유즈 전체가 멈춥니다. 멈추려면 Control 막대의 「직접 하기」·「중단」(상시 허용도 꺼짐)이나 아래 「끊기」·「이 기기의 AI 막기」를 쓰세요.</p>
+    <p className="mt-1 text-xs text-[var(--text-muted)]">오른쪽·두 번 클릭, 스크롤, 끌기도 받습니다. 그 동작이 결과 불명이나 사람 개입으로 끝나면 여기서 결과를 검토할 때까지 이 Mac의 AI 컴퓨터 유즈 전체가 멈춥니다. 멈추려면 Control 막대의 「직접 하기」·「중단」({v.pauseSupported?'자동 승인 10분 일시 중단':'상시 허용도 꺼짐'})이나 아래 「끊기」·「이 기기의 AI 막기」를 쓰세요.</p>
     <div className="mt-3 grid gap-2">
       {v.receptionReview&&<p role="status">권한 복구: {v.receptionReview==='pending'?'사람의 기기 인증을 기다리는 중':v.receptionReview==='approved'?'인증 후 현재 Native 정책 적용됨':'적용을 확인하지 못했습니다. 현재 상태를 다시 확인하세요.'}</p>}
-      <button type="button" role="switch" aria-checked={on} aria-label="다른 Mac의 AI 받기" data-testid="computer-use-remote-switch" disabled={p.busy||!v.accepting||!on&&!v.restorationSupported||v.receptionReview==='pending'}
+      <button type="button" role="switch" aria-checked={on} aria-label="다른 Mac의 AI 받기" data-testid="computer-use-remote-switch" disabled={p.busy||!v.accepting&&!(v.rebindable&&!on)||!on&&!v.restorationSupported||v.receptionReview==='pending'}
         className={button+' flex items-center justify-between gap-3 '+(on?'border-[var(--accent)] bg-[var(--accent-soft)]':'')}
         onClick={()=>void remoteSet(p,{allowRemote:!on},on?'다른 Mac의 AI를 막았습니다. 쓰던 연결은 모두 끝났습니다. 이 Mac의 AI는 그대로 씁니다.':'다른 Mac의 AI 수신 설정을 변경했습니다. 아래 현재 준비 상태를 확인하세요.')}>
         <span>다른 Mac의 AI 받기</span><span className="font-semibold">{v.unreadable?'확인 필요':on?(computerUseRemotePrepared(v)?'켜짐 · 받을 준비됨':'켜짐 · 받을 준비 필요'):'꺼짐'}</span></button>
       <p className="text-xs text-[var(--text-muted)]" data-testid="computer-use-remote-state">{computerUseRemoteStateText(v)}</p>
-      <p className="text-xs text-[var(--text-muted)]">공통 권한관리: 처음 등록한 기존 전체 Mac 상시 허용은 추가 인증 없이 적용합니다. 꺼 두거나 막은 권한을 복구할 때만 이곳에서 사람이 인증합니다. 연결할 때 다시 인증하지 않습니다.</p>
+      <p className="text-xs text-[var(--text-muted)]">공통 권한관리: 처음 등록한 기존 전체 Mac 상시 허용은 추가 인증 없이 적용합니다. 꺼 두거나 막은 권한을 복구할 때와 이 Mac을 다시 등록한 뒤 처음 켤 때만 이곳에서 사람이 인증합니다. 연결할 때 다시 인증하지 않습니다.</p>
     </div>
     {v.rows.length>0&&<ul className="mt-3 grid gap-2" aria-label="이 Mac을 쓰는 다른 Mac의 AI">{v.rows.map(row=><li key={row.connectionId} data-testid="computer-use-remote-row" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] p-3">
       <div className="min-w-0"><p className="break-words text-sm font-semibold">원격 · {row.deviceName} ({row.deviceCode})</p>

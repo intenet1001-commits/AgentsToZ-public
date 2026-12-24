@@ -3,6 +3,28 @@ import {closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
 import {isAbsolute} from 'node:path';
 
 export const COMMUNITY_CONFIG_INFO_KEY='AgentsToZCommunityConfigurationV1';
+/** A public build's marker: its string value is exactly "runtime", and it never sits beside the seal above. */
+export const COMMUNITY_RUNTIME_TRUST_INFO_KEY='AgentsToZCommunityTrustV1';
+/**
+ * The keychain group a runtime-community Control, Screen and Viewer share for the anchor record (src/communityTrustAnchor.ts
+ * re-exports it as COMMUNITY_ANCHOR_KEYCHAIN_GROUP). Only a `--runtime-community` build is entitled to it; a sealed or
+ * unmarked build keeps its single own group, byte for byte.
+ */
+export const COMMUNITY_SHARED_KEYCHAIN_GROUP='DA8QKAQ2C9.com.intenet.agentstozbycs.community';
+/** The runtime marker's Info.plist entry, or nothing for every other build (so a sealed plist stays byte-identical). */
+export function communityRuntimeTrustPlistEntry(runtime:boolean):string{
+  return runtime?`<key>${COMMUNITY_RUNTIME_TRUST_INFO_KEY}</key><string>runtime</string>`:'';
+}
+/** `keychain-access-groups` as signed: the app's own group, then (runtime builds only) the shared anchor group, in that order. */
+export function communityKeychainAccessGroups(own:string,runtime:boolean):string{
+  return `<array><string>${own}</string>${runtime?`<string>${COMMUNITY_SHARED_KEYCHAIN_GROUP}</string>`:''}</array>`;
+}
+/** What the entitlement asserts accept: exactly the own group, or (runtime) exactly own then shared. Never the reverse or a third. */
+export function communityKeychainAccessGroupsPattern(own:string,runtime:boolean):string{
+  const literal=(value:string)=>value.replaceAll('.','\\.');
+  return `<key>keychain-access-groups</key>\\s*<array>\\s*<string>${literal(own)}</string>\\s*`
+    +(runtime?`<string>${literal(COMMUNITY_SHARED_KEYCHAIN_GROUP)}</string>\\s*`:'')+'</array>';
+}
 export type CommunityBuildConfig=Readonly<{origin:string;issuerPublicKey:string;profileId:string}>;
 const invalid=()=>new Error('Invalid public community build configuration');
 export function parseCommunityBuildConfig(value:unknown):CommunityBuildConfig{

@@ -16,7 +16,7 @@ extension CommunityComponentProof {
         let bytes = try JSONSerialization.data(withJSONObject: values, options: [.withoutEscapingSlashes])
         return SHA256.hash(data: Data(domain.utf8) + bytes).map { String(format: "%02x", $0) }.joined()
     }
-    private static func mobileReply(_ envelope: [String: Any], kind: String, authority: CommunityControlAuthority, now: Int64) throws -> (body: [String: Any], at: Int64, id: String) {
+    private static func mobileReply(_ envelope: [String: Any], kind: String, authority: CommunityControlAuthority, now: Int64) throws -> (body: [String: Any], at: Int64) {
         try mobileExact(envelope, ["payload", "signature"])
         guard let payload = envelope["payload"] as? String, let signature = envelope["signature"] as? String else { throw ApprovalError.invalidPayload }
         let bytes = try CommunityControlLease.decodeURL(payload), sig = try P256.Signing.ECDSASignature(rawRepresentation: CommunityControlLease.decodeURL(signature))
@@ -26,7 +26,7 @@ extension CommunityComponentProof {
               let id = fields[2] as? String, CommunityControlLease.validID(id), let at = CommunityControlLease.integer(fields[3]), at >= 0, at >= now - 60_000, at <= now + 5_000,
               let body = fields[4] as? [String: Any], CommunityControlLease.integer(body["issuedAt"]) == at,
               let expires = CommunityControlLease.integer(body["expiresAt"]), expires > now, expires > at, expires <= at + 90_000 else { throw ApprovalError.invalidPayload }
-        return (body, at, id)
+        return (body, at)
     }
     /// Validates the issuer-certified mobile identity and live RAM episode before signing one structured host transcript.
     /// This creates no desktop, browser, Teams or settings execution grant.
@@ -54,9 +54,10 @@ extension CommunityComponentProof {
         for field in ["profileId", "communityId", "enrollmentId", "deviceId"] { guard let id = mobile[field] as? String, CommunityControlLease.validID(id) else { throw ApprovalError.invalidPayload } }
         let mobileKeys = try ["hostPublicKey", "publicKey", "biometricPublicKey"].map { try mobilePoint(mobile[$0]) }
         let useKey = try mobilePoint(use["publicKey"])
+        // The issuer envelope ID correlates the lookup request. The signed body and transcript bind the use session.
         guard Set(mobileKeys).count == 3, !mobileKeys.contains(useKey), useKey != own.controlKey,
               CommunityControlLease.integer(use["version"]) == 1, use["communityId"] as? String == own.communityID, use["enrollmentId"] as? String == mobile["enrollmentId"] as? String,
-              CommunityControlLease.integer(use["revision"]) == revision, let useID = use["sessionId"] as? String, CommunityControlLease.validID(useID), useReply.id == useID,
+              CommunityControlLease.integer(use["revision"]) == revision, let useID = use["sessionId"] as? String, CommunityControlLease.validID(useID),
               let sequence = CommunityControlLease.integer(use["sequence"]), sequence >= 0, let human = CommunityControlLease.integer(use["lastHumanAt"]), human >= 0, human <= useReply.at,
               let idle = CommunityControlLease.integer(use["idleExpiresAt"]), idle > now, idle > human, idle <= human + 3_600_000,
               let expiry = CommunityControlLease.integer(use["expiresAt"]), expiry <= idle,

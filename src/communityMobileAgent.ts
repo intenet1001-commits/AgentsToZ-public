@@ -9,12 +9,20 @@ import type {OpsRequestMobileOrigin} from './opsRequestStore';
 import type {CommunityAdapterAuthorization} from './communityAdapterAuthorization';
 import type {AiTerminalEffortPolicy} from './aiTerminalService';
 import {communityMobileWorkroomEffortPolicy} from './communityMobileConsumers';
+import {communityBytes} from './communityAccessClient';
+import type {CrossDeviceApprovalHost,CrossDeviceApprovalMobile} from './crossDeviceApprovalHost';
 
 export interface CommunityMobileOpsTarget {identity:string;scope:string;name:string;isCurrent():boolean}
 export interface CommunityMobileAgentDependencies {
   host:OpsRequestHost;
   /** Actual enabled Main OPS plus current registered/canonical binding. No caller-selected path, account or AI. */
   target():Promise<CommunityMobileOpsTarget|null>;
+  /**
+   * 결재함 (docs/plans/cross-device-mobile-approval-2026-12-11.md B-3 5번, P3 서버). Present only where this Mac runs the
+   * cross-device approval core; the phone's 「approvals」·「decide」·「stop」 ops exist only then, and an older phone that
+   * does not know them never calls them.
+   */
+  approvals?:Pick<CrossDeviceApprovalHost,'inbox'|'decide'|'stop'|'receipt'>;
   now?:()=>number;
 }
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -76,6 +84,10 @@ function page(text:string|undefined,offset=0,limit=3000):{text:string;nextOffset
 }
 function publicStatus(ref:string,r:OpsRequestReceipt){return {ref,state:r.state,createdAt:r.createdAt,updatedAt:r.updatedAt,result:page(r.result),evidence:page(r.evidence),message:page(r.message)};}
 type Scope={v:1;kind:'mobile-agent';owner:string;receiver:string;identity:string;opsScope:string};
+type ApprovalScope={v:1;kind:'mobile-agent-approvals';owner:string;receiver:string};
+/** Same window as the mobile control ledger (src/communityMobileControlLedger.ts): a decision is a fresh human act. */
+const APPROVAL_OPERATION_WINDOW_MS=30_000,APPROVAL_OPERATION_SKEW_MS=5_000;
+const APPROVAL_OPS=['approvals','decide','stop'];
 
 export function createCommunityMobileAgent(deps:CommunityMobileAgentDependencies):CommunityMobileConsumers {
   const now=deps.now??Date.now;
@@ -88,6 +100,34 @@ export function createCommunityMobileAgent(deps:CommunityMobileAgentDependencies
     if(s.v!==1||s.kind!=='mobile-agent'||!['owner','receiver','identity','opsScope'].every(k=>typeof s[k]==='string'&&HEX.test(s[k] as string)))fail('MOBILE_AGENT_SCOPE_CHANGED');
     return s as unknown as Scope;
   };
+  const approvalScope=(p:CommunityMobilePrincipal):ApprovalScope=>({v:1,kind:'mobile-agent-approvals',owner:p.mobile.receiptOwnerHash,receiver:receiver(p)});
+  const readApprovalScope=(raw:string):ApprovalScope|null=>{
+    if(Buffer.byteLength(raw)>1024)return null;
+    let value:unknown;try{value=JSON.parse(raw);}catch{return null;}
+    if(!value||typeof value!=='object'||(value as Record<string,unknown>).kind!=='mobile-agent-approvals')return null;
+    const s=communityObject(value,['v','kind','owner','receiver']);
+    if(s.v!==1||!HEX.test(String(s.owner))||!HEX.test(String(s.receiver)))fail('MOBILE_AGENT_SCOPE_CHANGED');
+    return s as unknown as ApprovalScope;
+  };
+  /** The calling phone as its issuer-signed authorization names it — its biometric key is what an enrollment must match. */
+  const approvalMobile=(p:CommunityMobilePrincipal):CrossDeviceApprovalMobile=>({deviceId:p.mobile.body.deviceId,enrollmentId:p.mobile.body.enrollmentId,biometricPublicKey:communityBytes(p.mobile.body.biometricPublicKey,65)});
+  const approvalCommand=(p:CommunityMobilePrincipal,mode:'query'|'effect',command:Readonly<Record<string,unknown>>)=>{
+    const approvals=deps.approvals??fail('MOBILE_AGENT_COMMAND_UNAVAILABLE'),op=command.op;
+    const c=communityObject(command,op==='approvals'?['kind','op']:op==='decide'?['kind','op','decision']:['kind','op','taskId']);
+    if(c.kind!=='agent'||(op==='approvals'?'query':'effect')!==mode)fail('MOBILE_AGENT_COMMAND_UNAVAILABLE');
+    if(op==='stop'&&(typeof c.taskId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(c.taskId)))fail('MOBILE_AGENT_COMMAND_UNAVAILABLE');
+    const s=approvalScope(p);
+    return {scope:JSON.stringify(s),run:async(g:CommunityMobileEffectGuard)=>{
+      await g.beforeEffect();current(p,now());if(!g.active())fail('MOBILE_AGENT_PERMISSION_REQUIRED');
+      if(op==='approvals')return approvals.inbox(approvalMobile(p));
+      // An effect is one fresh human act: its own operation ID, made in the last 30 seconds (the ledger's window).
+      if(!g.operationId||g.createdAt===null||mobileControlOperationTime(g.operationId)!==g.createdAt
+        ||now()-g.createdAt>APPROVAL_OPERATION_WINDOW_MS||g.createdAt>now()+APPROVAL_OPERATION_SKEW_MS)fail('MOBILE_AGENT_OPERATION_EXPIRED');
+      await g.beforeEffect();current(p,now());if(!g.active())fail('MOBILE_AGENT_PERMISSION_REQUIRED');
+      if(op==='decide')return approvals.decide(approvalMobile(p),c.decision,g.operationId);
+      return approvals.stop(approvalMobile(p),c.taskId as string,g.operationId);
+    }};
+  };
   const check=async(p:CommunityMobilePrincipal,s:Scope,g:CommunityMobileEffectGuard)=>{
     await g.beforeEffect();current(p,now());if(!g.active()||JSON.stringify(scope(p,await target()))!==JSON.stringify(s))fail('MOBILE_AGENT_SCOPE_CHANGED');
   };
@@ -99,15 +139,20 @@ export function createCommunityMobileAgent(deps:CommunityMobileAgentDependencies
     await check(p,s,authority);return value;
   };
   const result:CommunityMobileConsumers={
-    capabilities(purpose){return purpose==='mobile-agent'?[{op:'targets',mode:'query',label:'허용된 아젠투지 OPS'},{op:'submit',mode:'effect',label:'OPS에 작업 요청'},{op:'status',mode:'query',label:'내 OPS 작업 결과'},{op:'read',mode:'query',label:'긴 결과 이어 읽기'}]:[];},
-    async authorizeReceipt(p,purpose,raw){try{if(purpose!=='mobile-agent')return false;current(p,now());return JSON.stringify(readScope(raw))===JSON.stringify(scope(p,await target()));}catch{return false;}},
+    capabilities(purpose){return purpose==='mobile-agent'?[{op:'targets',mode:'query',label:'허용된 아젠투지 OPS'},{op:'submit',mode:'effect',label:'OPS에 작업 요청'},{op:'status',mode:'query',label:'내 OPS 작업 결과'},{op:'read',mode:'query',label:'긴 결과 이어 읽기'},
+      ...(deps.approvals?[{op:'approvals',mode:'query' as const,label:'결재함'},{op:'decide',mode:'effect' as const,label:'결재 (Face ID 서명)'},{op:'stop',mode:'effect' as const,label:'작업 멈추기'}]:[])]:[];},
+    async authorizeReceipt(p,purpose,raw){try{if(purpose!=='mobile-agent')return false;current(p,now());
+      const approval=readApprovalScope(raw);if(approval)return !!deps.approvals&&JSON.stringify(approval)===JSON.stringify(approvalScope(p));
+      return JSON.stringify(readScope(raw))===JSON.stringify(scope(p,await target()));}catch{return false;}},
     async readReceipt(p,purpose,raw,operationId,createdAt){
       if(!await result.authorizeReceipt(p,purpose,raw))fail('MOBILE_AGENT_SCOPE_CHANGED');
       if(mobileControlOperationTime(operationId)!==createdAt)fail('MOBILE_AGENT_INVALID_OPERATION');
+      if(readApprovalScope(raw)){try{const value=await deps.approvals!.receipt(operationId);return value?{state:'result',result:value}:{state:'unknown'};}catch{return {state:'unknown'};}}
       try{await receipt(p,readScope(raw),operationId,queryGuard(p));return {state:'result',result:{accepted:true,ref:operationId,createdAt}};}catch{return {state:'unknown'};}
     },
     async prepare(p,purpose,mode,command){
       if(purpose!=='mobile-agent')fail('MOBILE_AGENT_PURPOSE_MISMATCH');current(p,now());
+      if(APPROVAL_OPS.includes(String(command.op)))return approvalCommand(p,mode,command);
       const op=command.op,keys=op==='targets'?['kind','op']:op==='submit'?['kind','op','context','text']:op==='status'?['kind','op','context','ref']:op==='read'?['kind','op','context','ref','field','offset','revision']:[];
       const c=communityObject(command,keys);
       if(c.kind!=='agent'||!['targets','submit','status','read'].includes(String(op))||(op==='submit'?'effect':'query')!==mode)fail('MOBILE_AGENT_COMMAND_UNAVAILABLE');

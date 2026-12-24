@@ -1,0 +1,10 @@
+{"timestamp":"2026-12-12T12:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"0199aaaa-bbbb-4ccc-8ddd-eeeeffff0001"}}
+{"timestamp":"2026-12-12T12:00:01.000Z","type":"event_msg","payload":{"type":"stream_error","message":"Reconnecting... 1/5"}}
+{"timestamp":"2026-12-12T12:00:03.000Z","type":"event_msg","payload":{"type":"error","message":"You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again at 9:00 PM."}}
+{"timestamp":"2026-12-12T12:00:03.010Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"0199aaaa-bbbb-4ccc-8ddd-eeeeffff0001","last_agent_message":null}}
+{"timestamp":"2026-12-12T12:05:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"0199aaaa-bbbb-4ccc-8ddd-eeeeffff0002"}}
+{"timestamp":"2026-12-12T12:05:01.000Z","type":"event_msg","payload":{"type":"error","message":"Your access token could not be refreshed. Please log out and sign in again."}}
+{"timestamp":"2026-12-12T12:05:01.010Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"0199aaaa-bbbb-4ccc-8ddd-eeeeffff0002","last_agent_message":null}}
+{"timestamp":"2026-12-12T12:06:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"0199aaaa-bbbb-4ccc-8ddd-eeeeffff0003"}}
+{"timestamp":"2026-12-12T12:06:01.000Z","type":"event_msg","payload":{"type":"stream_error","message":"stream disconnected before completion: Reconnecting... 2/5"}}
+{"timestamp":"2026-12-12T12:06:09.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"0199aaaa-bbbb-4ccc-8ddd-eeeeffff0003","last_agent_message":"고쳤습니다."}}

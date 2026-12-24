@@ -37,6 +37,19 @@ test('post-consent exact ranges survive pagination, missing files and source res
   store.setAutomaticPolicy(1,{enabled:false});await expect(selectAutomaticMemorySources(f.base)).rejects.toThrow('POLICY_DISABLED');
  }finally{f.close();}
 });
+test('a reserved turn fences its own compaction until the job actually commits',()=>{
+ const f=fixture();try{
+  f.store.setAutomaticPolicy(0,{enabled:true,consentVersion:1,providerBindingDigest:'a'.repeat(64)});f.later();
+  const source=f.source('reserved',1500),key=f.store.observe(source);
+  expect(f.store.automaticConversationHasPending(source,1)).toBe(true);
+  expect(f.store.automaticConversationHasPending({...source,sessionId:'different-session'},1)).toBe(false);
+  const job=f.store.reserve('memory',1,[key]);
+  expect(job.phase).not.toBe('local-saved');
+  expect(f.store.automaticPending('memory',1,1).items).toEqual([]);
+  expect(f.store.automaticConversationHasPending(source,1)).toBe(true);
+ }finally{f.close();}
+});
+
 test('an oversized semantic turn stays pending while a later complete small turn is admitted',async()=>{
  const f=fixture();try{
   f.store.setAutomaticPolicy(0,{enabled:true,consentVersion:1,providerBindingDigest:'a'.repeat(64)});f.later();

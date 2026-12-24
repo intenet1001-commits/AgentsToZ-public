@@ -1,0 +1,48 @@
+/* 「알림 · 이 기기」 (src/DeviceNotifySettings.tsx). Tokens only; the same sheet serves the Mac app and the phone portal. */
+.device-notify { display: grid; gap: 10px; min-width: 0; color: var(--ink); font-size: 13px; line-height: 1.5; }
+.device-notify h3 { margin: 0; font-size: 15px; font-weight: 750; }
+.device-notify h4 { margin: 0 0 4px; font-size: 13px; font-weight: 750; }
+.device-notify-note { margin: 0; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.device-notify-error { margin: 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
+.device-notify-row { display: flex; align-items: center; gap: 10px; min-height: 32px; min-width: 0; cursor: pointer; }
+.device-notify-row > span { min-width: 0; overflow-wrap: anywhere; }
+.device-notify-row input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.device-notify-row:has(input:disabled) { cursor: default; color: var(--ink-2); }
+.device-notify-main { font-weight: 700; }
+.device-notify-group { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.device-notify-group > legend { padding: 0 6px; color: var(--ink-2); font-size: 12px; font-weight: 700; }
+.device-notify-group:disabled { opacity: .6; }
+.device-notify-event > .device-notify-note { padding-left: 28px; }
+.device-notify-clocks { display: flex; flex-wrap: wrap; gap: 12px; }
+.device-notify-clocks label { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 12px; }
+.device-notify-clocks input { min-height: 32px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); color: var(--ink); font: inherit; }
+.device-notify-button { justify-self: start; min-height: 32px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
+.device-notify-button:disabled { opacity: .6; cursor: default; }
+.device-notify-push { display: grid; gap: 4px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.device-notify :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.device-notify-cards { position: fixed; z-index: 60; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); left: auto;
+  display: grid; gap: 8px; width: min(340px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))); pointer-events: none; }
+.device-notify-cards:empty { display: none; }
+/* Pop-out windows (voice dock, Workroom pop-out): narrow, so the cards sit closer to the edge and take the window's width.
+   They start below the window's own top row (the voice pop-out's 38px titlebar buttons and drag area, the Workroom pop-out's
+   device switch), so a card never sits over those controls. */
+.device-notify-cards--popout { top: calc(max(8px, env(safe-area-inset-top)) + var(--popout-titlebar-height, 40px)); right: max(8px, env(safe-area-inset-right));
+  width: min(320px, calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right))); z-index: 80; }
+.device-notify-card { display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--warn);
+  border-radius: 10px; background: var(--raised); color: var(--ink); box-shadow: var(--shadow-lg); pointer-events: auto; }
+.device-notify-card > div { display: grid; gap: 2px; flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.45; }
+.device-notify-card strong { font-weight: 750; }
+.device-notify-card span { color: var(--ink-2); overflow-wrap: anywhere; }
+.device-notify-card button { flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); font-size: 18px; line-height: 1; cursor: pointer; }
+.device-notify-card button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Touch: 44px targets, and 16px in the time fields so iOS does not zoom the page. */
+@media (max-width: 640px), (pointer: coarse) {
+  .device-notify-row { min-height: 44px; }
+  .device-notify-button { min-height: 44px; }
+  .device-notify-clocks input { min-height: 44px; font-size: 16px; }
+  .device-notify-card button { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) { .device-notify-card { animation: device-notify-in .16s ease-out; } }
+@keyframes device-notify-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }

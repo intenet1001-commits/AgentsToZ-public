@@ -1,0 +1,36 @@
+/* Folded rows in the project detail (src/DetailFold.tsx). Tokens only: src/appearanceTokens.css. */
+.detail-fold { margin: 0 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); min-width: 0; }
+.detail-fold[open] { padding-bottom: 14px; }
+.detail-fold > :not(summary) { margin-inline: 16px; }
+.detail-fold > summary {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 16px; box-sizing: border-box;
+  list-style: none; cursor: pointer; border-radius: 11px; font-size: var(--fs-body); line-height: 18px;
+}
+.detail-fold > summary::-webkit-details-marker { display: none; }
+.detail-fold > summary:hover { background: var(--hover); }
+.detail-fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.detail-fold[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; margin-bottom: 6px; }
+.detail-fold-title { order: 1; flex-shrink: 0; font-weight: 700; color: var(--ink); }
+.detail-fold-summary { order: 2; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-meta); color: var(--ink-3); }
+.detail-fold-attention { order: 3; flex-shrink: 0; font-size: var(--fs-meta); font-weight: 600; color: var(--warn); }
+/* Chevron: right when folded, down when open. Drawn with borders so it follows the ink colour in both themes. */
+.detail-fold > summary::after {
+  content: ''; order: 4; margin-left: auto; flex-shrink: 0; width: 6px; height: 6px;
+  border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(-45deg); transition: transform .15s ease;
+}
+.detail-fold[open] > summary::after { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { .detail-fold > summary::after { transition: none; } }
+
+/* Narrow detail (phone, or a narrow window at 125% zoom): the summary takes its own line under the title. */
+@container project-detail (max-width: 540px) {
+  .detail-fold > summary { flex-wrap: wrap; row-gap: 2px; }
+  .detail-fold-summary { order: 5; flex-basis: 100%; white-space: normal; }
+}
+@media (pointer: coarse) { .detail-fold > summary { min-height: 48px; } }
+
+/* Grouped setup rows: one card, hairlines between rows, no card per section. */
+.detail-fold-group { margin: 0 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.detail-fold-group:empty { display: none; }
+.detail-fold-group > * { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent; }
+.detail-fold-group > * + * { border-top: 1px solid var(--line) !important; }
+.detail-fold-group > .detail-fold > summary { border-radius: 0; }

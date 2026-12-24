@@ -71,3 +71,11 @@ test('V2 no-op and pending backups cannot report session completion or remote su
   expect(projectMemoryBackupFailure({automaticMemory:{state:'idle'},localSaved:false})).toContain('새로 저장한 대화가 없습니다');
   expect(projectMemoryBackupFailure({automaticMemory:{state:'saved'},localSaved:true,backupPending:true,remoteBackedUp:false})).toContain('백업은 대기 중');
 });
+
+
+test('partial pull is surfaced for direct and nested sync responses',()=>{
+ const partial={success:true,alreadySynced:true,ledgerComplete:false,ledgerHasMore:true};
+ expect(projectMemoryBackupFailure(partial)).toContain('일지·교정 동기화가 남았습니다');
+ expect(projectMemoryBackupFailure({action:'pull',result:partial})).toContain('일지·교정 동기화가 남았습니다');
+ expect(projectMemoryBackupFailure({...partial,ledgerComplete:true,ledgerHasMore:false})).toBeNull();
+});

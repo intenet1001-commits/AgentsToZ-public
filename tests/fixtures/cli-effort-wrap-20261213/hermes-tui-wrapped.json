@@ -1,0 +1,15 @@
+{
+ "note": "Hermes OMH 0.22.2 default TUI (alternate screen), 150x45 isolated tmux, 2026-12-13: the host screen at Enter with a 161-character one-line request the composer word-wrapped over two rows. Rows from the status bar down.",
+ "cols": 150,
+ "rows": [
+  " ─ ready │ opus 5.5 │ 40.8k/1M │ [░░░░░░░░░░] 4% │ 44s │ ✓ 25s │ ◷ 4.4s │ ↑ 55 t/s │ voice off │ 20 sessions                   ─  Reply with just ok ",
+  " ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  " ❯ Think carefully: why can two threads that lock mutex A then B, and B then A, deadlock in practice, and what is the standard fix? Answer in        ",
+  "   exactly two sentences.                                                                                                                            ",
+  " ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  " ⚚ [OMH] v2.0.4 │ 0 agents • yolo mode: on         "
+ ],
+ "cursorRow": 3,
+ "cursorCol": 25,
+ "alternate": true
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@agentstoz/browser-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Embed the AgentsToZ browser (Chromium via CEF) in a Tauri 2 app window.",
+  "exports": { ".": "./index.ts", "./stage": "./stage.ts" },
+  "bin": { "agentstoz-browser-stage": "./stage.ts" },
+  "peerDependencies": { "@tauri-apps/api": "^2.9.0" }
+}

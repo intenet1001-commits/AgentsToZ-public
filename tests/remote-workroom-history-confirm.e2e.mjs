@@ -11,6 +11,7 @@
  *   4. a confirm within ~500 ms of arming is ignored even on the button; a deliberate one sends review and execute once.
  *   5. direct success and a status check after an uncertain execute both select the restored session;
  *   6. delayed lists and resume results from another Mac cannot replace the current Mac's view or session selection.
+ *   7. (M5-4) a Mac older than `history.turns.v1` is asked it once, then only its per-project list: no 「기록 보기」.
  * Self-contained: bundles the fixture with Bun.build and serves it on 127.0.0.1. No app, no sidecar, no 3001.
  * Usage: bun tests/remote-workroom-history-confirm.e2e.mjs
  */
@@ -122,8 +123,13 @@ try {
       await page.getByTestId('remote-workroom-history-message').waitFor();
       assert.deepEqual(await sent(page), ['history.resume.review', 'history.resume.execute'], `${name}: the confirm`);
       // The uncertain execute is checked once, then the actual resumed session is selected without a second launch.
+      await page.getByTestId('remote-workroom-history-project').selectOption('control_fixture_choice_0003');
+      await page.getByTestId('remote-workroom-history-row').filter({hasText:'같은 Mac의 다른 프로젝트'}).waitFor();
       await page.getByTestId('remote-workroom-history-pending-check').click();
       await page.waitForFunction(()=>window.__historyFixture.selected.length===1);
+      assert.deepEqual(await page.evaluate(()=>window.__historyRouteEvidence),{
+        selectedBindings:[{targetId:'control_fixture_0001',agent:undefined}],statusTargets:['control_fixture_0001'],
+      },`${name}: the receipt follows its original project after changing the picker`);
       assert.deepEqual(await sent(page),['history.resume.review','history.resume.execute','history.resume.status']);
       assert.equal(await page.getByTestId('remote-workroom-history-pending-row').count(),0);
       assert.match(await page.getByTestId('remote-workroom-history-message').innerText(),/그 세션을 골랐습니다/);
@@ -134,6 +140,9 @@ try {
       await page.getByTestId('remote-workroom-history-resume').first().click();
       await page.waitForTimeout(550);await page.getByTestId('remote-workroom-history-confirm').click();
       await page.waitForFunction(()=>window.__historyFixture.selected.length===1);
+      assert.deepEqual(await page.evaluate(()=>window.__historyRouteEvidence.selectedBindings),[
+        {targetId:'control_fixture_0001',agent:'claude'},
+      ],`${name}: direct resume carries the reviewed project and agent`);
       assert.deepEqual(await sent(page),['history.resume.review','history.resume.execute']);
 
       // A list requested from Mac A cannot reappear under Mac B after a delayed response.
@@ -142,11 +151,48 @@ try {
       await page.waitForFunction(()=>window.__historyFixture.listWaiting);
       await page.evaluate(()=>window.__historyFixture.switchHost('host_fixture_0002'));
       await page.waitForFunction(()=>document.querySelector('[data-testid="remote-workroom-history-project"]').value==='control_fixture_0002');
+      const otherMacRow=page.getByTestId('remote-workroom-history-row').filter({hasText:'두번째 Mac의 대화'});
+      await otherMacRow.waitFor({timeout:3000});
+      assert.equal(await page.evaluate(()=>window.__historyFixture.listWaiting),true,`${name}: Mac B loads without waiting for Mac A`);
+      assert.deepEqual(await page.evaluate(()=>window.__historyFixture.listSignals.map(signal=>signal?.aborted)),[true,false],`${name}: only the obsolete view's queued read is retired`);
       await page.evaluate(()=>window.__historyFixture.releaseList());
-      await page.waitForFunction(()=>!document.querySelector('[data-testid="remote-workroom-history-load"]').disabled);
-      assert.equal(await page.getByTestId('remote-workroom-history-row').count(),0,`${name}: Mac A's late list must not appear on Mac B`);
-      await page.getByTestId('remote-workroom-history-load').click();
-      await page.getByTestId('remote-workroom-history-row').filter({hasText:'두번째 Mac의 대화'}).waitFor();
+      assert.equal(await otherMacRow.count(),1,`${name}: Mac A's late list must not replace Mac B`);
+      assert.equal(await page.getByTestId('remote-workroom-history-row').filter({hasText:'이어 열 대화'}).count(),0);
+
+      // An open history follows a project selection even while the previous list is waiting.
+      await page.reload();await page.evaluate(()=>{__historyFixture.holdList=true;});
+      await page.locator('[data-testid="remote-workroom-history"] > summary').click();
+      await page.waitForFunction(()=>__historyFixture.listWaiting);
+      await page.getByTestId('remote-workroom-history-project').selectOption('control_fixture_choice_0003',{timeout:3000});
+      await page.getByTestId('remote-workroom-history-row').filter({hasText:'같은 Mac의 다른 프로젝트'}).waitFor({timeout:3000});
+      await page.evaluate(()=>__historyFixture.releaseList());
+      assert.deepEqual(await sent(page),[]);
+
+      // After the same Mac and project reconnect with a new pairing, the old list stays retired and no resume is sent.
+      await page.reload();await page.evaluate(()=>{__historyFixture.holdList=true;});
+      await page.locator('[data-testid="remote-workroom-history"] > summary').click();
+      await page.waitForFunction(()=>__historyFixture.listWaiting);
+      await page.evaluate(()=>__historyFixture.connection(false));
+      await page.getByTestId('remote-workroom-history-offline').waitFor();
+      await page.evaluate(()=>{__historyFixture.switchPairing('p_fixture_pairing_0002');__historyFixture.connection(true);});
+      const newPairingRow=page.getByTestId('remote-workroom-history-row').filter({hasText:'새 연결에서 읽은 대화'});
+      await newPairingRow.waitFor({timeout:3000});
+      await page.evaluate(()=>__historyFixture.releaseList());
+      assert.equal(await newPairingRow.count(),1);
+      assert.deepEqual(await sent(page),[]);
+
+      // A review finishing after a pairing swap may not send the old opening request.
+      await page.reload();await page.evaluate(()=>{__historyFixture.holdReview=true;});
+      await page.locator('[data-testid="remote-workroom-history"] > summary').click();
+      await page.getByTestId('remote-workroom-history-resume').first().click();
+      await page.waitForTimeout(550);await page.getByTestId('remote-workroom-history-confirm').click();
+      await page.waitForFunction(()=>__historyFixture.reviewWaiting);
+      await page.evaluate(()=>__historyFixture.switchPairing('p_fixture_pairing_0002'));
+      await newPairingRow.waitFor({timeout:3000});
+      await page.evaluate(()=>__historyFixture.releaseReview());
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      assert.deepEqual(await sent(page),['history.resume.review']);
+      assert.deepEqual(await page.evaluate(()=>__historyFixture.selected),[]);
 
       // Finishing A's already-sent resume must settle its receipt without selecting A's session on B.
       await page.reload();await page.evaluate(()=>{window.__historyFixture.completed=true;window.__historyFixture.holdExecute=true;});
@@ -157,7 +203,6 @@ try {
       await page.evaluate(()=>window.__historyFixture.switchHost('host_fixture_0002'));
       await page.waitForFunction(()=>document.querySelector('[data-testid="remote-workroom-history-project"]').value==='control_fixture_0002');
       await page.evaluate(()=>window.__historyFixture.releaseExecute());
-      await page.getByTestId('remote-workroom-history-load').click();
       await page.getByTestId('remote-workroom-history-row').filter({hasText:'두번째 Mac의 대화'}).waitFor();
       assert.deepEqual(await page.evaluate(()=>window.__historyFixture.selected),[],`${name}: A's delayed success never selects its session on B`);
       assert.equal(await page.getByTestId('remote-workroom-history-message').count(),0);
@@ -191,6 +236,13 @@ try {
       await page.getByTestId('remote-workroom-history-permission-help').waitFor();assert.equal(await sent(page).then(v=>v.length),0);
       await page.evaluate(()=>{__historyFixture.listError='';});await page.getByRole('button',{name:'권한 확인 후 다시 불러오기',exact:true}).click();await page.getByTestId('remote-workroom-history-resume').first().waitFor();
       assert.equal(await page.getByTestId('remote-workroom-history-permission-help').count(),0);assert.deepEqual(await sent(page),[]);
+      // A Screen-registered Mac (iPhone 13, TestFlight 4187, 2026-12-12) offers no history grant: the refusal is named as such,
+      // with no steps to allow it on the Mac and no 「권한 확인 후 다시 불러오기」.
+      {const back=page.url();await page.goto(back+(back.includes('?')?'&':'?')+'screen=1');await page.evaluate(()=>{__historyFixture.listError='Mac의 외부 인터넷 QR 원격제어에서 이 기기의 ‘워크룸 대화 기록 보기’(대화 기록) 권한을 허용하세요.';});
+       await page.locator('[data-testid="remote-workroom-history"] > summary').click();await page.getByTestId('remote-workroom-history-screen').waitFor();
+       const said=await page.getByTestId('remote-workroom-history-message').innerText();assert.match(said,/화면 등록으로 연결한 Mac에서는 아직 대화 기록을 볼 수 없습니다/);assert.doesNotMatch(said,/외부 인터넷 QR 원격제어에서 이 기기의/);
+       assert.equal(await page.getByTestId('remote-workroom-history-permission-help').count(),0);assert.equal(await page.getByRole('button',{name:'권한 확인 후 다시 불러오기',exact:true}).count(),0);
+       await page.evaluate(()=>{__historyFixture.listError='';});await page.goto(back);}
       // Physical v1139: two different saved conversations were both 「Codex CLI 대화 · 종료됨 · 00:12」.
       // The visible labels must distinguish them, and choosing the second must still review only its exact identity.
       await page.reload();await page.evaluate(()=>{__historyFixture.duplicates=true;});
@@ -204,6 +256,12 @@ try {
       await page.waitForTimeout(550);await page.getByTestId('remote-workroom-history-confirm').click();
       await page.waitForFunction(()=>__historyFixture.reviewed.length===1);
       assert.deepEqual(await page.evaluate(()=>__historyFixture.reviewed),['conv_fixture_0000002']);
+      // M5-4: this Mac is older than `history.turns.v1`. The panel asked it once per page life and Mac (the refusal is
+      // remembered, never resent), drew no 「기록 보기」 and no error, and every list above came from `history.list`.
+      const turnsAsked=await page.evaluate(()=>__turnsCalls.length);
+      assert.equal(turnsAsked,1,`${name}: history.turns.v1 asked ${turnsAsked} times since the last reload`);
+      assert.equal(await page.getByTestId('remote-workroom-history-view').count(),0);
+      assert.equal(await page.getByTestId('remote-workroom-history-recent').count(),0);
       assert.deepEqual(errors, []);
       console.log(`${name}: confirmation and double-tap guard, direct and lost-reply resume selection, delayed host responses passed`);
       await context.close();

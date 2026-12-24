@@ -6,14 +6,14 @@
  * an application scope still asks the person, and the person's off ends it in Control too.
  */
 import {describe,expect,test} from 'bun:test';
-import {generateKeyPairSync,sign} from 'node:crypto';
+import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import {mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {computerScopeApprovalBytes} from '../src/computerUseScopeApproval';
 import {COMPUTER_USE_REMOTE_REFUSALS,COMPUTER_USE_SCOPE_LIMITS,COMPUTER_USE_SCOPE_OPERATIONS,COMPUTER_USE_SCOPE_PERMISSIONS} from '../src/computerUseScopeProtocol';
 import {ComputerUseRecovery} from '../src/computerUseRecovery';
-import {ComputerUseRuntime,REMOTE_ACCESS_INTERVAL_MS,STANDING_IDLE_MS,computerUseRemoteSettingsFile,computerUseRemoteSettingsMemory,remoteAccessLabel,remoteDeviceName,type ComputerUseRemoteSettingsStore} from '../src/computerUseRuntime';
+import {ComputerUseRuntime,DELEGATOR_IDLE_MS,FINISHED_HELPER_IDLE_MS,REMOTE_ACCESS_INTERVAL_MS,STANDING_IDLE_MS,computerUseRemoteSettingsFile,computerUseRemoteSettingsMemory,remoteAccessLabel,remoteDeviceName,type ComputerUseRemoteSettingsStore} from '../src/computerUseRuntime';
 
 const app={bundleId:'com.apple.calculator',teamId:'',codeHash:'ab'.repeat(20),pid:435,processStart:'123456'};
 const desktop={kind:'desktop' as const},appScope={kind:'application' as const,application:app};
@@ -128,6 +128,69 @@ describe('computer use standing allowance',()=>{
       expect(f.sent.some(x=>x.operation==='scope-revoke'&&x.grant==='1'.padStart(32,'0'))).toBe(true);
       expect((await status(f,a)).grants).toHaveLength(0);
       expect((await status(f,b)).grants).toHaveLength(1);
+    }finally{f.close();}
+  });
+
+  test('a helper waiting for access takes its own asker\'s grant after a short idle, never another connection\'s or one in use',async()=>{
+    const f=fixture();try{
+      const asker='a'.repeat(64),helper='b'.repeat(64),other='c'.repeat(64);
+      // The asker handed its own app's effort change to this helper, which now waits for access (computerUseEffort).
+      const id=(instance:string)=>f.runtime['connections'].get(createHash('sha256').update(instance).digest('hex'))?.id;
+      f.runtime['effort'].delegatorAwaitingAccess=(c:string)=>c===id(helper)?id(asker):undefined;
+      expect((await ask(f,asker)).state).toBe('granted');
+      const grant=(await status(f,asker)).grants[0];
+      await pass(f,DELEGATOR_IDLE_MS-1_000,asker);
+      await f.runtime.agent(asker,'codex-mcp-client',{operation:'scope-observe',grant:grant.grant,epoch:grant.epoch});
+      await pass(f,DELEGATOR_IDLE_MS-1_000,asker);
+      // Used a moment ago: still the asker's.
+      await expect(ask(f,helper)).rejects.toThrow('승인 요청을 Control에 보내지 않았습니다');
+      await pass(f,2_000,asker,helper);
+      // Another connection still waits the full two minutes.
+      await expect(ask(f,other)).rejects.toThrow('승인 요청을 Control에 보내지 않았습니다');
+      expect((await ask(f,helper)).state).toBe('granted');
+      expect((await status(f,asker)).grants).toHaveLength(0);
+      expect((await status(f,helper)).grants).toHaveLength(1);
+      expect(DELEGATOR_IDLE_MS).toBeLessThan(STANDING_IDLE_MS);
+    }finally{f.close();}
+  });
+
+  test('a settled helper yields its idle standing grant after three seconds, before the ordinary timeout',async()=>{
+    const f=fixture();try{
+      const helper='5'.repeat(64),direct='6'.repeat(64);
+      expect((await ask(f,helper)).state).toBe('granted');
+      const helperId=f.runtime['connections'].get(createHash('sha256').update(helper).digest('hex'))!.id;
+      f.runtime['effort'].idleHelpers=()=>[helperId];
+      f.runtime['effort'].isEffortHelper=id=>id===helperId;
+      await pass(f,FINISHED_HELPER_IDLE_MS-1,helper);
+      await expect(ask(f,direct)).rejects.toThrow('최대 1초 뒤 상태를 확인하세요');
+      expect(f.runtime['effort'].attention().at(-1)).toMatchObject({code:'standing-grant-in-use',holder:{kind:'effort-helper',idleSeconds:2}});
+      await pass(f,1,helper);
+      // An active or unresolved helper is deliberately absent from the eligible list.
+      f.runtime['effort'].idleHelpers=()=>[];
+      await expect(ask(f,direct)).rejects.toThrow('승인 요청을 Control에 보내지 않았습니다');
+      f.runtime['effort'].idleHelpers=()=>[helperId];
+      expect((await ask(f,direct)).state).toBe('granted');
+      expect((await status(f,helper)).grants).toHaveLength(0);
+      expect((await status(f,direct)).grants).toHaveLength(1);
+      expect(f.requests).toHaveLength(2);
+    }finally{f.close();}
+  });
+
+  test('release is local, acts only on the caller desktop grant and refuses a busy grant',async()=>{
+    const f=fixture();try{
+      const a='a'.repeat(64),b='b'.repeat(64);
+      const release=(instance:string,extra={})=>f.runtime.agent(instance,'codex-mcp-client',{operation:'scope-release',...extra});
+      expect((await ask(f,a)).state).toBe('granted');
+      expect((await release(b)).released).toBe(false);
+      expect((await status(f,a)).grants).toHaveLength(1);
+      await expect(release(a,{grantId:'different-grant'})).rejects.toThrow('release');
+      const own=[...f.runtime['scope']['grants'].values()][0]!;
+      own.busy=true;
+      await expect(release(a)).rejects.toThrow('진행 중');
+      own.busy=false;
+      expect((await release(a)).released).toBe(true);
+      expect((await release(a)).released).toBe(false);
+      expect((await ask(f,b)).state).toBe('granted');
     }finally{f.close();}
   });
 
@@ -293,7 +356,10 @@ describe('computer use from another Mac: the receiving runtime',()=>{
   test('another Mac\'s AI has the whole Mac only: no window, switch, approval or setting, and nothing while one application is switched on',async()=>{
     const f=fixture();try{
       for(const body of [{operation:'status'},{operation:'request-approval'},{operation:'observe',grant:'x'},{operation:'scope-access-set',enabled:true,scope:desktop},
-        {operation:'scope-remote-set',allowRemote:true},{operation:'scope-request-approval'},{operation:'scope-review-recovery',id:'x',confirmed:true},{operation:'scope-standing-off'}])
+        {operation:'scope-remote-set',allowRemote:true},{operation:'scope-request-approval'},{operation:'scope-review-recovery',id:'x',confirmed:true},{operation:'scope-standing-off'},
+        // Elements stay this Mac's own (MCP 1.96.0): a reading, a filter or a wait from another Mac, and act.
+        {operation:'scope-observe',grant:'x',epoch:1,elements:true},{operation:'scope-observe',grant:'x',epoch:1,bundleId:'com.example.App'},{operation:'scope-observe',grant:'x',epoch:1,find:'a'},
+        {operation:'scope-observe',grant:'x',epoch:1,waitMs:500},{operation:'scope-act',grant:'x',epoch:1,observationId:'o',requestId:'request_1',ref:'e1',action:'press'}])
         expect(await refusalOf(remoteCall(f,body))).toBe('REMOTE_OPERATION_REFUSED');
       expect(await remoteRows(f)).toHaveLength(0);expect(f.sent.some(b=>b.operation==='scope-standing-off')).toBe(false);
       for(const [session,peer] of [['short',{deviceId:DEVICE,deviceName:'1호',instance:TAG_A}],[SESSION,{deviceId:'not-a-uuid',deviceName:'1호',instance:TAG_A}],[SESSION,{deviceId:DEVICE,deviceName:'1호',instance:TAG_A,extra:1}]] as const)
@@ -440,7 +506,8 @@ describe('computer use from another Mac: the receiving runtime',()=>{
       const {grant,epoch}=(await remoteCall(g,{operation:'scope-status'},{},session)).grants[0];
       await status(g,local);
       for(let left=STANDING_IDLE_MS*2;left>0;left-=20_000){g.advance(20_000);await remoteCall(g,{operation:'scope-observe',grant,epoch},{},session);await beat(g,local);}
-      await expect(ask(g,local)).rejects.toThrow('2분 동안');
+      await expect(ask(g,local)).rejects.toThrow('최대 120초 뒤');
+      expect(g.runtime['effort'].attention().at(-1)).toMatchObject({code:'standing-grant-in-use',holder:{kind:'other-ai',idleSeconds:0}});
     }finally{g.close();}
   });
 

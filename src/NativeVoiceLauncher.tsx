@@ -15,11 +15,11 @@ const VOICE_DOCK_CLOSED_EVENT='voice-dock:closed';
 const REOPEN_OFFSET='52px';
 
 /** The desktop microphone lives exclusively in the voice window, never here. */
-export function NativeVoiceLauncher({context,onOpenOpsWorkroom,onOpenDeviceWorkroom}:{context:VoicePopoutContext;onOpenOpsWorkroom?:()=>void;onOpenDeviceWorkroom?:(key:string)=>void}){
+export function NativeVoiceLauncher({context,onOpenOpsWorkroom,onOpenOpsMemoryReview,onOpenDeviceWorkroom,onAskAllOps}:{context:VoicePopoutContext;onOpenOpsWorkroom?:()=>void;onOpenOpsMemoryReview?:()=>void;onOpenDeviceWorkroom?:(key:string)=>void;onAskAllOps?:()=>void}){
   const [error,setError]=useState('');
   const [dock,dispatch]=useReducer(voiceDockWindowReducer,initialVoiceDockWindowState);
   const epoch=useRef(dock.epoch);epoch.current=dock.epoch;
-  const current=useRef({context,onOpenOpsWorkroom,onOpenDeviceWorkroom});current.current={context,onOpenOpsWorkroom,onOpenDeviceWorkroom};
+  const current=useRef({context,onOpenOpsWorkroom,onOpenOpsMemoryReview,onOpenDeviceWorkroom,onAskAllOps});current.current={context,onOpenOpsWorkroom,onOpenOpsMemoryReview,onOpenDeviceWorkroom,onAskAllOps};
   const openRef=useRef<(panel:boolean)=>void>(()=>{});
   useEffect(()=>{
     let stopped=false;const offs:(()=>void)[]=[];
@@ -46,7 +46,9 @@ export function NativeVoiceLauncher({context,onOpenOpsWorkroom,onOpenDeviceWorkr
     void listen<{kind:string;key?:string}>(VOICE_POPOUT_ACTION_EVENT,event=>{
       const now=current.current;
       if(event.payload.kind==='helpdesk'&&event.payload.key==null){window.dispatchEvent(new Event(OPEN_HELPDESK_EVENT));return;}
+      if(event.payload.kind==='ops-memory-review'&&event.payload.key==null){now.onOpenOpsMemoryReview?.();return;}
       if(event.payload.kind==='ops')now.onOpenOpsWorkroom?.();
+      if(event.payload.kind==='ask-all'&&event.payload.key==null&&now.context.devices.length){void revealMainWindow().catch(e=>setError(String(e)));now.onAskAllOps?.();}
       if(event.payload.kind==='device'&&now.context.devices.some(d=>d.key===event.payload.key)){
         void revealMainWindow().catch(e=>setError(String(e)));
         now.onOpenDeviceWorkroom?.(event.payload.key!);
@@ -70,5 +72,5 @@ export function NativeVoiceLauncher({context,onOpenOpsWorkroom,onOpenDeviceWorkr
   if(error)return <div role="alert" data-testid="voice-popout-error">음성 독립 창을 열지 못했습니다. {error}<button type="button" onClick={()=>{setError('');reopen();}}>다시 열기</button></div>;
   if(!offerReopen)return null;
   // The 「아젠투지 호출」 window shows the saved-notice stack; while it is closed, this window does, above the reopen button.
-  return <><AutomaticSaveNotice placement="floating"/><button type="button" className="voice-dock-reopen" data-testid="voice-dock-reopen" aria-label="아젠투지 호출 열기 — 닫은 음성 호출 창을 다시 엽니다" title="닫은 「아젠투지 호출」 창을 다시 엽니다" onClick={reopen}><Mic aria-hidden="true" size={14}/>아젠투지 호출 열기</button></>;
+  return <><AutomaticSaveNotice placement="floating" onOpenOpsMemoryReview={onOpenOpsMemoryReview}/><button type="button" className="voice-dock-reopen" data-testid="voice-dock-reopen" aria-label="아젠투지 호출 열기 — 닫은 음성 호출 창을 다시 엽니다" title="닫은 「아젠투지 호출」 창을 다시 엽니다" onClick={reopen}><Mic aria-hidden="true" size={14}/>아젠투지 호출 열기</button></>;
 }

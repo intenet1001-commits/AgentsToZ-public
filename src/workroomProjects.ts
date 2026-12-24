@@ -20,6 +20,25 @@ export interface WorkroomRegisteredProject {
   worktreeCapable: boolean;
 }
 
+export type WorkroomProjectReference = Pick<WorkroomRegisteredProject, 'targetId' | 'label'>
+  & Partial<Pick<WorkroomRegisteredProject, 'projectTargetId' | 'scope'>>;
+
+/** Use a registered main checkout as the project identity. Unlinked folders keep their own ID. */
+export function workroomProjectRoot(projects: ReadonlyMap<string, WorkroomProjectReference>, targetId: string): string | undefined {
+  const target = projects.get(targetId);
+  if (!target) return undefined;
+  if (target.scope === 'main') return targetId;
+  const parent = target.projectTargetId ? projects.get(target.projectTargetId) : undefined;
+  return parent && parent.scope !== 'worktree' && (!parent.projectTargetId || parent.projectTargetId === parent.targetId)
+    ? parent.targetId : targetId;
+}
+
+export function workroomProjectTargets(projects: ReadonlyMap<string, WorkroomProjectReference>, targetId: string): string[] {
+  const root = workroomProjectRoot(projects, targetId);
+  if (!root) return [];
+  return [...projects.keys()].filter(id => workroomProjectRoot(projects, id) === root);
+}
+
 const isWinPath = (p: string) => /^[A-Za-z]:[/\\]/.test(p);
 
 // 작업 루트는 실제로 폴더를 만드는 데 쓰이므로 이 플랫폼에서 유효한 절대경로여야 한다.

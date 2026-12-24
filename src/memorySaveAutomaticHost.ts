@@ -1,6 +1,6 @@
-import type {MemoryInputSource} from './memorySaveInputMaterializer';
 import type {MemorySaveSource} from './memorySaveContract';
-import {automaticMemoryOwns} from './memorySaveAutomaticPolicy';
+import type {MemoryInputSource} from './memorySaveInputMaterializer';
+import {type AutomaticMemoryPolicy,automaticMemoryOwns} from './memorySaveAutomaticPolicy';
 import {existsSync,realpathSync} from 'node:fs';
 import {detectProjectMemory} from '../project-memory-server';
 import {MemorySaveStore} from './memorySaveStore';
@@ -18,6 +18,7 @@ import type {MemorySessionStore} from './memorySessionStore';
 import type {WorkspaceLease} from './workspaceLease';
 import type {MemorySaveFailure} from './memorySaveFailure';
 import type {MemorySaveRecoveryEvidence} from './memorySaveRecovery';
+import type {AgyMemoryBridge} from './agyMemoryBridge';
 
 export interface AutomaticMemoryTarget {id:string;cwd:string;root:string;memoryId:string;validate:()=>Promise<boolean>}
 export type AutomaticMemoryRunState='saved'|'idle'|'waiting-idle'|'source-unavailable'|'oversized'|'pending'|'budget-paused'|'recovery-required'|'provider-changed'|'busy'|'unavailable';
@@ -31,15 +32,36 @@ export class MemorySaveAutomaticHost {
   targets:(scopeTargetId?:string|null)=>Promise<{id:string}[]>;resolve:(id:string)=>Promise<AutomaticMemoryTarget|null>;
   discover:(cwd:string)=>Promise<MemoryObservationCandidate[]>;
   voice?:{observe(target:AutomaticMemoryTarget,id:string):Promise<void>;source(target:AutomaticMemoryTarget,id:string,source:MemorySaveSource):MemoryInputSource};
+  hermes?:{observe(target:AutomaticMemoryTarget,id:string,sessionId:string,enabled:()=>boolean,enabledAt:number,onObserved?:(source:MemorySaveSource)=>void):Promise<boolean>;source(target:AutomaticMemoryTarget,id:string,source:MemorySaveSource):MemoryInputSource};
+  agy?:Pick<AgyMemoryBridge,'observe'|'source'>;
   providerHost:(id:string)=>MemoryProviderHost;
   acquireApp:()=>Promise<WorkspaceLease>;acquireWorkspace:(root:string)=>Promise<WorkspaceLease>;release:(lease:WorkspaceLease)=>void;
   preflight:(root:string)=>Promise<void>;recoveryPreflight?:(root:string)=>Promise<void>;disableLegacy:()=>void;
   key?:(id:string)=>Pick<MemorySaveKeyLifecycle,'load'>;
   maintenanceStatus?:()=>{expiry:string;backup:string};
+  afterSavedCompaction?:(target:AutomaticMemoryTarget,sources:readonly MemoryInputSource[],policyActive:()=>boolean,
+   conversationSaved:(agent:MemorySaveSource['agent'],sessionId:string)=>boolean)=>null|(()=>Promise<void>);
+  now?:()=>number;
  }){}
- policy(){return existsSync(this.d.store.path)?this.d.store.automaticPolicy():{revision:0,enabled:false,enabledAt:null,providerBindingDigest:null,excludedMemoryIds:[],scopeMemoryId:null,scopeTargetId:null};}
+ policy():AutomaticMemoryPolicy{return existsSync(this.d.store.path)?this.d.store.automaticPolicy():{revision:0,enabled:false,enabledAt:null,providerBindingDigest:null,excludedMemoryIds:[],scopeMemoryId:null,scopeTargetId:null};}
  owns(memoryId:string){return this.d.enabled()&&automaticMemoryOwns(this.policy(),memoryId);}
  handles(memoryId:string){const p=this.policy();return this.d.enabled()&&automaticMemoryOwns(p,memoryId)&&!p.excludedMemoryIds.includes(memoryId);}
+ async observeHermes(targetId:string,cwd:string,sessionId:string,onObserved?:(source:MemorySaveSource)=>void):Promise<boolean>{
+  if(!this.d.hermes||!this.d.enabled()||this.policy().hermesEnabledAt===undefined)return false;
+  const target=await this.d.resolve(targetId);
+  if(!target||realpathSync(target.cwd)!==cwd||!this.handles(target.memoryId))return false;
+  const id=this.d.identity(false),policy=this.policy();
+  if(!id||policy.hermesEnabledAt===undefined)return false;
+  return this.d.hermes.observe({...target,cwd},id,sessionId,()=>this.handles(target.memoryId)&&this.policy().revision===policy.revision,policy.hermesEnabledAt,onObserved);
+ }
+ async observeAgy(targetId:string,cwd:string,sessionId:string,proof:import('./preCompactionBridge').AgyCompletionWitness,active=()=>true,onObserved?:(source:MemorySaveSource)=>void):Promise<boolean>{
+  if(!this.d.agy||!this.d.enabled()||this.policy().agyEnabledAt===undefined||!active())return false;
+  const target=await this.d.resolve(targetId);
+  if(!target||realpathSync(target.cwd)!==cwd||!this.handles(target.memoryId))return false;
+  const id=this.d.identity(false),policy=this.policy();
+  if(!id||policy.agyEnabledAt===undefined)return false;
+  return this.d.agy.observe({...target,cwd},id,sessionId,proof,()=>active()&&this.handles(target.memoryId)&&this.policy().revision===policy.revision,policy.agyEnabledAt,onObserved);
+ }
  blocksLegacyGlobally(){const p=this.policy();return p.enabled&&p.scopeMemoryId===null;}
  #keep<T>(map:Map<string,T>,key:string,value:T){map.delete(key);map.set(key,value);while(map.size>128)map.delete(map.keys().next().value!);}
  #targetKey(target:AutomaticMemoryTarget){return saveDigest([target.id,target.memoryId,target.root,target.cwd]);}
@@ -70,7 +92,7 @@ export class MemorySaveAutomaticHost {
  async status(target:AutomaticMemoryTarget){
   if(!await target.validate())throw new MemorySaveError('SOURCE_CONFLICT');
   const snapshot=this.d.store.statusSnapshot(target.memoryId);
-  const policy=snapshot?.policy??{revision:0,enabled:false,enabledAt:null,providerBindingDigest:null,excludedMemoryIds:[],scopeMemoryId:null,scopeTargetId:null},binding=snapshot?.provider??null;
+  const policy:AutomaticMemoryPolicy=snapshot?.policy??{revision:0,enabled:false,enabledAt:null,providerBindingDigest:null,excludedMemoryIds:[],scopeMemoryId:null,scopeTargetId:null},binding=snapshot?.provider??null;
   const durable=this.#durableResult(target,snapshot),recent=this.#results.get(this.#targetKey(target));
   // Durable recovery work takes precedence over transient admission results.
   // Exact recovery can finish outside this host, so retire its stale cached
@@ -91,6 +113,9 @@ export class MemorySaveAutomaticHost {
    }catch{recoveryProvider={state:'unavailable',completedAt:null};}
   }
   return {version:1,targetId:target.id,maintenance:this.d.maintenanceStatus?.()??null,supported:this.d.enabled(),revision:policy.revision,enabled:policy.enabled,
+   compaction:policy.compaction??{revision:0,enabled:false},
+   ...(this.d.hermes?{hermesEnabled:policy.hermesEnabledAt!==undefined}:{}),
+   ...(this.d.agy?{agyEnabled:policy.agyEnabledAt!==undefined}:{}),
    excluded:policy.excludedMemoryIds.includes(target.memoryId),scope:policy.scopeMemoryId===null?'all':'project',inScope:policy.scopeMemoryId===null||policy.scopeMemoryId===target.memoryId,
    provider:binding?{model:binding.model,effort:binding.effort,configurationId:saveDigest(binding),preparedAt:binding.preparedAt}:null,
    last,recoveryProvider,backup:snapshot?.backup??{pending:0,blocked:0,hasMore:false}};
@@ -98,10 +123,10 @@ export class MemorySaveAutomaticHost {
  /** Called behind the existing local capability; accepts no account/path/key. */
  async manage(body:unknown){
   const b=body as Record<string,unknown>;
-  if(!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).some(k=>!['automaticOperation','observationTargetId','model','effort','expectedRevision','configurationId','consentVersion','excluded','scope','approvalId','reviewDigest','explicitConsent'].includes(k))
+  if(!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).some(k=>!['automaticOperation','observationTargetId','model','effort','expectedRevision','configurationId','consentVersion','excluded','scope','approvalId','reviewDigest','explicitConsent','expectedCompactionRevision','enabled'].includes(k))
    ||typeof b.observationTargetId!=='string'||!/^[A-Za-z0-9_-]{8,128}$/.test(b.observationTargetId)
-   ||!['status','prepare-provider','revalidate-provider','enable','disable','exclude','review-recovery','execute-recovery','review-recovery-provider','verify-recovery-provider'].includes(String(b.automaticOperation)))throw new MemorySaveError('INVALID_INPUT');
-  const allowed:Record<string,string[]>={status:[], 'prepare-provider':['model','effort'],'revalidate-provider':['expectedRevision','configurationId'],enable:['expectedRevision','configurationId','consentVersion','scope'],disable:['expectedRevision'],exclude:['expectedRevision','excluded'],'review-recovery':[],'execute-recovery':['approvalId','reviewDigest','explicitConsent'],'review-recovery-provider':[],'verify-recovery-provider':['approvalId','reviewDigest','explicitConsent']};
+   ||!['status','prepare-provider','revalidate-provider','enable','disable','exclude','set-compaction','set-hermes','set-agy','review-recovery','execute-recovery','review-recovery-provider','verify-recovery-provider'].includes(String(b.automaticOperation)))throw new MemorySaveError('INVALID_INPUT');
+  const allowed:Record<string,string[]>={status:[], 'prepare-provider':['model','effort'],'revalidate-provider':['expectedRevision','configurationId'],enable:['expectedRevision','configurationId','consentVersion','scope'],disable:['expectedRevision'],'set-compaction':['expectedRevision','expectedCompactionRevision','enabled'],'set-hermes':['expectedRevision','enabled','explicitConsent'],'set-agy':['expectedRevision','enabled','explicitConsent'],exclude:['expectedRevision','excluded'],'review-recovery':[],'execute-recovery':['approvalId','reviewDigest','explicitConsent'],'review-recovery-provider':[],'verify-recovery-provider':['approvalId','reviewDigest','explicitConsent']};
   if(Object.keys(b).some(k=>!['automaticOperation','observationTargetId',...allowed[String(b.automaticOperation)]!].includes(k)))throw new MemorySaveError('INVALID_INPUT');
   if(b.automaticOperation==='prepare-provider'&&(typeof b.model!=='string'||!/^claude-[a-z0-9][a-z0-9.-]{1,95}$/.test(b.model)||!['low','medium'].includes(String(b.effort))))throw new MemorySaveError('INVALID_INPUT');
   if(b.automaticOperation==='enable'&&(!saveInteger(b.expectedRevision)||b.consentVersion!==1||typeof b.configurationId!=='string'||!['project','all'].includes(String(b.scope))))throw new MemorySaveError('INVALID_INPUT');
@@ -109,6 +134,22 @@ export class MemorySaveAutomaticHost {
   if(!this.d.enabled())throw new MemorySaveError('POLICY_DISABLED');
   const target=await this.d.resolve(b.observationTargetId);if(!target||!await target.validate())throw new MemorySaveError('SOURCE_CONFLICT');
   if(b.automaticOperation==='status')return this.status(target);
+  if(b.automaticOperation==='set-hermes'||b.automaticOperation==='set-agy'){
+   if(!saveInteger(b.expectedRevision)||typeof b.enabled!=='boolean'||b.explicitConsent!==b.enabled)throw new MemorySaveError('INVALID_INPUT');
+   const hermes=b.automaticOperation==='set-hermes';
+   if(!(hermes?this.d.hermes:this.d.agy)||!existsSync(this.d.store.path))throw new MemorySaveError('POLICY_DISABLED');
+   if(hermes)this.d.store.setAutomaticHermes(b.expectedRevision,target.memoryId,b.enabled);
+   else this.d.store.setAutomaticAgy(b.expectedRevision,target.memoryId,b.enabled);
+   if(!b.enabled)this.#active?.abort();
+   return this.status(target);
+  }
+  if(b.automaticOperation==='set-compaction'){
+   if(!saveInteger(b.expectedRevision)||!saveInteger(b.expectedCompactionRevision)||typeof b.enabled!=='boolean')throw new MemorySaveError('INVALID_INPUT');
+   if(!existsSync(this.d.store.path))throw new MemorySaveError('POLICY_DISABLED');
+   if(!this.d.identity(true))throw new MemorySaveError('STORAGE_UNAVAILABLE');
+   this.d.store.setAutomaticCompaction(b.expectedRevision,b.expectedCompactionRevision,target.memoryId,b.enabled);
+   return this.status(target);
+  }
   if(['review-recovery','execute-recovery','review-recovery-provider','verify-recovery-provider'].includes(String(b.automaticOperation)))return this.#recover(target,b);
   if(b.automaticOperation==='disable'||b.automaticOperation==='exclude'){
    if(!saveInteger(b.expectedRevision)||(b.automaticOperation==='exclude'&&typeof b.excluded!=='boolean'))throw new MemorySaveError('INVALID_INPUT');
@@ -177,7 +218,9 @@ export class MemorySaveAutomaticHost {
     if(!id||!binding)throw new MemorySaveError('POLICY_CHANGED');
     const c:MemoryRecoveryExecution={root:target.root,cwd:target.cwd,targetId:target.id,instanceId:id,
      appDataRoot:this.d.appDataRoot,workspaceLease:workspace,stagingLease:app,saves:this.d.store,sessions:this.d.sessions,
-     candidates:await this.d.discover(target.cwd),voiceSource:this.d.voice?(source)=>this.d.voice!.source(target,id,source):undefined,provider:memorySaveTextProvider(this.d.providerHost(id),binding),providerHost:this.d.providerHost(id),
+     candidates:await this.d.discover(target.cwd),voiceSource:this.d.voice?(source)=>this.d.voice!.source(target,id,source):undefined,
+     hermesSource:this.d.hermes?(source)=>this.d.hermes!.source(target,id,source):undefined,
+     agySource:this.d.agy?(source)=>this.d.agy!.source(target,id,source):undefined,provider:memorySaveTextProvider(this.d.providerHost(id),binding),providerHost:this.d.providerHost(id),
      readKey:()=>(this.d.key?.(id)??new MemorySaveKeyLifecycle(this.d.appDataRoot,id)).load(),
      validateRegistration:async()=>await target.validate()?{memoryId:target.memoryId,canonicalRoot:target.root}:null,
      preflight:()=>this.d.recoveryPreflight!(target.root),portalDataFile:this.d.portalDataFile,signal:controller.signal};
@@ -201,8 +244,8 @@ export class MemorySaveAutomaticHost {
    }finally{signal.removeEventListener('abort',abort);if(this.#active===controller)this.#active=null;if(app)this.d.release(app);this.d.release(workspace);}
   }});
  }
- async runLeased(target:AutomaticMemoryTarget,workspaceLease:WorkspaceLease,signal:AbortSignal,manual=false):Promise<AutomaticMemoryRunResult>{
-  let result=await this.#executeLeased(target,workspaceLease,signal,manual);
+ async runLeased(target:AutomaticMemoryTarget,workspaceLease:WorkspaceLease,signal:AbortSignal,manual=false,afterSaved?:(effect:()=>Promise<void>)=>void):Promise<AutomaticMemoryRunResult>{
+  let result=await this.#executeLeased(target,workspaceLease,signal,manual,afterSaved);
   // Bind a failed execution to its durable unfinished work before caching it.
   // Later exact recovery can then retire any original error classification;
   // an older saved receipt must never mask a new admission/scan failure.
@@ -210,7 +253,7 @@ export class MemorySaveAutomaticHost {
   catch{/* A status read failure cannot replace the execution result. */}
   this.#keep(this.#results,this.#targetKey(target),result);return result;
  }
- async #executeLeased(target:AutomaticMemoryTarget,workspaceLease:WorkspaceLease,signal:AbortSignal,manual=false):Promise<AutomaticMemoryRunResult>{
+ async #executeLeased(target:AutomaticMemoryTarget,workspaceLease:WorkspaceLease,signal:AbortSignal,manual=false,afterSaved?:(effect:()=>Promise<void>)=>void):Promise<AutomaticMemoryRunResult>{
   const beforeJob=existsSync(this.d.store.path)?this.d.store.latestJob(target.memoryId):null;
   let appLease:WorkspaceLease|undefined;const controller=new AbortController();this.#active=controller;
   const abort=()=>controller.abort();signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();
@@ -225,20 +268,41 @@ export class MemorySaveAutomaticHost {
    await this.d.voice?.observe(target,id);
    const selected=await selectAutomaticMemorySources({store:this.d.store,memoryId:target.memoryId,policyEpoch:1,revision:p.revision,
     after:this.#scans.get(this.#targetKey(target))??0,instanceId:id,cwd:target.cwd,candidates,voiceSource:this.d.voice?(source)=>this.d.voice!.source(target,id,source):undefined,
+     hermesSource:this.d.hermes?(source)=>this.d.hermes!.source(target,id,source):undefined,
+     agySource:this.d.agy?(source)=>this.d.agy!.source(target,id,source):undefined,
     validateRegistrationAndLease:async()=>workspaceLease.refresh()&&await target.validate()&&this.policy().revision===p.revision});
    this.#keep(this.#scans,this.#targetKey(target),selected.nextCursor??0);
    const hasMore=selected.nextCursor!==null||selected.remaining>0||selected.unavailable>0||selected.oversized>0;
    if(!selected.sources.length)return {state:selected.oversized?'oversized':selected.unavailable?'source-unavailable':hasMore?'pending':'idle',localSaved:false,hasMore};
    const latest=Math.max(...selected.sources.map(s=>s.source.completedAt),Date.parse(current.activity.lastActivityAt??'')||0,
     ...candidates.map(c=>Number(c.stamp.split(':').at(-1))||0));
-   if(!manual&&Date.now()-latest<120_000)return {state:'waiting-idle',localSaved:false,hasMore:true};
+   if(!manual&&(this.d.now??Date.now)()-latest<120_000)return {state:'waiting-idle',localSaved:false,hasMore:true};
    const binding=this.d.store.providerBinding();if(!binding)throw new MemorySaveError('POLICY_CHANGED');
    appLease=await this.d.acquireApp();
+   const compactPolicyActive=()=>{
+    const current=this.policy();
+    return this.d.enabled()&&current.revision===p.revision&&automaticMemoryOwns(current,target.memoryId)
+      &&!current.excludedMemoryIds.includes(target.memoryId)&&current.compaction?.enabled===true&&current.compaction.revision===p.compaction?.revision;
+   };
+   let compact:(()=>Promise<void>)|null|undefined;
+   if(!manual&&afterSaved&&p.compaction?.enabled){
+    const conversationSaved=(agent:MemorySaveSource['agent'],sessionId:string)=>{
+      if(!compactPolicyActive())return false;
+      try{return !this.d.store.automaticConversationHasPending({
+       memoryId:target.memoryId,policyEpoch:1,instanceId:id,agent,sessionId,
+      },p.revision);}catch{return false;}
+    };
+    try{compact=this.d.afterSavedCompaction?.(target,selected.sources,compactPolicyActive,conversationSaved);}
+    catch{/* Optional context control must never interrupt the save. */}
+   }
    const result=await executeAutomaticMemorySave({root:realpathSync(target.root),appDataRoot:this.d.appDataRoot,workspaceLease,stagingLease:appLease,
     saves:this.d.store,sessions:this.d.sessions,sources:selected.sources,provider:memorySaveTextProvider(this.d.providerHost(id),binding),
     readKey:()=>(this.d.key?.(id)??new MemorySaveKeyLifecycle(this.d.appDataRoot,id)).load(),
     validateRegistration:async()=>await target.validate()?{memoryId:target.memoryId,canonicalRoot:target.root}:null,
     preflight:()=>this.d.preflight(target.root),portalDataFile:this.d.portalDataFile,signal:controller.signal});
+   if(result.localSaved&&compact&&!controller.signal.aborted)afterSaved?.(async()=>{
+    if(compactPolicyActive()&&await target.validate())await compact();
+   });
    return {state:'saved',localSaved:result.localSaved,backupPending:result.backupRequested,hasMore};
   }catch(e:any){
    // A receipt committed before host-plan cleanup failed is still a real local save.
@@ -253,10 +317,12 @@ export class MemorySaveAutomaticHost {
  async run(id:string,manual=false){
   const target=await this.d.resolve(id);if(!target)throw new MemorySaveError('SOURCE_CONFLICT');
   if(!this.handles(target.memoryId))return {state:'idle' as const,localSaved:false};
+  const effects:(()=>Promise<void>)[]=[];
   const result=await this.d.dispatcher.schedule({root:target.root,trigger:manual?'manual':'checkpoint',run:async signal=>{
    const lease=await this.d.acquireWorkspace(target.root);
-   try{return await this.runLeased(target,lease,signal,manual);}finally{this.d.release(lease);}
+   try{return await this.runLeased(target,lease,signal,manual,effect=>effects.push(effect));}finally{this.d.release(lease);}
   }});
+  if(result.state==='saved')for(const effect of effects)await effect().catch(()=>{});
   this.#keep(this.#results,this.#targetKey(target),result);return result;
  }
  async tick(){

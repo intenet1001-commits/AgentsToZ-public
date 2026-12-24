@@ -20,29 +20,37 @@ import {submitWorkroomDraft,pendingLaunchKey,readPendingLaunch,writePendingLaunc
 const dirs:string[]=[],cleanups:(()=>Promise<unknown>|unknown)[]=[];
 afterEach(async()=>{for(const c of cleanups.splice(0).reverse())await c();for(const d of dirs.splice(0))rmSync(d,{recursive:true,force:true});});
 const TARGET='fixture-project',OTHER='other-project';
+/** The installed Hermes 0.20.5 classic CLI's empty composer (K-1): Hermes takes its first request typed, never as `-q`. */
+const HERMES_READY='\x1b[?2004h\x1b[2J\x1b[H ⚕ claude-opus-5-5 │ ctx -- │ 2s\r\n'+'─'.repeat(70)+'\r\n❯ \r\n'+'─'.repeat(70)+'\x1b[3;3H';
 function fixture(options:{spawnFails?:boolean;beforeResolve?:()=>void;executable?:string}={}){
  const dir=mkdtempSync(join(tmpdir(),'launch-'));chmodSync(dir,0o700);dirs.push(dir);
  const otherDir=mkdtempSync(join(tmpdir(),'launch-other-'));dirs.push(otherDir);
  let store=new WorkroomConversationJournal(dir);
- const spawns:string[][]=[];const finishers:((code:number)=>void)[]=[];
- const service=new AiTerminalService({submissions:()=>store,headlessScreen:false,
+ const spawns:string[][]=[];const finishers:((code:number)=>void)[]=[];const typed:string[]=[];
+ const service=new AiTerminalService({submissions:()=>store,
   resolveTarget:async(id:string)=>{options.beforeResolve?.();return {cwd:id===OTHER?otherDir:dir};},executable:()=>options.executable??'/fixture/harmless',signalGroup:()=>{for(const f of finishers)f(0);},
   spawn:(args,spawnOptions)=>{
    if(options.spawnFails)throw Error('spawn failed');
-   spawns.push(args);const exit=(spawnOptions.terminal as {exit():void}).exit;let finish!:(code:number)=>void;
+   spawns.push(args);const t=spawnOptions.terminal as {exit():void;data(pty:unknown,data:Uint8Array):void};const exit=t.exit;let finish!:(code:number)=>void;
    const exited=new Promise<number>(resolve=>{finish=resolve;});finishers.push(code=>{exit();finish(code);});
-   return {pid:900000000+spawns.length,exited,kill:()=>{},terminal:{write:(text:string)=>Buffer.byteLength(text),resize:()=>{},close:()=>{exit();finish(0);}}};
+   // Every fixture CLI draws Hermes's ready composer, which Codex/Claude/agy never read.
+   setTimeout(()=>t.data(null,new TextEncoder().encode(HERMES_READY)),20);
+   return {pid:900000000+spawns.length,exited,kill:()=>{},terminal:{write:(text:string)=>{typed.push(text);return Buffer.byteLength(text);},resize:()=>{},close:()=>{exit();finish(0);}}};
   }});
  cleanups.push(()=>service.shutdown(),()=>store.close());
  const perform=(r:Omit<AiTerminalRequest,'requestId'>,authority?:AiTerminalAuthority,extra:{receiptOwner?:string}={})=>service.perform({...r,requestId:crypto.randomUUID()},authority,extra);
- return {dir,service,spawns,perform,get store(){return store;},reopen(){store.close();store=new WorkroomConversationJournal(dir);}};
+ return {dir,service,spawns,typed,perform,get store(){return store;},reopen(){store.close();store=new WorkroomConversationJournal(dir);}};
 }
 const launch={targetId:TARGET,agent:'hermes' as const,cols:80,rows:24};
 function single(text:string,id='launch-submission',spec:Record<string,unknown>=launch):any{
  const bytes=new TextEncoder().encode(text);
  return {phase:'single' as const,id,bytes:bytes.length,digest:submissionDigest(bytes),data:Buffer.from(bytes).toString('base64'),launch:spec};
 }
-const promptOf=(args:string[])=>args.join(' ');
+/** Where a launch's first request reached the CLI: its arguments (Codex/Claude/agy) or, for Hermes, typed once (K-1). A
+ *  multi-line typed request is a bracketed paste whose newlines travel as CR (aiTerminalBracketedPaste); Hermes turns
+ *  them back into LF (installed 0.20.5 cli.py:19072), so the paste is decoded the same way here. */
+const promptOf=(args:string[],typed:readonly string[]=[])=>args.join(' ')
+  +typed.join('').replace(/\x1b\[200~([\s\S]*?)\x1b\[201~/g,(_m,body:string)=>body.replace(/\r/g,'\n'));
 
 test('a host with a journal advertises launch receipts and the recent lookup beside whole-request submission',async()=>{
  const f=fixture();
@@ -60,7 +68,10 @@ test('a launch single opens one CLI with the prompt and answers with the new ses
  expect(receipt.sessionId).toMatch(/^[0-9a-f-]{36}$/);
  expect(first.session?.id).toBe(receipt.sessionId);
  expect(f.spawns).toHaveLength(1);
- expect(promptOf(f.spawns[0]!)).toContain('build the parser');
+ expect(promptOf(f.spawns[0]!,f.typed)).toContain('build the parser');
+ // Hermes (K-1): never the one-shot `-q`; the request is typed exactly once.
+ expect(f.spawns[0]).not.toContain('-q');
+ expect(f.typed.join('').split('build the parser')).toHaveLength(2);
  // A lost response: the same request again returns the same receipt and session, no second CLI.
  const replay=await f.perform({operation:'submission',submission:single('build the parser\r')});
  expect(replay.submission).toEqual(receipt);
@@ -80,7 +91,7 @@ test('a long launch travels in chunks with no session id and writes once through
  expect(receipt.state).toBe('written');expect(receipt.sessionId).toBeTruthy();
  expect(sent.every(r=>r.sessionId===undefined)).toBe(true);
  expect(sent.filter(r=>(r.submission as {launch?:unknown}).launch!==undefined)).toHaveLength(1);
- expect(f.spawns).toHaveLength(1);expect(promptOf(f.spawns[0]!)).toContain(text.slice(0,-1));
+ expect(f.spawns).toHaveLength(1);expect(promptOf(f.spawns[0]!,f.typed)).toContain(text.slice(0,-1));
 });
 
 test('a spawn that fails after the write fence is unknown and a later commit never spawns',async()=>{

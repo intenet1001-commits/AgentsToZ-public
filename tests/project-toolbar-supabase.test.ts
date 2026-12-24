@@ -17,7 +17,8 @@ describe('project toolbar Supabase controls', () => {
   test('desktop toolbar action group wraps instead of pushing controls off-screen', () => {
     expect(app).toContain('data-testid="top-toolbar-project-actions"');
     expect(app).toContain('className="workspace-project-tools"');
-    expect(design).toContain('display: flex; flex-wrap: wrap; align-items: center; gap: 8px');
+    expect(design).toContain('grid-template-columns:repeat(2,minmax(0,1fr))');
+    expect(design).toContain('.workspace-tool-group__actions { grid-template-columns:minmax(0,1fr); }');
     expect(design).toContain('width: min(400px, calc(var(--ui-viewport-width, 100vw) - 20px))');
   });
 });

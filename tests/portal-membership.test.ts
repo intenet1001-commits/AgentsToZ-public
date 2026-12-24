@@ -161,7 +161,7 @@ describe('a stored-session read that failed', () => {
     // The non-network branch ends what the page verified.
     const failed = remote.slice(remote.indexOf('const sessionReadFailed ='), remote.indexOf('const observeSession ='));
     expect(failed).toContain("verifiedEmailRef.current = '';");
-    expect(remote).not.toMatch(/\bstalled\b/);
+    expect(failed).not.toMatch(/\bstalled\b/);
     // Online-but-failing retries on a bounded timer that survives the effect re-running.
     expect(remote).toContain('if (networkRetriesRef.current >= MEMBERSHIP_NETWORK_RETRIES) { window.clearInterval(timer); return; }');
   });

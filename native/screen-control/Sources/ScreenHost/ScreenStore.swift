@@ -1,12 +1,13 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import os
 import ScreenControlCore
 import Security
 
 /// A device the person approved at this Mac (DESIGN 「등록 목록」).
-public struct RegisteredDevice: Codable, Sendable, Identifiable, Hashable, ExpiringRegistration {
+public struct RegisteredDevice: Codable, Sendable, Identifiable, Hashable, StoredRegistration {
     /// Hex of the device fingerprint: SHA-256 of its public key.
     public let id: String
     public let publicKey: Data
@@ -40,13 +41,7 @@ public struct RegisteredDevice: Codable, Sendable, Identifiable, Hashable, Expir
         self.attestationKeyID = attestationKeyID
         registeredAt = date
     }
-
-    /// When it expires unless used before then (SR-13: 90 days without use).
-    public var expiresAt: Date { RegistrationLifetime.expiry(registeredAt: registeredAt, lastConnectedAt: lastConnectedAt) }
-
-    public func isExpired(at now: Date = Date()) -> Bool {
-        RegistrationLifetime.isExpired(registeredAt: registeredAt, lastConnectedAt: lastConnectedAt, at: now)
-    }
+    // No expiry: a registration lasts until the person revokes it at this Mac (D11, `RegistrationLifetime`).
 }
 
 public enum ScreenStoreError: Error, Sendable {
@@ -58,6 +53,13 @@ public enum ScreenStoreError: Error, Sendable {
 protocol ScreenStoreItems: Sendable {
     func read(_ account: String) throws -> Data?
     func write(_ account: String, _ data: Data) throws
+}
+
+/// A store that can also remove one of its items (the community anchor pin and membership on a tombstone). Separate from
+/// `ScreenStoreItems` so the in-memory stores the tests hand in keep compiling unchanged.
+protocol ScreenStoreDeletableItems: ScreenStoreItems {
+    /// Nothing to delete is not an error.
+    func delete(_ account: String) throws
 }
 
 /// The identity key and the registered devices, where only AgentsToZ Screen can reach them: data-protection keychain
@@ -75,6 +77,13 @@ public struct ScreenStore: Sendable {
     func read(_ account: String) throws -> Data? { try items.read(account) }
 
     func write(_ account: String, _ data: Data) throws { try items.write(account, data) }
+
+    /// Removes one item. Only a runtime Screen's tombstone uses it (Phase 1 C3: the anchor pin and `community-membership`);
+    /// a store that cannot delete refuses rather than pretending.
+    func delete(_ account: String) throws {
+        guard let backend = items as? any ScreenStoreDeletableItems else { throw ScreenStoreError.corrupt }
+        try backend.delete(account)
+    }
 
     func inputHoldData() throws -> Data? {
         let data=try read("input-hold-v1");guard data==nil || data!.count<=4096 else { throw ScreenStoreError.corrupt };return data
@@ -100,6 +109,14 @@ public struct ScreenStore: Sendable {
         let blob = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access).dataRepresentation
         try write("identity", blob)
         return try SecureEnclaveTranscriptSigner(dataRepresentation: blob)
+    }
+
+    /// A read-only identity hint. The Viewer still authenticates the pinned key on connection.
+    public func existingIdentityFingerprint() throws -> Data? {
+        guard let keychain = items as? KeychainScreenStoreItems,
+              let blob = try keychain.read("identity", interactionAllowed: false) else { return nil }
+        let signer = try SecureEnclaveTranscriptSigner(dataRepresentation: blob)
+        return ScreenControlIdentity.fingerprint(of: signer.publicKey)
     }
 
     /// One row per device, also from a store that holds two for one key (re-registering appended a row before it
@@ -147,8 +164,10 @@ public struct ScreenStore: Sendable {
 }
 
 /// The app's keychain items: generic passwords of `ScreenStore.service` in its access group, never synchronized.
-struct KeychainScreenStoreItems: ScreenStoreItems,ScreenInputHoldAtomicItems,ScreenOwnerRecoveryAtomicItems {
-    private func query(_ account: String) -> [String: Any] {
+struct KeychainScreenStoreItems: ScreenStoreDeletableItems,ScreenInputHoldAtomicItems,ScreenOwnerRecoveryAtomicItems {
+    /// Every item names Screen's own group: once a runtime Screen is also entitled to the shared community group, a
+    /// query without one would match an item another component planted there (ScreenStoreAccessGroupTests).
+    static func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: ScreenStore.service,
          kSecAttrAccount as String: account,
@@ -164,7 +183,7 @@ struct KeychainScreenStoreItems: ScreenStoreItems,ScreenInputHoldAtomicItems,Scr
         try replaceFixed("owner-recovery-v1",expectedGeneration:expectedGeneration,data:data,generation:generation)
     }
     private func replaceFixed(_ account:String,expectedGeneration:String?,data:Data,generation:String)throws->Bool {
-        var request=query(account)
+        var request=Self.query(account)
         if let expectedGeneration {
             request[kSecAttrGeneric as String]=Data(expectedGeneration.utf8)
             let result=SecItemUpdate(request as CFDictionary,[kSecValueData as String:data,kSecAttrGeneric as String:Data(generation.utf8)] as CFDictionary)
@@ -175,8 +194,15 @@ struct KeychainScreenStoreItems: ScreenStoreItems,ScreenInputHoldAtomicItems,Scr
         let result=SecItemAdd(request as CFDictionary,nil)
         if result==errSecDuplicateItem { return false };guard result==errSecSuccess else { throw ScreenStoreError.keychain(result) };return true
     }
-    func read(_ account: String) throws -> Data? {
-        var request = query(account)
+    func read(_ account: String) throws -> Data? { try read(account, interactionAllowed: true) }
+
+    func read(_ account: String, interactionAllowed: Bool) throws -> Data? {
+        var request = Self.query(account)
+        if !interactionAllowed {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            request[kSecUseAuthenticationContext as String] = context
+        }
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -187,15 +213,20 @@ struct KeychainScreenStoreItems: ScreenStoreItems,ScreenInputHoldAtomicItems,Scr
     }
 
     func write(_ account: String, _ data: Data) throws {
-        let status = SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let status = SecItemUpdate(Self.query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw ScreenStoreError.keychain(status) }
-        var request = query(account)
+        var request = Self.query(account)
         request[kSecValueData as String] = data
         // Readable after the first unlock, so a locked Mac can still answer a registered phone (DESIGN S0-2).
         request[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let added = SecItemAdd(request as CFDictionary, nil)
         guard added == errSecSuccess else { throw ScreenStoreError.keychain(added) }
+    }
+
+    func delete(_ account: String) throws {
+        let status = SecItemDelete(Self.query(account) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw ScreenStoreError.keychain(status) }
     }
 }
 

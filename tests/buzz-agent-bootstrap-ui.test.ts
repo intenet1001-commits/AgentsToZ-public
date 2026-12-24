@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { parseAgentsToZUseNavigation } from "../src/agentstozUseNavigation";
+import { BUZZ_EFFORT_NOTE } from "../src/buzzProjectContract";
+import { APP_LANGUAGES } from "../src/i18n";
 
 const directorySource = readFileSync(new URL("../src/PortalMemoryDirectory.tsx", import.meta.url), "utf8");
 const dialogSource = readFileSync(new URL("../src/BuzzAgentSetupDialog.tsx", import.meta.url), "utf8");
@@ -87,8 +90,26 @@ describe("project service Agent onboarding UI", () => {
     expect(appSource).toContain("startAgentsToZUseNavigationPolling({");
     expect(appSource).toContain("window.addEventListener('focus', check)");
     expect(appSource).toContain("document.addEventListener('visibilitychange', check)");
-    expect(navigationSource).toContain("const AGENTS = ['codex', 'claude', 'hermes', 'agy'] as const;");
+    for (const agent of ['codex', 'claude', 'hermes', 'agy', 'gemini'] as const) {
+      const navigation = {nonce: 'test', targetId: 'local', sessionId: 'session', agent};
+      expect(parseAgentsToZUseNavigation({success: true, navigation})).toEqual({kind: 'workroom', ...navigation});
+    }
+    expect(parseAgentsToZUseNavigation({success: true, navigation: {nonce: 'test', targetId: 'local', sessionId: 'session', agent: 'unknown'}})).toBeNull();
     expect(navigationSource).toContain("AGENTSTOZ_USE_NAVIGATION_POLL_MS = 2_000");
     expect(navigationSource).toContain("if (stopped || inFlight || !options.isVisible()) return;");
   });
+});
+
+// 2026-12-13: a Buzz agent runs inside the Buzz app with the effort saved in its own settings, so AgentsToZ's automatic
+// effort cannot reach it. The 「Buzz 채널로 열기」 dialog says that in every app language instead of staying silent.
+test("the Buzz channel dialog says plainly, in every language, that automatic effort does not apply", () => {
+  expect(Object.keys(BUZZ_EFFORT_NOTE).sort()).toEqual(APP_LANGUAGES.map(language => language.id).sort());
+  for (const { id } of APP_LANGUAGES) {
+    expect(BUZZ_EFFORT_NOTE[id].length).toBeGreaterThan(60);
+    expect(BUZZ_EFFORT_NOTE[id]).toContain("Buzz");
+  }
+  expect(BUZZ_EFFORT_NOTE.ko).toContain("적용되지 않습니다");
+  expect(BUZZ_EFFORT_NOTE.en).toContain("does not apply");
+  expect(projectDialogSource).toContain('data-testid="buzz-effort-note"');
+  expect(projectDialogSource).toContain("BUZZ_EFFORT_NOTE[lang] ?? BUZZ_EFFORT_NOTE.en");
 });

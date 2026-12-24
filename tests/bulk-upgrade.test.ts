@@ -125,10 +125,11 @@ describe("batch endpoints", () => {
   // takes no folderPaths — but it still has to be swept and upgraded here, or
   // the backlog badge silently omits it.
   test("the device-wide Hermes adapter is swept and upgraded alongside projects", () => {
-    // 존재 판정이 실행 파일까지 보게 된 뒤로 두 호출은 리졸버 결과를 인자로 받는다.
-    expect(status).toContain("detectHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() })");
+    // 존재 판정이 실행 파일까지 보게 된 뒤로 두 호출은 리졸버 결과를 인자로 받는다 — 같은 도우미 하나로
+    // (SOUL.md에 넣을 공통 지침 범위도 함께, src/agentInstructionsConsent.ts).
+    expect(status).toContain("detectHermesProjectMemoryAdapter(hermesAdapterOptions())");
     expect(status).toContain("hermes, github, missing");
-    expect(batch).toContain("installHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() })");
+    expect(batch).toContain("installHermesProjectMemoryAdapter(hermesAdapterOptions())");
   });
 
   test("batch reports per-project outcomes instead of a single boolean", () => {
@@ -237,9 +238,9 @@ describe("summarizeUpgradeStatus carries the device-wide Hermes adapter", () => 
 // 자동 맞춤이 없으면 그 기계의 갱신 경로는 "사용자가 알아서 curl 을 친다" 뿐이다.
 describe("the API server keeps the Hermes adapter current on its own", () => {
   test("syncs on startup when the adapter is behind", () => {
-    expect(apiServer).toContain("detectHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() })");
+    expect(apiServer).toContain("detectHermesProjectMemoryAdapter(hermesAdapterOptions())");
     expect(apiServer).toContain("if (!status.updateAvailable) return;");
-    expect(apiServer).toContain("installHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() })");
+    expect(apiServer).toContain("installHermesProjectMemoryAdapter(hermesAdapterOptions())");
   });
 
   // Hermes가 없는 기기에서 이 경로가 ~/.hermes 를 만들면, CLI 없는 기기가

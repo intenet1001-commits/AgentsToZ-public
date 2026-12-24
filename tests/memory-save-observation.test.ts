@@ -55,11 +55,55 @@ test('new Codex item events require matching task completion and persist exact U
  expect(f.store.page().items).toHaveLength(0);
 });
 
+test('native Codex compaction keeps observation open for the next authored turn',async()=>{
+ const f=fixture(),turn_id='maintenance',thread_id=f.binding.sessionId;
+ const event=(payload:object)=>({type:'event_msg',timestamp:time,payload:{...payload,turn_id}});
+ const compact=[event({type:'task_started'}),{type:'compacted',payload:{message:'derived summary',replacement_history:[]}},
+  event({type:'item_completed',thread_id,item:{type:'ContextCompaction',id:'compact-1'}}),event({type:'task_complete',last_agent_message:null})];
+ const before=codex(f,'before'),after=codex(f,'after').slice(1);
+ write(f,[...before,...compact,...after]);
+ expect(await observeCompletedMemoryTranscript(f)).toEqual({observed:2,complete:true,reason:'observed'});
+ const db=new Database(f.store.path);
+ const sources=db.query('SELECT payload FROM save_sources ORDER BY sequence').all() as {payload:string}[];
+ db.close();
+ expect(sources.map(({payload})=>JSON.parse(payload).turnId)).toEqual(['before','after']);
+ write(f,[...before,...compact.filter(row=>row.type!=='compacted'),...after]);
+ expect((await observeCompletedMemoryTranscript(f)).reason).toBe('source-invalid');
+});
+
 test('Claude end_turn must descend from an owned human message',async()=>{
  const f=fixture('claude');write(f,claude(f));
  expect((await observeCompletedMemoryTranscript(f)).observed).toBe(1);
  const rows=claude(f);rows[1]!.parentUuid='another-branch';write(f,rows);
  expect((await observeCompletedMemoryTranscript(f)).reason).toBe('source-invalid');
+});
+
+test('Claude observes the next real turn in the same transcript after native compaction',async()=>{
+ const f=fixture('claude'),[prompt,answer]=claude(f);
+ const synthetic=(uuid:string,content:string,metadata:object)=>({...prompt,uuid,message:{role:'user',content},...metadata});
+ const next=synthetic('real-followup','<command-name>/compact</command-name> is literal text',{rowSource:'human'});
+ write(f,[prompt,answer,
+  {...answer,type:'system',subtype:'compact_boundary',uuid:'checkpoint'},
+  synthetic('summary','checkpoint text',{isCompactSummary:true,isVisibleInTranscriptOnly:true}),
+  synthetic('caveat','<local-command-caveat>local UI</local-command-caveat>',{rowSource:'harness',isMeta:true}),
+  synthetic('command','<command-name>/compact</command-name>',{rowSource:'local',promptId:'compact-prompt'}),
+  synthetic('output','<local-command-stdout>checkpoint text</local-command-stdout>',
+    {rowSource:'local',parentUuid:'command',promptId:'compact-prompt'}),
+  next,{...answer,uuid:'next-answer',parentUuid:next.uuid}]);
+ expect(await observeCompletedMemoryTranscript(f)).toEqual({observed:2,complete:true,reason:'observed'});
+ const db=new Database(f.store.path,{readonly:true});
+ try{
+  expect(db.query('SELECT turnId FROM save_sources ORDER BY sequence').values()).toEqual([['user-1'],['real-followup']]);
+ }finally{db.close();}
+});
+
+test('Claude observes the first real turn after the clear command opened a new transcript',async()=>{
+ const f=fixture('claude'),[prompt,answer]=claude(f);
+ const caveat={...prompt,type:'user',uuid:'caveat',rowSource:'harness',isMeta:true,
+  message:{role:'user',content:'<local-command-caveat>local UI</local-command-caveat>'}};
+ const clear={...prompt,uuid:'clear',rowSource:'local',parentUuid:'caveat',message:{role:'user',content:'<command-name>/clear</command-name>'}};
+ write(f,[caveat,clear,{...prompt,type:'system',subtype:'local_command',uuid:'result',parentUuid:'clear'},prompt,answer]);
+ expect(await observeCompletedMemoryTranscript(f)).toEqual({observed:1,complete:true,reason:'observed'});
 });
 
 test('Claude tool-use and tool-result chain remains one human turn',async()=>{

@@ -491,14 +491,19 @@ extension ScreenControlChecks {
         }
         try check(limits.sender == .mac && hint.sender == .mac && ControlMessage.inputHeldAtMac(true).sender == .mac
                   && ControlMessage.unenrollSelf.sender == .device, "directions")
-        for bad in [Data([22, 0, 0, 0, 0, 1, 0, 0, 0, 0]), Data([22, 3, 0, 0, 0, 1, 0, 0, 0, 0]),
-                    Data([22, 1, 0, 0, 0, 0, 0, 0, 0, 0]), Data([22, 1, 0, 1, 0x51, 0x81, 0, 0, 0, 0]),
-                    Data([22, 1, 0, 0, 0, 1, 0, 1, 0x51, 0x81]), Data([22, 1, 0, 0, 0, 1, 0, 0, 0]), Data([22, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0]),
-                    Data([23]), Data([23, 0]), Data([23, 1, 10, 0, 0]), Data([23, 1, 10, 0, 0, 1, 0]), Data([23, 2, 10, 0, 0, 1]),
-                    Data([23, 5, 10, 0, 0, 1, 10, 0, 0, 2, 10, 0, 0, 3, 10, 0, 0, 4, 10, 0, 0, 5]),
-                    Data([23, 1, 8, 8, 8, 8]), Data([23, 1, 127, 0, 0, 1]), Data([23, 2, 10, 0, 0, 1, 10, 0, 0, 1]),
-                    Data([24, 0]), Data([25]), Data([25, 2]), Data([25, 1, 0])] {
-            try await expectError(ScreenControlWireError.malformed) { _ = try ControlMessage(decoding: bad, version: 5) }
+        let malformedFrames: [[UInt8]] = [
+            [22, 0, 0, 0, 0, 1, 0, 0, 0, 0], [22, 3, 0, 0, 0, 1, 0, 0, 0, 0],
+            [22, 1, 0, 0, 0, 0, 0, 0, 0, 0], [22, 1, 0, 1, 0x51, 0x81, 0, 0, 0, 0],
+            [22, 1, 0, 0, 0, 1, 0, 1, 0x51, 0x81], [22, 1, 0, 0, 0, 1, 0, 0, 0], [22, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+            [23], [23, 0], [23, 1, 10, 0, 0], [23, 1, 10, 0, 0, 1, 0], [23, 2, 10, 0, 0, 1],
+            [23, 5, 10, 0, 0, 1, 10, 0, 0, 2, 10, 0, 0, 3, 10, 0, 0, 4, 10, 0, 0, 5],
+            [23, 1, 8, 8, 8, 8], [23, 1, 127, 0, 0, 1], [23, 2, 10, 0, 0, 1, 10, 0, 0, 1],
+            [24, 0], [25], [25, 2], [25, 1, 0],
+        ]
+        for bytes in malformedFrames {
+            try await expectError(ScreenControlWireError.malformed) {
+                _ = try ControlMessage(decoding: Data(bytes), version: 5)
+            }
         }
         // Limits that are not whole seconds within a day are never put on the wire; `wireLimits` rounds them up and in.
         let fractional = ControlMessage.sessionLimits(grant: .view, limits: SessionLimits(idle: .milliseconds(1500)))

@@ -6,7 +6,7 @@ describe('preserve an existing installation during onboarding', () => {
     for (const stage of [undefined, null, 'future-version', {}, true]) {
       const state = onboardingEntryState({ stage, checking: false, hasExistingDevice: false });
       expect(state).toBe('unavailable');
-      for (const mode of ['first', 'first_cli', 'one_click', 'additional'] as const) {
+      for (const mode of ['first', 'additional'] as const) {
         expect(resolveOnboardingMode(mode, state)).toBe('choose');
       }
     }
@@ -18,7 +18,7 @@ describe('preserve an existing installation during onboarding', () => {
       for (const checking of [true, false]) {
         const state = onboardingEntryState({ stage, checking, hasExistingDevice: true });
         expect(state).toBe('registered');
-        for (const mode of ['first', 'first_cli', 'one_click', 'additional'] as const) {
+        for (const mode of ['first', 'additional'] as const) {
           expect(resolveOnboardingMode(mode, state)).toBe('existing');
         }
         expect(resolveOnboardingMode('pair_device', state)).toBe('pair_device');
@@ -28,13 +28,13 @@ describe('preserve an existing installation during onboarding', () => {
 
   test('late registered evidence redirects an already selected first-run flow', () => {
     expect(onboardingEntryState({ stage: 'registered', checking: true, hasExistingDevice: false })).toBe('registered');
-    expect(resolveOnboardingMode('first_cli', 'fresh')).toBe('first_cli');
-    expect(resolveOnboardingMode('first_cli', 'registered')).toBe('existing');
-    expect(resolveOnboardingMode('first_cli', 'unavailable')).toBe('choose');
+    expect(resolveOnboardingMode('first', 'fresh')).toBe('first');
+    expect(resolveOnboardingMode('first', 'registered')).toBe('existing');
+    expect(resolveOnboardingMode('first', 'unavailable')).toBe('choose');
   });
 
   test('a pending registration only resumes its additional-device flow', () => {
-    for (const mode of ['first', 'first_cli', 'one_click', 'additional'] as const) {
+    for (const mode of ['first', 'additional'] as const) {
       expect(resolveOnboardingMode(mode, 'additional-pending')).toBe('additional');
     }
     expect(resolveOnboardingMode('pair_device', 'additional-pending')).toBe('choose');

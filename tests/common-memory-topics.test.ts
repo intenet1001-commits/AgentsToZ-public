@@ -87,3 +87,31 @@ test('an update draft with no tracked sources reads the linked memories, without
  const f=await fixture(),tracked=await f.service.workroomDraft('update',f.group.state.id,[],f.cloud.commonMemoryScope);
  expect(JSON.parse(tracked.prompt.split('\n').at(-1)!).cloudSources).toEqual([]);expect(tracked.prompt).toContain('원본을 정하는 기준이 아닙니다');expect(tracked.prompt).toContain('추측하지 마세요');
 });
+
+test('an oversized unrelated entry cannot block exact source verification or approval', async () => {
+  const f = await fixture(), groupId = f.group.state.id;
+  const entryId = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+  const revisionId = f.cloud.source(A, [
+    '### Oversized unrelated entry', '<!-- memory-entry-id:aaaaaaaaaaaaaaaaaaaaaaaa -->', 'x'.repeat(12_001),
+    '', '### Verified project rule', `<!-- memory-entry-id:${entryId} -->`, 'Use a real event to verify the result.',
+  ].join('\n'));
+  const {parseProjectMemoryEntries} = await import('../src/projectMemoryRecall');
+  const revision = f.cloud.tables.portmgr_project_memory_revisions!.find(row => row.id===revisionId)!;
+  const parsed = parseProjectMemoryEntries(revision.content).find(entry=>entry.entryId===entryId)!;
+  const {entry} = await f.service.readSource(groupId,A,entryId,parsed.contentVersionHash);
+  const proposal = await f.service.knowledge({
+    operation:'propose-source-entry',memoryId:groupId,requestId:crypto.randomUUID(),expectedRevision:0,
+    title:'Verify the real event',body:'Use verified events for shared results.',reason:'Two projects use the same workflow.',
+    category:'',conditions:[],evidence:[{memoryId:A,entryId,revisionId,contentHash:entry.contentHash}],
+  },[]);
+  const candidate = proposal.state.portableKnowledge!.current.entries[0]!;
+  expect(candidate.state).toBe('candidate');
+  const accepted = await f.service.knowledge({
+    operation:'review-entry',memoryId:groupId,requestId:crypto.randomUUID(),expectedRevision:1,entryId:candidate.id,state:'active',
+  },[]);
+  expect(accepted.state.portableKnowledge!.current.entries[0]?.state).toBe('active');
+  const oversized=parseProjectMemoryEntries(revision.content)[0]!;
+  await expect(f.service.readSource(groupId,A,oversized.entryId,oversized.contentVersionHash)).rejects.toMatchObject({
+    code:'COMMON_MEMORY_BUDGET_EXCEEDED',
+  });
+});

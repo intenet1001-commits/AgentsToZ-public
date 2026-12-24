@@ -1,0 +1,26 @@
+/* 「시작 위치」 in the 「+ 새 세션」 card (src/WorkroomStartFromPicker.tsx). Tokens only (src/AiTerminalPanel.css defines --at-*). */
+.workroom-start-from { display:flex; flex-direction:column; gap:6px; }
+.workroom-start-from-modes { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+.workroom-start-from-caption { margin-right:4px; color:var(--at-ink-3); font-size:var(--fs-meta, 12px); }
+.workroom-start-from-mode { min-height:26px; padding:2px 10px; border:1px solid var(--at-line-2); border-radius:999px; background:transparent;
+  color:var(--at-ink-2); font:inherit; font-size:var(--fs-meta, 12px); cursor:pointer; }
+.workroom-start-from-mode[aria-checked="true"] { border-color:var(--at-accent-line); background:var(--at-accent-soft); color:var(--at-ink); }
+.workroom-start-from-mode:disabled { cursor:default; opacity:.6; }
+.workroom-start-from-mode:focus-visible { outline:2px solid var(--at-accent); outline-offset:1px; }
+.workroom-start-from-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0; color:var(--at-ink-2); font-size:var(--fs-meta, 12px); }
+.workroom-start-from-row .workroom-start-from-input, .workroom-start-from-row .ai-terminal-select { min-width:0; max-width:100%; }
+.workroom-start-from-row > label { display:flex; flex:1 1 200px; min-width:0; }
+.workroom-start-from-row > label > .workroom-start-from-input { flex:1 1 auto; }
+.workroom-start-from-budget { margin:0; padding:6px 10px; border:1px solid rgb(var(--warn-rgb) / .35); border-radius:8px;
+  background:rgb(var(--warn-rgb) / .1); color:var(--at-ink); font-size:var(--fs-meta, 12px); line-height:1.5; }
+.workroom-start-from-budget[data-state="at-limit"] { border-color:var(--at-danger); background:var(--at-danger-soft); }
+@media (max-width:640px), (pointer:coarse) {
+  .workroom-start-from-row .workroom-start-from-input { font-size:16px; }
+}
+.workroom-start-from-input { height:30px; padding:0 10px; border:1px solid var(--at-line); border-radius:8px; background:var(--at-surface);
+  color:var(--at-ink); font:inherit; font-size:12px; }
+.workroom-start-from-input:focus-visible { outline:2px solid var(--at-accent); outline-offset:0; }
+/* A fork PR: nothing is fetched until the person presses 「외부 PR 가져오기」 for this number. */
+.workroom-start-from-fork { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 10px; border:1px solid var(--at-danger);
+  border-radius:8px; background:var(--at-danger-soft); color:var(--at-ink); font-size:var(--fs-meta, 12px); line-height:1.5; }
+.workroom-start-from-fork > p { flex:1 1 240px; min-width:0; margin:0; }

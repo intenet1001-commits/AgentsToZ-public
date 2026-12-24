@@ -144,6 +144,12 @@ export function createCommonMemoryDispatch(deps:CommonMemoryDispatchDeps){
     if(operation==='preflight')return {selections:await service.selections(body.groupIds??[],body.expectedSelections)};
     if(operation==='projects-status')return deps.projectManager.membersStatus(body.groupId);
     if(operation==='projects-plan')return {plan:await deps.projectManager.plan(body.groupId,body.workspaceRootId)};
+    if(operation==='memory-project-plan'){
+      if(owner!=='local')throw new CommonMemoryError('COMMON_MEMORY_PERMISSION_REQUIRED','이 장기기억의 프로젝트 가져오기는 호스트 앱에서 진행하세요.',403);
+      const plan=await deps.projectManager.plan(body.memoryId,body.workspaceRootId,'long-term-memory');
+      if(plan.scopeId!==body.scopeId)throw scopeChanged();
+      return {plan};
+    }
     if(operation==='projects-add')return deps.runInGroup(body.plan?.groupId,()=>deps.projectManager.add(body.plan,body.requestId,body.memoryId,owner,assertActive));
     if(operation==='bind-project')return deps.bindProject(body.portId,body.projectGoal,body.groupIds??[],body.expectedSelections);
     throw new CommonMemoryError('COMMON_MEMORY_INPUT_INVALID','지원하는 공통기억 동작을 선택하세요.',400);
@@ -183,6 +189,7 @@ export function createCommonMemoryDispatch(deps:CommonMemoryDispatchDeps){
       const result=await dispatch(op,fields,deps.service,undefined,'local',{knowledgeNotFound:COMMON_MEMORY_MCP_KNOWLEDGE_NOT_FOUND});
       return ['propose-entry','propose-source-entry'].includes(String(fields.request?.operation))&&typeof result?.memory?.name==='string'?{...result,nextStep:commonMemoryReviewPointer(result.memory.name)}:result;
     }
+    if(op==='projects-add'&&fields.plan?.source)throw new CommonMemoryError('COMMON_MEMORY_PERMISSION_REQUIRED','이 장기기억의 프로젝트 가져오기는 호스트 앱에서 진행하세요.',403);
     if(MCP_DISPATCHED.has(op))return dispatch(op,fields);
     if(op==='list')return {...await deps.service.listPage(fields.offset??0,COMMON_MEMORY_MCP_LIST_PAGE),paged:true};
     if(op==='inspect')return deps.service.inspect(fields.groupId,fields.offset??0,0,fields.analysis===true,COMMON_MEMORY_MCP_INSPECT_PAGE);

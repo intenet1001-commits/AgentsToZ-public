@@ -19,7 +19,7 @@ test('natural-language choices ask only the missing dimension and complete prepa
  for(const surface of ['internal','app','orca-floating','cmux','terminal'])expect(claude.choices.some((c:any)=>c.surface===surface)).toBe(true);
  const hermes=await call('prepare_agent_launch',{agent:'hermes',surface:'internal'});
  expect(hermes).toMatchObject({performed:false,stage:'variant'});
- expect(hermes.choices.map((c:any)=>c.hermesVariant)).toEqual(['default','claude','codex']);
+ expect(hermes.choices.map((c:any)=>c.hermesVariant)).toEqual(['default','claude','codex','antigravity']);
  expect(await call('prepare_agent_launch',{agent:'hermes',surface:'internal',hermesVariant:'codex'})).toMatchObject({ready:true,performed:false,draft:{agent:'hermes',surface:'internal',hermesVariant:'codex'},launchModel:{provider:'openai-codex'}});
  expect(await call('prepare_agent_launch',{agent:'hermes',surface:'app',hermesVariant:'claude'})).toMatchObject({ready:false,performed:false,effect:'agent-launch-refused'});
 });
@@ -45,6 +45,14 @@ test('the selected Hermes preset reaches the local host contract and an older ho
  expect(agentsToZUseUnconfirmedOptions(action,{hermesVariant:'codex'})).toEqual([]);
  expect(agentsToZUseUnconfirmedOptions(action,{})).toContain('hermesVariant');
  for(const wrong of [{...action,agent:'claude'},{...action,hermesVariant:'other'},{...action,hermesVariant:null}])expect(()=>parseAgentsToZUseActionRequest(wrong)).toThrow('Hermes 실행 구성');
+});
+test('a reused session holding the instruction until its turn ends is confirmed; a silent drop is not',()=>{
+ const action=agentsToZUseMcpActionForTool('agentstoz_use_start_workroom_session',{portId:'project-id',requestId:'held-request-1234',agent:'codex',surface:'internal',reuse:true,instruction:'이어서'},'controller-id');
+ const held={state:'waiting-for-turn',position:1,heldAt:'2026-12-13T00:00:00.000Z',until:'2026-12-13T00:30:00.000Z'};
+ expect(agentsToZUseUnconfirmedOptions(action,{reused:true,instruction:{delivered:false,via:'input',held}})).toEqual([]);
+ expect(agentsToZUseUnconfirmedOptions(action,{reused:true,instruction:{delivered:true,via:'input'}})).toEqual([]);
+ expect(agentsToZUseUnconfirmedOptions(action,{reused:true,instruction:{delivered:false,via:'input'}})).toContain('instruction');
+ expect(agentsToZUseUnconfirmedOptions(action,{reused:true,instruction:null})).toContain('instruction');
 });
 test('known agent names still require an explicit location on every MCP launch route',async()=>{
  for(const name of ['start_workroom_session','open_code_app'])for(const agent of ['codex','claude','hermes','agy']){
@@ -80,7 +88,7 @@ test('MCP Hermes aliases map once to the shared canonical model/provider and pre
  const open=agentsToZUseMcpActionForTool('agentstoz_use_open_code_app',{portId:'project-id',agent:'hermes',surface:'app',hermesVariant:'default'},'controller-id');
  expect(open).toMatchObject({agent:'hermes',surface:'app'});
  expect(open.hermesVariant).toBeUndefined();
- expect(()=>agentsToZUseMcpActionForTool('agentstoz_use_open_code_app',{portId:'project-id',agent:'hermes',surface:'app',hermesVariant:'claude'},'controller-id')).toThrow('현재 설정');
+ expect(()=>agentsToZUseMcpActionForTool('agentstoz_use_open_code_app',{portId:'project-id',agent:'hermes',surface:'app',hermesVariant:'claude'},'controller-id')).toThrow('Hermes 앱은 실행할 때 모델·provider를 받지 않습니다');
 });
 test('the button selection block carries settled defaults through MCP without another question',()=>{
  const block=teamSelectionBlock([{agent:'claude',task:'one'},{agent:'hermes',task:'two'}]);
@@ -163,4 +171,67 @@ test('an explicit internal Hermes model without a provider reaches the host unch
   expect(sent).toEqual([{action:'workroom-team',controllerPortId:'controller-id',team:{...args,op:'create'}}]);
   expect(member).toEqual({agent:'hermes',surface:'internal',model:'claude-sonnet-4-5',task:'Keep this exact model'});
  }finally{host.mockRestore();}
+});
+
+
+test('Paseo and Orca use their explicit chat surfaces and require a matching host receipt', () => {
+ const tool = 'agentstoz_use_open_code_app';
+ for (const [surface, chatKind] of [['paseo-app', 'paseo'], ['orca-chat', 'structured']] as const) {
+  const args = {portId: 'project-id', agent: 'codex', surface, task: '확인 부탁해요'};
+  const action = agentsToZUseMcpActionForTool(tool, args, 'controller-id');
+  const parsed = parseAgentsToZUseActionRequest(action);
+  expect(parsed).toMatchObject({surface, task: args.task, agent: args.agent});
+  expect(parsed.mode).toBeUndefined();
+  expect(agentsToZUseUnconfirmedOptions(action, {surface, chatKind, sessionId: 'fixture-chat', taskApplied: 'initial-prompt'})).toEqual([]);
+  expect(agentsToZUseUnconfirmedOptions(action, {surface, chatKind, sessionId: 'fixture-chat', taskApplied: false})).toEqual([]);
+  expect(agentsToZUseUnconfirmedOptions(action, {surface: 'orca-floating', taskApplied: 'prefilled'})).toContain('surface');
+  expect(() => parseAgentsToZUseActionRequest({...action, bypass: true})).toThrow();
+  expect(() => parseAgentsToZUseActionRequest({...action, mode: 'new'})).toThrow();
+ }
+ expect(agentstozMcpAgentChoice(tool, {agent: 'hermes', surface: 'orca-chat', hermesVariant: 'default'}))
+  .toMatchObject({effect: 'agent-launch-refused', performed: false});
+ expect(agentstozMcpAgentChoice(tool, {agent: 'hermes', surface: 'paseo-app', hermesVariant: 'default'})).toBeNull();
+});
+
+test('Paseo chat recovery preserves its exact target and receipt without launch options', () => {
+ const tool = 'agentstoz_use_reopen_paseo_chat';
+ const retryChat = {serverId: 'srv_testHostA', agentId: '12345678-0000-4000-8000-0000000000aa'};
+ expect(AGENTSTOZ_USE_MCP_TOOLS.some(t => t.name === tool)).toBe(true);
+ for (const target of [{portId: 'project-id'}, {target: 'ops'}]) {
+  const action = agentsToZUseMcpActionForTool(tool, {...target, retryChat}, 'controller-id');
+  expect(action).toEqual({action: 'reopen-paseo-chat', controllerPortId: 'controller-id', ...target, retryChat});
+  expect(parseAgentsToZUseActionRequest(action)).toMatchObject({...target, retryChat});
+  const readback = {surface: 'paseo-app', chatKind: 'paseo', effect: 'paseo-chat-open-requested',
+   performed: true, projectApplied: true, taskApplied: false, projectId: 'project-id', target: 'target' in target ? 'ops' : undefined,
+   sessionId: retryChat.agentId, chatReceipt: retryChat};
+  expect(agentsToZUseUnconfirmedOptions(action, readback)).toEqual([]);
+  expect(agentsToZUseUnconfirmedOptions(action, {...readback, chatReceipt: {...retryChat, serverId: 'srv_wrongHost'}})).toContain('chatReceipt');
+  expect(agentsToZUseUnconfirmedOptions(action, {...readback, sessionId: 'other'})).toContain('chatReceipt');
+  expect(agentsToZUseUnconfirmedOptions(action, {...readback, projectId: 'other', target: undefined})).toContain('target');
+  expect(agentsToZUseUnconfirmedOptions(action, {...readback, taskApplied: 'initial-prompt'})).toContain('surface');
+  for (const extra of [{task: 'repeat'}, {agent: 'codex'}, {url: 'paseo://anything'}]) {
+   expect(() => agentsToZUseMcpActionForTool(tool, {...target, retryChat, ...extra}, 'controller-id')).toThrow();
+   expect(() => parseAgentsToZUseActionRequest({...action, ...extra})).toThrow();
+  }
+  expect(() => parseAgentsToZUseActionRequest({...action, retryChat: {...retryChat, task: 'repeat'}})).toThrow();
+ }
+ expect(() => agentsToZUseMcpActionForTool(tool, {portId: 'project-id', target: 'ops', retryChat}, 'controller-id')).toThrow();
+ expect(() => agentsToZUseMcpActionForTool(tool, {retryChat}, 'controller-id')).toThrow();
+});
+
+test('a partial Paseo launch reports an uncertain outcome at the MCP boundary', async () => {
+ const environment = {...env, AGENTSTOZ_USE_ENDPOINT: 'http://127.0.0.1:9/api/agentstoz-use/action'};
+ const args = {portId: 'project-id', agent: 'claude', surface: 'paseo-app', task: 'first answer'};
+ const retryChat = {serverId: 'srv_testHostA', agentId: '12345678-0000-4000-8000-0000000000aa'};
+ const host = spyOn(globalThis, 'fetch');
+ try {
+  host.mockResolvedValueOnce(Response.json({success: false, performed: false, outcome: 'unknown', surface: 'paseo-app',
+   error: 'The chat exists but did not open', retryChat}, {status: 503}));
+  const partial = await call('open_code_app', args, environment);
+  expect(partial).toMatchObject({success: false, outcome: 'unknown', data: {retryChat}});
+  expect(partial).not.toHaveProperty('performed');
+  host.mockResolvedValueOnce(Response.json({success: false, performed: false, outcome: 'not-opened', surface: 'paseo-app',
+   error: 'The selected provider is unavailable'}, {status: 409}));
+  expect(await call('open_code_app', args, environment)).toMatchObject({success: false, performed: false});
+ } finally {host.mockRestore();}
 });

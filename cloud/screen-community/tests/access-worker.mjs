@@ -43,16 +43,24 @@ try {
       return {payload: bytes.toString('base64url'), signature: signature(key.privateKey, Buffer.concat([Buffer.from('agentstoz.community-access.request/v2\0'), bytes])).toString('base64url')};
     }}, fetcher); }
   const request = (operation, args, actor = null) => ({operation, args, actor, requestId: randomUUID(), observedAt: Date.now(), nonce: randomBytes(32).toString('base64url')});
-  async function enroll(p, name, kind = 'desktop') {
-    const plan = {version: 1, profileId: profile, deviceId: p.id, name, kind, hostKey: point(p.host.publicKey), biometricKey: point(p.viewer.publicKey), operationKey: point(p.operation.publicKey), controlKey: kind==='mobile'?null:point(p.control.publicKey), agentDeviceId: kind==='mobile'?null:randomUUID(), capabilities: kind==='mobile'?caps.filter(c=>!c.startsWith('screen.receive.')):caps};
+  async function enroll(p, name, kind = 'desktop', version = 1) {
+    const plan = {version, ...(version===2?{authenticationPolicy:'macos-owner-presence-v1'}:{}), profileId: profile, deviceId: p.id, name, kind, hostKey: point(p.host.publicKey), biometricKey: point(p.viewer.publicKey), operationKey: point(p.operation.publicKey), controlKey: kind==='mobile'?null:point(p.control.publicKey), agentDeviceId: kind==='mobile'?null:randomUUID(), capabilities: kind==='mobile'?caps.filter(c=>!c.startsWith('screen.receive.')):caps};
     const prepared = await client(p.host).exchange(request('prepare', [plan])); assert.equal(prepared.kind, 'prepared');
     const review = await client(admin.host).exchange(request('review', [community, prepared.payload.planId], administrator));
+    assert.deepEqual(review.payload.plan,plan,'the signed administrator review contains the exact authentication policy');
     const approval = request('approve', [community, prepared.payload.planId, review.payload.digest, review.payload.challenge, review.payload.revision], administrator);
-    const auth = await client(admin.viewer).exchange(approval); assert.equal(auth.kind, 'authorization'); p.authorization = auth.payload;
+    const auth = await client(admin.viewer).exchange(approval); assert.equal(auth.kind, 'authorization'); p.authorization = auth.payload; p.plan=plan;
+    assert.equal(auth.payload.version,version); assert.equal(auth.payload.authenticationPolicy,plan.authenticationPolicy);
     const status = await client(p.host).exchange(request('status', [prepared.payload.planId])); assert.equal(status.payload.enrollmentId, auth.payload.enrollmentId);
     assert.deepEqual(status.payload.capabilities, auth.payload.capabilities);
   }
-  await enroll(admin, 'Mac 3 fixture'); await enroll(joining, 'Mac 1 fixture'); await enroll(third, 'Mac 2 fixture');
+  await enroll(admin, 'Mac 3 fixture'); await enroll(joining, 'Mac 1 fixture','desktop',2); await enroll(third, 'Mac 2 fixture');
+  await assert.rejects(client(admin.host).exchange(request('prepare',[{...admin.plan,version:2,authenticationPolicy:'macos-owner-presence-v1'}])),/AUTHENTICATION_POLICY_IMMUTABLE/);
+  const {authenticationPolicy:joiningPolicy,...downgraded}=joining.plan;
+  await assert.rejects(client(joining.host).exchange(request('prepare',[{...downgraded,version:1}])),/AUTHENTICATION_POLICY_IMMUTABLE/);
+  for(const invalid of [{...joining.plan,deviceId:randomUUID(),authenticationPolicy:'unknown-policy'}, {...joining.plan,deviceId:randomUUID(),kind:'mobile'}]){
+    await assert.rejects(client(joining.host).exchange(request('prepare',[invalid])),/INVALID_AUTHENTICATION_POLICY/);
+  }
   async function ticket(p, purpose = 'screen', role = 'client', connectionId = randomUUID()) {
     const host = purpose === 'screen' && role === 'host', component = purpose !== 'screen', key = host ? p.host : component ? p.control : p.operation;
     const reply = await client(key).exchange(request(host ? 'receiver-ticket' : component ? 'component-ticket' : 'relay-ticket', host ? [community, connectionId] : component ? [community, purpose, connectionId, role] : [community, purpose, connectionId, role, null], p.authorization.enrollmentId));
@@ -204,7 +212,7 @@ try {
   await client(newSession).exchange(request('session-close',[community,replacementSession.payload.sessionId],mobile.authorization.enrollmentId));
   await assert.rejects(client(joining.control).exchange(request('component-session',[community,'mobile-browser',mobile.authorization.enrollmentId,replacementSession.payload.sessionId],joining.authorization.enrollmentId)),/SESSION_EXPIRED/);
   assert.equal(outbound, 0);
-  console.log('PASS: workerd/SQLite v2 approvals; pinned SDK; actual WS proof/single-use/stolen-ticket/role/purpose/community/renewal/size/expiry-alarm/replacement; authenticated agent AEAD control+180KB reply and original target receipt; mobile four-purpose aliases/controlKey episode lookup/no legacy collision/session replacement and closure; routing ACK only; outbound=0');
+  console.log('PASS: workerd/SQLite mixed V1-BIO admin approves V2-OS-owner desktop; immutable key policy; pinned SDK; actual WS proof/single-use/stolen-ticket/role/purpose/community/renewal/size/expiry-alarm/replacement; authenticated agent AEAD control+180KB reply and original target receipt; mobile V1 four-purpose aliases/controlKey episode lookup/no legacy collision/session replacement and closure; routing ACK only; outbound=0');
 } finally {
   for(const c of controllers)c.close();for (const relay of relays) relay.close(); for (const c of connections) try { c.ws.close(1000); } catch {}
   await worker?.dispose(); await rm(temporary, {recursive: true, force: true});

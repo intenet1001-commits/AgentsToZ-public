@@ -1,0 +1,20 @@
+/* Installed app only: the bundled local API is held or stopped reviving (LocalApiStatusBar.tsx). Semantic tokens only
+   (src/appearanceTokens.css). Non-modal: a compact strip at the top centre that covers no input and takes no focus. */
+.local-api-status-bar { position:fixed; top:8px; left:50%; transform:translateX(-50%); z-index:60; display:flex; align-items:center; gap:10px;
+  width:max-content; max-width:min(760px, calc(100vw - 24px)); padding:6px 8px 6px 12px; border:1px solid var(--line-2); border-left:3px solid var(--warn);
+  border-radius:10px; background:var(--surface); color:var(--ink); font-size:12.5px; line-height:1.4; box-shadow:var(--shadow); }
+.local-api-status-bar__dot { flex:none; width:8px; height:8px; border-radius:50%; background:var(--warn); }
+.local-api-status-bar__text { display:flex; align-items:baseline; gap:8px; min-width:0; }
+.local-api-status-bar__text strong { flex:none; font-weight:700; }
+.local-api-status-bar__detail { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink-2); }
+.local-api-status-bar__btn { flex:none; display:inline-flex; align-items:center; justify-content:center; min-height:28px; padding:3px 10px; border:1px solid var(--line-2);
+  border-radius:8px; background:var(--raised); color:var(--ink); font:inherit; cursor:pointer; }
+.local-api-status-bar__btn:disabled { opacity:.55; cursor:default; }
+.local-api-status-bar__btn:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.local-api-status-bar__btn--primary { border-color:rgb(var(--accent-rgb) / .55); background:rgb(var(--accent-rgb) / .14); font-weight:700; }
+@media (max-width:640px), (pointer:coarse) {
+  .local-api-status-bar { flex-wrap:wrap; }
+  .local-api-status-bar__text { flex:1 1 100%; flex-wrap:wrap; }
+  .local-api-status-bar__detail { white-space:normal; }
+  .local-api-status-bar__btn { min-height:44px; font-size:16px; }
+}

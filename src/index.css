@@ -1,4 +1,5 @@
 @import './appearanceTokens.css';
+@import './desktopAppearance.css';
 
 @tailwind base;
 @tailwind components;
@@ -32,28 +33,36 @@ code, kbd, pre, samp, .font-mono { font-family: var(--font-mono); }
 input::placeholder, textarea::placeholder { color: var(--ink-3); }
 
 /* ── Focus Visible ─────────────────────────────────────── */
+/* Keyboard focus is the opaque --focus-ring (= --accent), 2px. A component may restyle its ring but never remove it
+   for the translucent --accent-line alone (tests/focus-ring.test.ts). */
 input, textarea, select {
   outline: none;
 }
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 button:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: inherit;
 }
+/* Links, disclosure summaries and custom tab stops. :where() keeps this at zero specificity so any component ring
+   wins; tabindex="-1" targets take focus from code (dialogs, headings), not from Tab, and keep their own styling. */
+:where(a, summary, [tabindex]:not([tabindex^="-"])):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .onboarding-guide a:focus-visible,
 .onboarding-guide summary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
   border-radius: 0.5rem;
 }
 .focus\:outline-none:focus-visible {
-  outline: 2px solid var(--accent) !important;
+  outline: 2px solid var(--focus-ring) !important;
   outline-offset: 1px !important;
 }
 
@@ -372,23 +381,18 @@ body.guide-mode-active .guide-mode-banner {
 }
 
 .portal-brand-mark {
+  /* The same 「AZ」 mark as the app icon and the workspace sidebar (src/assets/brand-mark.png). */
   width: 40px;
   height: 40px;
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--on-accent);
-  border: 1px solid rgb(var(--accent-rgb) / 0.58);
-  border-radius: 13px;
-  background: var(--accent);
-  box-shadow: 0 8px 28px rgb(var(--accent-rgb) / 0.18), inset 0 1px rgb(var(--surface-highlight-rgb) / 0.45);
+  display: block;
+  border-radius: 11px;
 }
 
 .portal-brand-mark--compact {
   width: 34px;
   height: 34px;
-  border-radius: 11px;
+  border-radius: 9px;
 }
 
 .portal-toolbar-button,
@@ -747,16 +751,16 @@ body.guide-mode-active .guide-mode-banner {
   align-items: stretch;
   background: linear-gradient(90deg, var(--bg) 0, var(--bg) var(--portal-rail-width), var(--line) var(--portal-rail-width), var(--line) calc(var(--portal-rail-width) + 1px), var(--surface) calc(var(--portal-rail-width) + 1px));
 }
-/* Narrow hosts (the desktop app at its 800px minimum beside a wide sidebar): fold the rail
-   into the chip row so cards keep a usable width. Viewport `md:` classes cannot see the host
-   width, hence a container query. Declared before the ≤767px block so phone rules still win. */
-/* Medium hosts (the app's default 1000px window beside the 264px app sidebar leaves ~700px): a 220px
-   rail left one 430px column, so every bookmark was a lone wide card. A narrower rail and 200px cards
-   fit two columns there. */
+/* Keep the final desktop row and its actions reachable above the floating voice dock. */
+#top-level-portal-panel { scroll-padding-block-end: var(--voice-dock-offset, 0px); }
+#top-level-portal-panel > .portal-bookmarks { flex: 1 0 auto; min-height: 0; }
+#top-level-portal-panel .portal-bookmarks__layout { padding-block-end: var(--voice-dock-offset, 0px); }
+
+/* A narrower rail preserves room at medium widths. Below the compact breakpoint,
+   use category tabs and leave the full main panel for the list. */
 @container portal-bookmarks (max-width: 899px) {
   .portal-bookmarks__layout { --portal-rail-width: 172px; }
   .portal-bookmark-content { padding: 18px 18px 36px; }
-  .portal-bookmark-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 196px), 1fr)); }
 }
 @container portal-bookmarks (max-width: 639px) {
   .portal-bookmarks__layout { display: flex; flex-direction: column; background: var(--surface); }
@@ -764,6 +768,68 @@ body.guide-mode-active .guide-mode-banner {
   .portal-bookmarks .portal-bookmarks__layout .portal-bookmark-sidebar { display: none; }
   .portal-bookmarks .portal-bookmarks__layout .portal-category-tabs { display: flex; padding: 16px 20px 0; }
   .portal-bookmark-content { padding: 14px 20px 32px; }
+}
+
+.portal-bookmark-category-strip { display: contents; }
+.portal-bookmark-manage-categories { display: none; }
+@container portal-bookmarks (max-width: 719px) {
+  #top-level-portal-panel .portal-bookmarks__layout {
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+  }
+  #top-level-portal-panel .portal-bookmark-category-strip {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+    padding: 14px 20px 0;
+  }
+  #top-level-portal-panel .portal-category-tabs {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    max-height: 80px;
+    padding: 0;
+    overflow: auto;
+    mask-image: none;
+  }
+  #top-level-portal-panel .portal-category-chip { min-height: 36px; padding-inline: 9px; }
+  #top-level-portal-panel .portal-bookmark-manage-categories {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--ink-2);
+    background: var(--surface);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .portal-bookmark-manage-categories[aria-expanded="true"] svg { transform: rotate(180deg); }
+  #top-level-portal-panel .portal-bookmark-sidebar { display: none; }
+  #top-level-portal-panel [data-category-tools-open] .portal-bookmark-sidebar {
+    display: flex;
+    position: static;
+    align-self: stretch;
+    width: auto;
+    height: auto;
+    max-height: 260px;
+    margin: 12px 20px 0;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  #top-level-portal-panel .portal-bookmark-content { padding: 14px 20px 32px; }
+  #top-level-portal-panel .portal-bookmark-toolbar .portal-search-field { max-width: none; flex-basis: 180px; }
+  #top-level-portal-panel .portal-bm-open { flex-basis: 150px; }
+  #top-level-portal-panel .portal-bm-category { flex-basis: 70px; }
+  #top-level-portal-panel .portal-bm-meta { min-width: 0; }
+  #top-level-portal-panel .portal-bm-meta:empty { display: none; }
 }
 
 .portal-category-tabs {
@@ -930,6 +996,7 @@ body.guide-mode-active .guide-mode-banner {
 
 .portal-bookmark-content {
   min-width: 0;
+  container: portal-bookmark-content / inline-size;
   padding: 20px 24px 40px;
   display: flex;
   flex-direction: column;
@@ -1036,39 +1103,11 @@ body.guide-mode-active .guide-mode-banner {
 .portal-icon-button:disabled { cursor: not-allowed; opacity: 0.5; }
 .portal-icon-button--subtle { width: 24px; height: 24px; border-radius: 6px; }
 
-.portal-bookmark-section { margin: 0; }
-.portal-bookmark-section__heading { min-height: 24px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
-.portal-bookmark-section__heading h2 { margin: 0; color: var(--ink); font-size: 12.5px; font-weight: 700; letter-spacing: -0.01em; }
-.portal-bookmark-section__heading > .portal-icon-button { margin-left: auto; }
-.portal-bookmark-section__star { width: 12px; height: 12px; flex: 0 0 auto; color: var(--accent); fill: var(--accent); }
-.portal-bookmark-section__count { color: var(--ink-3); font: 11px var(--font-mono); }
-.portal-bookmark-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 10px; }
 .incremental-list-more { display: flex; justify-content: center; padding: 10px 0 4px; }
 .incremental-list-more > button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
 .incremental-list-more > button:hover { border-color: var(--line-2); color: var(--ink); }
 @media (max-width: 640px) { .incremental-list-more > button { min-height: 44px; } }
 
-.portal-bookmark-card {
-  min-width: 0;
-  position: relative;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  cursor: pointer;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  color: var(--ink);
-  background: var(--bg);
-  transition: border-color 120ms ease, transform 120ms ease;
-}
-.portal-bookmark-card:hover,
-.portal-bookmark-card:focus-visible,
-.portal-bookmark-card:focus-within {
-  border-color: var(--line-2);
-  transform: translateY(-1px);
-}
-.portal-bookmark-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.portal-bookmark-card__header { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .portal-bookmark-card__icon {
   width: 30px;
   height: 30px;
@@ -1083,25 +1122,6 @@ body.guide-mode-active .guide-mode-banner {
 }
 .portal-bookmark-card__icon--favicon { border: 1px solid var(--line); background: var(--sunken); color: var(--ink-2); }
 .portal-bookmark-card__icon img { display: block; width: 18px; height: 18px; border-radius: 3px; }
-.portal-bookmark-card__title { min-width: 0; flex: 1; overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.portal-bookmark-card__meta { flex: 0 0 auto; display: flex; align-items: center; gap: 7px; }
-.portal-bookmark-card__visits { color: var(--text-secondary); font: 11px var(--font-mono); font-variant-numeric: tabular-nums; }
-.portal-bookmark-card__star { width: 12px; height: 12px; color: var(--accent); fill: var(--accent); }
-.portal-bookmark-card__external { display: inline-flex; color: var(--text-secondary); opacity: 0; transition: color 120ms ease, opacity 120ms ease; }
-.portal-bookmark-card:hover .portal-bookmark-card__external,
-.portal-bookmark-card:focus-visible .portal-bookmark-card__external,
-.portal-bookmark-card:focus-within .portal-bookmark-card__external { color: var(--ink); opacity: 1; }
-.portal-bookmark-card__description,
-.portal-bookmark-card__url { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.portal-bookmark-card__description { margin-top: 10px; color: var(--ink-2); font-size: 12px; line-height: 1.45; }
-.portal-bookmark-card__url { color: var(--text-secondary); margin-top: 4px; font: 11px var(--font-mono); }
-.portal-bookmark-card__header + .portal-bookmark-card__url { margin-top: 10px; }
-.portal-bookmark-card__footer { min-width: 0; margin-top: auto; padding-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.portal-bookmark-card__category { min-width: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: 11px; font-weight: 600; }
-.portal-bookmark-card__category > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.portal-bookmark-card__actions { display: flex; gap: 4px; opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
-.portal-bookmark-card:hover .portal-bookmark-card__actions,
-.portal-bookmark-card:focus-within .portal-bookmark-card__actions { opacity: 1; pointer-events: auto; }
 .portal-card-action {
   height: 26px;
   min-width: 26px;
@@ -1125,6 +1145,197 @@ body.guide-mode-active .guide-mode-banner {
 .portal-card-action.is-active { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
 .portal-card-action.is-danger { color: var(--danger); border-color: rgb(var(--danger-rgb) / 0.35); background: var(--danger-soft); }
 
+/* The bookmarks list (2026-11-23 rebuild, src/PortalBookmarkList.tsx): a header with select-all and the order, a bar
+   for the selected bookmarks, and one row per bookmark. With a mouse a row drags onto the tree, and a category drags
+   up or down the tree. */
+.portal-bookmarks__layout[data-dragging] { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.portal-bm-head { display: flex; align-items: center; gap: 10px; min-width: 0; margin-bottom: -10px; }
+.portal-bm-title { min-width: 0; margin: 0; overflow: hidden; color: var(--ink); font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.portal-bm-count { flex: 0 0 auto; color: var(--text-secondary); font: 11px var(--font-mono); }
+.portal-bm-sort { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--text-secondary); font-size: 11.5px; font-weight: 600; }
+.portal-bm-sort select,
+.portal-bm-bulk select {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--surface);
+  font: 600 12px var(--font-sans, inherit);
+  cursor: pointer;
+}
+.portal-bm-check { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; cursor: pointer; }
+/* The real checkbox, transparent over the whole label; .portal-bm-box below is what shows (src/PortalBookmarkList.tsx). */
+.portal-bm-check input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.portal-bm-check input:disabled { cursor: default; }
+.portal-bm-box { width: 16px; height: 16px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid var(--ink-3); border-radius: 4px; background: transparent; color: var(--bg); pointer-events: none; transition: background-color 120ms ease, border-color 120ms ease; }
+.portal-bm-box svg { width: 12px; height: 12px; stroke-width: 3; display: none; }
+/* Hover only for a pointer that can hover: iOS keeps :hover where a finger last touched (3921 HT-09). */
+@media (hover: hover) and (pointer: fine) { .portal-bm-check:hover .portal-bm-box { border-color: var(--ink-2); } }
+.portal-bm-check input:checked + .portal-bm-box,
+.portal-bm-check input:indeterminate + .portal-bm-box { background: var(--accent); border-color: var(--accent); }
+.portal-bm-check input:checked:not(:indeterminate) + .portal-bm-box .is-check,
+.portal-bm-check input:indeterminate + .portal-bm-box .is-dash { display: block; }
+.portal-bm-check input:disabled + .portal-bm-box { opacity: 0.4; }
+.portal-bm-check input:focus-visible + .portal-bm-box { outline: 2px solid var(--accent); outline-offset: 2px; }
+.portal-bm-more, .portal-bm-action-label, .portal-bm-select-toggle { display: none; }
+.portal-bm-bulk {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  box-shadow: var(--shadow);
+}
+.portal-main .portal-bm-bulk { top: 64px; }
+.portal-bm-bulk__count { margin-right: 4px; color: var(--accent); font-size: 12.5px; font-weight: 700; }
+.portal-bm-bulk button {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink-2);
+  background: var(--surface);
+  font: 600 12px var(--font-sans, inherit);
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) { .portal-bm-bulk button:hover:not(:disabled) { color: var(--ink); border-color: var(--line-2); } }
+.portal-bm-bulk button.is-danger { color: var(--danger); border-color: rgb(var(--danger-rgb) / 0.35); }
+@media (hover: hover) and (pointer: fine) { .portal-bm-bulk button.is-danger:hover:not(:disabled) { background: var(--danger-soft); } }
+.portal-bm-bulk button:disabled,
+.portal-bm-bulk select:disabled { opacity: 0.5; cursor: default; }
+.portal-bm-bulk .portal-bm-bulk__clear { margin-left: auto; border-color: transparent; background: transparent; }
+.portal-bm-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.portal-bm-row {
+  position: relative;
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-top: 1px solid var(--line);
+  transition: background 120ms ease;
+}
+.portal-bm-row:first-child { border-top: 0; }
+/* iOS keeps :hover on the row where a scroll drag began, so it stayed lit (3921 HT-09): hover-capable pointers only. */
+@media (hover: hover) and (pointer: fine) { .portal-bm-row:hover { background: var(--sunken); } }
+.portal-bm-row[data-selected] { background: var(--accent-soft); }
+.portal-bm-row[data-dragging] { opacity: 0.45; }
+.portal-bm-open {
+  min-width: 0;
+  /* 0, not auto: every row's name area gets the same width, so the category column lines up. */
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.portal-bm-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.portal-bm-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.portal-bm-name { min-width: 0; display: flex; align-items: center; gap: 5px; color: var(--ink); font-size: 13px; font-weight: 600; }
+.portal-bm-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.portal-bm-star { flex: 0 0 auto; width: 11px; height: 11px; color: var(--accent); fill: currentColor; }
+.portal-bm-url { min-width: 0; overflow: hidden; color: var(--text-secondary); font: 11px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.portal-bm-note { font-family: var(--font-sans, inherit); }
+.portal-bm-category { flex: 0 1 140px; min-width: 0; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: var(--ink-2); font-size: 11.5px; white-space: nowrap; }
+.portal-bm-category > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.portal-bm-meta { flex: 0 0 auto; display: inline-flex; gap: 8px; min-width: 76px; justify-content: flex-end; color: var(--text-secondary); font: 11px var(--font-mono); white-space: nowrap; }
+.portal-bm-actions { flex: 0 0 auto; display: flex; gap: 4px; opacity: 0; transition: opacity 120ms ease; }
+@media (hover: hover) and (pointer: fine) { .portal-bm-row:hover .portal-bm-actions { opacity: 1; } }
+.portal-bm-row:focus-within .portal-bm-actions,
+.portal-bm-row[data-selected] .portal-bm-actions { opacity: 1; }
+.portal-bm-ghost {
+  position: fixed;
+  z-index: 60;
+  max-width: 280px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* Tree rows a dragged bookmark can land on, and the line where a dragged category will go. */
+.portal-bookmark-sidebar [data-drop-over] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.portal-bookmark-sidebar [data-reorder="before"] { box-shadow: inset 0 2px 0 var(--accent); }
+.portal-bookmark-sidebar [data-reorder="after"] { box-shadow: inset 0 -2px 0 var(--accent); }
+.portal-bookmark-sidebar [data-moving] { opacity: 0.5; }
+/* The app's narrow window (rail folded into chips): the category stays, the times go. */
+@container portal-bookmarks (max-width: 639px) {
+  .portal-bm-meta { display: none; }
+  .portal-bm-category { flex-basis: 110px; }
+}
+/* Leave space for bookmark names before showing activity columns. */
+@container portal-bookmark-content (max-width: 540px) {
+  .portal-bm-meta { display: none; }
+  .portal-bm-category { flex-basis: 62px; }
+}
+/* At larger desktop scaling, keep the name readable even with both sidebars open. */
+@media (min-width: 641px) {
+  @container portal-bookmark-content (max-width: 360px) {
+    .portal-bm-row { flex-wrap: wrap; }
+    .portal-bm-more { display: inline-flex; }
+    .portal-bm-category,
+    .portal-bm-actions { display: none; }
+    .portal-bm-row[data-actions-open] .portal-bm-actions {
+      display: flex;
+      flex: 1 0 100%;
+      justify-content: flex-end;
+      padding-bottom: 8px;
+      opacity: 1;
+    }
+    .portal-bm-row[data-actions-open] .portal-bm-action-label { display: inline; margin-left: 6px; }
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .portal-bm-actions { opacity: 1; }
+  .portal-bm-check { width: 44px; height: 44px; margin-left: -8px; }
+  .portal-bm-box { width: 18px; height: 18px; }
+  .portal-bm-open { min-height: 44px; }
+  .portal-bm-row { min-height: 56px; gap: 6px; }
+  .portal-bm-row .portal-card-action { min-width: 44px; min-height: 44px; }
+  .portal-bm-sort select,
+  .portal-bm-bulk select,
+  .portal-bm-bulk button { height: 44px; font-size: 16px; }
+}
+@media (max-width: 640px) {
+  .portal-bm-row { flex-wrap: wrap; }
+  .portal-bm-more { display: inline-flex; }
+  /* Checkboxes only while choosing: 「선택」 in the head turns them on (src/PortalBookmarkList.tsx). */
+  .portal-bm-head:not([data-selecting]) .portal-bm-check,
+  .portal-bm-list:not([data-selecting]) .portal-bm-check { display: none; }
+  .portal-bm-select-toggle { display: inline-flex; align-items: center; flex: 0 0 auto; min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--accent); font: 700 14px var(--font-sans, inherit); cursor: pointer; }
+  .portal-bm-select-toggle[aria-pressed="true"] { background: var(--accent-soft); }
+  .portal-bm-actions { display: none; }
+  .portal-bm-row[data-actions-open] .portal-bm-actions { display: flex; flex: 1 0 100%; justify-content: flex-end; gap: 8px; padding-bottom: 8px; }
+  .portal-bm-row[data-actions-open] .portal-bm-action-label { display: inline; margin-left: 6px; }
+  .portal-bm-category,
+  .portal-bm-meta { display: none; }
+  .portal-bm-sort > span { display: none; }
+  .portal-bm-sort select { font-size: 16px; }
+}
 .portal-bookmark-empty {
   min-height: 260px;
   padding: 40px 24px;
@@ -1186,6 +1397,9 @@ body.guide-mode-active .guide-mode-banner {
 .portal-modal-panel textarea::placeholder { color: var(--ink-3); }
 .portal-modal-panel input[type='checkbox'] { accent-color: var(--accent); }
 .portal-field { width: 100%; padding: 0 10px; font-size: 12.5px; }
+/* On a touch screen the dialog's select stood 30pt beside 45pt text fields (iPhone 13, 북마크 추가, real-device QA 2026-12-20):
+   iOS draws a native select at its own height unless one is given. 16px also keeps iOS from zooming on focus. */
+@media (pointer: coarse) { .portal-modal-panel select { height: 44px; min-height: 44px; font-size: 16px; } }
 .portal-field--textarea { padding: 8px 10px; min-height: 64px; resize: none; line-height: 1.5; }
 .portal-field-label { display: block; margin: 0 0 6px; color: var(--ink-2); font-size: 11.5px; font-weight: 600; }
 .portal-field-label--row { display: flex; align-items: center; gap: 6px; }
@@ -1322,8 +1536,6 @@ body.guide-mode-active .guide-mode-banner {
 .portal-login-card__security { margin: 15px 0 0; color: var(--text-secondary); font-size: 11px; line-height: 1.55; text-align: center; }
 
 @media (hover: none), (pointer: coarse) {
-  .portal-bookmark-card__actions { opacity: 1; pointer-events: auto; }
-  .portal-bookmark-card__external { opacity: 1; }
   .portal-sidebar-category__delete { opacity: 1; }
 }
 
@@ -1357,15 +1569,7 @@ body.guide-mode-active .guide-mode-banner {
   .portal-shell .portal-step-tab { min-height: 44px; }
   .portal-shell .portal-icon-button,
   .portal-shell .portal-icon-button--subtle { width: 44px; height: 44px; }
-  .portal-shell .portal-bookmark-grid { grid-template-columns: 1fr; gap: 10px; }
-  /* Phone: the whole card opens the bookmark, so 「열기」 is dropped and the footer is one line
-     (category · pin/edit/delete) — two cards per screen became four or five (2026-10-02 실기 점검). */
-  .portal-shell .portal-bookmark-card { padding: 12px 12px 8px; }
   .portal-shell .portal-card-action { min-width: 44px; min-height: 44px; padding: 8px 10px; }
-  .portal-shell .portal-card-action--open { display: none; }
-  .portal-shell .portal-bookmark-card__footer { margin-top: 6px; }
-  .portal-shell .portal-bookmark-card__actions { opacity: 1; pointer-events: auto; }
-  .portal-shell .portal-bookmark-card__external { opacity: 1; }
   .portal-modal-panel { width: 100%; max-height: calc(100dvh - 24px); border-radius: 16px; }
   .portal-modal-panel__header { padding: 16px 12px 10px 18px; }
   .portal-modal-panel__body { padding: 4px 18px 16px; }
@@ -1378,6 +1582,25 @@ body.guide-mode-active .guide-mode-banner {
   .portal-history-row { padding: 12px 18px; }
   .portal-category-manager-list__row button { width: 44px; height: 44px; }
   .portal-color-option { width: 44px; height: 44px; border-width: 10px; }
+}
+
+/* A touch screen wider than 767px — an iPhone in landscape (832–926 CSS px), an iPad — gets the finger sizes of the block
+   above without its one-column layout (real-device QA 2026-11-10, L5: the rail's 「전체」 was squeezed to 18px in a 330px-tall
+   view, the section's 「+」 was 24px). The rail's rows no longer shrink to fit a short screen; the rail scrolls instead.
+   `.portal-shell` like the block above, so the Mac app's bookmark screen is untouched; a mouse keeps the desktop sizes. */
+@media (pointer: coarse) {
+  .portal-shell .portal-bookmark-sidebar > * { flex-shrink: 0; }
+  .portal-shell .portal-sidebar-category { height: auto; min-height: 44px; }
+  .portal-shell .portal-sidebar-category__delete { width: 44px; min-width: 44px; }
+  .portal-shell .portal-sidebar-add-category,
+  .portal-shell .portal-sidebar-history { height: auto; min-height: 44px; }
+  .portal-shell .portal-search-field__input { height: 44px; }
+  .portal-shell .portal-primary-button,
+  .portal-shell .portal-secondary-button { min-height: 44px; }
+  .portal-shell .portal-icon-button,
+  .portal-shell .portal-icon-button--subtle { width: 44px; height: 44px; }
+  /* A Tailwind-styled control that should stay compact under a mouse (the 프로젝트 list's toolbar). */
+  .portal-shell .portal-touch-target { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 }
 
 @media (min-width: 640px) {
@@ -1409,7 +1632,7 @@ body.guide-mode-active .guide-mode-banner {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .portal-bookmark-card,
+  .portal-bm-row,
   .portal-card-action,
   .portal-primary-button,
   .portal-google-button,
@@ -1520,8 +1743,6 @@ body.guide-mode-active .guide-mode-banner {
 :root[data-app-theme="gray"] :is(input, textarea, select, button):focus-visible { outline-color: var(--accent); }
 :root[data-app-theme="gray"] .focus\:outline-none:focus-visible { outline-color: var(--accent) !important; }
 :root[data-app-theme="gray"] :is(input, textarea, select):focus-visible { box-shadow: none; }
-:root[data-app-theme="gray"] .portal-bookmark-card,
-:root[data-app-theme="gray"] .portal-bookmark-card:hover { box-shadow: none; }
 :root[data-app-theme="gray"] .portal-modal-panel__footer { background: var(--bg-input); }
 
 /* A conversation needs room after the workspace sidebar and UI zoom are applied. */
@@ -1536,12 +1757,19 @@ body.guide-mode-active .guide-mode-banner {
   .runtime-conversation-wide-only { display: block; }
   .runtime-conversation-compact-only { display: none; }
 }
-/* Inside a category section the footer only carries the hover actions. With a mouse they float over the
-   card's bottom-right corner instead of reserving a blank 40px band under every card; touch screens keep
-   the always-visible footer row (the ≤640px rules). */
-@media (hover: hover) and (pointer: fine) {
-  .portal-bookmark-card__footer--actions-only { position: absolute; right: 10px; bottom: 10px; margin: 0; padding: 0; pointer-events: none; }
-  /* The backdrop belongs to the (faded) actions, not the footer — a footer background covered the URL even unhovered. */
-  .portal-bookmark-card__footer--actions-only > .portal-bookmark-card__actions { padding: 3px; border-radius: 9px; background: var(--bg); }
-  .portal-bookmark-card__footer--actions-only > span:empty { display: none; }
+
+/* Reduce motion, everywhere (DESIGN_SYSTEM.md: decorative motion stops). The per-component blocks above only covered
+   their own selectors; the guide banner's infinite pulse, the slide-in toast and Tailwind animate-pulse kept moving.
+   Durations collapse instead of `none`, so animationend/transitionend still fire for code that waits on them, and
+   each animation runs once to its end state. A spinner is not decoration — a frozen one reads as hung — so
+   .animate-spin keeps turning, slower. Keep this block last in the file (tests/reduced-motion.test.ts). */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  *::before,
+  *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+  }
+  .animate-spin { animation-duration: 1.6s !important; }
 }

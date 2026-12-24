@@ -521,7 +521,11 @@ describe('QR remote-control core security boundary', () => {
     });
     let pairing = core.enable('http://192.168.1.20:43210');
     let ready = await core.pair(pairingToken(pairing.pairingUrl));
+    now = 90;
+    expect(core.hasLiveSession(ready.sessionToken)).toBe(true);
+    expect(core.hasLiveSession('Z'.repeat(43))).toBe(false);
     now = 100;
+    expect(core.hasLiveSession(ready.sessionToken)).toBe(false);
     await expect(core.perform(action({
       sessionToken: ready.sessionToken,
       actionId: 'idle-expired',
@@ -1050,14 +1054,19 @@ describe('w13: workroom-attach-v1 rides the extended list only', () => {
     const source = readFileSync(new URL('../api-server.ts', import.meta.url), 'utf8');
     const sites = [...source.matchAll(/(?:new RemoteControlInternetAgent|createRemoteControlInternetAgent)\(\{([\s\S]*?)\n\s*\}\);/g)].map(m => m[1]!);
     expect(sites).toHaveLength(2);
-    const optionsOf = (block: string) => Object.fromEntries([...block.matchAll(/\b(\w+(?:Supported|Gateway))\s*:\s*([A-Za-z_$][\w$]*)/g)].map(([, key, value]) => [key!, value !== 'false']));
+    const optionsOf = (block: string) => Object.fromEntries(
+      [...block.matchAll(/\b(\w+(?:Supported|Gateway))\s*:\s*([A-Za-z_$][\w$]*|\([^\r\n)]*\)\s*=>)/g)]
+        .map(([, key, value]) => [key!, value !== 'false']),
+    );
     const [first, second] = sites.map(optionsOf);
     expect(second).toEqual(first!);
-    expect(Object.keys(first!).sort()).toEqual(['attachmentsSupported', 'commonMemorySupported', 'conversationGateway', 'deviceMemorySupported', 'historySupported', 'metaMemorySupported',
+    expect(Object.keys(first!).sort()).toEqual(['attachmentsSupported', 'botChatSupported', 'commonMemorySupported', 'conversationGateway', 'deviceMemorySupported', 'historySupported', 'metaMemorySupported',
       'taskGateway', 'terminalGateway', 'testerSupported', 'threadsSupported', 'voiceSupported', 'workspaceSupported']);
     const production = remoteControlHostSupportedFeatures(first!);
     expect(production.length).toBeLessThanOrEqual(REMOTE_CONTROL_SUPPORTED_FEATURE_LIMIT);
     expect(production).not.toContain('usage-weekly-v1');
+    expect(production).not.toContain('bot-chat-v1');
+    expect(production).toEqual(remoteControlHostSupportedFeatures({...first,botChatSupported:false}));
     expect(() => new RemoteControlCore(gatewayFixture().gateway, { hostName: 'Mac', randomBytes: sequentialRandom(), supportedFeatures: production })).not.toThrow();
     const overflow = [...production, ...Array.from({ length: REMOTE_CONTROL_SUPPORTED_FEATURE_LIMIT + 1 - production.length }, (_, i) => `overflow-${i}-v1`)];
     expect(() => new RemoteControlCore(gatewayFixture().gateway, { hostName: 'Mac', randomBytes: sequentialRandom(), supportedFeatures: overflow })).toThrow('REMOTE_CONTROL_SUPPORTED_FEATURES_INVALID');

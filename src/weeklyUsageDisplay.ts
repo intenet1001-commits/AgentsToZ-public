@@ -17,3 +17,45 @@ export function weeklyUsageCheckedAgo(checkedAt: string | null, now: number): st
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}시간 전`;
   return `${Math.floor(minutes / (24 * 60))}일 전`;
 }
+
+/** The shape both displays read (the Mac's WeeklyBucket and the phone's RemoteWeeklyBucket). No imports: the portal bundles this. */
+export interface WeeklyFigureBucket {label: string; remainingPercent: number; resetsAt: number | null}
+
+/** A bucket past its reset time: its window started over, so its old figure is not what is left. */
+export function weeklyBucketReset(bucket: {resetsAt: number | null}, now: number): boolean {
+  return bucket.resetsAt !== null && bucket.resetsAt * 1000 <= now;
+}
+
+/**
+ * The figure the dock and the phone show: the lowest remaining bucket among those whose window still holds. A reset
+ * bucket is counted, never chosen (2026-11-04: a week-old 12.8% stood as 「최소」 after its window had reset).
+ */
+export function weeklyUsageFigure<B extends WeeklyFigureBucket>(buckets: readonly B[], now: number): {lowest: B | null; holding: number; reset: number} {
+  let lowest: B | null = null, holding = 0, reset = 0;
+  for (const bucket of buckets) {
+    if (weeklyBucketReset(bucket, now)) { reset++; continue; }
+    holding++;
+    if (!lowest || bucket.remainingPercent < lowest.remainingPercent) lowest = bucket;
+  }
+  return {lowest, holding, reset};
+}
+
+/** One name per bucket. A label seen more than once gets its reset time, and an order number if that still repeats. */
+export function weeklyBucketNames(buckets: readonly WeeklyFigureBucket[], formatReset: (resetsAt: number) => string): string[] {
+  const count = (names: readonly string[], name: string) => names.filter(n => n === name).length;
+  const labels = buckets.map(b => b.label);
+  const named = buckets.map(b => count(labels, b.label) > 1 && b.resetsAt !== null ? `${b.label}(${formatReset(b.resetsAt)})` : b.label);
+  const seen = new Map<string, number>();
+  return named.map(name => {
+    if (count(named, name) < 2) return name;
+    const order = (seen.get(name) ?? 0) + 1;
+    seen.set(name, order);
+    return `${name} ${order}`;
+  });
+}
+
+/** What follows 「이전 값 · …」 on both displays: how many windows reset, or that none still holds. */
+export function weeklyResetNote(figure: {holding: number; reset: number}): string {
+  if (!figure.reset) return '';
+  return figure.holding ? ` · ${figure.reset}개 한도 초기화됨` : ' · 다음 CLI 사용 때 갱신';
+}

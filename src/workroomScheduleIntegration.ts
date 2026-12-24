@@ -42,6 +42,7 @@ export function createWorkroomScheduleAdapter(terminal:AiTerminalService,history
   return {
     inspect,
     inspectBound:(schedule,id)=>terminal.inspectBoundSchedule(schedule,id),
+    forgetRestore:id=>{captured.delete(id);},
     captureRestore:async(schedule,snapshot)=>{
       if(captured.size>=32&&!captured.has(schedule.id))throw Error('복원 증거 한도에 도달했습니다.');
       const current=await facts(schedule.binding.sessionId,schedule.binding.targetId),again=await terminal.scheduleSnapshot(schedule.binding.sessionId);

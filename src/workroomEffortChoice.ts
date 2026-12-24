@@ -19,7 +19,7 @@ import type {WorkroomEffortState} from './workroomEffortSession';
  * 자동」 neither changes the level nor advises. A level pinned when a 팀 작전 member started is the team builder's choice and
  * is not changed here. The Mac's mode (auto/recommend/off) does not hold an explicit choice back, as with a team pin.
  */
-export {WORKROOM_EFFORT_CHOICE_LEVELS, type WorkroomEffortChoiceLevel} from './workroomEffortChoiceLevels';
+export {WORKROOM_EFFORT_CHOICE_LEVELS, workroomEffortCurrentLabel, type WorkroomEffortChoiceLevel} from './workroomEffortChoiceLevels';
 import type {WorkroomEffortChoiceLevel} from './workroomEffortChoiceLevels';
 
 /** Host-only: the person's choice and what it replaced (restored when it ends). Never reported — strict readers. */
@@ -33,8 +33,9 @@ export interface WorkroomEffortChosen {
 export type WorkroomEffortChoiceUnsupported =
   | 'not-running' // exited or closing
   | 'previous-outcome-unknown' // an earlier choice typed keys without a confirmed result: this CLI process takes no more
-  | 'agy-model-variant' // Antigravity: effort is a model variant; changing it changes the model
+  | 'agy-model-variant' // legacy: before agy 1.5.15's session `/effort` (2026-11-23) a host said this; kept for readers
   | 'restricted' // a restricted (CS duty) session keeps its own rules
+  | 'effort-helper' // the host's automation helper, not a human Workroom
   | 'team-pinned' // a 팀 작전 member's pinned level belongs to the team builder
   | 'env-override' // CLAUDE_CODE_EFFORT_LEVEL in its environment wins over any session change
   | 'cli-control-unavailable' // this CLI build has no session-only control (Claude picker, Codex default keys)
@@ -47,6 +48,7 @@ export const WORKROOM_EFFORT_CHOICE_UNSUPPORTED_TEXT: Readonly<Record<WorkroomEf
   'previous-outcome-unknown': '이전 에포트 선택의 결과를 확인하지 못했습니다. 이 CLI에서는 더 바꾸지 않습니다 — 원본 워크룸 화면을 확인하고, 필요하면 CLI에서 직접 바꾸거나 「다시 시작」하세요.',
   'agy-model-variant': 'Antigravity는 에포트가 모델 변형과 묶여 있어 모델을 바꾸지 않고는 바꿀 수 없습니다.',
   restricted: '대직(제한 실행) 세션은 자기 규칙을 유지합니다.',
+  'effort-helper': '앱의 모델·에포트 조절을 돕는 전용 세션입니다. 이 세션은 고정 강도로 실행되며, 작업 중인 대화의 자동 조절 상태는 별도로 확인하세요.',
   'team-pinned': '팀 구성에서 고정한 강도입니다. 팀 구성에서 바꾸세요.',
   'env-override': 'CLAUDE_CODE_EFFORT_LEVEL 환경 변수가 세션 변경보다 우선합니다.',
   'cli-control-unavailable': '이 CLI 버전에는 세션 한정 에포트 변경 제어가 없습니다.',
@@ -68,17 +70,40 @@ export interface WorkroomEffortChoiceInput {
   rows: readonly string[] | null;
   hasScreen: boolean;
   state?: WorkroomEffortState;
+  effortHelper?: boolean;
   restricted: boolean;
   /** Claude: CLAUDE_CODE_EFFORT_LEVEL is set in the session's environment. */
   envOverride: boolean;
   /** Claude: thinking is off (CLAUDE_CODE_DISABLE_THINKING=1 or MAX_THINKING_TOKENS=0) — xhigh/max end its turns. */
   thinkingOff: boolean;
   support: {claudeSessionPicker: boolean; codexDefaultKeys: boolean};
+  /** Antigravity: its settings file is where this host can put back the default model a pick saves (src/agyEffortSettings.ts). */
+  agySettings?: boolean;
   /** Codex: the read-only config proof (src/codexEffortModel.ts) — which catalog model this session was launched on. */
   codexProof?: {model: string | null; allowed: readonly WorkroomEffortLevel[]};
   /** The requestId of an earlier choice whose typed keys were never confirmed on this CLI process. */
   outcomeUnknown?: string;
+  /**
+   * The model this CLI process last showed on its own screen (banner, 「Set model to …」 receipt, Codex footer). Claude Code
+   * 2.1.333 names the model only in its start banner, which scrolls away after a turn or two: the live read (2026-12-01,
+   * build 3470) then had no model and offered an Opus 5.5 session only low/medium/high. Never a guess — only screen text.
+   */
+  observedModel?: string;
+  /**
+   * Hermes: the level its argv passed (`--reasoning <level>`, set only from the spawned arguments). Hermes 1.0.7 draws no
+   * effort until a `/reasoning` receipt or `/status`, so a brand-new session said effort-not-shown until a request ran. The
+   * argument is the current level until the screen shows one — and only while the screen shows the model it was launched on.
+   */
+  launchEffort?: string;
 }
+
+/**
+ * Where `current` came from: the screen now, the last level seen there, or (Hermes) the launch argument the app passed.
+ * `unknown` (Hermes only, never with `current`): nothing passed or showed a level — Auto with no first request passes no
+ * `--reasoning`, and Hermes 1.0.7 draws none — so it runs at its own default, which the host never guesses or reads from
+ * ~/.hermes. A pick is still offered: it is typed once and counts only on Hermes's own receipt (src/workroomEffortRuntime.ts).
+ */
+export type WorkroomEffortCurrentFrom = 'screen' | 'last-observed' | 'launch-argument' | 'unknown';
 
 export interface WorkroomEffortChoiceView {
   sessionId: string;
@@ -88,13 +113,18 @@ export interface WorkroomEffortChoiceView {
   unsupportedText?: string;
   /** The model the CLI shows, else the one chosen at launch. */
   model?: string;
+  modelFrom?: 'screen' | 'last-observed' | 'launch-selection';
+  modelControl?: 'conversation-picker' | 'same-conversation-resume';
   /** Only when chosen at launch (Hermes · provider presets); never inferred. */
   provider?: string;
   /** Opaque account id from list_workroom_accounts, when the session runs on a registered account. */
   accountId?: string;
-  /** The effort the CLI shows: on its screen now, or last observed there (Claude hides its effort row after a turn). */
+  /**
+   * The effort the CLI shows: on its screen now, or last observed there (Claude hides its effort row after a turn). Hermes
+   * only: before its screen shows one, the level the app launched it with (`launch-argument`).
+   */
   current?: string;
-  currentFrom?: 'screen' | 'last-observed';
+  currentFrom?: WorkroomEffortCurrentFrom;
   /** With previous-outcome-unknown: the requestId whose result to check. */
   originalRequestId?: string;
   /** The person's choice that is holding, if any. */
@@ -125,47 +155,69 @@ export function workroomEffortChoiceLevels(input: Pick<WorkroomEffortChoiceInput
     // URL, profile or in-session /model switch is unproven, and a level the model lacks would leave a shortcut half-done.
     const model = (shownModel ?? input.launchModel?.model)?.trim().toLowerCase();
     const proof = input.codexProof;
-    return model && proof?.model && proof.model.toLowerCase() === model ? (teamCodexEffortLevels(proof.model) ?? LMH).filter(level => proof.allowed.includes(level)) : LMH;
+    return model && proof?.model && proof.model.toLowerCase() === model ? (teamCodexEffortLevels(proof.model) ?? proof.allowed).filter(level => proof.allowed.includes(level)) : LMH;
   }
   if (input.agent === 'hermes') return teamHermesEffortLevels(input.launchModel?.model, input.launchModel?.provider);
+  // Antigravity: its picker lists each model's own levels and the runtime cancels one it does not show. An Orchestrator's
+  // level is its planner's (set in /model), so it offers none here.
+  if (input.agent === 'agy') return /^Orchestrator\b/i.test(shownModel ?? '') ? [] : LMH;
   return [];
 }
 
 function unsupportedReason(input: WorkroomEffortChoiceInput, levels: readonly WorkroomEffortLevel[], current: string | undefined): WorkroomEffortChoiceUnsupported | undefined {
   if (!input.running) return 'not-running';
   if (input.outcomeUnknown) return 'previous-outcome-unknown';
-  if (input.agent === 'agy') return 'agy-model-variant';
   if (input.restricted) return 'restricted';
+  if (input.effortHelper) return 'effort-helper';
   if (input.state?.pinned) return 'team-pinned';
   if (input.agent === 'claude' && input.envOverride) return 'env-override';
-  if (input.agent === 'claude' && !input.support.claudeSessionPicker || input.agent === 'codex' && !input.support.codexDefaultKeys) return 'cli-control-unavailable';
+  if (input.agent === 'claude' && !input.support.claudeSessionPicker || input.agent === 'codex' && !input.support.codexDefaultKeys
+    || input.agent === 'agy' && !input.agySettings) return 'cli-control-unavailable';
   if (!levels.length) return 'model-no-effort';
   if (!input.hasScreen) return 'screen-unavailable';
-  // Asked before the person picks: without a level to start from the runtime cannot count a change or prove it.
-  if (!current) return 'effort-not-shown';
+  // Asked before the person picks: without a level to start from the runtime cannot count a change or prove it. Hermes
+  // needs none: `/reasoning <level>` names the level outright and its receipt names it back, so an unknown level is offered.
+  if (!current && input.agent !== 'hermes') return 'effort-not-shown';
   return undefined;
+}
+
+/**
+ * The launch argument as Hermes's current level: a level of the levels this session takes, while the screen (or what it last
+ * showed) names no model other than the one it was launched on. Never a planned or remembered level — only the argv's.
+ */
+function hermesLaunchEffort(input: WorkroomEffortChoiceInput, shownModel: string | undefined, levels: readonly WorkroomEffortLevel[]): string | undefined {
+  const level = input.launchEffort;
+  if (!level || !levels.includes(level as WorkroomEffortLevel)) return undefined;
+  const launched = input.launchModel?.model.trim().toLowerCase();
+  if (launched && shownModel && shownModel.trim().toLowerCase() !== launched) return undefined;
+  return level;
 }
 
 const digest = (parts: readonly unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
 
 export function workroomEffortChoiceView(input: WorkroomEffortChoiceInput): WorkroomEffortChoiceView {
-  const info = input.rows && input.agent !== 'agy' ? cliInfoFromScreen(input.agent, input.rows) : {};
+  const info = input.rows ? cliInfoFromScreen(input.agent, input.rows) : {};
   const shownModel = info.model?.trim() || undefined;
-  const model = shownModel ?? input.launchModel?.model;
-  const current = info.effort ?? input.state?.seen;
-  const currentFrom = info.effort ? 'screen' as const : current ? 'last-observed' as const : undefined;
-  const levels = workroomEffortChoiceLevels(input, shownModel);
+  const observedModel = shownModel ? undefined : input.observedModel?.trim() || undefined;
+  const model = shownModel ?? observedModel ?? input.launchModel?.model;
+  const levels = workroomEffortChoiceLevels(input, shownModel ?? observedModel);
+  const launched = input.agent === 'hermes' && !info.effort && !input.state?.seen ? hermesLaunchEffort(input, shownModel ?? observedModel, levels) : undefined;
+  const current = info.effort ?? input.state?.seen ?? launched;
   const reason = unsupportedReason(input, levels, current);
+  const currentFrom: WorkroomEffortCurrentFrom | undefined = info.effort ? 'screen' : input.state?.seen ? 'last-observed' : launched ? 'launch-argument'
+    : input.agent === 'hermes' && !reason ? 'unknown' : undefined;
   const chosen = input.state?.chosen?.level;
   const choices: WorkroomEffortChoiceLevel[] = reason ? [] : [...levels, ...(chosen ? ['auto' as const] : [])];
-  const provider = input.launchModel?.provider;
+  const provider = info.provider ?? input.launchModel?.provider;
   return {
     sessionId: input.sessionId, agent: input.agent, supported: !reason,
     ...(reason ? {unsupportedReason: reason, unsupportedText: WORKROOM_EFFORT_CHOICE_UNSUPPORTED_TEXT[reason]} : {}),
     ...(reason === 'previous-outcome-unknown' ? {originalRequestId: input.outcomeUnknown} : {}),
-    ...(model ? {model} : {}), ...(provider ? {provider} : {}), ...(input.accountId ? {accountId: input.accountId} : {}),
-    ...(current ? {current, currentFrom} : {}), ...(chosen ? {chosen} : {}),
+    ...(model ? {model, modelFrom: shownModel ? 'screen' as const : observedModel ? 'last-observed' as const : 'launch-selection' as const} : {}), ...(provider ? {provider} : {}), ...(input.accountId ? {accountId: input.accountId} : {}),
+    ...(current ? {current, currentFrom} : currentFrom === 'unknown' ? {currentFrom} : {}), ...(chosen ? {chosen} : {}),
     choices, inputRevision: input.inputRevision,
+    ...(!reason||input.agent==='hermes'&&reason==='effort-not-shown'?
+      {modelControl:input.agent==='codex'?'same-conversation-resume' as const:'conversation-picker' as const}:{}),
     binding: digest(['workroom-effort-choice/1', input.sessionId, input.pid, input.agent, input.accountId ?? '', model ?? '', provider ?? '', current ?? '', chosen ?? '', input.inputRevision]),
   };
 }
@@ -222,6 +274,18 @@ export interface WorkroomEffortChoiceResult {
   requested: WorkroomEffortChoiceLevel;
   /** The effort the CLI shows after the operation; `applied` is always proven on its screen by the runtime. */
   readback?: string;
-  readbackFrom?: 'screen' | 'last-observed';
+  readbackFrom?: WorkroomEffortCurrentFrom;
+  transition?: {
+    id: string;
+    model?: string;
+    modelFrom?: WorkroomEffortChoiceView['modelFrom'];
+    previousModel?: string;
+    previousEffort?: string;
+    previousEffortFrom?: WorkroomEffortChoiceView['currentFrom'];
+    effort: WorkroomEffortLevel;
+    appliesFrom: 'next-request';
+    verification: 'cli-screen';
+  };
+  sessionId?:string;
   view: WorkroomEffortChoiceView;
 }

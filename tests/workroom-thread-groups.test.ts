@@ -75,6 +75,17 @@ test('long shared messages remain lossless in bounded pages, with unique ordered
  const all=[];let before:number|undefined;do{const r=await f.call('workroom.threads.read',{threadId:t.id,...(before?{beforeSeq:before}:{})});normalizeMobileWorkspaceResult({kind:'workspace',action:'workroom.threads.read',threads:r});expect(JSON.stringify(r).length).toBeLessThan(8500);all.unshift(...r.messages!);before=r.nextBefore??undefined;}while(before);
  expect(all.filter(m=>m.kind==='request').map(m=>m.text).join('')).toBe(text);expect(all.filter(m=>m.kind==='result').map(m=>m.text).join('')).toBe('답'.repeat(2000));expect(new Set(all.map(m=>m.seq)).size).toBe(all.length);
 });
+test('pending-only list includes a shared question when another project has an uncertain outcome',async()=>{
+ const f=fixture(),group=await f.create(),[a,b]=group.participants!;
+ await f.service.publish(a!.sessionId!,crypto.randomUUID(),'question','A 질문');
+ await f.store.mutate(b!.threadId,()=>true,row=>({record:{...row!,state:'unknown'},value:null}));
+ const {threads}=await f.call('workroom.threads.list',{pendingOnly:true});
+ expect(threads?.map(t=>[t.id,t.state])).toEqual([[group.id,'unknown']]);
+ expect(threads?.[0]?.participants?.find(p=>p.state==='needs-answer')?.targetId).toBe(a!.targetId);
+ const current=await f.call('workroom.threads.read',{threadId:group.id});
+ await f.call('workroom.threads.close',{threadId:group.id,expectedRevision:current.thread!.revision,consent:true});
+ expect((await f.call('workroom.threads.list',{pendingOnly:true})).threads).toEqual([]);
+});
 test('a group reply requires an explicit participant and stale concurrent replies never fan out',async()=>{
  const f=fixture(),t=await f.create();await expect(f.call('workroom.threads.reply',{threadId:t.id,text:'답변',expectedRevision:t.revision})).rejects.toThrow('선택');
  const bodies=t.participants!.map(p=>({threadId:t.id,text:'답 '+p.targetId,expectedRevision:t.revision,recipientTargetId:p.targetId}));await Promise.all(bodies.map(b=>f.call('workroom.threads.reply',b)));expect(f.writes).toHaveLength(1);

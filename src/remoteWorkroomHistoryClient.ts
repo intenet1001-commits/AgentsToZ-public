@@ -3,27 +3,48 @@ import {commonMemoryUuid as requestUuid} from './commonMemoryCrypto';
 import type { MobileWorkspaceRequest, MobileWorkspaceResult } from './mobileWorkspaceProtocol';
 import {
   assertPendingRemoteHistoryRoom, clearPendingRemoteHistoryResume, normalizeRemoteHistoryResult, remoteHistorySentEarlier, savePendingRemoteHistoryResume,
-  type PendingRemoteHistoryResume, type RemoteHistoryAction, type RemoteHistoryRequest, type RemoteHistoryResult, type RemoteHistoryRow,
+  REMOTE_HISTORY_TURNS_ACTION,
+  type PendingRemoteHistoryResume, type RemoteHistoryAction, type RemoteHistoryRecentRow, type RemoteHistoryRequest, type RemoteHistoryResult, type RemoteHistoryRow,
 } from './workroomHistoryRemoteProtocol';
+import type { WorkroomHistoryTurns } from './workroomHistoryTurnsProtocol';
 
 /** Phone side of `workroom-history-v1`. A resume executes at most once from here: once the execute request has left,
  *  every later step is a status read — a lost response, a reload and an `unknown` outcome all end in «결과 확인». */
-export type RemoteHistoryTransport = (request: MobileWorkspaceRequest) => Promise<MobileWorkspaceResult>;
+export type RemoteHistoryTransport = (request: MobileWorkspaceRequest, options?: {historyReadSignal?: AbortSignal}) => Promise<MobileWorkspaceResult>;
 type Storage2 = Pick<Storage, 'getItem' | 'setItem'>;
 const uuid = requestUuid;
 
 /** One history request through one of the phone's projects; the answer is normalised (closed keys) before use. */
-export async function callRemoteHistory(transport: RemoteHistoryTransport, controlId: string, action: RemoteHistoryAction, history: RemoteHistoryRequest): Promise<RemoteHistoryResult> {
-  const result = await transport({ operation: 'workspace', requestId: uuid(), targetId: controlId, workspace: { action, history } });
+export async function callRemoteHistory(transport: RemoteHistoryTransport, controlId: string, action: RemoteHistoryAction, history: RemoteHistoryRequest, historyReadSignal?: AbortSignal): Promise<RemoteHistoryResult> {
+  const result = await transport({ operation: 'workspace', requestId: uuid(), targetId: controlId, workspace: { action, history } }, historyReadSignal ? {historyReadSignal} : undefined);
   if (result.action !== action) throw new Error('대화 기록 응답이 요청과 다릅니다.');
   return normalizeRemoteHistoryResult(action, result.history);
 }
 
 /** `detail` asks the Mac to say why a row cannot be opened (`why`) — only for a Mac advertising `workroom-restart-v1`;
  *  an older Mac refuses the flag. */
-export async function listRemoteHistory(transport: RemoteHistoryTransport, controlId: string, before?: string, detail = false) {
-  const page = await callRemoteHistory(transport, controlId, 'history.list', { ...(before ? { before } : {}), ...(detail ? { detail: true as const } : {}) });
+export async function listRemoteHistory(transport: RemoteHistoryTransport, controlId: string, before?: string, detail = false, signal?: AbortSignal) {
+  const page = await callRemoteHistory(transport, controlId, 'history.list', { ...(before ? { before } : {}), ...(detail ? { detail: true as const } : {}) }, signal);
   return { records: page.records ?? [], nextBefore: page.nextBefore ?? null };
+}
+
+/** `history.turns.v1`, recent mode: the Mac's last ended conversations across every project this phone may use, each named
+ *  by the phone's own control id. A row naming a project the phone does not hold is a format error, never shown. An older
+ *  Mac refuses the action (`olderHostRefused`); the caller falls back to the list it already has and does not ask again. */
+export async function listRemoteRecentHistory(transport: RemoteHistoryTransport, controlId: string, knownControlIds: readonly string[], signal?: AbortSignal): Promise<RemoteHistoryRecentRow[]> {
+  const turns = (await callRemoteHistory(transport, controlId, REMOTE_HISTORY_TURNS_ACTION, {}, signal)).turns;
+  if (!turns || turns.kind !== 'recent') throw new Error('대화 기록 응답을 확인하세요.');
+  const known = new Set(knownControlIds);
+  if (turns.rows.some(row => !known.has(row.project))) throw new Error('대화 기록 응답을 확인하세요.');
+  return turns.rows;
+}
+
+/** `history.turns.v1`, one conversation (or the segments before a resumed session) a page at a time, newest first. */
+export async function readRemoteHistoryTurns(transport: RemoteHistoryTransport, controlId: string,
+  ask: { conversationId: string; before?: string } | { sessionId: string; before?: string }, signal?: AbortSignal): Promise<WorkroomHistoryTurns> {
+  const turns = (await callRemoteHistory(transport, controlId, REMOTE_HISTORY_TURNS_ACTION, ask, signal)).turns;
+  if (!turns || turns.kind !== 'turns') throw new Error('대화 기록 응답을 확인하세요.');
+  return turns;
 }
 
 export type RemoteHistoryOutcome =
@@ -51,11 +72,12 @@ function settle(storage: Storage2, pending: PendingRemoteHistoryResume, resume: 
 
 export async function resumeRemoteHistory(input: { transport: RemoteHistoryTransport; storage: Storage2; host: string; controlId: string;
   /** This phone's current pairing with the Mac (`remoteHistoryPairing`); null when it cannot be named. */
-  pairing?: string | null; row: RemoteHistoryRow; cols: number; rows: number }): Promise<RemoteHistoryOutcome> {
+  pairing?: string | null; row: RemoteHistoryRow; cols: number; rows: number; isCurrent?: () => boolean }): Promise<RemoteHistoryOutcome> {
   // A full list refuses before anything is sent, with the message that points to the cleanup list.
   assertPendingRemoteHistoryRoom(input.storage, input.host);
   const review = (await callRemoteHistory(input.transport, input.controlId, 'history.resume.review', { conversationId: input.row.id, expectedRevision: input.row.revision })).review!;
   if (!review.available) return { kind: 'unavailable', reason: review.reason || '지금은 이 대화를 이어 열 수 없습니다.' };
+  if (input.isCurrent?.() === false) return { kind: 'unavailable', reason: '이 요청을 검토하는 동안 현재 연결이나 프로젝트가 바뀌었습니다.' };
   // The project it goes to is remembered too: a later status check must ask that project, whatever the picker shows then.
   const pending: PendingRemoteHistoryResume = { host: input.host, conversationId: input.row.id, resumeRequestId: uuid(), controlId: input.controlId,
     ...(input.pairing ? { pairing: input.pairing } : {}), requestedAt: new Date().toISOString() };
@@ -122,10 +144,13 @@ export async function remoteHistoryOutcomeMessage(outcome: RemoteHistoryOutcome,
   }
   return remoteHistoryOutcomeText(outcome);
 }
-/** The Workroom entry for a resumed session, from the phone's own session list (control ids, not the Mac's runtime id).
- *  The session id is the same on both sides. Null when the list does not hold it. */
-export function resumedSessionEntry(sessions: readonly Pick<AiTerminalSummary, 'id' | 'targetId' | 'agent'>[], sessionId: string): { targetId: string; sessionId: string; agent: AiTerminalAgent } | null {
-  const session = sessions.find(s => s.id === sessionId);
+export type ResumedSessionBinding = { targetId: string; agent?: AiTerminalAgent };
+
+/** Uses the phone's session inventory and its project control IDs. */
+export function resumedSessionEntry(sessions: readonly Pick<AiTerminalSummary, 'id' | 'targetId' | 'agent'>[], sessionId: string, binding?: ResumedSessionBinding): { targetId: string; sessionId: string; agent: AiTerminalAgent } | null {
+  const matches = sessions.filter(s => s.id === sessionId &&
+    (!binding || s.targetId === binding.targetId && (!binding.agent || s.agent === binding.agent)));
+  const session = matches.length === 1 ? matches[0] : undefined;
   return session ? { targetId: session.targetId, sessionId: session.id, agent: session.agent } : null;
 }
 /** Selects a resumed session in the Workroom of the Mac it was resumed on, and only while that Mac is still the one shown
@@ -134,14 +159,17 @@ export function resumedSessionEntry(sessions: readonly Pick<AiTerminalSummary, '
 export async function selectResumedSessionOn(input: {
   hostId: string | null;
   currentHostId: () => string | null;
+  isCurrent?: () => boolean;
   sessionId: string;
+  binding?: ResumedSessionBinding;
   list: () => Promise<readonly Pick<AiTerminalSummary, 'id' | 'targetId' | 'agent'>[]>;
   apply: (entry: { targetId: string; sessionId: string; agent: AiTerminalAgent }) => void;
 }): Promise<boolean> {
-  if (!input.hostId || input.currentHostId() !== input.hostId) return false;
+  const stillSelected = () => !!input.hostId && input.currentHostId() === input.hostId && input.isCurrent?.() !== false;
+  if (!stillSelected()) return false;
   const sessions = await input.list();
-  if (input.currentHostId() !== input.hostId) return false;
-  const entry = resumedSessionEntry(sessions, input.sessionId);
+  if (!stillSelected()) return false;
+  const entry = resumedSessionEntry(sessions, input.sessionId, input.binding);
   if (!entry) return false;
   input.apply(entry);
   return true;

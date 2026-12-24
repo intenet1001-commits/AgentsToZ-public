@@ -1,0 +1,966 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-other-sites-v3",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 0.95
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "site",
+    "host": "finance.naver.com",
+    "title": "네이버 증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "site",
+    "host": "www.hankyung.com",
+    "title": "한국경제"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "site",
+    "host": "www.mk.co.kr",
+    "title": "매일경제 - 증권"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "site",
+    "host": "www.wowtv.co.kr",
+    "title": "한국경제TV"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "site",
+    "host": "www.insnews.co.kr",
+    "title": "보험신보"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "site",
+    "host": "finance.yahoo.com",
+    "title": "Yahoo Finance"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "site",
+    "host": "www.wsj.com",
+    "title": "Markets - WSJ"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "site",
+    "host": "www.coindesk.com",
+    "title": "CoinDesk: Bitcoin, Ethereum, Crypto News"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "site",
+    "host": "coinpan.com",
+    "title": "코인판"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "site",
+    "host": "www.investopedia.com",
+    "title": "Investopedia"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "site",
+    "host": "www.nerdwallet.com",
+    "title": "NerdWallet"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "site",
+    "host": "www.bankrate.com",
+    "title": "Bankrate"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "site",
+    "host": "dart.fss.or.kr",
+    "title": "전자공시시스템 DART"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "site",
+    "host": "www.fss.or.kr",
+    "title": "금융감독원"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "site",
+    "host": "ecos.bok.or.kr",
+    "title": "한국은행 경제통계시스템"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "site",
+    "host": "data.worldbank.org",
+    "title": "World Bank Open Data"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "site",
+    "host": "docs.stripe.com",
+    "title": "Stripe Documentation"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "site",
+    "host": "developer.paypal.com",
+    "title": "PayPal Developer"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "site",
+    "host": "docs.cdp.coinbase.com",
+    "title": "Coinbase Developer Documentation"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "site",
+    "host": "docs.tosspayments.com",
+    "title": "토스페이먼츠 개발자센터"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "site",
+    "host": "toss.tech",
+    "title": "토스 기술 블로그"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "site",
+    "host": "github.com",
+    "title": "binance/binance-spot-api-docs"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "site",
+    "host": "play.google.com",
+    "title": "카카오뱅크 - Google Play 앱"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "site",
+    "host": "www.jobkorea.co.kr",
+    "title": "신한은행 채용 - 잡코리아"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "site",
+    "host": "www.teamblind.com",
+    "title": "현대카드 리뷰 - 블라인드"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "site",
+    "host": "www.trustpilot.com",
+    "title": "Revolut Reviews - Trustpilot"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "site",
+    "host": "www.reddit.com",
+    "title": "r/personalfinance"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "site",
+    "host": "www.bloodinfo.net",
+    "title": "대한적십자사 혈액관리본부"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "site",
+    "host": "www.cryobank.com",
+    "title": "California Cryobank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "site",
+    "host": "www.celltree.co.kr",
+    "title": "셀트리 제대혈은행"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "site",
+    "host": "www.foodbank1377.org",
+    "title": "전국푸드뱅크"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "site",
+    "host": "www.kew.org",
+    "title": "Millennium Seed Bank - Kew"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "site",
+    "host": "www.gettyimagesbank.com",
+    "title": "게티이미지뱅크"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "site",
+    "host": "www.databank.com",
+    "title": "DataBank Data Centers"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "site",
+    "host": "www.anker.com",
+    "title": "Power Banks - Anker"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c036",
+   "input": {
+    "kind": "site",
+    "host": "en.wikipedia.org",
+    "title": "Bank (geography) - Wikipedia"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c037",
+   "input": {
+    "kind": "site",
+    "host": "www.southbankcentre.co.uk",
+    "title": "Southbank Centre"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c038",
+   "input": {
+    "kind": "site",
+    "host": "www.outerbanks.org",
+    "title": "Outer Banks, NC - Visitors Bureau"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c039",
+   "input": {
+    "kind": "site",
+    "host": "www.burbankca.gov",
+    "title": "City of Burbank, CA"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c040",
+   "input": {
+    "kind": "site",
+    "host": "www.barclayscenter.com",
+    "title": "Barclays Center"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c041",
+   "input": {
+    "kind": "site",
+    "host": "citibikenyc.com",
+    "title": "Citi Bike NYC"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c042",
+   "input": {
+    "kind": "site",
+    "host": "www.chasecenter.com",
+    "title": "Chase Center"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c043",
+   "input": {
+    "kind": "site",
+    "host": "www.chasebliss.com",
+    "title": "Chase Bliss"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c044",
+   "input": {
+    "kind": "site",
+    "host": "www.banksy.co.uk",
+    "title": "banksy"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c045",
+   "input": {
+    "kind": "site",
+    "host": "bellroy.com",
+    "title": "Leather Wallets - Bellroy"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c046",
+   "input": {
+    "kind": "site",
+    "host": "www.paperlesspost.com",
+    "title": "Cards and Invitations - Paperless Post"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c047",
+   "input": {
+    "kind": "site",
+    "host": "www.coupang.com",
+    "title": "쿠팡!"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c048",
+   "input": {
+    "kind": "site",
+    "host": "www.gmarket.co.kr",
+    "title": "G마켓"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c049",
+   "input": {
+    "kind": "site",
+    "host": "www.netflix.com",
+    "title": "종이의 집: 공동경제구역"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c050",
+   "input": {
+    "kind": "site",
+    "host": "www.kbs.co.kr",
+    "title": "KBS"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  }
+ ]
+}

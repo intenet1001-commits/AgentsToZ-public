@@ -2,7 +2,9 @@ import {afterAll,beforeAll,describe,expect,test} from 'bun:test';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,symlinkSync,writeFileSync,copyFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {COMMUNITY_CONFIG_INFO_KEY,communityBuildConfigPlistEntry,parseCommunityBuildConfig,readCommunityBuildConfig,serializeCommunityBuildConfig} from '../scripts/communityBuildConfig';
+import {COMMUNITY_CONFIG_INFO_KEY,COMMUNITY_RUNTIME_TRUST_INFO_KEY,COMMUNITY_SHARED_KEYCHAIN_GROUP,communityBuildConfigPlistEntry,communityKeychainAccessGroups,communityKeychainAccessGroupsPattern,
+  communityRuntimeTrustPlistEntry,parseCommunityBuildConfig,readCommunityBuildConfig,serializeCommunityBuildConfig} from '../scripts/communityBuildConfig';
+import {COMMUNITY_ANCHOR_KEYCHAIN_GROUP} from '../src/communityTrustAnchor';
 import {parseViewerBuildOptions} from '../scripts/build-viewer-app';
 import {controlBuildInfoPlist,parseControlBuildArgs} from '../scripts/build-computer-use-control-app';
 
@@ -50,6 +52,81 @@ describe('sealed public community build configuration',()=>{
    const child=Bun.spawnSync([process.execPath,'--env-file=/dev/null',resolve(ROOT,'scripts/build-screen-app.ts'),...extra],{env:{PATH:'/usr/bin:/bin'},stdout:'pipe',stderr:'pipe'});
    expect(child.exitCode).not.toBe(0);expect(child.stderr.toString()).toContain(error);expect(child.stderr.toString()).not.toContain('swift build');
   }
+ });
+ test('Phase 1 runtime marker and shared group: nothing at all for every build that is not a runtime one',()=>{
+  expect(communityRuntimeTrustPlistEntry(false)).toBe('');
+  expect(communityRuntimeTrustPlistEntry(true)).toBe(`<key>${COMMUNITY_RUNTIME_TRUST_INFO_KEY}</key><string>runtime</string>`);
+  expect(COMMUNITY_RUNTIME_TRUST_INFO_KEY).toBe('AgentsToZCommunityTrustV1');
+  expect(COMMUNITY_SHARED_KEYCHAIN_GROUP).toBe('DA8QKAQ2C9.com.intenet.agentstozbycs.community');
+  expect(COMMUNITY_ANCHOR_KEYCHAIN_GROUP).toBe(COMMUNITY_SHARED_KEYCHAIN_GROUP);
+  expect(communityKeychainAccessGroups('T.own',false)).toBe('<array><string>T.own</string></array>');
+  expect(communityKeychainAccessGroups('T.own',true)).toBe(`<array><string>T.own</string><string>${COMMUNITY_SHARED_KEYCHAIN_GROUP}</string></array>`);
+  const pattern=(runtime:boolean)=>new RegExp(communityKeychainAccessGroupsPattern('T.own',runtime));
+  expect(pattern(false).test('<key>keychain-access-groups</key><array><string>T.own</string></array>')).toBeTrue();
+  expect(pattern(false).test(`<key>keychain-access-groups</key>${communityKeychainAccessGroups('T.own',true)}`)).toBeFalse();
+  expect(pattern(true).test(`<key>keychain-access-groups</key>\n  ${communityKeychainAccessGroups('T.own',true)}`)).toBeTrue();
+  expect(pattern(true).test('<key>keychain-access-groups</key><array><string>T.own</string></array>')).toBeFalse();
+  expect(pattern(true).test(`<key>keychain-access-groups</key><array><string>${COMMUNITY_SHARED_KEYCHAIN_GROUP}</string><string>T.own</string></array>`)).toBeFalse();
+  // The dot is literal, so a look-alike group never matches.
+  expect(pattern(false).test('<key>keychain-access-groups</key><array><string>TXown</string></array>')).toBeFalse();
+ });
+ test('Viewer and Control builders take --runtime-community alone, never beside a seal, the opt-out or QA',()=>{
+  const args=['--sign','fixture','--profile',profile,'--output',join(scratch,'AgentsToZViewer.app'),'--bundle-version','0.1.1'];
+  const viewer=parseViewerBuildOptions([...args,'--runtime-community']);
+  expect(viewer.runtimeCommunity).toBeTrue();expect(viewer.communityConfig).toBeUndefined();expect('communityQA' in viewer).toBeFalse();
+  expect('runtimeCommunity' in parseViewerBuildOptions(args)).toBeFalse();
+  expect('runtimeCommunity' in parseViewerBuildOptions([...args,'--community-config',config])).toBeFalse();
+  expect(()=>parseViewerBuildOptions([...args,'--runtime-community','--community-config',config])).toThrow('cannot be combined');
+  expect(()=>parseViewerBuildOptions([...args,'--community-config',config,'--runtime-community'])).toThrow('cannot be combined');
+  expect(()=>parseViewerBuildOptions([...args,'--runtime-community','--community-qa'])).toThrow('Community QA and --runtime-community');
+  expect(()=>parseViewerBuildOptions([...args,'--runtime-community','--runtime-community'])).toThrow('repeated');
+  const signed=['--sign','fixture','--profile',profile];
+  const control=parseControlBuildArgs([...signed,'--runtime-community'],'/tmp/AgentsToZ Control.app');
+  expect(control.runtimeCommunity).toBeTrue();expect(control.communityConfig).toBeUndefined();
+  expect('runtimeCommunity' in parseControlBuildArgs([...signed,'--community-config',config],'/tmp/AgentsToZ Control.app')).toBeFalse();
+  expect('runtimeCommunity' in parseControlBuildArgs([...signed,'--without-community'],'/tmp/AgentsToZ Control.app')).toBeFalse();
+  for(const [extra,message] of [
+   [[...signed,'--runtime-community','--runtime-community'],'once'],
+   [[...signed,'--runtime-community','--community-config',config],'cannot be combined'],
+   [[...signed,'--runtime-community','--without-community'],'cannot be combined'],
+   [[...signed,'--runtime-community','--community-qa','--output','/tmp/qa/AgentsToZ Control.app'],'cannot be combined'],
+   [['--runtime-community'],'signed release helper'],
+   [['--debug','--runtime-community'],'signed release helper'],
+  ] as [string[],string][])expect(()=>parseControlBuildArgs(extra,'/tmp/AgentsToZ Control.app')).toThrow(message);
+  // The forgotten-community refusal still names --community-config, and now the runtime form too.
+  let message='';try{parseControlBuildArgs(signed,'/tmp/AgentsToZ Control.app');}catch(error){message=String(error);}
+  expect(message).toContain('needs --community-config');expect(message).toContain('--runtime-community');expect(message).toContain('--without-community');
+ });
+ test('Control Info.plist: sealed and plain builds are byte-identical to the pre-Phase 1 output, runtime carries only the marker',()=>{
+  const head='<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>CFBundleIdentifier</key><string>com.intenet.agentstozbycs.control</string>\n  <key>CFBundleName</key><string>AgentsToZ Control</string>\n  <key>CFBundleDisplayName</key><string>AgentsToZ Control</string>\n  <key>CFBundleExecutable</key><string>AgentsToZ Control</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleShortVersionString</key><string>0.1.1</string>\n  <key>CFBundleVersion</key><string>0.1.1</string>\n  <key>LSMinimumSystemVersion</key><string>14.0</string>\n  <key>LSUIElement</key><true/>\n';
+  // Goldens captured from b9f6a107 (before Phase 1).
+  expect(controlBuildInfoPlist('0.1.1')).toBe(head+'</dict>\n</plist>\n');
+  expect(controlBuildInfoPlist('0.1.1',false,good)).toBe(head+communityBuildConfigPlistEntry(good)+'</dict>\n</plist>\n');
+  expect(controlBuildInfoPlist('0.1.1',false,good,false)).toBe(controlBuildInfoPlist('0.1.1',false,good));
+  const runtime=controlBuildInfoPlist('0.1.1',false,undefined,true);
+  expect(runtime).toBe(head+communityRuntimeTrustPlistEntry(true)+'</dict>\n</plist>\n');
+  expect(runtime).not.toContain(COMMUNITY_CONFIG_INFO_KEY);
+  expect(()=>controlBuildInfoPlist('0.1.1',false,good,true)).toThrow();
+  expect(()=>controlBuildInfoPlist('0.1.1',true,undefined,true)).toThrow();
+  expect(controlBuildInfoPlist('0.1.1',true)).not.toContain(COMMUNITY_RUNTIME_TRUST_INFO_KEY);
+ });
+ test('Screen refuses --runtime-community beside a seal, QA, --install or twice, before any Swift build',()=>{
+  for(const [extra,error] of [
+   [['--runtime-community','--community-config',config],'--runtime-community and --community-config cannot be combined'],
+   [['--community-config',config,'--runtime-community'],'--runtime-community and --community-config cannot be combined'],
+   [['--runtime-community','--community-qa'],'Community QA and --runtime-community cannot be combined'],
+   [['--runtime-community','--install'],'installed only through its main app'],
+   [['--runtime-community','--runtime-community'],'Pass --runtime-community once'],
+  ] as const){
+   const child=Bun.spawnSync([process.execPath,'--env-file=/dev/null',resolve(ROOT,'scripts/build-screen-app.ts'),...extra],{env:{PATH:'/usr/bin:/bin'},stdout:'pipe',stderr:'pipe'});
+   expect(child.exitCode).not.toBe(0);expect(child.stderr.toString()).toContain(error);expect(child.stderr.toString()).not.toContain('swift build');
+  }
+  // The profile check for the shared group runs before the first compile, and the plist and entitlements follow the flag.
+  const source=readFileSync(resolve(ROOT,'scripts/build-screen-app.ts'),'utf8');
+  expect(source.indexOf('assertScreenRuntimeSigningProfile(resolveControlSigningIdentityFingerprint(')).toBeGreaterThan(-1);
+  expect(source.indexOf('assertScreenRuntimeSigningProfile(resolveControlSigningIdentityFingerprint(')).toBeLessThan(source.indexOf("run(['swift', 'build'"));
+  expect(source).toContain('${communityBuildConfigPlistEntry(communityConfig)}${communityRuntimeTrustPlistEntry(runtimeCommunity)}');
+  expect(source).toContain('writeFileSync(entitlements, screenBundleEntitlements(runtimeCommunity));');
  });
  test.skipIf(process.platform!=='darwin')('both real Swift parsers agree, including signed bundles with illegal sealed fields',()=>{
   const child=Bun.spawnSync(['swiftc',resolve(ROOT,'native/screen-control/Sources/ScreenControlCore/ScreenCommunityBundleConfiguration.swift'),resolve(ROOT,'native/computer-use/Sources/ComputerUseApproval/CommunityControlBundleConfiguration.swift'),resolve(ROOT,'tests/fixtures/community-bundle-config-probe.swift'),'-o',probe],{stdout:'pipe',stderr:'pipe'});

@@ -14,6 +14,7 @@
  * ⚠️ 응답은 릴레이 한 통(8,500바이트)에 들어가야 한다. 참여자와 메시지를 여기서 잘라 둔다.
  */
 import { phoneDateTime } from './phoneTime';
+import { communityDeviceNotMac, communityDevicePlatform, type CommunityDevicePlatform } from './communityDevicePlatform';
 export const REMOTE_COMMUNITY_MEMBER_LIMIT = 12;
 export const REMOTE_COMMUNITY_MESSAGE_LIMIT = 5;
 export const REMOTE_COMMUNITY_TEXT_LIMIT = 240;
@@ -30,6 +31,10 @@ export interface RemoteCommunityLimits {
   messages?: number;
   /** 메시지 하나의 글자 수. */
   text?: number;
+  /** Old clients reject unknown device keys, so the host emits this only on an explicit read. */
+  devicePlatforms?: true;
+  opsReceiverStatus?: true;
+  messageDeviceRefs?: true;
 }
 const limitsOf = (limits?: RemoteCommunityLimits) => ({
   messages: Math.max(1, Math.min(200, Math.floor(limits?.messages ?? REMOTE_COMMUNITY_MESSAGE_LIMIT))),
@@ -59,6 +64,35 @@ export interface RemoteCommunityDevice {
   ref: string;
   name: string;
   kind: 'ops' | 'project';
+  platform?: CommunityDevicePlatform;
+  opsReceiveReady?: true;
+}
+
+export function remoteCommunityWorkroomUnavailable(device?: Pick<RemoteCommunityDevice,'platform'|'opsReceiveReady'> | null): string | null {
+  // Native agent authorization lets the phone attempt the project lookup. Only the receiving Workroom's
+  // actual project reply can make its terminal usable.
+  if(device?.platform==='win32'&&device.opsReceiveReady===true)return null;
+  const platform=communityDeviceNotMac(device?.platform);
+  return platform?`${platform}의 원격 워크룸은 준비 중입니다.`:null;
+}
+
+/** Only a legacy protocol rejection downgrades this connected host's device fields. */
+export function createRemoteCommunityDeviceReader(requestReadiness=false, requestMessageRefs=false) {
+  let messageDeviceRefs=requestMessageRefs;
+  let opsReceiverStatus=requestReadiness;
+  let devicePlatforms=true;
+  return async <T>(read:(options:Pick<RemoteCommunityLimits,'devicePlatforms'|'opsReceiverStatus'|'messageDeviceRefs'>)=>Promise<T>):Promise<T>=>{
+    while(devicePlatforms){
+      try{return await read({devicePlatforms:true,...(opsReceiverStatus?{opsReceiverStatus:true}:{}),...(messageDeviceRefs?{messageDeviceRefs:true}:{})});}
+      catch(error){
+        if(!(error instanceof Error)||!error.message.includes('모바일 작업 요청 형식이 올바르지 않습니다.'))throw error;
+        if(messageDeviceRefs)messageDeviceRefs=false;
+        else if(opsReceiverStatus)opsReceiverStatus=false;
+        else devicePlatforms=false;
+      }
+    }
+    return read({});
+  };
 }
 
 export interface RemoteCommunityMessage {
@@ -69,6 +103,8 @@ export interface RemoteCommunityMessage {
   text: string;
   at: string;
   truncated?: boolean;
+  /** null means this host supports sender refs but could not match this sender to a visible device. */
+  senderRef?: string | null;
 }
 
 export interface RemoteCommunityState {
@@ -99,6 +135,7 @@ export function remoteCommunityState(input: {
   inside?: unknown; roomId?: unknown; unread?: unknown; nextSeq?: unknown;
   members?: unknown; messages?: unknown; devices?: unknown;
   selfParticipantId?: unknown; selfEndpointId?: unknown;
+  senderRefs?: ReadonlyMap<string,string>;
 }, limits?: RemoteCommunityLimits): RemoteCommunityState {
   const bound = limitsOf(limits);
   const selfEndpoint = typeof input.selfEndpointId === 'string' ? input.selfEndpointId : null;
@@ -121,6 +158,18 @@ export function remoteCommunityState(input: {
     const value = row as Record<string, unknown>;
     if (typeof value.participantId === 'string') byParticipant.set(value.participantId, text(value.displayName, 80));
   }
+  const devices: RemoteCommunityDevice[] = [];
+  for (const row of Array.isArray(input.devices) ? input.devices : []) {
+    const value = row as Record<string, unknown>;
+    const name = text(value.name, 60);
+    if (!isCommunityDeviceRef(value.ref) || !name) continue;
+    const platform=limits?.devicePlatforms?communityDevicePlatform(value.platform):null;
+    const ready=limits?.opsReceiverStatus&&platform==='win32'&&value.kind==='ops'&&value.opsReceiveReady===true;
+    devices.push({ref: value.ref, name, kind: value.kind === 'project' ? 'project' : 'ops',
+      ...(platform?{platform}:{}),...(ready?{opsReceiveReady:true}:{})});
+    if (devices.length >= REMOTE_COMMUNITY_DEVICE_LIMIT) break;
+  }
+  const visibleRefs=limits?.messageDeviceRefs?new Set(devices.map(device=>device.ref)):null;
   const messages: RemoteCommunityMessage[] = [];
   // ⚠️ 읽어 온 것보다 **덜 싣는다**(한 번에 5건). 그런데 커서를 읽은 끝까지 밀면 싣지 못한 줄은
   // 영원히 사라진다 — 다음 읽기가 그 뒤부터 가져오기 때문이다. 그래서 아래에서 커서를 **실제로 실은
@@ -134,6 +183,7 @@ export function remoteCommunityState(input: {
     if (value.kind !== 'message') continue;
     const body = typeof value.text === 'string' ? value.text : '';
     const sender = typeof value.senderParticipantId === 'string' ? value.senderParticipantId : '';
+    const senderRef=visibleRefs&&sender!==selfParticipant?input.senderRefs?.get(sender):undefined;
     const shown = text(body, bound.text);
     messages.push({
       seq: Number.isSafeInteger(value.seq) ? Number(value.seq) : 0,
@@ -143,15 +193,8 @@ export function remoteCommunityState(input: {
       text: shown,
       at: text(value.createdAt, 40),
       ...(body.length > shown.length ? { truncated: true } : {}),
+      ...(visibleRefs?{senderRef:senderRef&&visibleRefs.has(senderRef)?senderRef:null}:{}),
     });
-  }
-  const devices: RemoteCommunityDevice[] = [];
-  for (const row of Array.isArray(input.devices) ? input.devices : []) {
-    const value = row as Record<string, unknown>;
-    const name = text(value.name, 60);
-    if (!isCommunityDeviceRef(value.ref) || !name) continue;
-    devices.push({ref: value.ref, name, kind: value.kind === 'project' ? 'project' : 'ops'});
-    if (devices.length >= REMOTE_COMMUNITY_DEVICE_LIMIT) break;
   }
   const unread = Number.isSafeInteger(input.unread) && Number(input.unread) > 0 ? Number(input.unread) : 0;
   const build = (kept: RemoteCommunityMessage[]): RemoteCommunityState => ({
@@ -192,6 +235,9 @@ function carriedNextSeq(raw: unknown, rawMessages: readonly unknown[], carriedRa
 }
 
 /** 휴대폰이 보낸 글. 비어 있거나 제어문자가 섞이면 거절한다. */
+export const isWorkroomCommunitySendBinding = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+
 export function normalizeRemoteCommunityText(value: unknown): string {
   if (typeof value !== 'string') throw new Error('보낼 내용을 확인하세요.');
   const trimmed = value.replace(/\r\n?/g, '\n').trim();
@@ -227,10 +273,14 @@ export function normalizeRemoteCommunityState(value: unknown, limits?: RemoteCom
   if (!Array.isArray(v.devices) || v.devices.length > REMOTE_COMMUNITY_DEVICE_LIMIT) return fail();
   const devices = v.devices.map(row => {
     const device = row as Record<string, unknown>;
+    const platform = communityDevicePlatform(device.platform);
     if (!isCommunityDeviceRef(device.ref) || typeof device.name !== 'string' || !device.name || device.name.length > 60
       || (device.kind !== 'ops' && device.kind !== 'project')
-      || Object.keys(device).some(key => !['ref', 'name', 'kind'].includes(key))) return fail();
-    return {ref: device.ref, name: device.name, kind: device.kind} as RemoteCommunityDevice;
+      || ('platform' in device && !platform)
+      || ('opsReceiveReady' in device && (device.opsReceiveReady!==true||platform!=='win32'||device.kind!=='ops'))
+      || Object.keys(device).some(key => !['ref', 'name', 'kind', 'platform', 'opsReceiveReady'].includes(key))) return fail();
+    return {ref: device.ref, name: device.name, kind: device.kind,
+      ...(platform?{platform}:{}),...(device.opsReceiveReady===true?{opsReceiveReady:true}:{})} as RemoteCommunityDevice;
   });
   if (!Array.isArray(v.messages) || v.messages.length > bound.messages) return fail();
   const messages = v.messages.map(row => {
@@ -240,9 +290,11 @@ export function normalizeRemoteCommunityState(value: unknown, limits?: RemoteCom
       || typeof message.text !== 'string' || message.text.length > bound.text
       || typeof message.at !== 'string' || message.at.length > 40
       || (message.truncated !== undefined && message.truncated !== true)
-      || Object.keys(message).some(key => !['seq', 'from', 'self', 'kind', 'text', 'at', 'truncated'].includes(key))) return fail();
+      || ('senderRef' in message && !(message.senderRef===null||!message.self&&isCommunityDeviceRef(message.senderRef)))
+      || Object.keys(message).some(key => !['seq', 'from', 'self', 'kind', 'text', 'at', 'truncated', 'senderRef'].includes(key))) return fail();
     return {seq: Number(message.seq), from: message.from, self: message.self, kind: message.kind,
-      text: message.text, at: message.at, ...(message.truncated ? {truncated: true as const} : {})};
+      text: message.text, at: message.at, ...(message.truncated ? {truncated: true as const} : {}),
+      ...('senderRef' in message?{senderRef:message.senderRef as string|null}:{})};
   });
   return {inside: v.inside, roomId: (v.roomId ?? null) as string | null, unread: Number(v.unread),
     members, devices, messages, nextSeq: Number(v.nextSeq),

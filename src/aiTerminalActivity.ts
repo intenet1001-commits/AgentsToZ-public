@@ -17,6 +17,8 @@
  */
 import {randomUUID} from 'node:crypto';
 import {workroomScreenAwaitsAnswer} from './workroomRouteDelivery';
+import {isWorkroomTurnModel, isWorkroomTurnEffort, type WorkroomTurnRuntime} from './workroomTurnRuntime';
+import {workroomOneLine, workroomRowsWorkKey, type WorkroomProgramReport, type WorkroomProgramSignals} from './workroomProgramStatus';
 
 export type WorkroomActivityState = 'starting' | 'working' | 'needs-answer' | 'turn-finished' | 'idle' | 'exited';
 export type WorkroomActivitySource = 'screen' | 'transcript' | 'exit';
@@ -24,6 +26,23 @@ export type WorkroomActivitySource = 'screen' | 'transcript' | 'exit';
 export type WorkroomExitCause = 'exit' | 'close' | 'restart' | 'shutdown';
 export const WORKROOM_ACTIVITY_STATES: readonly WorkroomActivityState[] = ['starting', 'working', 'needs-answer', 'turn-finished', 'idle', 'exited'];
 export const WORKROOM_EXIT_CAUSES: readonly WorkroomExitCause[] = ['exit', 'close', 'restart', 'shutdown'];
+
+/**
+ * Why a turn ended without finishing its work (S06): the CLI's own error line (Claude `isApiErrorMessage`, a Codex
+ * `error` event before `task_complete`) or a program's OSC 7501 `error` report. `limit` and `auth` keep the person
+ * from going on; `transient` (overloaded, a dropped connection) passes by itself and is never announced.
+ */
+export type WorkroomActivityReasonKind = 'limit' | 'auth' | 'transient' | 'other';
+export const WORKROOM_ACTIVITY_REASON_KINDS: readonly WorkroomActivityReasonKind[] = ['limit', 'auth', 'transient', 'other'];
+/** Characters of a reason line kept (one line; the reset time at its end is what matters, so nothing is appended). */
+export const WORKROOM_ACTIVITY_REASON_MAX = 120;
+export interface WorkroomActivityReason {
+  kind: WorkroomActivityReasonKind;
+  /** What the CLI said, one line, at most WORKROOM_ACTIVITY_REASON_MAX characters. Host and this Mac's windows only. */
+  text: string;
+  /** limit: when it lifts, epoch ms (the CLI's own `resetsAt`). */
+  resetsAt?: number;
+}
 
 export interface WorkroomActivity {
   state: WorkroomActivityState;
@@ -35,6 +54,8 @@ export interface WorkroomActivity {
   exact: boolean;
   exitCode?: number | null;
   cause?: WorkroomExitCause;
+  /** turn-finished only: the turn ended on an error, not with its work done (exact). */
+  reason?: WorkroomActivityReason;
 }
 
 /**
@@ -91,8 +112,12 @@ export type WorkroomActivityInput =
   | {type: 'screen'; at: number; turn: number; changed: boolean; awaitsAnswer: boolean}
   /** Every sweep: how long since the last output (or the spawn), and whether the last sampled rows ask a question. */
   | {type: 'quiet'; at: number; turn: number; quietFor: number; awaitsAnswer: boolean}
-  /** An exact turn end read from the CLI's own transcript. */
-  | {type: 'transcript'; at: number; turn: number; key: string; completedAt: number}
+  /** An exact turn end read from the CLI's own transcript; `reason` when the CLI ended it on an error line. */
+  | {type: 'transcript'; at: number; turn: number; key: string; completedAt: number; reason?: WorkroomActivityReason}
+  /** The program's own OSC 7501 report (S09; only for CLIs without a transcript, the service decides). */
+  | {type: 'program'; at: number; turn: number; report: WorkroomProgramReport}
+  /** The program rang (BEL, OSC 9 message, OSC 777 notify) and has been quiet since: a guessed turn end, sooner. */
+  | {type: 'attention'; at: number; turn: number}
   | {type: 'exit'; at: number; turn: number; code: number | null; cause: WorkroomExitCause};
 
 /** Reducer memory beyond the public activity. */
@@ -107,16 +132,23 @@ export interface WorkroomActivityTracker {
    * finished when none is left. A request to a session that was not working starts the list over.
    */
   pendingSubmits: readonly number[];
+  /** A new request was sent while an earlier request could still produce a native completion. */
+  latestSubmitOverlaps: boolean;
   /** Transcript turn ends already consumed, newest key. */
   transcriptKey: string | null;
   /** When the current question was first sampled on screen (null: the last sample asked nothing). */
   awaitSince: number | null;
   /** The state a question interrupted; the session goes back to it when the question leaves the screen. */
   resumeState: WorkroomActivityState | null;
+  /**
+   * The question is the program's own OSC 7501 `blocked` report (S09), not a screen reading: a sample without a question
+   * on screen does not end it; the person's input or the program's next report does.
+   */
+  programBlocked?: boolean;
 }
 
 export function initialWorkroomActivityTracker(at: number, turn = 0): WorkroomActivityTracker {
-  return {activity: {state: 'starting', since: at, turn, source: 'screen', exact: true}, changeSince: null, lastSubmitAt: null, pendingSubmits: [],
+  return {activity: {state: 'starting', since: at, turn, source: 'screen', exact: true}, changeSince: null, lastSubmitAt: null, pendingSubmits: [], latestSubmitOverlaps: false,
     transcriptKey: null, awaitSince: null, resumeState: null};
 }
 
@@ -152,21 +184,33 @@ export function reduceWorkroomActivity(tracker: WorkroomActivityTracker, input: 
   const answered = () =>
     // New input after a finished turn means the person is back (spec: turn-finished → idle on new input).
     current.state === 'turn-finished' ? next(activity('idle', input.at, input.turn, 'screen', true)) : keep();
+  // The person answered a program-reported wait: back to what it interrupted (no screen sample will say so).
+  const answeredProgram = () => {
+    const back = tracker.resumeState === 'starting' ? 'starting' : tracker.resumeState === 'working' || tracker.resumeState === null ? 'working' : 'idle';
+    return next(activity(back, input.at, input.turn, 'screen', false), {programBlocked: false, awaitSince: null, resumeState: null, changeSince: null});
+  };
+  // Only a tracker that held a program wait carries the flag (trackers without S09 input stay as they were).
+  const unblock: Partial<WorkroomActivityTracker> = tracker.programBlocked ? {programBlocked: false} : {};
+  const ended = (reason?: WorkroomActivityReason): WorkroomActivity =>
+    ({...activity('turn-finished', input.at, input.turn, input.type === 'transcript' ? 'transcript' : 'screen', true), ...(reason ? {reason} : {})});
   switch (input.type) {
     case 'start':
-      return next(activity('starting', input.at, input.turn, 'screen', true), {changeSince: null, awaitSince: null, resumeState: null});
+      return next(activity('starting', input.at, input.turn, 'screen', true), {changeSince: null, awaitSince: null, resumeState: null, ...unblock});
     case 'submit': {
+      if (tracker.programBlocked && current.state === 'needs-answer') return answeredProgram();
       if (tracker.awaitSince !== null) return answered();
       const pendingSubmits = current.state === 'working' ? [...tracker.pendingSubmits, input.at].slice(-WORKROOM_PENDING_REQUEST_LIMIT) : [input.at];
-      return next(activity('working', input.at, input.turn, 'screen', true), {lastSubmitAt: input.at, pendingSubmits, changeSince: null});
+      return next(activity('working', input.at, input.turn, 'screen', true), {lastSubmitAt: input.at, pendingSubmits,
+        latestSubmitOverlaps: tracker.pendingSubmits.length > 0 || current.state === 'working', changeSince: null});
     }
     case 'keys':
+      if (tracker.programBlocked && current.state === 'needs-answer') return answeredProgram();
       return answered();
     case 'seen':
       return current.state === 'turn-finished' ? next(activity('idle', input.at, input.turn, 'screen', true)) : keep();
     case 'screen': {
       if (input.awaitsAnswer) return asking(input.at, input.turn, {});
-      if (current.state === 'needs-answer') return resume(input.at, input.turn);
+      if (current.state === 'needs-answer') return tracker.programBlocked ? keep() : resume(input.at, input.turn);
       const cleared = tracker.awaitSince !== null ? {awaitSince: null} : {};
       if (!input.changed) return keep(cleared);
       if (current.state === 'idle' || current.state === 'turn-finished') {
@@ -183,7 +227,8 @@ export function reduceWorkroomActivity(tracker: WorkroomActivityTracker, input: 
       const reset = input.quietFor >= WORKROOM_CHANGE_BURST_QUIET_MS && tracker.changeSince !== null ? {changeSince: null} : {};
       if (input.awaitsAnswer) return asking(input.at, input.turn, reset);
       // The question went away without a screen sample saying so (a redraw parsed late): back where it interrupted.
-      if (current.state === 'needs-answer') return resume(input.at, input.turn);
+      // A program-reported wait stays until the person or the program ends it.
+      if (current.state === 'needs-answer') return tracker.programBlocked ? keep(reset) : resume(input.at, input.turn);
       if (current.state === 'starting' && input.quietFor >= WORKROOM_STARTING_IDLE_QUIET_MS)
         return next(activity('idle', input.at, input.turn, 'screen', false), {changeSince: null});
       if (current.state === 'working' && quietFor >= WORKROOM_TURN_FINISHED_QUIET_MS)
@@ -199,7 +244,7 @@ export function reduceWorkroomActivity(tracker: WorkroomActivityTracker, input: 
         // No request of ours is open. Only work the screen saw starting on its own (a request typed key by key) can end,
         // and only with an end written after that work began.
         if (current.state === 'working' && !current.exact && input.completedAt >= current.since - WORKROOM_WORKING_SUSTAIN_MS - WORKROOM_TRANSCRIPT_SUBMIT_SLACK_MS)
-          return next(activity('turn-finished', input.at, input.turn, 'transcript', true), {...consumed, changeSince: null});
+          return next(ended(input.reason), {...consumed, changeSince: null});
         return keep(consumed);
       }
       // An end written before the oldest open request belongs to an earlier turn (history, or read late).
@@ -208,11 +253,41 @@ export function reduceWorkroomActivity(tracker: WorkroomActivityTracker, input: 
       // A request is still queued behind the one that ended: the CLI goes on with it.
       if (rest.length) return keep({...consumed, pendingSubmits: rest});
       // A question on screen beats a transcript turn end; an idle session has nothing to finish.
-      if (finishes) return next(activity('turn-finished', input.at, input.turn, 'transcript', true), {...consumed, pendingSubmits: [], changeSince: null});
+      if (finishes) return next(ended(input.reason), {...consumed, pendingSubmits: [], changeSince: null});
       return keep({...consumed, pendingSubmits: []});
     }
+    case 'program': {
+      const {report} = input;
+      const programWait = current.state === 'needs-answer' && !!tracker.programBlocked;
+      // A turn the program can end: work in progress, its own wait, or a guessed end it now proves.
+      const open = current.state === 'working' || programWait || (current.state === 'turn-finished' && !current.exact);
+      switch (report.state) {
+        case 'blocked':
+          if (current.state === 'needs-answer') return keep({programBlocked: true});
+          return next(activity('needs-answer', input.at, input.turn, 'screen', true), {programBlocked: true, resumeState: current.state, changeSince: null});
+        case 'working':
+          if (current.state === 'working') return keep(unblock);
+          // A question still on screen beats the report until the screen moves on.
+          if (current.state === 'needs-answer' && !tracker.programBlocked) return keep();
+          return next(activity('working', input.at, input.turn, 'screen', true), {...unblock, awaitSince: null, resumeState: null, changeSince: null});
+        case 'done':
+          return open ? next(ended(), {...unblock, awaitSince: null, resumeState: null, changeSince: null}) : keep(unblock);
+        case 'error':
+          return open ? next(ended({kind: 'other', text: report.text ?? ''}), {...unblock, awaitSince: null, resumeState: null, changeSince: null})
+            : keep(unblock);
+        case 'idle':
+          // `idle`/`clear` withdraws an earlier report: a reported wait ends, anything else is the output's to say.
+          return programWait ? answeredProgram() : keep(unblock);
+      }
+      return keep();
+    }
+    case 'attention':
+      // Only shortens the guessed end of work; never over a question, never claims the work finished.
+      if (current.state === 'working' && tracker.awaitSince === null && !tracker.programBlocked)
+        return next(activity('turn-finished', input.at, input.turn, 'screen', false), {changeSince: null});
+      return keep();
     case 'exit':
-      return next({state: 'exited', since: input.at, turn: input.turn, source: 'exit', exact: true, exitCode: input.code, cause: input.cause}, {changeSince: null, awaitSince: null});
+      return next({state: 'exited', since: input.at, turn: input.turn, source: 'exit', exact: true, exitCode: input.code, cause: input.cause}, {changeSince: null, awaitSince: null, ...unblock});
   }
 }
 
@@ -251,7 +326,30 @@ export interface WorkroomSampleMemory {
   sampledOutputAt?: number;
   rowsKey?: string;
   awaits?: boolean;
+  /**
+   * The rows last read while they await an answer. A question screen that stays still (Claude's selection list) only
+   * turns needs-answer on a later sweep that reads nothing, so the thread hook gets these rows instead of fresh ones.
+   */
+  questionRows?: readonly string[];
+  /** `${turn}:${rowsKey}` of the question screen already handed to the thread hook (one attempt per screen). */
+  questionSent?: string;
+  /** The last rows read show the CLI's own working marker (a generic CLI's live-checked spinner): quiet is not idle. */
+  busy?: boolean;
+  /** S09 work filter: the rows' key with idle animation (braille, spinner glyphs, clocks) blanked. */
+  workKey?: string;
+  /** S09: the program report and attention count already turned into inputs. */
+  programSeq?: number;
+  attentionSeen?: number;
+  /** S09: the program said it works (OSC 7501 `working` or an OSC 9;4 progress bar): quiet is not idle. */
+  programWorking?: boolean;
+  /** S09: when a ring was heard that has not ended anything yet. */
+  attentionAt?: number;
 }
+/**
+ * A CLI's own proof from its visible rows (src/genericAgentCli.ts `genericAgentCliScreenState`): a sign-in screen is a
+ * question for the person, a working marker holds off the quiet-time idle. Null: the rows prove nothing.
+ */
+export type WorkroomScreenClassifier = (rows: readonly string[]) => 'login' | 'busy' | 'ready' | null;
 /** Whether this sweep must read the visible rows (only after output newer than the last read). */
 export const workroomSampleWantsRows = (memory: WorkroomSampleMemory, lastOutputAt: number | null) =>
   lastOutputAt !== null && (memory.sampledOutputAt === undefined || lastOutputAt > memory.sampledOutputAt);
@@ -260,23 +358,125 @@ export const workroomSampleWantsRows = (memory: WorkroomSampleMemory, lastOutput
  * (tests/workroom-activity-replay.test.ts) both run this, so the replay measures the shipped sampler.
  * `rows`: what was read when `workroomSampleWantsRows` said so (null: no headless screen); undefined when not read.
  */
-export function workroomSampleInputs(memory: WorkroomSampleMemory, sample: {at: number; turn: number; lastOutputAt: number | null; rows?: readonly string[] | null}): WorkroomActivityInput[] {
+/** A ring followed by this much quiet ends the guessed turn (instead of the full quiet rule); an older ring is stale. */
+export const WORKROOM_ATTENTION_QUIET_MS = WORKROOM_CHANGE_BURST_QUIET_MS;
+export const WORKROOM_ATTENTION_FRESH_MS = 10_000;
+/** A program that said it works but then wrote nothing for this long no longer holds off the quiet rule. */
+export const WORKROOM_PROGRAM_WORKING_HOLD_MS = 120_000;
+export interface WorkroomSampleOptions {
+  /** S09, CLIs without a transcript: idle animation (braille, spinner glyphs, clocks) is not a change. */
+  workFilter?: boolean;
+}
+export function workroomSampleInputs(memory: WorkroomSampleMemory, sample: {at: number; turn: number; lastOutputAt: number | null; rows?: readonly string[] | null; program?: WorkroomProgramSignals | null}, classify?: WorkroomScreenClassifier, options: WorkroomSampleOptions = {}): WorkroomActivityInput[] {
   const inputs: WorkroomActivityInput[] = [];
   if (sample.rows !== undefined && sample.lastOutputAt !== null) {
     memory.sampledOutputAt = sample.lastOutputAt;
     // Without a headless screen any output counts as a change.
     const key = sample.rows ? workroomRowsKey(sample.rows) : `output:${sample.lastOutputAt}`;
-    const changed = key !== memory.rowsKey;
-    memory.rowsKey = key; memory.awaits = workroomRowsAwaitAnswer(sample.rows);
+    let changed = key !== memory.rowsKey;
+    if (options.workFilter && sample.rows) {
+      const workKey = workroomRowsWorkKey(sample.rows);
+      changed = workKey !== memory.workKey;
+      memory.workKey = workKey;
+    }
+    const proven = sample.rows && classify ? classify(sample.rows) : null;
+    memory.rowsKey = key; memory.awaits = workroomRowsAwaitAnswer(sample.rows) || proven === 'login';
+    if (proven === 'busy') memory.busy = true; else delete memory.busy;
+    if (sample.rows && memory.awaits) memory.questionRows = sample.rows; else delete memory.questionRows;
     inputs.push({type: 'screen', at: sample.at, turn: sample.turn, changed, awaitsAnswer: memory.awaits});
   }
+  const program = sample.program;
+  if (program) {
+    if (program.report && program.reportSeq > (memory.programSeq ?? 0)) {
+      memory.programWorking = program.report.state === 'working';
+      inputs.push({type: 'program', at: sample.at, turn: sample.turn, report: program.report});
+    }
+    memory.programSeq = Math.max(memory.programSeq ?? 0, program.reportSeq);
+    if (program.attention > (memory.attentionSeen ?? 0)) memory.attentionAt = sample.at;
+    memory.attentionSeen = Math.max(memory.attentionSeen ?? 0, program.attention);
+    if (program.progress) memory.programWorking = true;
+    else if (program.report?.state !== 'working') delete memory.programWorking;
+  }
   const since = sample.lastOutputAt ?? memory.startedAt;
-  inputs.push({type: 'quiet', at: sample.at, turn: sample.turn, quietFor: Math.max(0, sample.at - since), awaitsAnswer: !!memory.awaits});
+  const quietFor = Math.max(0, sample.at - since);
+  if (memory.programWorking && quietFor >= WORKROOM_PROGRAM_WORKING_HOLD_MS) delete memory.programWorking;
+  if (memory.attentionAt !== undefined) {
+    if (sample.at - memory.attentionAt > WORKROOM_ATTENTION_FRESH_MS) delete memory.attentionAt;
+    else if (quietFor >= WORKROOM_ATTENTION_QUIET_MS && !memory.programWorking && !memory.busy) {
+      delete memory.attentionAt;
+      inputs.push({type: 'attention', at: sample.at, turn: sample.turn});
+    }
+  }
+  // A screen that still shows the CLI's working marker (or a program that says it works) is not quiet, however long
+  // since its last output.
+  inputs.push({type: 'quiet', at: sample.at, turn: sample.turn, quietFor: memory.busy || memory.programWorking ? 0 : quietFor, awaitsAnswer: !!memory.awaits});
   return inputs;
 }
 
-/** One transcript turn end: Claude `stop_reason:"end_turn"` (not `tool_use`), Codex `task_complete`. */
-export interface WorkroomTurnCompletion {key: string; completedAt: number; resultText?: string}
+/**
+ * One transcript turn end: Claude `stop_reason:"end_turn"` (not `tool_use`), Codex `task_complete`. With `reason` the turn
+ * ended on the CLI's own error line instead (S06): Claude's `isApiErrorMessage` row, or a Codex `task_complete` after an
+ * `error` event of the same turn.
+ */
+export interface WorkroomTurnCompletion {key: string; completedAt: number; resultText?: string; runtime?: WorkroomTurnRuntime; reason?: WorkroomActivityReason}
+
+/** Claude Code's `error` on an `isApiErrorMessage` row (recorded rows: tests/fixtures/workroom-activity/*-errors.jsonl). */
+export function claudeApiErrorKind(error: unknown): WorkroomActivityReasonKind {
+  switch (error) {
+    case 'rate_limit': return 'limit';
+    case 'authentication_failed': case 'oauth_org_not_allowed': case 'billing_error': return 'auth';
+    case 'server_error': case 'overloaded': case 'network_error': case 'timeout': return 'transient';
+    default: return 'other';
+  }
+}
+/** A Codex `error` event's words (no recorded row on this Mac: the shapes follow omher's parser, src-tauri agent_state.rs). */
+export function codexErrorKind(message: string): WorkroomActivityReasonKind {
+  const l = message.toLowerCase();
+  if (/usage limit|rate limit|credit|quota/.test(l)) return 'limit';
+  if (/log ?in|sign in|unauthori[sz]ed|\b401\b/.test(l)) return 'auth';
+  if (/reconnect|disconnect|stream|overload|timed out|timeout/.test(l)) return 'transient';
+  return 'other';
+}
+/** The CLI's own reset time (epoch seconds or ms) when it is plausible for an error written at `at`. */
+function resetTime(value: unknown, at: number): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  const ms = value < 1e12 ? value * 1000 : value;
+  return ms >= at - 60_000 && ms <= at + 62 * 86_400_000 ? Math.round(ms) : undefined;
+}
+function claudeRowText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  return Array.isArray(content) ? content.filter((v: any) => v?.type === 'text' && typeof v.text === 'string').map((v: any) => v.text).join(' ') : '';
+}
+/** Claude `isApiErrorMessage` row → its reason (null: not one). */
+export function claudeApiErrorReason(row: any, at: number): WorkroomActivityReason | null {
+  if (!row || row.type !== 'assistant' || row.isApiErrorMessage !== true || row.isSidechain === true) return null;
+  const kind = claudeApiErrorKind(row.error);
+  const text = workroomOneLine(claudeRowText(row.message?.content), WORKROOM_ACTIVITY_REASON_MAX);
+  const resetsAt = kind === 'limit' ? resetTime(row.quotaLimits?.resetsAt ?? row.apiErrorParams?.rate_limit_info?.resetsAt, at) : undefined;
+  return {kind, text, ...(resetsAt !== undefined ? {resetsAt} : {})};
+}
+/** A Codex error seen in a turn whose `task_complete` was not read yet (kept across polls by the transcript binding). */
+export interface WorkroomCodexErrorMemory {pending?: WorkroomActivityReason}
+
+// Only a native turn ID can join a Codex context to its completion. The older completion-only
+// format can still signal an end when that ID is missing or synthetic.
+const NATIVE_CODEX_TURN_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const MAX_PENDING_CODEX_CONTEXTS = 32;
+export type WorkroomCodexTurnContexts = Map<string, WorkroomTurnRuntime | null>;
+
+function transcriptRuntime(model: unknown, effort: unknown): WorkroomTurnRuntime | undefined {
+  const confirmedModel = isWorkroomTurnModel(model) ? model : null;
+  const confirmedEffort = isWorkroomTurnEffort(effort) ? effort : null;
+  return confirmedModel || confirmedEffort ? {model: confirmedModel, effort: confirmedEffort} : undefined;
+}
+
+/** null means conflicting provider records for the same native turn or message. */
+function combineRuntime(first: WorkroomTurnRuntime | null | undefined, next: WorkroomTurnRuntime | undefined) {
+  if (first === null || !next) return first;
+  if (!first) return next;
+  if ((first.model && next.model && first.model !== next.model) || (first.effort && next.effort && first.effort !== next.effort)) return null;
+  return {model: first.model ?? next.model, effort: first.effort ?? next.effort};
+}
 
 /** Only the final public assistant text, never thinking/tool blocks or terminal rows. */
 export function workroomTurnResultText(value: unknown): string | undefined {
@@ -294,26 +494,76 @@ export function workroomTurnResultText(value: unknown): string | undefined {
  * Standalone turn-end parser over complete JSONL lines (no statusline, no auto-remember opt-in).
  * Unparseable lines are skipped: a partial line is not evidence.
  */
-export function parseWorkroomTurnCompletions(agent: 'claude' | 'codex', text: string): WorkroomTurnCompletion[] {
+export function parseWorkroomTurnCompletions(agent: 'claude' | 'codex', text: string, contexts: WorkroomCodexTurnContexts = new Map(), errors: WorkroomCodexErrorMemory = {}): WorkroomTurnCompletion[] {
   const out: WorkroomTurnCompletion[] = [];
+  // Claude writes one row per content block of a reply (a thinking row, then a text row), each with the message's
+  // stop_reason. Rows of one API message are one turn end: the last row's key, every text block. Otherwise the
+  // text-less thinking row ends the turn first and the reply itself is dropped as a repeat (2026-11-08, CLI 2.1.3xx).
+  const claudeMessages = new Map<string, {index: number; texts: string[]; runtime?: WorkroomTurnRuntime | null}>();
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let row: any;
     try { row = JSON.parse(line); } catch { continue; }
     if (!row || typeof row !== 'object') continue;
     if (agent === 'claude') {
+      // An API error row ends the turn on the CLI's own words (its stop_reason is `stop_sequence`, never `end_turn`).
+      if (row.type === 'assistant' && row.isApiErrorMessage === true && row.isSidechain !== true) {
+        const at = Date.parse(row.timestamp);
+        const reason = Number.isFinite(at) ? claudeApiErrorReason(row, at) : null;
+        if (reason) out.push({key: typeof row.uuid === 'string' && row.uuid.length <= 128 ? `claude:${row.uuid}` : `claude:${row.timestamp}`, completedAt: at, reason});
+        continue;
+      }
       if (row.type !== 'assistant' || row.isSidechain === true || row.message?.stop_reason !== 'end_turn') continue;
       const at = Date.parse(row.timestamp);
       if (!Number.isFinite(at)) continue;
-      const resultText = workroomTurnResultText(Array.isArray(row.message.content) ? row.message.content.filter((v: any) => v?.type === 'text' && typeof v.text === 'string').map((v: any) => v.text).join('\n') : undefined);
-      out.push({key: typeof row.uuid === 'string' && row.uuid.length <= 128 ? `claude:${row.uuid}` : `claude:${row.timestamp}`, completedAt: at, ...(resultText ? {resultText} : {})});
+      const texts: string[] = Array.isArray(row.message.content) ? row.message.content.filter((v: any) => v?.type === 'text' && typeof v.text === 'string').map((v: any) => v.text) : [];
+      const key = typeof row.uuid === 'string' && row.uuid.length <= 128 ? `claude:${row.uuid}` : `claude:${row.timestamp}`;
+      const messageId = typeof row.message.id === 'string' && row.message.id.length <= 128 ? row.message.id : null;
+      const earlier = messageId ? claudeMessages.get(messageId) : undefined;
+      const nativeModel = row.message.model;
+      const nativeRuntime = (row.madeBy == null || row.madeBy === 'model') && (nativeModel == null || (typeof nativeModel === 'string' && /^claude-[a-z0-9._-]{1,100}$/i.test(nativeModel)))
+        ? transcriptRuntime(nativeModel, row.perTurnEffort ?? row.effort) : undefined;
+      const runtime = combineRuntime(earlier?.runtime, nativeRuntime);
+      if (earlier) earlier.texts.push(...texts);
+      const allTexts = earlier ? earlier.texts : texts;
+      const resultText = workroomTurnResultText(allTexts.length ? allTexts.join('\n') : undefined);
+      const completion = {key, completedAt: at, ...(resultText ? {resultText} : {}), ...(runtime ? {runtime} : {})};
+      if (earlier) { earlier.runtime = runtime; out[earlier.index] = completion; }
+      else {
+        if (messageId) claudeMessages.set(messageId, {index: out.length, texts: [...texts], runtime});
+        out.push(completion);
+      }
     } else {
+      const id = row.payload?.turn_id;
+      const nativeId = typeof id === 'string' && NATIVE_CODEX_TURN_ID.test(id) ? id : null;
+      if (row.type === 'turn_context' && nativeId && typeof row.timestamp === 'string' && Number.isFinite(Date.parse(row.timestamp))) {
+        const runtime = transcriptRuntime(row.payload.model, row.payload.effort);
+        if (runtime) {
+          contexts.set(nativeId, combineRuntime(contexts.get(nativeId), runtime) ?? null);
+          if (contexts.size > MAX_PENDING_CODEX_CONTEXTS) contexts.delete(contexts.keys().next().value!);
+        }
+        continue;
+      }
+      if (row.type === 'event_msg' && row.payload?.type === 'turn_aborted' && nativeId) contexts.delete(nativeId);
+      // An error belongs to the turn it interrupted: a new turn or the person's message forgets it; a retry note
+      // (`stream_error`) is not one.
+      if (row.type === 'event_msg' && (row.payload?.type === 'task_started' || row.payload?.type === 'user_message' || row.payload?.type === 'turn_aborted')) delete errors.pending;
+      if (row.type === 'event_msg' && (row.payload?.type === 'error' || row.payload?.type === 'task_failed')) {
+        const message = typeof row.payload.message === 'string' ? row.payload.message : '';
+        errors.pending = {kind: codexErrorKind(message), text: workroomOneLine(message || row.payload.type, WORKROOM_ACTIVITY_REASON_MAX)};
+        continue;
+      }
       if (row.type !== 'event_msg' || row.payload?.type !== 'task_complete') continue;
       const at = Date.parse(row.timestamp);
       if (!Number.isFinite(at)) continue;
       const turnId = typeof row.payload.turn_id === 'string' && row.payload.turn_id.length <= 128 ? row.payload.turn_id : row.timestamp;
+      const runtime = nativeId ? contexts.get(nativeId) : undefined;
+      if (nativeId) contexts.delete(nativeId);
+      // A turn that still ended with an answer went on past its error: that error did not end it.
       const resultText = workroomTurnResultText(row.payload.last_agent_message);
-      out.push({key: `codex:${turnId}`, completedAt: at, ...(resultText ? {resultText} : {})});
+      const reason = resultText ? undefined : errors.pending;
+      delete errors.pending;
+      out.push({key: `codex:${turnId}`, completedAt: at, ...(resultText ? {resultText} : {}), ...(runtime ? {runtime} : {}), ...(reason ? {reason} : {})});
     }
   }
   return out;
@@ -350,7 +600,11 @@ export class WorkroomActivityBoard {
   #log: WorkroomActivityEvent[] = [];
   #seq = 0;
   #waiters = new Set<() => void>();
-  constructor(private readonly now: () => number = Date.now) {}
+  /**
+   * `onTransition`: told of every logged transition, after it is logged (the per-turn file count,
+   * src/workroomTurnChanges.ts, takes its pictures here). It must return at once; what it throws is dropped.
+   */
+  constructor(private readonly now: () => number = Date.now, private readonly onTransition?: (event: WorkroomActivityEvent) => void) {}
 
   track(sessionId: string, meta: {targetId: string; agent: string; turn?: number; lastOutputAt: () => number | null}) {
     const tracker = initialWorkroomActivityTracker(this.now(), meta.turn ?? 0);
@@ -377,6 +631,7 @@ export class WorkroomActivityBoard {
     const waiters = [...this.#waiters];
     this.#waiters.clear();
     for (const wake of waiters) wake();
+    if (this.onTransition) try { this.onTransition({...this.#log[this.#log.length - 1]!}); } catch { /* an observer never breaks activity */ }
   }
   snapshot(): WorkroomActivityEntry[] {
     return [...this.#sessions].map(([sessionId, session]) => ({sessionId, targetId: session.targetId, agent: session.agent,

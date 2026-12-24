@@ -47,16 +47,16 @@ function binary(value: unknown, max: number, length?: number): Buffer {
   if (buffer.toString('base64') !== value || buffer.length > max || (length !== undefined && buffer.length !== length)) fail('USER_PROFILE_CORRUPT');
   return buffer;
 }
-const aad = (revision: string) => Buffer.from(`agentstoz-user-profile-v1\0${revision}`, 'utf8');
+const aad = (revision: string, schema = 1) => Buffer.from(`agentstoz-user-profile-v${schema}\0${revision}`, 'utf8');
 function decrypt(bytes: Buffer, key: Buffer): UserProfileSnapshot {
   let plaintext: Buffer | undefined;
   try {
     const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (parsed && typeof parsed === 'object' && Number.isInteger(parsed.schemaVersion) && parsed.schemaVersion > 1) fail('USER_PROFILE_SCHEMA_UNSUPPORTED');
+    if (parsed && typeof parsed === 'object' && Number.isInteger(parsed.schemaVersion) && parsed.schemaVersion > 2) fail('USER_PROFILE_SCHEMA_UNSUPPORTED');
     const envelope = exact(parsed, ['schemaVersion', 'revision', 'nonce', 'ciphertext', 'tag']);
-    if (envelope.schemaVersion !== 1 || typeof envelope.revision !== 'string' || !REVISION.test(envelope.revision)) fail('USER_PROFILE_CORRUPT');
+    if (![1, 2].includes(envelope.schemaVersion as number) || typeof envelope.revision !== 'string' || !REVISION.test(envelope.revision)) fail('USER_PROFILE_CORRUPT');
     const cipher = createDecipheriv('aes-256-gcm', key, binary(envelope.nonce, 12, 12));
-    cipher.setAAD(aad(envelope.revision));
+    cipher.setAAD(aad(envelope.revision, envelope.schemaVersion as number));
     cipher.setAuthTag(binary(envelope.tag, 16, 16));
     plaintext = Buffer.concat([cipher.update(binary(envelope.ciphertext, MAX_PLAINTEXT_BYTES)), cipher.final()]);
     const payload = exact(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext)), ['entries']);
@@ -70,10 +70,11 @@ function encrypt(snapshot: UserProfileSnapshot, key: Buffer): Buffer {
   const plaintext = Buffer.from(JSON.stringify({ entries: snapshot.entries }), 'utf8');
   try {
     if (plaintext.length > MAX_PLAINTEXT_BYTES) fail('USER_PROFILE_LIMIT_EXCEEDED');
+    const schemaVersion = snapshot.entries.some(entry => entry.ruleKey || entry.expiresAt) ? 2 : 1;
     const nonce = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, nonce);
-    cipher.setAAD(aad(snapshot.revision));
+    cipher.setAAD(aad(snapshot.revision, schemaVersion));
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    return Buffer.from(JSON.stringify({ schemaVersion: 1, revision: snapshot.revision, nonce: nonce.toString('base64'),
+    return Buffer.from(JSON.stringify({ schemaVersion, revision: snapshot.revision, nonce: nonce.toString('base64'),
       ciphertext: ciphertext.toString('base64'), tag: cipher.getAuthTag().toString('base64') }) + '\n');
   } finally { plaintext.fill(0); }
 }
@@ -160,7 +161,7 @@ export class UserProfileStore {
     const input = normalizeUserProfileRecallRequest(request);
     return selectUserProfileRecall(await this.read(), input);
   }
-  async save(value: unknown): Promise<UserProfileSnapshot> {
+  async save(value: unknown, validateBinding?: () => Promise<void>): Promise<UserProfileSnapshot> {
     const input = normalizeUserProfileSave(value);
     let release: OwnedFileLockRelease | undefined, key: Buffer | null = null;
     try {
@@ -190,6 +191,7 @@ export class UserProfileStore {
       const encrypted = encrypt(next, key);
       // Detach the hook argument so even a host callback cannot mutate the validated data being committed.
       await this.options.beforeCommit?.(normalizeUserProfileSave(input));
+      await validateBinding?.();
       if (!release.refresh()) fail('USER_PROFILE_LOCK_LOST');
       if (current.bytes === null) atomicWrite(directory, USER_PROFILE_EVIDENCE, Buffer.from('user-profile-initialized-v1\n'));
       if (current.bytes !== null) atomicWrite(directory, USER_PROFILE_BACKUP, current.bytes);

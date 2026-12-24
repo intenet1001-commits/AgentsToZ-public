@@ -8,12 +8,15 @@
  * Checks: the banner names the update and counts what one press opens; a double click inside 500 ms sends nothing; the
  * confirmation sends review → execute once per openable row, in order, and never for the others; no window opens by
  * itself; 닫기 dismisses once and focus does not bring it back; a pending row offers 「확인했음」 behind a warning; a
- * sidecar that does not know restart.list (400) shows no banner and no error; the pop-out places the banner before
- * the terminal, on the first screen, with or without running sessions.
+ * sidecar that does not know restart.list (400) shows no banner and no error; the pop-out shows the banner on the first
+ * screen with no session, at the foot of the rail on a session (after the terminal when narrower) — never above the
+ * terminal — and keeps the same element when the window crosses the rail width (desk review 3921 ⑥b).
  * Review (w14): the title counts every session and the button what opens; a row's 「이어 열기」 confirms like the batch;
  * the confirmation takes focus and 「취소」 gives it back to the button that armed it, so Enter, Enter never closes the offer;
  * two rows of one project and AI are told apart by their start time; the saved list says why a row cannot be opened
  * (an older sidecar that refuses `detail` is asked once, then plainly); 닫기 shows what is current afterwards.
+ * Desk review 3921 ⑥b: an offer nobody can act on stays one line (its reasons behind 「목록」); an in-flight row still unfolds it;
+ * one row reopened is selected (the directory opens exactly that session, the pop-out selects it), a batch selects nothing.
  */
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';
@@ -66,7 +69,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
         if(body.operation==='resume.review'&&host.unsettled?.includes(body.conversationId))return route.fulfill({json:{...base,review:{id:'review-unsettled-0001',expiresAt:Date.now()+60000,available:false,reason:WORKROOM_RESUME_UNSETTLED_REASON,revision:body.expectedRevision}}});
         if(body.operation==='resume.review'){const r=host.offer?.rows.find(item=>item.id===body.conversationId);return route.fulfill({json:{...base,review:{id:'review-'+body.conversationId.slice(-12),expiresAt:Date.now()+60000,available:!!r&&(r.availability==='ready'||r.availability==='check'),reason:r?.availability==='ready'||r?.availability==='check'?'':'첫 요청을 보내기 전에 끝나 저장된 대화가 없습니다.',revision:body.expectedRevision}}});}
         if(body.operation==='resume.execute'){
-          const session={...runningSession,id:'resumed-'+body.conversationId.slice(-10),targetId:host.offer?.rows.find(item=>item.id===body.conversationId)?.targetId??'proj-alpha-001'};
+          const resumedRow=host.offer?.rows.find(item=>item.id===body.conversationId);
+          const session={...runningSession,id:'resumed-'+body.conversationId.slice(-10),targetId:resumedRow?.targetId??'proj-alpha-001',agent:resumedRow?.agent??'codex'};
+          if(host.listResumed)host.sessions=[...host.sessions.filter(item=>item.id!==session.id),session];
           if(host.offer)host.offer={...host.offer,rows:host.offer.rows.map(item=>item.id===body.conversationId?{...item,availability:'running'}:item)};
           if(host.offer&&!host.offer.rows.some(item=>['ready','check','in-flight','pending'].includes(item.availability)))host.offer=null;
           return route.fulfill({json:{...base,resume:{state:'completed',session}}});
@@ -77,11 +82,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
           return route.fulfill({json:{...base,records:body.archived?[]:host.saved??[],nextBefore:null,...(body.detail&&host.availability?{availability:host.availability}:{})}});
         }
         if(body.operation==='resume.status')return route.fulfill({json:{...base,resume:{state:'unknown'}}});
+        // A listed session's saved title (useWorkroomSessionTitles): none kept in this fixture.
+        if(body.operation==='sessions.get')return route.fulfill({json:{...base,records:[]}});
         unexpected.push('history '+body.operation);return route.fulfill({status:400,json:{error:'unexpected'}});
       }
       if(url.pathname==='/api/ports')return route.fulfill({json:projects.map((project,index)=>({id:project.targetId,name:project.label,folderPath:'/Users/fixture/project-'+index}))});
       if(url.pathname==='/api/agent-runtime/targets')return route.fulfill({json:{protocolVersion:'agentstoz-tasks-v2',complete:true,targets:projects.map(project=>({...project,branch:null,locked:false,worktreeCapable:false}))}});
-      if(url.pathname==='/api/agent-dialogue/control')return route.fulfill({json:{success:true,inside:false,deviceId:'local-device-one',devices:[],unread:0,lastMessageAt:null}});
+      if(url.pathname==='/api/agent-dialogue/control')return route.fulfill({json:{success:true,inside:host.inside===true,deviceId:'local-device-one',devices:[],unread:0,lastMessageAt:null}});
       if(url.pathname==='/api/agent-runtime/terminals/access')return route.fulfill({json:{connections:[],workspaceRoots:[]}});
       if(url.pathname==='/api/agent-runtime/terminals/memory')return route.fulfill({json:{jobs:[]}});
       if(url.pathname==='/api/ai-usage/codex')return route.fulfill({json:{rateLimits:null}});
@@ -138,6 +145,28 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     assert.deepEqual(f.errors,[]);assert.deepEqual(f.external,[]);assert.deepEqual(f.unexpected,[]);
     results.push({name:'directory-batch',passed:true});await f.context.close();
   }
+  // 1b. Desk review 3921 ⑥b: one row reopened is selected — the directory opens exactly that session (one window, its id),
+  //     with nothing sent twice; the summary names it. A batch of two selects nothing (step 1: no window).
+  {
+    const host={offer:offer([row('conversation-ready-0001','proj-alpha-001','claude','ready'),row('conversation-unsaved-03','proj-bravo-001','codex','unsaved')]),sessions:[],listResumed:true};
+    const f=await open('/__restart-fixture',host);
+    await until(f.page,()=>!!document.querySelector('[data-testid="workroom-restart-open-all"]'),'banner shown');
+    // A window that opens stays open (no fallback dialog): the stub hands back a live-looking window.
+    await f.page.evaluate(()=>{window.open=(...args)=>{window.opened.push(args);return {closed:false,document:{},focus(){},postMessage(){}};};});
+    assert.equal(await f.page.getByTestId('workroom-restart-open-all').textContent(),'1개 이어 열기');
+    await f.page.getByTestId('workroom-restart-open-all').click();
+    await f.page.waitForTimeout(550);await f.page.getByTestId('workroom-restart-confirm-open').click();
+    await until(f.page,()=>window.opened.length>0,'the reopened session opened',15_000);
+    await f.page.waitForTimeout(400);
+    const urls=await f.page.evaluate(()=>window.opened.map(args=>String(args[0])));
+    assert.equal(urls.length,1,'one window: '+urls.join(' | '));
+    const route=new URL(urls[0]).searchParams;
+    assert.deepEqual([route.get('session'),route.get('target'),route.get('agent')],['resumed-ready-0001','proj-alpha-001','claude']);
+    assert.equal(await f.page.getByTestId('workroom-restart-summary').textContent(),'「알파 서비스 · Claude Code」 대화를 다시 열었습니다 — 그 세션으로 이동합니다.');
+    assert.deepEqual(f.history.filter(r=>r.operation==='resume.review'||r.operation==='resume.execute').map(r=>`${r.operation}:${r.conversationId}`),
+      ['resume.review:conversation-ready-0001','resume.execute:conversation-ready-0001'],'sent once');
+    assert.deepEqual(f.errors,[]);assert.deepEqual(f.unexpected,[]);results.push({name:'directory-one-selects',passed:true});await f.context.close();
+  }
   // 2. Dismiss once; focus does not resurrect it.
   {
     const host={offer:offer([row('conversation-ready-0001','proj-alpha-001','claude','ready')],false),sessions:[]};
@@ -145,6 +174,18 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await until(f.page,()=>!!document.querySelector('[data-testid="workroom-restart-banner"]'),'banner shown');
     assert.equal(await f.page.getByTestId('workroom-restart-title').textContent(),'앱을 다시 열기 전 실행 중이던 작업 세션 1개');
     for(const theme of ['gray','dark']){await f.page.evaluate(theme=>document.documentElement.dataset.appTheme=theme,theme);await banner(f.page).screenshot({path:join(shots,`restart-banner-${theme}.png`)});}
+    // 「시간순」 offers the same sessions back: at the top of that view, outside any device section (B-1).
+    await f.page.getByTestId('session-directory-view-timeline').click();
+    await until(f.page,()=>!!document.querySelector('#session-directory-view-panel [data-testid="workroom-restart-banner"]'),'banner shown in 시간순');
+    assert.equal(await banner(f.page).evaluate(element=>!element.closest('[data-device-key]')),true,'not inside a device section');
+    assert.equal(await f.page.getByTestId('workroom-restart-title').textContent(),'앱을 다시 열기 전 실행 중이던 작업 세션 1개');
+    // Outside the community the note says how other devices join; inside it with no other Mac it does not (B-6).
+    assert.equal(await f.page.getByTestId('session-history-scope-note').innerText(),'다른 기기는 커뮤니티에 들어가면 함께 보입니다');
+    host.inside=true;await f.page.getByLabel('대화 세션 새로고침').click();
+    await until(f.page,()=>!/커뮤니티에 들어가면/.test(document.querySelector('[data-testid="session-history-scope-note"]')?.textContent??'커뮤니티에 들어가면'),'no join hint inside the community');
+    host.inside=false;
+    await f.page.getByTestId('session-directory-view-devices').click();
+    await until(f.page,()=>!!document.querySelector('[data-device-key="local"] [data-testid="workroom-restart-banner"]'),'banner back in this Mac\'s section');
     await f.page.getByTestId('workroom-restart-dismiss').click();
     await until(f.page,()=>!document.querySelector('[data-testid="workroom-restart-banner"]'),'banner hidden after dismiss');
     await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.waitForTimeout(400);
@@ -171,6 +212,35 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     assert.equal(f.history.find(r=>r.operation==='resume.settle').expectedRevision,3);
     await until(f.page,()=>!!document.querySelector('[data-testid="workroom-restart-open-all"]'),'the settled row can be opened now');
     assert.deepEqual(f.errors,[]);results.push({name:'pending-settle',passed:true});await f.context.close();
+  }
+  // 3a. Desk review 3921 ⑥b: nothing can be opened or confirmed (unsupported, unsaved) — the banner stays one line; the
+  //     reasons wait behind 「목록」. A row still opening (in-flight) has something to wait for, so its list opens by itself.
+  for(const [kind,rows,expandsByItself] of [
+    ['nothing-to-do',[row('conversation-hermes-0001','proj-alpha-001','hermes','unsupported'),row('conversation-unsaved-001','proj-bravo-001','codex','unsaved')],false],
+    ['in-flight',[row('conversation-flight-0001','proj-alpha-001','claude','in-flight'),row('conversation-unsaved-002','proj-bravo-001','codex','unsaved')],true],
+  ]){
+    const host={offer:offer(rows),sessions:[]};
+    const f=await open('/__restart-fixture',host);
+    await until(f.page,()=>!!document.querySelector('[data-testid="workroom-restart-title"]'),'banner shown');
+    await f.page.waitForTimeout(300);
+    assert.equal(await f.page.getByTestId('workroom-restart-open-all').count(),0,'nothing opens at once');
+    assert.equal(await f.page.getByTestId('workroom-restart-rows').count(),expandsByItself?1:0,`${kind}: rows open by themselves only when something is still to be done`);
+    assert.equal(await f.page.getByTestId('workroom-restart-toggle').getAttribute('aria-expanded'),String(expandsByItself));
+    if(!expandsByItself){
+      assert.match(await banner(f.page).innerText(),/지금 이어 열 수 있는 세션은 없습니다 — 목록에서 이유를 확인하세요\./,'the folded banner still says where the reasons are');
+      const box=await banner(f.page).boundingBox();assert.ok(box&&box.height<=96,`one line, not a list: ${box?.height}px`);
+      await banner(f.page).screenshot({path:join(shots,'restart-banner-nothing-to-do.png')});
+      await f.page.getByTestId('workroom-restart-toggle').click();
+      await f.page.getByTestId('workroom-restart-rows').waitFor();
+      const reasons=await f.page.getByTestId('workroom-restart-row').locator('small').allTextContents();
+      assert.equal(reasons.length,2);assert.match(reasons[0],/^10월 16일 \d\d:\d\d 시작 · 이 AI는 이어 열기를 지원하지 않음$/);assert.match(reasons[1],/^10월 16일 \d\d:\d\d 시작 · 첫 요청 전에 끝나 저장된 대화 없음$/);
+      // Coming back to the window does not unfold or fold it again.
+      await f.page.getByTestId('workroom-restart-toggle').click();
+      await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.waitForTimeout(400);
+      assert.equal(await f.page.getByTestId('workroom-restart-rows').count(),0,'focus does not unfold it');
+    }
+    assert.equal(f.history.filter(r=>r.operation.startsWith('resume.')).length,0,'nothing is sent');
+    assert.deepEqual(f.errors,[]);results.push({name:`restart-compact-${kind}`,passed:true});await f.context.close();
   }
   // 3b. The saved list: 「앱 재시작으로 끊김」, and a resume whose outcome is unknown offers 「확인했음」 behind the warning.
   {
@@ -207,29 +277,64 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     assert.doesNotMatch(await f.page.locator('body').innerText(),/대화 기록 요청 형식을 확인하세요/);
     assert.deepEqual(f.errors,[]);results.push({name:'old-sidecar-silent',passed:true});await f.context.close();
   }
-  // 5. The pop-out: before the session list while nothing runs, after it once a session runs. Narrow window too.
+  // 5. The pop-out: on the first screen while no session is shown; on a session, in the rail or after the terminal. Narrow window too.
   for(const [running,viewport] of [[false,{width:1000,height:760}],[true,{width:1000,height:760}],[true,{width:800,height:700}]]){
     const host={offer:offer([row('conversation-ready-0001','proj-alpha-001','claude','ready')]),sessions:running?[runningSession]:[]};
     const f=await open('/?workroom-popout=1&session=session-running-01&target=proj-alpha-001&agent=codex&bypass=0',host,viewport);
     await until(f.page,()=>!!document.querySelector('[data-testid="workroom-restart-banner"]'),'pop-out banner shown',20_000);
     assert.equal(await banner(f.page).evaluate(element=>!!element.closest('[data-testid="ai-terminal-panel"]')),true,'inside the panel slot');
     if(running){
-      // On the Mac the banner sits above the session list and the terminal, inside the first screen (the phone's list
-      // keeps it after its rows — Build B). It goes away once handled, so the terminal moves down only meanwhile.
-      await until(f.page,()=>!!document.querySelector('.ai-terminal-workspace'),'session list shown');
-      assert.equal(await banner(f.page).evaluate(element=>!!(document.querySelector('.ai-terminal-workspace').compareDocumentPosition(element)&Node.DOCUMENT_POSITION_PRECEDING)),true,'before the session list');
-      const box=await banner(f.page).boundingBox();assert.ok(box&&box.y+box.height<=viewport.height,'the banner is on the first screen');
-    }else assert.equal(await f.page.locator('.ai-terminal-workspace').count(),0);
+      // Desk review 3921 ⑥b: on a session the banner never sits above the terminal. A window wide enough for the rail keeps
+      // it at the foot of the rail, beside the terminal and on the first screen; a narrower one after the terminal.
+      await until(f.page,()=>!!document.querySelector('.ai-terminal-workspace .ai-terminal-body'),'session view shown');
+      assert.equal(await banner(f.page).evaluate(element=>!!(document.querySelector('.ai-terminal-workspace').compareDocumentPosition(element)&Node.DOCUMENT_POSITION_PRECEDING)),false,'not before the session view');
+      const rail=viewport.width>=880;
+      if(rail){
+        assert.equal(await banner(f.page).evaluate(element=>!!element.closest('.ai-terminal-panel--rail .ai-terminal-session-list')),true,'in the rail');
+        const [box,body]=await Promise.all([banner(f.page).boundingBox(),f.page.locator('.ai-terminal-body').boundingBox()]);
+        assert.ok(box&&body&&box.x+box.width<=body.x+1,'beside the terminal, not over it');
+        assert.ok(box.y+box.height<=viewport.height,'the banner is on the first screen');
+        assert.equal(await f.page.evaluate(()=>{const list=document.querySelector('.ai-terminal-session-list');return list.scrollWidth<=list.clientWidth;}),true,'the rail does not scroll sideways');
+      }else assert.equal(await banner(f.page).evaluate(element=>!!(document.querySelector('.ai-terminal-body').compareDocumentPosition(element)&Node.DOCUMENT_POSITION_FOLLOWING)),true,'after the terminal');
+      // Its place changes with the window, never its state: one element, the list still open (w14: a remount mid-batch lost the progress).
+      await f.page.getByTestId('workroom-restart-toggle').click();await f.page.getByTestId('workroom-restart-rows').waitFor();
+      await banner(f.page).evaluate(element=>{element.dataset.mark='kept';});
+      await f.page.setViewportSize(rail?{width:800,height:viewport.height}:{width:1000,height:viewport.height});
+      await until(f.page,rail?()=>!document.querySelector('.ai-terminal-panel--rail'):()=>!!document.querySelector('.ai-terminal-panel--rail'),'layout switched');
+      await f.page.waitForTimeout(150);
+      assert.equal(await banner(f.page).getAttribute('data-mark'),'kept','the same banner element after the layout switched');
+      assert.equal(await f.page.getByTestId('workroom-restart-rows').count(),1,'its list is still open');
+      assert.equal(await banner(f.page).evaluate((element,toRail)=>toRail?!!element.closest('.ai-terminal-session-list'):!!(document.querySelector('.ai-terminal-body').compareDocumentPosition(element)&Node.DOCUMENT_POSITION_FOLLOWING),!rail),true,'moved with the layout');
+      await f.page.setViewportSize(viewport);
+    }else{
+      assert.equal(await f.page.locator('.ai-terminal-workspace').count(),0);
+      const box=await banner(f.page).boundingBox();assert.ok(box&&box.y+box.height<=viewport.height,'with no session the banner is on the first screen');
+    }
     assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal overflow');
     await f.page.screenshot({path:join(shots,`restart-popout-${running?'running':'idle'}-${viewport.width}.png`)});
     assert.deepEqual(f.errors,[]);assert.deepEqual(f.external,[]);
     results.push({name:`popout-${running?'running':'idle'}-${viewport.width}`,passed:true});await f.context.close();
   }
+  // 5b. Desk review 3921 ⑥b: the pop-out moves to the one session it reopened (its rail selects it), and keeps an unsent draft.
+  {
+    const host={offer:offer([row('conversation-ready-0001','proj-alpha-001','claude','ready')]),sessions:[runningSession],listResumed:true};
+    const f=await open('/?workroom-popout=1&session=session-running-01&target=proj-alpha-001&agent=codex&bypass=0',host,{width:1120,height:780});
+    await until(f.page,()=>!!document.querySelector('[data-testid="workroom-restart-open-all"]')&&!!document.querySelector('[role="tab"][data-session-id="session-running-01"][aria-selected="true"]'),'pop-out on its session with the banner',20_000);
+    await f.page.getByTestId('workroom-restart-open-all').click();
+    await f.page.waitForTimeout(550);await f.page.getByTestId('workroom-restart-confirm-open').click();
+    await until(f.page,()=>!!document.querySelector('[role="tab"][data-session-id="resumed-ready-0001"][aria-selected="true"]'),'the reopened session is selected',20_000);
+    assert.equal(await f.page.getByTestId('workroom-restart-summary').textContent(),'「알파 서비스 · Claude Code」 대화를 다시 열었습니다 — 그 세션으로 이동합니다.');
+    assert.deepEqual(f.history.filter(r=>r.operation==='resume.review'||r.operation==='resume.execute').map(r=>`${r.operation}:${r.conversationId}`),
+      ['resume.review:conversation-ready-0001','resume.execute:conversation-ready-0001'],'sent once');
+    await f.page.screenshot({path:join(shots,'restart-popout-one-selected.png')});
+    assert.deepEqual(f.errors,[]);assert.deepEqual(f.unexpected,[]);results.push({name:'popout-one-selects',passed:true});await f.context.close();
+  }
   // 6. Review: keyboard, one row's confirmation, two sessions of one project and AI.
   {
-    const host={offer:offer([row('conversation-twin-00001','proj-alpha-001','claude','ready',null,3,'2026-10-16T01:00:00.000Z'),row('conversation-twin-00002','proj-alpha-001','claude','ready',null,3,'2026-10-16T03:30:00.000Z')]),sessions:[]};
+    const host={offer:offer([row('conversation-twin-00001','proj-alpha-001','claude','ready',null,3,'2026-10-16T01:00:00.000Z'),row('conversation-twin-00002','proj-alpha-001','claude','ready',null,3,'2026-10-16T03:30:00.000Z')]),sessions:[],listResumed:true};
     const f=await open('/__restart-fixture',host);
     await until(f.page,()=>!!document.querySelector('[data-testid="workroom-restart-open-all"]'),'banner shown');
+    await f.page.evaluate(()=>{window.open=(...args)=>{window.opened.push(args);return {closed:false,document:{},focus(){},postMessage(){}};};});
     await f.page.getByTestId('workroom-restart-toggle').click();
     // Each row says when it started on the line under its name (the name itself is not repeated with it).
     const lines=await f.page.getByTestId('workroom-restart-row').locator('small').allTextContents();
@@ -256,7 +361,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await f.page.getByTestId('workroom-restart-confirm-open').click(); // inside the guard: ignored
     await f.page.waitForTimeout(150);assert.equal(f.history.filter(r=>r.operation==='resume.review').length,0);
     await f.page.waitForTimeout(450);await f.page.getByTestId('workroom-restart-confirm-open').click();
-    await until(f.page,()=>/1개를 다시 열었습니다/.test(document.querySelector('[data-testid="workroom-restart-summary"]')?.textContent??''),'one row opened');
+    await until(f.page,()=>/대화를 다시 열었습니다/.test(document.querySelector('[data-testid="workroom-restart-summary"]')?.textContent??''),'one row opened');
+    // Desk review 3921 ⑥b: the one row chosen opened and is named; the directory then opens exactly that session.
+    assert.match(await f.page.getByTestId('workroom-restart-summary').textContent(),/^「알파 서비스 · Claude Code \(10월 16일 \d\d:\d\d 시작\)」 대화를 다시 열었습니다 — 그 세션으로 이동합니다\.$/);
+    await until(f.page,()=>window.opened.length>0,'the reopened session opened');
+    assert.deepEqual(await f.page.evaluate(()=>window.opened.map(args=>new URL(String(args[0])).searchParams.get('session'))),['resumed-twin-00002']);
     assert.deepEqual(f.history.filter(r=>r.operation==='resume.review'||r.operation==='resume.execute').map(r=>`${r.operation}:${r.conversationId}`),
       ['resume.review:conversation-twin-00002','resume.execute:conversation-twin-00002']);
     await banner(f.page).screenshot({path:join(shots,'restart-review-twins.png')});

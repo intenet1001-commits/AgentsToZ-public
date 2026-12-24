@@ -60,6 +60,7 @@ describe('project code-app launch choices', () => {
     expect(source).toContain('data-testid="project-conversation-open-new"');
     expect(source).toContain('data-testid="project-conversation-open-app"');
     expect(source).toContain('data-testid="project-conversation-open-recent"');
+    expect(/choice\.agent === 'hermes' && launchChoices\.length === 0 && \(\s*<div\s+data-testid="project-conversation-no-launch"/.test(source)).toBe(true);
   });
 
   test('the app chooser cannot call the Hermes CLI or Orca fallback', async () => {

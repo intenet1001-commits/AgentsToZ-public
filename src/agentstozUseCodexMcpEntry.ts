@@ -40,6 +40,15 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+/**
+ * The controller pin of a `codex mcp get agentstoz_use --json` entry, so rewriting an `outdated` entry to the current
+ * executable keeps the controller the Buzz bootstrap pinned it to instead of silently dropping it.
+ */
+export function agentsToZUseCodexMcpControllerPin(config: unknown): string | null {
+  const pinned = record(record(record(config)?.transport)?.env)?.[AGENTSTOZ_USE_CONTROLLER_ENV];
+  return typeof pinned === 'string' && pinned ? pinned : null;
+}
+
 /** Judges `codex mcp get agentstoz_use --json` output. */
 export function classifyAgentsToZUseCodexMcpEntry(
   config: unknown,
@@ -55,17 +64,23 @@ export function classifyAgentsToZUseCodexMcpEntry(
   const transport = record(entry.transport);
   if (!transport) return 'conflict';
   if (transport.type !== undefined && transport.type !== 'stdio') return 'conflict';
-  // 우리가 적은 옛 모양(앱 번들 경로)이면 충돌이 아니라 **올릴 것**이다 — 그 경로는 앱을 교체할
-  // 때마다 깨지므로 그대로 둘 이유가 없다(2026-10-06). 남이 만든 연결은 여전히 충돌이다.
-  if (transport.command !== expected.executable) {
-    return agentsToZUseMcpCommandNeedsUpgrade(transport.command, expected.executable, expected.bundledExecutable ?? null)
-      ? 'outdated' : 'conflict';
-  }
-  if (transport.args !== undefined && transport.args !== null
-    && !(Array.isArray(transport.args) && transport.args.length === 0)) return 'conflict';
+  const noArgs = transport.args === undefined || transport.args === null
+    || (Array.isArray(transport.args) && transport.args.length === 0);
   const env = record(transport.env) ?? {};
   const pinned = env[AGENTSTOZ_USE_CONTROLLER_ENV];
   if (pinned !== undefined && typeof pinned !== 'string') return 'conflict';
+  // 우리가 적은 옛 모양(앱 번들 경로)이면 충돌이 아니라 **올릴 것**이다 — 그 경로는 앱을 교체할
+  // 때마다 깨지므로 그대로 둘 이유가 없다(2026-10-06). 남이 만든 연결은 여전히 충돌이다.
+  // 「우리가 적은 모양」은 명령만이 아니다(2026-12-06): 우리는 인자도, 컨트롤러 고정 말고 다른 env도 적지 않는다.
+  // 그런 항목을 올리면 `codex mcp add`가 그것을 지우므로 충돌로 남긴다. 다른 컨트롤러에 고정된 항목도 충돌이다.
+  // 고정 자체는 올릴 때 그대로 옮긴다(`agentsToZUseCodexMcpControllerPin`).
+  if (transport.command !== expected.executable) {
+    if (!agentsToZUseMcpCommandNeedsUpgrade(transport.command, expected.executable, expected.bundledExecutable ?? null)) return 'conflict';
+    if (!noArgs || Object.keys(env).some(key => key !== AGENTSTOZ_USE_CONTROLLER_ENV)) return 'conflict';
+    if (expected.controllerPortId && pinned !== undefined && pinned !== expected.controllerPortId) return 'conflict';
+    return 'outdated';
+  }
+  if (!noArgs) return 'conflict';
   if (!expected.controllerPortId) return 'ready';
   if (pinned !== undefined) return pinned === expected.controllerPortId ? 'ready' : 'conflict';
   return expected.profileAvailable ? 'ready' : 'needs-controller';

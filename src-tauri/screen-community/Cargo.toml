@@ -1,0 +1,46 @@
+# Platform-independent AgentsToZ Screen community protocol (v6) for the Windows Viewer and Screen.
+# A separate package so `cargo test` runs without the Tauri build. The byte formats must match
+# native/screen-control/Sources/ScreenControlCore — see docs/design/windows-screen-2026-11-08/DESIGN.md.
+[package]
+name = "agentstoz-screen-community"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+sha2 = "0.10"
+hmac = "0.12"
+hkdf = "0.12"
+aes-gcm = "0.10"
+serde_json = "1.0"
+base64 = "0.22"
+getrandom = "0.2"
+# Network: HTTPS access calls and the relay WSS (it needs an Authorization header, so not a browser socket).
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
+# The phone's App Attest chain to Apple's pinned root (src/appattest.rs), offline, as the Mac's SecTrust does.
+rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "alloc", "std"] }
+rustls-pki-types = "1"
+# Device names are NFC, as `isDisplaySafeName` requires (src/phone.rs).
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+
+# The TPM key broker and Windows Hello consent (src/tpm.rs). Versions match the app's own lock file.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Com", "Win32_UI_Shell", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Services", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    # The QR registration's nearby service (src/win/mdns.rs), as the Mac's NWListener.Service.
+    "Win32_NetworkManagement_Dns",
+] }
+windows = { version = "0.61.3", features = [
+    "Foundation", "Security_Credentials", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT",
+    # Screen capture and H.264 (src/win/capture.rs).
+    "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_System_Com",
+    "Win32_System_Ole", "Win32_System_Variant", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture",
+] }
+windows-future = "0.2.1"

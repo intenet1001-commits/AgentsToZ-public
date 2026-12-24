@@ -1,0 +1,17 @@
+/* ⌘K finder rows (2026-12-01, ux-b): options in a listbox, the highlighted one follows ↑/↓ (aria-activedescendant). */
+.ai-terminal-session-finder li[role="option"] { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; min-height:34px; padding:6px 8px; border-radius:6px; cursor:pointer; }
+.ai-terminal-session-finder li[role="option"][data-kind="live"] { grid-template-columns:minmax(0,1fr) max-content; align-items:center; gap:12px; }
+.ai-terminal-session-finder li[role="option"] > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ai-terminal-session-finder li[role="option"][data-kind="past"] small { overflow:hidden; text-overflow:ellipsis; }
+.ai-terminal-session-finder li[role="option"][aria-selected="true"] { background:var(--selected); box-shadow:inset 3px 0 0 var(--accent); }
+.ai-terminal-session-finder li[role="option"][aria-busy="true"] { opacity:.6; cursor:progress; }
+.ai-terminal-finder-group { margin:8px 0 2px; padding:0 8px; font-size:11px; font-weight:600; color:var(--at-ink-3, var(--ink-3)); }
+.ai-terminal-finder-notice { margin:8px 0 0; font-size:12px; color:var(--at-ink-2, var(--ink-2)); }
+@media (max-width:640px), (pointer:coarse) { .ai-terminal-session-finder li[role="option"] { min-height:44px; } }
+/* ⌘K finder actions (wr-actions, 2026-12-01): the label with its key cap on the right; a disabled one says why underneath. */
+.ai-terminal-session-finder li[role="option"][data-kind="action"] > span { display:flex; align-items:center; gap:8px; }
+.ai-terminal-session-finder li[role="option"][data-kind="action"] > span > kbd { margin-left:auto; flex:none; color:var(--at-ink-3, var(--ink-3)); font:500 11px/1 var(--at-mono, ui-monospace, monospace); }
+.ai-terminal-session-finder li[role="option"][data-kind="action"] > small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--at-ink-3, var(--ink-3)); }
+.ai-terminal-session-finder li[role="option"][data-kind="action"][data-danger] > span { color:var(--at-danger, var(--danger)); }
+.ai-terminal-session-finder li[role="option"][aria-disabled="true"] { cursor:default; }
+.ai-terminal-session-finder li[role="option"][aria-disabled="true"] > span { color:var(--at-ink-3, var(--ink-3)); }

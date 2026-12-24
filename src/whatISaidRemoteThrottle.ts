@@ -194,6 +194,8 @@ export interface WhatISaidPushOutcome {
   localFailure?: boolean;
   /** 밀린 분을 끝까지 올렸다. 페이지 상한에서 멈췄으면 false. */
   complete?: boolean;
+  /** 원격 표가 받지 않는 에이전트의 행 앞에서 멈췄다(Antigravity, 2026-11-06). 원격은 정상으로 답했다. */
+  heldBack?: boolean;
 }
 
 /**
@@ -217,7 +219,10 @@ export function applyWhatISaidPushOutcome(
   }
   if (push.skipped) return false;
   targets.breaker.recordSuccess();
-  if (push.complete === false) targets.gate.recordFailure(memoryId);
+  // Held back is not a failure and retrying every tick cannot help until the cloud schema changes: wait for a new
+  // prompt or the hourly check, as after a complete upload.
+  if (push.heldBack === true) targets.gate.recordSuccess(memoryId, localMaxSeqAtStart);
+  else if (push.complete === false) targets.gate.recordFailure(memoryId);
   else targets.gate.recordSuccess(memoryId, localMaxSeqAtStart);
   return true;
 }

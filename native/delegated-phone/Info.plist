@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.intenet.agentstozbycs.helper.phone-audio</string>
+  <key>CFBundleName</key>
+  <string>AgentsToZ Phone Audio</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>동의한 대신 전화의 상대방 음성을 실시간 필사와 AI 응답에 사용합니다.</string>
+</dict>
+</plist>

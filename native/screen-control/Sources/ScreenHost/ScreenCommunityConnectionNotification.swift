@@ -56,7 +56,7 @@ struct ScreenCommunityConnectionNotification: Sendable {
     @MainActor func event(macKey: P256.Signing.PublicKey, macName: String, devices: [RegisteredDevice], at now: Date) -> ScreenEvent? {
         guard macKey.x963Representation == receivingKey else { return nil }
         let actor = ScreenControlIdentity.fingerprint(of:actorKey)
-        let recipients = ScreenEvent.recipients(registered:ScreenPush.inUse(devices,at:now),actor:actor)
+        let recipients = ScreenEvent.recipients(registered:ScreenPush.inUse(devices),actor:actor)
         guard !recipients.isEmpty else { return nil }
         return try? ScreenEvent(macKey:macKey,kind:kind,at:now,macName:Self.displayName(macName,fallback:"Mac"),
             actorID:actor,actorName:actorName,recipients:recipients,issuedAt:now)

@@ -60,7 +60,57 @@ public enum ReleaseGate {
     public static func keepOnOffered(flags: ScreenBuildFlags, pushLive: Bool) -> Bool { flags.keepOn && pushLive }
 
     /// Whether a controller session that may control (so the control gate is open) may also type into a locked Mac (D-3).
-    public static func lockedInputOpen(canControl: Bool, flags: ScreenBuildFlags) -> Bool { canControl && flags.lockedInput }
+    /// A desktop the person trusted for control through the common QR registration (`CommunityDesktopTrustLease`) may
+    /// type on the lock screen as a phone may: the person approved control of this Mac from that desktop.
+    public static func lockedInputOpen(canControl: Bool, flags: ScreenBuildFlags,
+                                       desktopTrust: CommunityDesktopTrustLease? = nil) -> Bool {
+        canControl && (flags.lockedInput || desktopTrust?.current()?.canControl == true)
+    }
+}
+
+/// The 20-second renewal of an open Cloudflare (protocol 6) connection (`ScreenService.watchUnifiedSession`). It keeps the
+/// connection on the same watcher condition that admitted it (`ScreenService.unifiedWatched`): the community's safety
+/// watcher, or this Mac's own QR-registered phone that turned on 「알림 받기」 (`ScreenPeerKeys.phoneWatchOpen`).
+///
+/// 2026-11-08: admission had been widened to the QR phone, but this renewal still asked for the community watcher alone, so
+/// a connection the QR phone let in ended as 「해지」 after about 20 seconds, and the ending rewrote the community watcher's
+/// line with the wrong reason. The gate is as strong as before: the same registrations must still be current, and with
+/// neither watcher the connection ends.
+public enum ScreenUnifiedRenewal {
+    /// What the issuer vouched for: at the key exchange (`admitted`), or now (`current`).
+    public struct Registrations: Sendable {
+        public let receiver: CommunityAuthorization.Body, controller: CommunityAuthorization.Body
+        public let session: CommunityUseSession.Body?
+        public init(receiver: CommunityAuthorization.Body, controller: CommunityAuthorization.Body, session: CommunityUseSession.Body?) {
+            self.receiver = receiver; self.controller = controller; self.session = session
+        }
+        public init(_ admission: CommunityScreenAdmission) {
+            self.init(receiver: admission.receiver.body, controller: admission.controller.body, session: admission.useSession?.body)
+        }
+
+        /// The same registrations, renewed: this Mac's own enrolment, key and revision, the controller's revision, and the
+        /// phone's use session (its ID and key). Expiry and issue times move with each renewal and are not compared.
+        func continues(_ admitted: Registrations) -> Bool {
+            receiver.enrollmentId == admitted.receiver.enrollmentId && receiver.revision == admitted.receiver.revision
+                && receiver.hostPublicKey == admitted.receiver.hostPublicKey && controller.revision == admitted.controller.revision
+                && session?.sessionId == admitted.session?.sessionId && session?.publicKey == admitted.session?.publicKey
+        }
+    }
+
+    public enum Outcome: Equatable, Sendable {
+        case keep
+        /// The connection ends. `invalidatesCommunityWatcher`: the community watcher was ready, so it was (one) basis for
+        /// keeping the connection, and its witness falls with it, as before. When it was not ready, only this Mac's QR phone
+        /// could have kept the connection, and the watcher's own line (why it is not ready) stays as it is.
+        case end(invalidatesCommunityWatcher: Bool)
+    }
+
+    /// `current` is nil when the issuer could not be asked, or a later check of the same renewal failed.
+    public static func decide(communityWatcherReady: Bool, phoneWatching: Bool, current: Registrations?,
+                              admitted: Registrations) -> Outcome {
+        if communityWatcherReady || phoneWatching, let current, current.continues(admitted) { return .keep }
+        return .end(invalidatesCommunityWatcher: communityWatcherReady)
+    }
 }
 
 /// What this Mac does with a session that completed its key exchange while another may hold the screen (DESIGN 6.5,
@@ -108,15 +158,15 @@ public enum ScreenListenerClasses {
 }
 
 /// The two registries as the key exchange sees them (SR-22, DESIGN 6.4 5-2): phones first, then Mac controllers while the
-/// switch is on, each unexpired. A key both registries hold answers from neither: only a store written some other way
-/// holds one, and answering for it would let a controller open a phone session with every right. A controller the release
-/// gate does not admit yet is unknown here, so a version-5 Viewer hears `notAccepted` and nothing else (7.7).
+/// switch is on, each until revoked (D11). A key both registries hold answers from neither: only a store written some other
+/// way holds one, and answering for it would let a controller open a phone session with every right. A controller the
+/// release gate does not admit yet is unknown here, so a version-5 Viewer hears `notAccepted` and nothing else (7.7).
 public final class ScreenPeerKeys: Sendable {
     private struct State {
         var bound: Set<Data> = []
         var excluded: Set<Data> = []
-        /// When each phone of the set was last used, for whether one is still in use.
-        var phoneUse: [(registeredAt: Date, lastConnectedAt: Date?)] = []
+        /// Whether the set holds a phone: registrations last until revoked (D11), so holding one is being in use.
+        var hasPhone = false
     }
 
     /// The phones' keys: also what remote stop trusts (ScreenPush), and never a controller's.
@@ -125,14 +175,18 @@ public final class ScreenPeerKeys: Sendable {
     private let controllers: RegisteredDeviceKeys
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let pushLive: @Sendable () -> Bool
+    private let pushWatching: @Sendable () -> Bool
     private let now: @Sendable () -> Date
 
     /// `pushLive` says whether the remote-stop rounds reach the relay (`PushLiveness`); the gate also needs a phone in use.
+    /// `pushWatching` is the same, within the community watcher's 90-second bound (`PushLiveness.isWatching`).
     public init(phones: RegisteredDeviceKeys = RegisteredDeviceKeys(), controllers: RegisteredDeviceKeys = RegisteredDeviceKeys(),
-                pushLive: @escaping @Sendable () -> Bool, now: @escaping @Sendable () -> Date = { Date() }) {
+                pushLive: @escaping @Sendable () -> Bool, pushWatching: @escaping @Sendable () -> Bool = { false },
+                now: @escaping @Sendable () -> Date = { Date() }) {
         self.phones = phones
         self.controllers = controllers
         self.pushLive = pushLive
+        self.pushWatching = pushWatching
         self.now = now
     }
 
@@ -147,7 +201,7 @@ public final class ScreenPeerKeys: Sendable {
         state.withLock {
             $0.excluded = excluded
             $0.bound = Set(registry.controllers.filter(\.bindsGenuineViewer).compactMap { Self.fingerprint(of: $0) })
-            $0.phoneUse = trusted.map { ($0.registeredAt, $0.lastConnectedAt) }
+            $0.hasPhone = !trusted.isEmpty
         }
         phones.set(trusted)
         controllers.set(registry.keyEntries.filter { !excluded.contains($0.id) })
@@ -155,13 +209,17 @@ public final class ScreenPeerKeys: Sendable {
 
     /// The push gate (DESIGN 9절): the remote-stop rounds reach the relay, and some phone is still in use to hear each
     /// connection and to stop it from afar. A Mac nobody's phone watches never opens it, however well the relay answers.
-    public var pushGateOpen: Bool {
-        let date = now()
-        let phoneInUse = state.withLock { state in
-            state.phoneUse.contains { !RegistrationLifetime.isExpired(registeredAt: $0.registeredAt, lastConnectedAt: $0.lastConnectedAt, at: date) }
-        }
-        return phoneInUse && pushLive()
-    }
+    public var pushGateOpen: Bool { phoneInUse && pushLive() }
+
+    /// This Mac's own QR-registered phones stand in for the community's safety watcher on a Cloudflare (protocol 6)
+    /// connection (2026-11-08, the person's decision: 「QR로 등록한 휴대폰이 곧 신뢰」). The same two things the community
+    /// watcher gives: a phone registered at this Mac in person (QR, matching numbers, Touch ID here) is still in use to
+    /// hear each connection (`ScreenPush.notify`) and to end it from afar (`ScreenPush.apply`), and its rounds reached the
+    /// relay within the watcher's 90-second bound. Admission still needs everything else the community path checks.
+    public var phoneWatchOpen: Bool { phoneInUse && pushWatching() }
+
+    /// A phone registered at this Mac and not revoked: no age ends one any more (D11), only 「등록 해지」.
+    private var phoneInUse: Bool { state.withLock(\.hasPhone) }
 
     /// The registered key with this ID and the registry it is in; nil for anything the key exchange must refuse.
     public func peer(for id: Data) -> RegisteredPeerKey? {
@@ -246,7 +304,8 @@ public struct HostSessionPlan: Sendable, Equatable {
                                grant: grant == .control ? .control : .view,
                                viewOnlyCause: ControllerViewOnlyCause.of(grant: grant, inputMonitorAvailable: inputMonitorAvailable,
                                                                          pushLive: pushLive, flags: flags,desktopTrust:desktopTrust),
-                               lockedInputOpen: ReleaseGate.lockedInputOpen(canControl: canControl, flags: flags),desktopTrust:desktopTrust)
+                               lockedInputOpen: ReleaseGate.lockedInputOpen(canControl: canControl, flags: flags, desktopTrust: desktopTrust),
+                               desktopTrust:desktopTrust)
     }
 }
 
@@ -310,9 +369,17 @@ struct HostInputPath: Sendable {
     /// The session's receiver: `inject` and `type` behind the path, `release` (letting go at the end) always.
     func receiver(physicalInput: @escaping PhysicalInputProbe, inject: @escaping @Sendable (InputEvent) -> Void,
                   release: @escaping @Sendable (InputEvent) -> Void,
-                  type: @escaping @Sendable (String, PhysicalInputProbe) -> ScreenTextReturnResult) -> InputReceiver {
-        InputReceiver(physicalInput: physicalInput, release: release,
+                  type: @escaping @Sendable (String, PhysicalInputProbe) -> ScreenTextReturnResult,
+                  lockScreen: (@Sendable () -> Bool)? = nil) -> InputReceiver {
+        // The lock screen's own Secure Event Input opens only for input the plan lets reach a locked Mac (D-3).
+        var lockScreenEntry: (@Sendable () -> Bool)?
+        if let lockScreen {
+            let open = !controller || lockedInputOpen
+            lockScreenEntry = { open && lockScreen() }
+        }
+        return InputReceiver(physicalInput: physicalInput, release: release,
                       compound: { text, probe in self.type(text, physicalInput: probe, post: type) },desktopTrust:desktopTrust,
+                      lockScreen: lockScreenEntry,
                       inject: { event in self.inject(event, post: inject) })
     }
 }
@@ -359,5 +426,10 @@ public enum ScreenAuthentication {
     public static let turningOn: LAPolicy = .deviceOwnerAuthentication
     /// Explicit trusted-device hold recovery only; OS owner confirmation, never a physical-input/biometric signature.
     public static let trustedHoldRecovery:LAPolicy = .deviceOwnerAuthentication
+    /// Phase 1 C3: Screen's own 「내 커뮤니티 연결 확인」, which writes only Screen's anchor pin. The same LAPolicy value as
+    /// `raising`, so checks tell the two apart by their reason; no raising or turning-on prompt ever writes the pin.
+    public static let anchorConfirm: LAPolicy = .deviceOwnerAuthenticationWithBiometricsOrWatch
+    /// The invitation asks separately for this QR and the named phone, even if the anchor is already pinned.
+    public static let phoneInvite: LAPolicy = .deviceOwnerAuthenticationWithBiometricsOrWatch
 }
 #endif

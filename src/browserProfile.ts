@@ -9,6 +9,17 @@ export interface BrowserProfile {
   accountLabel: string | null;
 }
 
+/** An AgentsToZ Chromium profile keyed by the installed Chrome profile's directory name. */
+export function linkedChromeProfileKey(id: string): string | null {
+  if (id === 'chrome:Default') return 'chrome-linked-default';
+  const number = /^chrome:Profile ([1-9][0-9]{0,8})$/.exec(id)?.[1];
+  return number ? `chrome-linked-${number}` : null;
+}
+
+export function isLinkedChromeProfileKey(key: string): boolean {
+  return /^chrome-linked-(?:default|[1-9][0-9]{0,8})$/.test(key);
+}
+
 export const DEPLOYMENT_BROWSER_PROFILE_STORAGE_KEY = 'portmanager-deployment-browser-profile';
 
 export function resolveSavedBrowserProfile(

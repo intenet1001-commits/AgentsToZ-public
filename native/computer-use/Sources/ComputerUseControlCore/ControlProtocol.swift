@@ -34,6 +34,7 @@ public enum ControlLimits {
     /// or the AI's connection ends. This 30-day horizon only bounds the opened grant's integer expiry; it is never
     /// shown as a countdown. The window grant (`grantMs`, 600 s) is unchanged.
     public static let scopeGrantMs: Int64 = 2_592_000_000
+    public static let scopeApplicationOccupancies = 64
     /// v2: the newest receipts kept in full for `receipt`. Older request IDs stay spent and are never dispatched again.
     public static let scopeReceiptsKept = 256
     /// v2: actions one approval can take (the memory bound of its spent request IDs); then a new approval is needed.
@@ -105,11 +106,20 @@ public struct ControlCaller: Codable, Equatable, Hashable, Sendable {
 /// agent apps, the shells agents run in and system security surfaces. Mirrors src/computerUseProtocol.ts; only bundle
 /// IDs read from apps installed on the reference Mac are listed. It also refuses everything the v2 scope protects
 /// (ScopedProtectedTargets); Tests/ControlContract/protected-targets.json holds both lists.
+public enum LiveHandsTarget {
+    public static let lane = "live-hands"
+    public static let bundle = "com.openai.codex"
+    public static let team = "2DC432GLL2"
+    public static func allows(_ target: ApprovalTarget) -> Bool {
+        target.bundleId == bundle && target.teamId == team
+    }
+}
+
 public enum RefusedTargets {
     public static let bundles: Set<String> = [
         "com.intenet.agentstozbycs",
         "com.openai.codex", "com.openai.atlas", "com.anthropic.claudefordesktop", "com.nousresearch.hermes",
-        "com.google.antigravity", "com.stablyai.orca", "com.cmuxterm.app", "com.googlecode.iterm2", "com.apple.Terminal",
+        "com.google.antigravity", "com.stablyai.orca", "sh.paseo.desktop", "com.cmuxterm.app", "com.googlecode.iterm2", "com.apple.Terminal",
         "com.apple.systempreferences", "com.apple.keychainaccess", "com.apple.Passwords", "com.apple.loginwindow",
         "com.apple.SecurityAgent", "com.apple.SecurityAgentHelper.arm64", "com.apple.SecurityAgentHelper.x86_64",
         "com.apple.authorizationhost", "com.apple.WindowServer", "com.apple.UserNotificationCenter",
@@ -134,6 +144,9 @@ public enum ControlChannel: String, Sendable { case agent, management }
 /// One request. Decoding is strict: exact keys per operation, closed character sets, integers only, bounded sizes.
 public enum ControlRequest: Equatable, Sendable {
     case status
+    case liveHandsTarget
+    case liveHandsPoint(grant: String, caller: ControlCaller, snapshotId: String, element: String)
+    case liveHandsStop(caller: ControlCaller)
     /// Every window of every regular app, for a person's picker in the main app UI; never on the agent path.
     case catalog
     /// The approval requests of this main app process, for its UI; never on the agent path. No signatures.
@@ -162,6 +175,9 @@ public enum ControlRequest: Equatable, Sendable {
     public var operation: String {
         switch self {
         case .status: "status"
+        case .liveHandsTarget: "live-hands-target"
+        case .liveHandsPoint: "live-hands-point"
+        case .liveHandsStop: "live-hands-stop"
         case .catalog: "catalog"
         case .approvals: "approvals"
         case .showReview: "show-review"
@@ -183,6 +199,8 @@ public enum ControlRequest: Equatable, Sendable {
 
     /// The exact keys each operation takes besides `v`/`channel`/`op`. One shape per operation on every channel.
     static let shapes: [String: Set<String>] = [
+        "live-hands-target": [], "live-hands-point": ["grant", "caller", "snapshotId", "element"],
+        "live-hands-stop": ["caller"],
         "status": [], "catalog": [], "approvals": [], "show-review": [], "disconnect-owner": [],
         "request-approval": ["approvalId", "target", "caller", "label", "expiresAt"],
         "approval-status": ["approvalId", "caller"],
@@ -197,7 +215,7 @@ public enum ControlRequest: Equatable, Sendable {
         "revoke": ["grant", "caller"],
         "revoke-session": ["sessionId"]]
     /// The closed operation set of each channel.
-    public static let agentOperations: Set<String> = ["status", "request-approval", "approval-status", "open-grant", "observe",
+    public static let agentOperations: Set<String> = ["live-hands-target", "live-hands-point", "live-hands-stop", "status", "request-approval", "approval-status", "open-grant", "observe",
         "press", "set-value", "capture", "click", "receipt", "revoke", "revoke-session", "disconnect-owner"]
     public static let managementOperations: Set<String> = ["status", "catalog", "approvals", "show-review", "request-approval", "approval-status",
         "cancel-approval", "revoke", "revoke-session", "disconnect-owner"]
@@ -216,6 +234,10 @@ public enum ControlRequest: Equatable, Sendable {
     private static func decode(_ op: String, _ body: [String: Any]) throws -> ControlRequest {
         switch op {
         case "status": return .status
+        case "live-hands-target": return .liveHandsTarget
+        case "live-hands-stop":
+            guard let caller = caller(body["caller"]), caller.lane == LiveHandsTarget.lane else { throw ControlError.invalid }
+            return .liveHandsStop(caller: caller)
         case "catalog": return .catalog
         case "approvals": return .approvals
         case "show-review": return .showReview
@@ -242,6 +264,11 @@ public enum ControlRequest: Equatable, Sendable {
         default:
             guard let grant = grantId(body["grant"]), let caller = caller(body["caller"]) else { throw ControlError.invalid }
             switch op {
+            case "live-hands-point":
+                guard caller.lane == LiveHandsTarget.lane,
+                      let snapshot = token(body["snapshotId"], ControlLimits.snapshotBytes),
+                      let element = token(body["element"], ControlLimits.elementBytes) else { throw ControlError.invalid }
+                return .liveHandsPoint(grant: grant, caller: caller, snapshotId: snapshot, element: element)
             case "observe": return .observe(grant: grant, caller: caller)
             case "capture":
                 guard let snapshot = token(body["snapshotId"], ControlLimits.snapshotBytes) else { throw ControlError.invalid }
@@ -346,10 +373,13 @@ public enum ControlResponse {
          "processStart": t.processStart, "windowId": Int(t.windowId)]
     }
     /// The `status` body (Tests/ControlContract/requests.json `replies.status`).
-    public static func status(accessibility: Bool, secureInput: Bool, pendingApprovals: Int, grants: Int) -> Data {
-        success(["protocolVersion": ControlContract.version, "workerProtocol": ControlContract.workerProtocol,
-                 "accessibility": accessibility, "secureInput": secureInput, "backgroundOnly": true,
-                 "pendingApprovals": pendingApprovals, "grants": grants, "operations": ControlContract.engineOperations])
+    public static func status(accessibility: Bool, secureInput: Bool, pendingApprovals: Int, grants: Int,
+                              screenRecording: Bool? = nil) -> Data {
+        var result: [String: Any] = ["protocolVersion": ControlContract.version, "workerProtocol": ControlContract.workerProtocol,
+                                     "accessibility": accessibility, "secureInput": secureInput, "backgroundOnly": true,
+                                     "pendingApprovals": pendingApprovals, "grants": grants, "operations": ControlContract.engineOperations]
+        if let screenRecording { result["screenRecording"] = screenRecording }
+        return success(result)
     }
     /// The `open-grant` body (`replies.open-grant`): the operations travel with each grant, so the main app decides
     /// capture/click from the Control that holds it, not from a status read that may be old.
@@ -390,11 +420,16 @@ public enum ControlConsentText {
         }
     }
     /// The standing allowance (StandingAllowance), as the review row, the settings window and the menu describe it.
-    public static let standingOffer = "「항상 허용」은 이 요청을 승인하고, 앞으로 이 Mac의 모든 AgentsToZ AI와 같은 커뮤니티의 다른 Mac AI가 이 Mac의 받기 설정에 따라 다시 묻지 않고 전체 Mac을 쓰게 합니다. 앱·Control을 다시 시작하거나 업데이트해도 유지되고, 끄거나 「중단」을 누르면 끝납니다."
-    public static let standingOff = "꺼짐: AI가 컴퓨터 유즈를 요청할 때마다 여기서 Touch ID나 로그인 암호로 승인합니다. 켜면 이 Mac의 모든 AgentsToZ AI와 같은 커뮤니티의 다른 Mac AI가 이 Mac의 받기 설정에 따라 다시 묻지 않고 전체 Mac을 씁니다."
+    /// Since 2026-11-14 it covers a chosen app too (D1), and 「중단」 pauses it for 10 minutes instead of ending it (D3).
+    public static let standingOffer = "「항상 허용」은 이 요청을 승인하고, 컴퓨터 유즈를 끌 때까지 이 Mac의 모든 AgentsToZ AI가 다시 묻지 않고 전체 Mac이나 고른 앱을, 같은 커뮤니티의 다른 Mac AI가 이 Mac의 받기 설정에 따라 전체 Mac을 쓰게 합니다. 앱·Control을 다시 시작하거나 업데이트해도 유지됩니다. 「중단」은 자동 승인을 10분 멈추고, 끄면 끝납니다."
+    public static let standingOff = "꺼짐: AI가 컴퓨터 유즈를 요청할 때마다 여기서 Touch ID나 로그인 암호로 승인합니다. 켜면 이 Mac의 모든 AgentsToZ AI가 다시 묻지 않고 전체 Mac이나 고른 앱을, 같은 커뮤니티의 다른 Mac AI가 이 Mac의 받기 설정에 따라 전체 Mac을 씁니다."
     public static func standingOn(since: Date) -> String {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "ko_KR"); formatter.dateFormat = "M월 d일 a h:mm"
-        return "켜짐(\(formatter.string(from: since))부터): 이 Mac의 모든 AgentsToZ AI와 같은 커뮤니티의 다른 Mac AI가 이 Mac의 받기 설정에 따라 다시 묻지 않고 전체 Mac의 화면을 읽고 마우스·키보드를 씁니다. 화면 아래 Control 막대의 「직접 하기」로 언제든 넘겨받고, 「중단」을 누르면 상시 허용도 꺼집니다. 앱을 고르는 범위는 매번 승인합니다."
+        return "켜짐(\(formatter.string(from: since))부터): 이 Mac의 모든 AgentsToZ AI가 다시 묻지 않고 전체 Mac이나 고른 앱을, 같은 커뮤니티의 다른 Mac AI가 이 Mac의 받기 설정에 따라 전체 Mac을 씁니다. 화면 아래 Control 막대의 「직접 하기」로 언제든 넘겨받습니다. 「중단」은 자동 승인을 10분 멈추고(막대의 「다시 맡기기」로 바로 재개), 상시 허용은 끄거나 컴퓨터 유즈를 끌 때만 끝납니다."
+    }
+    /// While the person's 「중단」 pauses the allowance (StandingPause): the menu and the settings window.
+    public static func standingPaused(secondsLeft: Int) -> String {
+        "자동 승인 멈춤(\(ControlCountdown.text(secondsLeft: secondsLeft))): 그동안 AI 요청은 기다립니다. 화면 아래 Control 막대의 「다시 맡기기」로 바로 재개합니다."
     }
 }
 
@@ -419,6 +454,16 @@ public enum ProcessGeneration {
         return UInt64(t.tv_sec) &* 1_000_000 &+ UInt64(t.tv_usec)
     }
     public static func owner(_ pid: Int32) -> ControlOwner? { start(pid).map { ControlOwner(pid: pid, start: $0) } }
+    /// The parent process of `pid` as the kernel records it, or nil when it cannot be read.
+    public static func parent(_ pid: Int32) -> Int32? {
+        guard pid > 0 else { return nil }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size == MemoryLayout<kinfo_proc>.stride,
+              info.kp_proc.p_pid == pid else { return nil }
+        return info.kp_eproc.e_ppid
+    }
     /// Whether that exact process is still running: same PID and same start time.
     public static func alive(_ owner: ControlOwner) -> Bool { start(owner.pid) == owner.start }
 }

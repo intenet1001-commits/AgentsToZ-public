@@ -139,6 +139,20 @@ final class CommunityScreenRelaySocketChecks: XCTestCase {
             connectionId: UUID().uuidString.lowercased(), requestedControl: true))
         XCTAssertThrowsError(try CommunityScreenHostHandshake(authority: authority, own: target, signer: otherSigner, replay: .init()) { _, _ in })
         XCTAssertEqual(ScreenControlProtocol.phoneVersion, 4); XCTAssertEqual(ScreenControlProtocol.version, 5)
+
+        // 2026-11-08: the Viewer said one sentence for every failure. The relay's own account of each stream now
+        // separates 「that Screen is not listening」 from 「that Screen closed the request」.
+        let nobody = try await desktopMux.openChannel(to: mobile.id) // a client only; no receiving connection
+        do { try await nobody.send(Data("synthetic hello".utf8)); XCTFail("A device with no receiving connection accepted a frame") }
+        catch TransportError.closed { }
+        XCTAssertEqual(nobody.ending, .peerUnreachable)
+        let refusedOut = try await desktopMux.openChannel(to: receiver.id)
+        try await refusedOut.send(Data("synthetic hello".utf8)); let refusedIn = await first.next()
+        refusedIn.cancel() // what ScreenService does when its safety channel is not confirmed
+        do { _ = try await refusedOut.receive(); XCTFail("A closed request still answered") } catch TransportError.closed { }
+        XCTAssertEqual(refusedOut.ending, .peerClosed)
+        XCTAssertEqual(CommunityScreenConnector.classify(TransportError.closed, stage: .answer, ending: refusedOut.ending, timedOut: false).reason, .refused)
+        XCTAssertEqual(CommunityScreenConnector.classify(TransportError.closed, stage: .hello, ending: nobody.ending, timedOut: false).reason, .notListening)
     }
 }
 #endif

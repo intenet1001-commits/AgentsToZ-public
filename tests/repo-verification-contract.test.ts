@@ -121,8 +121,19 @@ test('CI Rust job도 cargo test 전에 sidecar를 준비한다', () => {
   expect(rustWorkflow.indexOf('bun run build:sidecar')).toBeLessThan(rustWorkflow.lastIndexOf('cargo test'));
 });
 
-test('CI JS job은 listener 상태 통합 테스트에 필요한 lsof를 준비한다', () => {
+test('the full Bun CI job prepares the native, worker and browser fixtures', () => {
   const workflow = readWorkflows().find((item) => item.file === 'verify.yml')?.body ?? '';
-  expect(workflow).toContain('apt-get install -y lsof');
-  expect(workflow.indexOf('apt-get install -y lsof')).toBeLessThan(workflow.lastIndexOf('bun test'));
+  const js = /^  js:\n([\s\S]*?)(?=^  [\w-]+:\s*$)/m.exec(workflow)?.[1] ?? '';
+  expect(js).toContain('name: typecheck + bun test');
+  expect(js).toContain('runs-on: macos-26');
+  const tests = js.indexOf('run: bun run test');
+  expect(tests).toBeGreaterThan(0);
+  const setup = js.slice(0, tests);
+  for (const dependency of ['/usr/sbin/lsof', '/usr/bin/lockf', '/usr/bin/plutil']) {
+    expect(setup).toContain(`test -x ${dependency}`);
+  }
+  expect(setup).toContain('working-directory: cloud/screen-community\n        run: bun install --frozen-lockfile');
+  expect(setup).toContain('run: bun node_modules/playwright/cli.js install chromium webkit');
+  expect(workflow).toMatch(/^  linux-runtime-executable:\n[\s\S]*?runs-on: ubuntu-latest[\s\S]*?run: bun test \.\/tests\/codex-runtime-executable\.test\.ts/m);
+  expect(workflow).toContain("run: bun test ./tests/ai-terminal-activity.test.ts --test-name-pattern 'completion witness'");
 });

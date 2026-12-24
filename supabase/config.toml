@@ -7,6 +7,9 @@ project_id = "portmanagement"
 [functions.submit-voc]
 verify_jwt = false
 
+[functions.submit-voc-log]
+verify_jwt = false
+
 [functions.what-i-said-feed]
 # This function authenticates with its own 64-hex feed token. Supabase's JWT
 # gateway must let the request reach the function so the narrower token check

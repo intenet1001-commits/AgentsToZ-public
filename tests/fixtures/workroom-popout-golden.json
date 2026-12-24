@@ -1,5 +1,5 @@
 {
-  "comment": "Shared by tests/workroom-popout.test.ts and the Rust open_workroom_window tests. A pop-out URL carries only opaque ids — never a path, token or prompt.",
+  "comment": "Shared by tests/workroom-popout.test.ts and the Rust open_workroom_window tests. A pop-out URL carries only opaque ids — never a path, token or prompt. The five keys are required; view=browser is the one optional sixth key.",
   "queries": [
     {"query": "workroom-popout=1&session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&bypass=1", "valid": true},
     {"query": "workroom-popout=1&session=0f6c2c1e-1b2a-4c55-9a3e-2b9d6f1a7c10&target=AbCdEf12_-&agent=claude&bypass=0", "valid": true},
@@ -14,7 +14,15 @@
     {"query": "workroom-popout=0&session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&bypass=1", "valid": false},
     {"query": "session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&bypass=1", "valid": false},
     {"query": "workroom-popout=1&session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&bypass=1#frag", "valid": false},
-    {"query": "", "valid": false}
+    {"query": "", "valid": false},
+    {"query": "workroom-popout=1&session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&bypass=1&view=browser", "valid": true},
+    {"query": "workroom-popout=1&view=browser&session=fixture-session-alpha&target=fixture-project-alpha&agent=claude&bypass=0", "valid": true},
+    {"query": "workroom-popout=1&session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&bypass=1&view=terminal", "valid": false},
+    {"query": "workroom-popout=1&session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&bypass=1&view=", "valid": false},
+    {"query": "workroom-popout=1&session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&bypass=1&view=browser&view=browser", "valid": false},
+    {"query": "workroom-popout=1&session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&view=browser", "valid": false},
+    {"query": "workroom-popout=1&session=fixture-session-alpha&target=fixture-project-alpha&agent=codex&bypass=1&view", "valid": false},
+    {"query": "view=browser", "valid": false}
   ],
   "geometry": [
     {"area": [0, 24, 1920, 1056], "origin": [120, 90], "open": 0, "expected": [1120, 780, 152, 122]},

@@ -43,7 +43,7 @@ export const J1_LAN_LABELS: PathLabels = Object.freeze({
   real: [
     'shipped AgentsToZMobile app (Debug simulator build, XCUITest test20): onboarding 「연결 주소」 → same-network review → LANWorkroomView WKWebView',
     'RemoteControlLanServer on the en0 private IPv4 serving the shipped LAN page (HTML, JS, xterm) and WebSocket pairing, session.end and the consumed-pairing refusal (1008, refused-pair receipt; the page itself shows 「연결 종료」)',
-    'LAN restart keeping the record (stop keepRecord → close 1012 → restart with restore) and the page\'s own session.restore onto a new socket after the app returns from the background (same controller, fresh management id, no new pairing)',
+    'LAN restart keeping the record (stop keepRecord → close 1012 → restart with restore) and the page\'s own resume (session.resume by proof; session.restore from an older page) onto a new socket after the app returns from the background (same controller, fresh management id, no new pairing)',
     'native 「작업 확인」 dialog for the page confirm, 「이 앱의 연결 정보 지우기」',
     'AiTerminalService PTY behind createAiTerminalRemoteGateway (consent check, start, input, read)',
   ],

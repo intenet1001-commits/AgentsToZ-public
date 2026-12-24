@@ -1,11 +1,38 @@
+import { windowsEffortCliCommand } from './src/cliEffortWindows';
+import {managedSessionNumber,selectManagedSessions,type ManagedSessionCandidate} from './src/managedSessionDirectory';
+import {AgentContacts,contactText} from './src/agentContact';
+import {orcaRetryId} from './src/orcaTerminalContact';
+import {TeamConversations} from './src/teamConversations';
+import {readOrcaTerminalCandidates} from './src/orcaTerminalDirectory';
+import {MANAGED_MCP_INSTANCE_HEADER,MANAGED_SESSION_DISCOVERY_HEADER,ManagedMcpSessions,managedMcpOwner,readManagedMcpHeaders,type ManagedMcpConnection,type ManagedMcpProject} from './src/managedMcpSession';
+import {managedOrcaChats,type ManagedOrcaChatBinding} from './src/managedOrcaSessionDirectory';
+import {MANAGED_ORCA_BUNDLE, MANAGED_ORCA_SEND_CAPABILITY, sendManagedOrcaChat} from './src/managedOrcaChatFollowup';
+import {ManagedSessionMailbox} from './src/managedSessionMessages';
+import {ManagedSessionMessageError} from './src/managedSessionMessageProtocol';
+import {ManagedSessionFollowup} from './src/managedSessionFollowup';
+import {ManagedSessionFollowupError,type ManagedSessionFollowupRequest} from './src/managedSessionFollowupProtocol';
+import {createManagedSessionControl,createManagedSessionRequestLedger,ManagedSessionControlError,type ManagedSessionPublicRow} from './src/managedSessionControl';
+import {
+  EXTERNAL_PROJECT_SESSIONS_TOOL,MANAGED_SESSION_ACTION_TOOL,MANAGED_SESSION_FOLLOWUP_TOOL,MANAGED_SESSION_MESSAGE_TOOL,
+  type ManagedSessionAction,type ManagedSessionRequestClaim,type SessionEffect,
+} from './src/managedSessionControlProtocol';
+import {LiveExternalInputBlocked} from './src/liveExternalInput';
+import {closeWindowsMainControlPipe,closeWindowsWorkroomLink,inheritedWindowsCommunityMainLink,inheritedWindowsWorkroomLink,windowsCommunityMainLinkState} from './src/windowsMainPipe';
+import {windowsOpsReceiveOffMessage,windowsOpsSelfStatus,windowsOpsSenderWhy} from './src/windowsOpsReceiver';
 import {CommunityReceiveAuthorization} from './src/communityReceiveAuthorization';
 // Establish the private native channel and CLOEXEC before any child-spawning dependency evaluates.
-import {inheritedComputerUseMainLink} from './src/computerUseMainLink';
+import {inheritedCommunityIdentityMainLink,inheritedComputerUseMainLink,inheritedMainLinkNames} from './src/computerUseMainLink';
+import {deviceHealthSnapshot,inboxHealth,LoopDelayWindow,mainLinkHealth} from './src/deviceHealth';
+import {sidecarBootLine} from './src/sidecarBoot';
+import { CEO_ROLE, OPS_CEO_HEADER } from './src/ceoRole';
+// The embedded browser's DevTools link: its inherited socket is marked close-on-exec at import, like the one above.
+import {inheritedWorkroomBrowserLink} from './src/workroomNativeDevTools';
 import {runWhatISaidExplicitBackfill, runWhatISaidSyncBatch, whatISaidBackfillOutcome, WHAT_I_SAID_SYNC_PUSH_RESERVE_MS, WHAT_I_SAID_SYNC_REQUEST_BUDGET_MS} from './src/whatISaidExplicitBackfill';
 import {ComputerUseRuntime,computerUseRemoteSettingsFile} from './src/computerUseRuntime';
 import {ComputerUseRecovery} from './src/computerUseRecovery';
 import {handleComputerUse} from './src/computerUseApi';
-import {computerCallerOrigin,createComputerCallerHostResolver} from './src/computerUseCallerHost';
+import {callerHostOwns,computerCallerOrigin,createComputerCallerHostResolver,type ComputerCallerHost,type ComputerCallerOrigin} from './src/computerUseCallerHost';
+import {performManagedExternalWrite,type ManagedExternalWrite} from './src/managedSessionExternalWrite';
 import {createRemoteHumanInputReader} from './src/computerUseRemoteHumanInput';
 import {COMPUTER_USE_PATH,COMPUTER_USE_AGENT_PATH} from './src/computerUseProtocol';
 import {COMPUTER_USE_INSTANCE_HEADER} from './src/computerUseConnectionProtocol';
@@ -13,10 +40,26 @@ import {COMPUTER_USE_REMOTE_AGENT_PATH} from './src/computerUseRemoteClient';
 import {computerUseRemoteCallerHosts,computerUseRemotePanelLink,computerUseRemoteReceives,createComputerUseRemoteSidecar,refuseCommunityControlComputerUse} from './src/computerUseRemoteSidecar';
 import { BrowserContextHost } from './src/browserContextHost';
 import { WorkroomBrowserHost } from './src/workroomBrowserHost';
+import { createBrowserHubProfileStore } from './src/browserHubProfileStore';
+import { readWorkroomSignInEnabled } from './src/workroomBrowserSignInSetting';
+import {AccountVaultHost} from './src/accountVaultHost';
+import {AccountVaultLoginHost} from './src/accountVaultLoginHost';
+import {MailAccountStore} from './src/mailAccountStore';
+import {ACCOUNT_VAULT_PATH,MAIL_ACCOUNTS_PATH,handleAccountVault,handleMailAccounts} from './src/accountVaultApi';
+import {browserHubRunningSession,isBrowserHubSession} from './src/browserHub';
 import {CommunityAdapterAuthorization} from './src/communityAdapterAuthorization';
 import {communityWorkroomEffortPolicy} from './src/communityWorkroomEffort';
 import {NativeCommunityComponentIdentity} from './src/communityComponentIdentity';
+import {createMacScreenLockProbe} from './src/macScreenLock';
+import {computerUseEffortConfirmedFile,computerUseEffortOwnPicksFile,computerUseEffortStopsFile,computerUseEffortSwitchFile} from './src/computerUseEffortSwitch';
+import {COMPUTER_USE_ACCESS_FILE,computerUseAccessSwitchFile} from './src/computerUseAccessSwitch';
+import {HANDS_ALLOW_FILE,handsAllowListFile} from './src/handsAllowList';
+import {createComputerUseCommunityRegistrationReader} from './src/computerUseCommunityRegistration';
 import {NativeCommunityMobileIdentity} from './src/communityMobileNativeIdentity';
+import {CrossDeviceApprovalHost} from './src/crossDeviceApprovalHost';
+import {CrossDeviceApprovalStore} from './src/crossDeviceApprovalStore';
+import {CROSS_DEVICE_APPROVER_PATHS,CrossDeviceApproverProofError,CrossDeviceApproverProofVerifier,CrossDeviceApproverRegistry,type CrossDeviceApproverCandidate} from './src/crossDeviceApproverRegistry';
+import {createOpsStartApprovalGate} from './src/opsStartApproval';
 import {CommunityMobileControlHost} from './src/communityMobileControlHost';
 import {CommunityMobileControlLedger} from './src/communityMobileControlLedger';
 import {prepareCommunityMobileDataKey} from './src/communityMobileDataKey';
@@ -24,9 +67,17 @@ import {CommunityMobileRuntime} from './src/communityMobileRuntime';
 import {createCommunityMobileConsumers} from './src/communityMobileConsumers';
 import {createCommunityMobileAgent,communityMobileOpsMemberActive,communityMobileOpsEffortPolicy,communityMobileOpsTaskFence,type CommunityMobileOpsTarget} from './src/communityMobileAgent';
 import {assertMacosBrowserUpgrade} from './src/macosBrowserUpgrade';
+import {assertMacosInstallableReleaseSource} from './src/macosBuildProvenance';
+import {assertMacosCommunityUpgrade} from './src/macosCommunityUpgrade';
+import {macosAppInstallHelperEnv} from './src/macosAppInstallEnv';
+import {herdrAgentCommandLine, herdrWorkspaceLabel, HERDR_INSTALL_HINT, launchInHerdr, type HerdrLaunchTarget} from './src/herdrLaunch';
+import {activateMacApp, createHerdrCliRunner, fetchBytesBounded, herdrBinaryVersion, herdrCliEnv, listProcessesWithPs, openHerdrClientWindow, placeExecutableNoClobber, resolveHerdrApp, resolveHerdrCli} from './src/herdrLaunchHost';
+import {HERDR_APP_NOT_INSTALLED_HINT, herdrAppAgentArgv, herdrAppCandidates, openInHerdrApp, type HerdrAppTarget} from './src/herdrAppLaunch';
+import {HerdrInstallError, herdrInstallTarget, installHerdr, readHerdrRelease} from './src/herdrInstall';
 import { WorkroomBrowserRecovery } from './src/workroomBrowserRecovery';
 import { WORKROOM_BROWSER_PATH, WORKROOM_BROWSER_AGENT_PATH } from './src/workroomBrowserProtocol';
 import { handleWorkroomBrowser } from './src/workroomBrowserApi';
+import { workroomBrowserFileChooser } from './src/workroomBrowserFilePicker';
 import { BROWSER_CONTEXT_PATH, BrowserContextError, readBrowserContextRequest } from './src/browserContextPolicy';
 import {ProjectStateBundleHost} from './src/projectStateBundleHost';
 import {ProjectStateError,type TargetBinding as ProjectStateTargetBinding} from './src/projectStateBundle';
@@ -40,10 +91,17 @@ import {createLocalWorkPackSourceReader} from './src/workPackGuideSource';
 import {WorkPackHost} from './src/workPackHost';
 import {handleWorkPackRequest,WORK_PACKS_PATH} from './src/workPackHttp';
 import {workroomThreadProjectFingerprint} from './src/workroomThreadIdentity';
-import {externalCliEffortCommand,externalCliEffortLauncher} from './src/externalCliEffortCommand';
+import {codexEffortModel} from './src/codexEffortModel';
+import {claudeDesktopConversationForCwd,codexDesktopConversationForCwd} from './src/teamDesktopEffortRecords';
+import {externalAgyLaunchEffortSupported,externalCliEffortCommand,externalCliEffortLauncher,externalLaunchEffortLevel,tmuxCommandArgument} from './src/externalCliEffortCommand';
+import type {WorkroomEffortLevel} from './src/workroomEffortPolicy';
 import {WorkroomThreadStore} from './src/workroomThreadStore';
 import {WorkroomThreadService} from './src/workroomThreadService';
+import {LiveReportPushHost} from './src/liveReportPushHost';
 import {ServiceUseHost,publicServiceUseStatus,serviceUseConnectProblem} from './src/serviceUseHost';
+import {sessionCardCallerPlace} from './src/sessionCardMcp';
+import {gitBranch} from './src/sessionCardHost';
+import {isWorkroomSessionCardOperation,normalizeWorkroomSessionCardRequest,workroomSessionCard} from './src/workroomSessionCard';
 import {ShadowLoopUseConnector} from './src/shadowLoopUseAdapter';
 import {AppUseConnector} from './src/appUseConnector';
 import {prepareServiceUseWorkroom} from './src/serviceUsePreparation';
@@ -53,30 +111,51 @@ import {normalizeWorkroomThreadPublish,normalizeWorkroomThreadRead} from './src/
 import {workroomThreadTerminalAdapter} from './src/workroomThreadTerminalAdapter';
 import {workroomThreadLifecycleHost,workroomThreadSaveConsent} from './src/workroomThreadLifecycleHost';
 import {WorkroomScheduleStore} from './src/workroomScheduleStore';
-import {WorkroomScheduleHost} from './src/workroomScheduleHost';
+import {WorkroomScheduleHost,scheduleRemoteOriginController,screenScheduleGrantRefresh,type WorkroomScheduleRemoteContext} from './src/workroomScheduleHost';
 import {createWorkroomScheduleAdapter} from './src/workroomScheduleIntegration';
-import {WORKROOM_SCHEDULE_PATH} from './src/workroomScheduleProtocol';
+import {WORKROOM_SCHEDULE_PATH,type WorkroomSchedule,type WorkroomScheduleRemoteOrigin,type WorkroomScheduleRun} from './src/workroomScheduleProtocol';
 import {handleWorkroomSchedules} from './src/workroomScheduleApi';
+import {ProgramProfileHost} from './src/programProfileHost';
+import {issueProgramProfileCliScope, PROGRAM_PROFILE_CLI_SCOPE_ENV} from './src/programProfileCliScope';
+import {PROFILE_REQUEST_BYTES, PROGRAM_PROFILE_PATH, ProfileFault} from './src/programProfileProtocol';
+import {AutomationTickHealth,buildDesktopAutomations,DESKTOP_AUTOMATIONS_PATH,desktopBotRuns,desktopWorkroomRuns,parseDesktopAutomationsRequest,runAutomationTickSteps,type DesktopAutomationSource} from './src/desktopAutomations';
 import {DesktopEffortHost} from './src/desktopEffortHost';
 import {agentsToZUseWorkroomEffort} from './src/agentstozUseWorkroomEffort';
 import {DESKTOP_EFFORT_PATH} from './src/desktopEffortProtocol';
+import {COMMUNITY_ANCHOR_ROUTE,handleCommunityAnchorRequest,readCommunityAnchorStatus} from './src/communityTrustAnchorStatus';
 import {handleDesktopEffort} from './src/desktopEffortApi';
+import {localManagedJson} from './src/localManagedJson';
 import {recallProjectMemoryWithCommon} from './project-memory-server';
 import {referenceExcerpt} from './src/agentstozMention';
 import {OpsRequestHost,callerOpsRequestDispatch,opsRequestScope,opsRequestsAllowed} from './src/opsRequestHost';
-import {OpsRequestError} from './src/opsRequestProtocol';
+import {TesterShardHost} from './src/testerShardHost';
+import {TesterShardError} from './src/testerShardProtocol';
+import {createTesterGit,prepareTesterWorktree,removeTesterTree,runTesterCheck} from './src/testerShardHostEffects';
+import {createTesterShardPlanFile,createTesterShardSender,testerCheckDurations} from './src/testerShardFanout';
+import {OPS_EXTERNAL_QUESTION_ACCESS,OpsRequestError,opsRequestText,type OpsRequestReceipt} from './src/opsRequestProtocol';
+import {opsWorkerScreenVerdict} from './src/opsAttention';
 import {OpsRequestStore,type OpsRequestOrigin} from './src/opsRequestStore';
-import {communityControlRouteFailure,createOpsRequestDispatch,handleOpsRequestMcpHttp} from './src/opsRequestDispatch';
+import {createExternalOpsOAuth, ExternalOpsOAuthError, isOAuthProvider} from './src/externalOpsOAuth';
+import {EXTERNAL_OPS_MCP_PATH, ExternalOpsError, checkExternalOpsMcpRoute, externalOpsGrantLive, issueExternalOpsGrant, readExternalOpsGrant,
+  revokeExternalOpsGrant, startExternalOpsMcp, validExternalOpsHost, type ExternalOpsGrant} from './src/externalOpsMcp';
+import {createExternalOpsActions} from './src/externalOpsMcpRoutes';
+import {communityControlRouteFailure,createOpsRequestDispatch,handleOpsRequestMcpHttp,opsRequestFailureOutcome} from './src/opsRequestDispatch';
+import {OPS_SENT_FOLLOW_UP_WINDOW_MS,OpsSentFinisher} from './src/opsSentFinisher';
+import {OpsSentLedger,opsSentLedgerQuery} from './src/opsSentLedger';
+import {REMOTE_COMMUNITY_ASKS_LIMIT} from './src/remoteCommunityAsks';
+import {createPhoneHallFollower,remoteCommunityAsks} from './src/remoteCommunityAsksHost';
+import {opsReceivedRev} from './src/opsReceivedModel';
 import {opsWorkroomAgentFrom} from './src/opsWorkroomAgent';
-import {workroomScreenAwaitsAnswer} from './src/workroomRouteDelivery';
+import {workroomScreenAwaitsAnswer,workroomScreenInputBlock} from './src/workroomRouteDelivery';
 import {createCommonMemoryMigration} from './common-memory-migration-server';
 import {commonMemoryMcpView,createCommonMemoryDispatch,type CommonMemoryDispatchOptions} from './common-memory-dispatch';
 import {commonKnowledgeSummary} from './src/commonMemoryPortableKnowledge';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {createCommonMemoryProjectManager} from './common-memory-projects-server';
+import {createCommonMemoryProjectManager,readCommonMemoryProjectRegistration} from './common-memory-projects-server';
 import {commonMemoryRecommendationProjects} from './src/commonMemoryFollowup';
 import {commonMemoryOperationMutates,parseCommonMemoryRequest} from './src/commonMemoryRequest';
-import { ensureCodexDesktopRegistration, resolveCodexDesktopRegistration, isCodexDesktopProjectSelected, verifyCodexDesktopThreadBinding, codexDesktopFolderOpenCommand, CodexDesktopRegistrationError, sameCodexWorkspacePath, type CodexDesktopProject, codexDesktopLaunchNotice } from './src/codexDesktopProjectBinding';
+import { codexGlobalStatePaths, createCodexGlobalStateReader } from './src/codexDesktopGlobalState';
+import { ensureCodexDesktopRegistration, resolveCodexDesktopRegistration, isCodexDesktopProjectSelected, verifyCodexDesktopThreadBinding, codexDesktopFolderOpenCommand, CodexDesktopRegistrationError, sameCodexWorkspacePath, type CodexDesktopProject, codexDesktopLaunchNotice, codexOpenModeSummary } from './src/codexDesktopProjectBinding';
 import { ensureCodexBackendProject } from './src/codexProjectRegistry';
 import { waitForCodexProjectReadiness } from './src/codexProjectReadiness';
 import {DutyAgentHost, type DutyAgentTerminals} from './src/csDutyAgentHost';
@@ -91,11 +170,17 @@ import type {VoiceHistoryIdentity} from './src/voiceHistoryProtocol';
 import {createProductionPromptGuideKeyProvider} from './src/promptGuideKeyProvider';
 import {VoiceCredentials} from './src/voiceCredentials';
 import {VoiceSessionHost} from './src/voiceSessionHost';
+import {LiveKakaoTalk} from './src/liveKakaoTalk';
 import {bindVoiceRuntime,voiceOutput} from './src/voiceRuntimeBinding';
 import {resolveConversationTarget,textConversationTargets,voiceConversationTargets} from './src/conversationTargetDirectory';
+import {resolveThreadTarget} from './src/threadProjectTarget';
 import {opsLaunchPreferenceFromOpen,readOpsLaunchPreference,writeOpsLaunchPreference} from './src/opsLaunchPreference';
 import {opsVoiceIdentity,sameVoiceScope} from './src/voiceOpsIdentity';
 import {VOICE_ENDPOINT,normalizeVoiceRequest} from './src/voiceSessionProtocol';
+import {BEEPER_ENDPOINT} from './src/beeperLocalProtocol';
+import {BeeperStore} from './src/beeperStore';
+import {BeeperWorkroom} from './src/beeperWorkroom';
+import {BeeperError} from './src/beeperProtocol';
 import {boundedVoiceResponse} from './src/voiceRealtimeProvider';
 // Keep the dedicated host secret out of every inherited child-process environment.
 const voiceHostEnvironment={AGENTSTOZ_VOICE_API_KEY:process.env.AGENTSTOZ_VOICE_API_KEY};
@@ -104,11 +189,15 @@ import {testerOverview} from './src/testerOverview';
 import {parseTesterOverviewRequest} from './src/testerOverviewContract';
 import {performMobileTester} from './src/mobileTesterHost';
 import {createControlProfileConnections} from './src/controlProfileConnections';
+import {manageDotLocal} from './src/dotLocalConnection';
+import {createGrokBotConnection,type GrokBotLaunchOutcome} from './src/grokBotConnection';
+import {createHermesBotConnection} from './src/hermesBotConnection';
 import {TesterAgentHost} from './src/testerAgentHost';
+import {testerResultForAgent} from './src/testerAgentView';
 import {TESTER_ENDPOINT,TesterError,type TesterTarget} from './src/testerAgentContract';
 import {createControlProfileHost} from './control-profile-server';
 import {createDeviceOperatingMemoryHost} from './device-operating-memory-server';
-import {createCommonMemoryService,installProjectCommonMemory,installProjectIntent} from './common-memory-server';
+import {createCommonMemoryService,installProjectCommonMemory,installProjectIntent,withCommonMemoryDeadline} from './common-memory-server';
 import {readSdkCatalog,prepareSdkProject,sdkProjectStatus,recommendSdkModules} from './src/sdkProjectManagement';
 import {createSdkFolderActions} from './src/sdkProjectFolderService';
 import {sdkFolderRequest,SdkFolderError} from './src/sdkProjectFolderContract';
@@ -117,28 +206,80 @@ import {CONTROL_PROFILE_HEADER, CONTROL_PROFILE_CONTROLLER, ControlProfileError}
 import {readControlProfileAccess} from './src/controlProfileStore';
 import {listControlMemoryEntries, readControlMemoryEntry} from './src/controlMemoryEntries';
 import {resolveOpsSurfaceProject} from './src/controlProfileSurface';
+import {EffortHelperPool} from './src/computerUseEffortHelperPool';
+import {EFFORT_HELPER_LEVEL} from './src/computerUseEffortHelper';
+import {EFFORT_SWITCH_OFF} from './src/computerUseEffort';
+import {AgentsToZBotError, BOT_HEADER} from './src/agentstozBotContract';
+import {AgentsToZBotStore} from './src/agentstozBots';
+import {AgentsToZBotHost} from './src/agentstozBotHost';
 import {shouldUseOrcaFloatingTerminal} from './src/orcaFloatingTerminal';
 import {claudeWorkroomContext,workroomAutomaticSaves,withWorkroomAutomaticSaveMessage} from './src/workroomSessionStatus';
 import {verifyWorkroomSaveReceipt} from './src/workroomSavedReceipt';
 import {MobileWorktreeCleanup} from './src/mobileWorktreeCleanup';
+import {MOBILE_BOT_CHAT_ACTION,MOBILE_BOT_CHAT_PERMISSION} from './src/mobileBotChatProtocol';
+import {createMobileBotChatHost} from './src/mobileBotChatHost';
 import {createMobileWorkspaceGateway} from './src/mobileWorkspaceGateway';
+import {readWorkroomViewerScreenFingerprint} from './src/workroomViewerScreenIdentity';
+import {createCommunityEnrollmentChannel} from './src/communityEnrollmentChannel';
+import {readCommunityEnrollmentTrust} from './src/communityEnrollmentTrust';
+import {createWorkroomPushIdentity} from './src/workroomPushIdentity';
+import {bunMacAppPresenceDeps,frontmostBundleId,macAppPresence} from './src/macAppPresence';
+import {createMobileExternalSessionFocusHost,projectMobileExternalSessions,type MobileExternalInventory} from './src/mobileExternalSessionsHost';
+import {mobileAgentText as managedSessionTitle} from './src/mobileAgents';
+import {createMobileAgentInventoryReader,createMobileAgentsHost,managedExternalSession,ownedSessions,readGitBranch} from './src/mobileAgentsHost';
+import {createMobileWorkroomFilesReader} from './src/mobileWorkroomFilesHost';
+import {claudeGroupObservation,createAccountUsageReader,weeklyAccountGroups} from './src/weeklyAccountUsageHost';
+import {pickMonthlyWindow,pickSessionWindow} from './src/usageLimits';
 import {createWeeklyUsageRemoteReader} from './src/weeklyUsageRemoteHost';
 import {MobileWorkspaceJobs} from './src/mobileWorkspaceJobs';
 import {normalizeMobileWorkspaceRequest,normalizeWorkspaceScopes,type MobileWorkspaceRequest,type MobileWorkspaceResult} from './src/mobileWorkspaceProtocol';
-import {agentsToZUseMcpLauncherPath,agentsToZUseMcpLauncherScript} from './src/agentsToZUseMcpLauncher';
-import {LOCAL_COMMUNITY_MESSAGE_LIMIT,LOCAL_COMMUNITY_TEXT_LIMIT,normalizeRemoteCommunityText,remoteCommunityProjects,remoteCommunityState} from './src/remoteCommunity';
+import {WORKROOM_REPLY_ACTION,workroomStructuredReplyWire} from './src/workroomLastReplyProtocol';
+import {isWorkroomTurnsAction,WORKROOM_TURNS_ACTION,workroomTurnsIncludeActive,workroomTurnsIncludePending,workroomTurnsIncludeLive} from './src/workroomPhoneTurnsProtocol';
+import {agentsToZUseMcpLauncherPath,agentsToZUseMcpLauncherScript,agentsToZUseMcpWindowsCallLauncherScript} from './src/agentsToZUseMcpLauncher';
+import {isWorkroomCommunitySendBinding,LOCAL_COMMUNITY_MESSAGE_LIMIT,LOCAL_COMMUNITY_TEXT_LIMIT,normalizeRemoteCommunityText,remoteCommunityProjects,remoteCommunityState} from './src/remoteCommunity';
 /** 맥 대화창은 loopback 으로 받으므로 휴대폰 릴레이 예산(5건·240자)을 쓰지 않는다. */
 const LOCAL_COMMUNITY_LIMITS = {messages: LOCAL_COMMUNITY_MESSAGE_LIMIT, text: LOCAL_COMMUNITY_TEXT_LIMIT};
 import {remoteTerminalWorkspaceRootIdentity} from './src/remoteTerminalWorkspaceIdentity';
 import {PrivateRemoteTerminalGrantStore} from './src/remoteTerminalGrantStore';
-import {readLocalMetadataFile} from './src/localMetadataFile';
+import {ScreenWorkroomGrantStore,SCREEN_WORKROOM_WIDEN_TEXT,screenWorkroomControllerId} from './src/screenWorkroomGrantStore';
+import {SCREEN_WORKROOM_PATHS,parseScreenWorkroomDefaultScopeBody,parseScreenWorkroomScopeArgs,screenWorkroomDefaultTargetIds,screenWorkroomScopeWidens,screenWorkroomWideningBaseline} from './src/screenWorkroomScope';
+import {ScreenWorkroomDefaultScopeStore,materializeScreenWorkroomDefaultGrant} from './src/screenWorkroomDefaultScope';
+import {ScreenScopeProofError,ScreenScopeProofVerifier,SCREEN_WORKROOM_OWNER_REQUIRED_TEXT} from './src/screenWorkroomScopeProof';
+import {
+  AGENT_MOBILE_CONFIRMATION_PATH, AGENT_MOBILE_CONFIRMATION_INSTANCE_HEADER,
+  agentMobileConfirmationCaller, parseAgentMobileConfirmationRequest,
+} from './src/agentMobileConfirmation';
+import { WorkroomPeerApprovalSettings } from './src/workroomPeerApprovalSettings';
+import { WorkroomPeerApprovalForward } from './src/workroomPeerApprovalForward';
+import { WorkroomMacPeerApproval, WORKROOM_MAC_PEER_APPROVAL_PATH } from './src/workroomMacPeerApproval';
+import { workroomPeerApprovalFingerprint, workroomPeerApprovalUuid } from './src/workroomPeerApprovalProtocol';
+import { readSidecarInheritedSecrets } from './src/sidecarInheritedSecrets';
+import {ScreenWorkroomOpenedBanner} from './src/screenWorkroomBanner';
+import {ScreenWorkroomResumeStore,screenWorkroomResumeFileIo} from './src/screenWorkroomResumeStore';
+import {ScreenWorkroomBonjour,ScreenWorkroomHost,ScreenWorkroomListener,ScreenWorkroomNoteMailbox,screenWorkroomReadOnlyRequest,SCREEN_WORKROOM_PAUSED_TEXT,SCREEN_WORKROOM_READ_ONLY_TEXT,SCREEN_WORKROOM_SUPERVISOR_MS} from './src/screenWorkroomListener';
+import {createScreenWorkroomPeerPort,ScreenWorkroomPeerRegistry,ScreenWorkroomPossessionStore} from './src/screenWorkroomPeer';
+import {ScreenWorkroomOracle} from './src/screenWorkroomOracle';
+import {ScreenAppWorkspaceHost} from './src/screenAppWorkspaceHost';
+import {createScreenWorkroomProjectGateway} from './src/screenWorkroomProjectGateway';
+import type {ScreenDirectRelayTransport} from './src/screenDirectRelayTransport';
+import {SCREEN_WORKROOM_UNNAMED_DEVICE} from './src/screenWorkroomDirectContracts';
+import {durableWrite as screenWorkroomDurableWrite,ownedDirectory as screenWorkroomOwnedDirectory} from './src/weeklyUsagePushHost';
+import {createSessionTranscriptPathIndex} from './src/sessionTranscriptPathIndex';
+import {createCodexDesktopTurnBinder} from './src/computerUseEffortCodexTurn';
+import {createClaudeDesktopTurnBinder} from './src/computerUseEffortClaudeTurn';
+import {DesktopEffortHostTrigger,claudeTranscriptTurnReader,codexDesktopTurnReader} from './src/computerUseEffortHostTrigger';
+import {createPaseoNativeExecutor} from './src/computerUseEffortPaseoExecutor';
+import {createPaseoTurnBinder,localPaseoProviderByTitle,localPaseoTurnDaemon,paseoAgentRecordReader,paseoDesktopTurnPoller} from './src/computerUseEffortPaseoTurn';
+import {readLocalMetadataFile,withLocalRegularFile} from './src/localMetadataFile';
 import {pathEntryExists} from './src/remoteControlHostVault';
-import {remoteTerminalGrantValid,remoteTerminalGrantAllowsTarget,remoteTerminalGrantTargetsForSave,remoteTerminalHistoryGrantScope,REMOTE_TERMINAL_GRANT_TTL_MS,type RemoteTerminalGrantBinding} from './src/remoteTerminalGrant';
+import {remoteTerminalGrantValid,remoteTerminalGrantAllowsTarget,remoteTerminalGrantTargetsForSave,remoteTerminalHistoryGrantScope,remoteTerminalGrantScopeForListing,remoteTerminalWorkspaceFeatures,remoteTerminalFilesScope,remoteTerminalAutomationScope,remoteTerminalExternalSessionsScope,remoteTerminalExternalFocusScope,preserveRemoteTerminalExternalFocus,remoteTerminalExternalSessionsUpdate,remoteTerminalAssertSaveRevision,remoteTerminalFeaturesForSave,remoteTerminalVoiceOpsTarget,REMOTE_TERMINAL_GRANT_TTL_MS,type RemoteTerminalGrantBinding} from './src/remoteTerminalGrant';
 import { validDutyOperation } from './src/csDutyOperations';
 import {openProjectCodexWorkspace, ProjectCodexLaunchError} from './src/projectLaunchCoordinator';
 import {CodexNewChatReceiptStore, CodexNewChatReceiptError, canCancelUndispatchedCodexRequest} from './src/codexNewChatReceipts';
 import {withCodexProjectLaunchLock} from './src/codexProjectLaunchLock';
 import {runAppDeepLinkCommand} from './src/appDeepLinkLauncher';
+import {decideDesktopAppFreshness, desktopAppRestartExceptionBody, desktopAppRestartHttpBody, desktopAppStaleFields, isDesktopAppAgent, restartDesktopApp, type DesktopAppAgent, type DesktopAppFreshness} from './src/desktopAppFreshness';
+import {openMacAppByBundleId, quitMacAppGracefully, readDesktopAppFacts} from './src/desktopAppFreshnessHost';
 import {FileProjectLaunchReceiptStore, ProjectCreationCoordinator, ProjectLaunchReceiptError, projectCreationFingerprint, projectLaunchDirectoryIdentity} from './src/projectLaunchReceipt';
 import {createLocalCsDuty} from './src/csDutyHost';
 import type {CsDuty} from './src/csDuty';
@@ -148,11 +289,21 @@ import { CORRECTION_OUTCOME_PROTOCOL, correctionOutcomePipelineActive } from './
 import { CorrectionOutcomeStore } from './src/correctionOutcomeStore';
 import { CorrectionOutcomeObserver, correctionOutcomeTargetExclusion } from './src/correctionOutcomeObserver';
 import { CORRECTION_OUTCOMES_MAX_REQUEST_BYTES, CORRECTION_OUTCOMES_PATH, CorrectionOutcomeManagement, CorrectionOutcomeManagementError } from './src/correctionOutcomeManagement';
+import { taskMemoryPipelineActive } from './src/projectMemoryTaskOutcome';
+import { TaskMemoryOutcomeStore } from './src/taskMemoryOutcomeStore';
+import { TaskMemoryOutcomeObserver } from './src/taskMemoryOutcomeObserver';
+import { TaskMemoryOutcomeManagement, TaskMemoryOutcomeManagementError } from './src/taskMemoryOutcomeManagement';
+import { isTaskMemoryOutcomeOperation } from './src/taskMemoryOutcomeWire';
 import { correctionTesterObservationsFor, readTesterManifestChecks } from './src/correctionTesterObservations';
 import { parseProjectMemoryEntries as parseCorrectionMemoryEntries } from './src/projectMemoryRecall';
 import { readProjectMemoryFeedback } from './src/projectMemoryFeedback';
 import { MemorySaveMaintenance } from './src/memorySaveMaintenance';
 import { MemorySaveAutomaticHost,type AutomaticMemoryRunResult } from './src/memorySaveAutomaticHost';
+import {externalClaudeCompactionBindings,externalCodexCompactionBindings,isExternalClaudeCompactionBinding,isExternalCodexCompactionBinding,isOrcaSavedCompactionBinding,orcaSavedCompactionBindings,prepareSavedCompaction,uniqueSavedCompactionBindings,type SavedCompactionProof} from './src/automaticSavedCompaction';
+import {ExternalClaudeCompactions,ExternalCodexCompactions} from './src/externalCodexCompaction';
+import {ExternalHermesCompactions} from './src/externalHermesCompaction';
+import {ExternalTurnCompactions} from './src/externalTurnCompaction';
+import type {MemorySaveSource} from './src/memorySaveContract';
 import { MemorySaveDispatcher, MemorySaveDispatchError } from './src/memorySaveDispatcher';
 import { MemorySessionStore } from './src/memorySessionStore';
 import {MemorySaveStore} from './src/memorySaveStore';
@@ -172,9 +323,11 @@ import { WhatISaidAutoCapture, resolveWhatISaidCaptureHint } from "./src/whatISa
 import { CONTROL_CENTER_PROJECT_NAME, controlCenterTemplateFiles, findExistingOpsProject } from "./src/controlCenterProject";
 import { PromptGuideStore } from './src/promptGuideStore';
 import { handlePromptGuideRequest } from './src/promptGuideHttp';
-import { UserProfileHost, USER_PROFILE_PATH, USER_PROFILE_POLICY, handleUserProfileRequest, userProfilePublicError, type UserProfileRegisteredProject } from './src/userProfileHost';
+import { UserProfileHost, USER_PROFILE_PATH, USER_PROFILE_POLICY, ceoProfileReference, handleUserProfileRequest, userProfilePublicError, type UserProfileRegisteredProject } from './src/userProfileHost';
 import { UserProfileError } from './src/userProfileContract';
 import { readWhatISaidCloudScopes, type WhatISaidCloudScope } from './src/whatISaidCloudScope';
+import { isWhatISaidHostEnvelope } from './src/whatISaidHostEnvelope';
+import { readMobileWhatISaidPage } from './src/whatISaidMobilePage';
 import { MetaCommonMemoryStore } from './src/metaCommonMemoryStore';
 import { MetaCommonMemoryService } from './src/metaCommonMemoryService';
 import { MetaCommonMemoryRemoteHost, metaMemoryRemoteProjectRef } from './src/metaCommonMemoryRemoteHost';
@@ -194,34 +347,88 @@ import {AgentRuntimeQuickLabels} from './packages/runtime-sdk';
 import { AiTerminalService, bindAiTerminalTarget, aiTerminalRegistrationEvidence,type AiTerminalEffortPolicy } from './src/aiTerminalService';
 import {isInternalContextSessionSource} from './src/contextSessionVisibility';
 import {CONTEXT_SESSION_COMMAND_PATH,isContextOrcaRequest,normalizeContextCommandRequest} from './src/contextSessionCommand';
-import {performContextOrcaCommand,type ContextOrcaHost} from './src/contextOrcaCommand';
-import {WEEKLY_USAGE_PATH} from './src/weeklyUsage';
+import {OrcaSavedCompactions,answerContextOrcaQuestion,interruptContextOrcaTurn,observeContextOrcaQuestion,performContextOrcaCommand,performContextOrcaFollowup,readContextOrcaScreen,type ContextOrcaHost} from './src/contextOrcaCommand';
+import {LiveDesktopComposer,waitForLiveDesktopAcceptance} from './src/liveDesktopComposer';
+import {workroomEffortRuntimeSupport} from './src/workroomEffortRuntimeSupport';
+import {bindHermesLinkDelivery,bindHermesLiveTurn,HERMES_DESKTOP_BUNDLE,readHermesLiveConfiguration,readHermesLiveSessions,revealHermesLiveConversation} from './src/liveHermesDesktop';
+import {bindClaudeDesktopLiveTurn,claudeDesktopLiveOpenUrl,claudeDesktopLiveTranscriptPaths,readClaudeDesktopLiveSessions} from './src/liveClaudeDesktop';
+import {PASEO_DESKTOP_BUNDLE,paseoDesktopInstalled,paseoLiveOpenUrl,readPaseoLiveConfiguration,readPaseoLiveSessions} from './src/livePaseoDesktop';
+import {isNativeProjectChatSurface,openNativeProjectChat,reopenNativePaseoChat} from './src/nativeProjectChat';
+import {readOrcaChatRecovery,type OrcaProjectCliReply} from './src/orcaProjectChat';
+import {enablePaseoHermes,openPaseoProject,openRecentPaseoConversation,paseoCliCandidates,paseoProjectOptions,PASEO_TASK_MAX,preparePaseoProjectOptions,reopenPaseoChat,startPaseoConversation,type PaseoProjectOpenDeps} from './src/paseoProjectOpen';
+import {interruptPaseoLiveTurn,readLinkedPaseoLiveSessions,readPaseoLiveReply} from './src/livePaseoRemote';
+import {bindLivePaseoTurn} from './src/livePaseoTurn';
+import {livePaseoQuestion} from './src/livePaseoQuestion';
+import {createPaseoRemoteLauncher,readPaseoVoiceRoute} from './src/paseoRemoteLauncher';
+import {PaseoLaunchError} from './src/paseoLaunchProtocol';
+import {resolveAgentLaunchContext} from './src/worktreeLaunch';
+import {bindLiveClaudeTurn,bindLiveCodexTurn} from './src/liveCodexTurn';
+import {WEEKLY_USAGE_PATH,weeklyBuckets,weeklyUsageState} from './src/weeklyUsage';
 import {WeeklyUsageHost,readWeeklyUsageRequest} from './src/weeklyUsageHost';
-import {WeeklyUsagePushHost} from './src/weeklyUsagePushHost';
+import {WorkroomWeeklyUsageReader} from './src/workroomWeeklyUsageReader';
+import {ClaudeAccountUsageReader,latestClaudeAccountUsage,withClaudeUsageReport} from './src/claudeAccountWeeklyUsage';
+import {ClaudeUsageReportCache} from './src/claudeUsageReport';
+import {readGrokBotWeeklyUsage} from './src/grokBotWeeklyUsage';
+import {WeeklyUsagePushHost,readScreenPushStatus} from './src/weeklyUsagePushHost';
+import {DeviceNotifyBannerHost} from './src/deviceNotifyBannerHost';
+import {DeviceNotifyMacHost} from './src/deviceNotifyMacHost';
+import {WORKROOM_PUSH_PRESENCE_GRACE_MS, WORKROOM_PUSH_PRESENCE_IDLE_S, WorkroomPushHost, macHumanIdleSeconds} from './src/workroomPushHost';
+import {RequestAlertsHost} from './src/requestAlertsHost';
+import {ladderFromOpsRequest,ladderStepFromBot} from './src/requestLadder';
 import { isWorkroomActivityOperation } from './src/aiTerminalActivity';
-import { isWorkroomEffortOperation,projectEffortAdviceContext } from './src/workroomEffortSetting';
+import { isWorkroomTurnChangesOperation } from './src/workroomTurnChangesProtocol';
+import { WorkroomTurnChanges } from './src/workroomTurnChanges';
+import { isWorkroomGitReviewOperation } from './src/workroomGitReviewProtocol';
+import { WorkroomGitReview } from './src/workroomGitReviewHost';
+import { createWorkroomEffortSetting,isWorkroomEffortOperation,projectEffortAdviceContext } from './src/workroomEffortSetting';
+import { aiStartRunsWithoutApproval, createWorkroomAiBypassSetting, isWorkroomAiBypassOperation, normalizeWorkroomAiBypassRequest, OPS_WORKER_BYPASS_TARGET_MESSAGE, workroomApprovalReadback, workroomInputAllowedFrom } from './src/workroomAiBypassSetting';
 import {createProjectAgentTerminal,createProjectAgentEffortSetting} from './src/projectAgentTerminal';
+import {WorkroomPtyRegistry} from './src/workroomPtyRegistry';
+import {WindowsWorkroomPtyRecovery} from './src/windowsWorkroomPtyRecovery';
 import { createWorkroomTranscriptSignals } from './src/aiTerminalActivityTranscript';
 import { processGroupOpenFiles } from './src/aiTerminalResume';
 import {CliAccountStore} from './src/cliAccountStore';
+import {AccountSetStore} from './src/accountSetsStore';
+import {isAccountSetOperation} from './src/accountSetsProtocol';
+import {cliAccountHostSetupDirectory} from './src/cliAccountSetup';
 import {PlatformCliStore} from './src/platformCliStore';
 import {PlatformCliHost} from './src/platformCliHost';
 import {PlatformGithubPush} from './src/platformGithubPush';
+import {createDeviceBackupHost,DEVICE_BACKUP_PATH,deviceBackupSeat,handleDeviceBackupRequest,type DeviceBackupHostDeps} from './src/deviceBackupRoutes';
+import {createDeviceCloudBackupHost} from './src/deviceCloudBackupHost';
+import {createDeviceGithubSync} from './src/deviceGithubSync';
+import {createDeviceCloudGithub,type DeviceCloudBackupRemote} from './src/deviceCloudGithub';
+import {DeviceCloudBackupError} from './src/deviceCloudBackupCrypto';
+import {createDeviceKeyBackupHost,DEVICE_KEY_BACKUP_PATH,handleDeviceKeyBackupRequest} from './src/deviceKeyBackupHost';
+import {DeviceKeyBackupProofVerifier} from './src/deviceKeyBackupProof';
+import {collectDeviceReturnMemories} from './src/deviceReturnMemories';
+import {bunSingleSecret,externalAiKeySource,geminiKeySource,githubAccountKeySource,katKeySource,voiceKeySource} from './src/deviceKeyBackupSources';
+import {EXTERNAL_AI_SERVICES} from './src/external-ai/protocol';
+import {KAT_CLOUD_KEYCHAIN} from './src/delegatedPhoneKat';
+import {platformCliManagedId as deviceKeyManagedAccount} from './src/platformCliProtocol';
+import {createDeviceTransplantHost,DEVICE_TRANSPLANT_PATH,handleDeviceTransplantRequest} from './src/deviceTransplantRoutes';
+import {githubTransplantSourceUrl} from './src/deviceTransplant';
+import {createDeviceGitRunner,gitCredentialHelperCommand,type DeviceGitRunner} from './src/deviceGitRunner';
+import {fileBackupRemote,githubBackupRemote} from './src/deviceBackupPush';
 import {PLATFORM_CLI_DEFAULT_ACCOUNT,PLATFORM_CLI_PATH,platformCliPublicError} from './src/platformCliProtocol';
 import {handlePlatformCliRequest,platformNativeSwitch,registerPlatformNativeSwitch} from './src/platformCliRequest';
 import {PlatformNativeSwitch} from './src/platformCliNativeSwitch';
-import {platformCliRealExecutable,platformCliWorkroomEnvironment} from './src/platformCliWorkroom';
+import {actualAiCli,aiCliOnPath,aiCliShimDirectory,platformCliRealExecutable,platformCliWorkroomEnvironment} from './src/platformCliWorkroom';
 import {PlatformCliEverywhere,platformCliEverywhere,registerPlatformCliEverywhere} from './src/platformCliEverywhere';
 import {readSupabaseSetup} from './src/platformCliSetup';
 import {CliAccountManager} from './src/cliAccountManager';
-import {cliAccountAgent, HOST_CLI_ACCOUNT_ID} from './src/cliAccountProtocol';
+import {AgyAccountKeychain} from './src/cliAccountAgy';
+import {cliAccountAgent, cliAccountId, HOST_CLI_ACCOUNT_ID,type CliAccountAgent} from './src/cliAccountProtocol';
 import { WorkroomSharedShell } from './src/workroomSharedShell';
-import { AI_TERMINAL_PREFIX, type AiTerminalSummary } from './src/aiTerminalProtocol';
+import { AI_TERMINAL_PREFIX, aiTerminalCoreAgent, aiTerminalLocalAgent, normalizeAiTerminalRequest, type AiTerminalSummary } from './src/aiTerminalProtocol';
+import { GENERIC_AGENT_CLI_CHOICES_PATH, GENERIC_AGENT_CLI_IDS, GENERIC_AGENT_CLI_LOCAL_ONLY, genericAgentCliCandidates, genericAgentCliChoices, isGenericAgentCliId, type GenericAgentCliId } from './src/genericAgentCli';
 import {MEMORY_SAVE_NOTICE_RECOVERY_PATH,MEMORY_SAVE_NOTICE_RECOVERY_BYTES,MemorySaveNoticeRecoveryError,performMemorySaveNoticeRecovery} from './src/memorySaveNoticeRecoveryRoute';
+import {memorySaveFailureLogLine} from './src/memorySaveProblem';
 import {WorkroomConversationService} from './src/workroomConversationService';
 import {WORKROOM_HISTORY_PATH} from './src/workroomConversationProtocol';
 import {handleWorkroomConversationRequest} from './src/workroomConversationApi';
 import {createRemoteWorkroomHistoryHost} from './src/workroomHistoryRemoteHost';
+import {WorkroomTurnStore,WorkroomTurnSink,WORKROOM_TURN_STORE_KEY_NAMESPACE} from './src/workroomTurnStore';
 import {normalizeHistoryScopes} from './src/workroomHistoryRemoteProtocol';
 import { WORKROOM_IMAGE_ENDPOINT_SUFFIX } from './src/workroomImageAttachments';
 import { assertWorkroomImageAttachments } from './src/workroomImages';
@@ -232,6 +439,12 @@ import { WORKROOM_KEY_INTERVAL_MS, waitForWorkroomSettle, workroomKeyChoosesExit
 import { WorkroomRequestLedger } from './src/workroomRequestLedger';
 import { deliverAgentsToZUseWorkroomInstruction } from './src/agentstozUseWorkroomInstruction';
 import { parseWorkroomCallerHint, type WorkroomCallerHint } from './src/workroomCaller';
+import {PHONE_PILOT_PATH,PHONE_PILOT_BODY_BYTES} from './src/delegatedPhonePilotProtocol';
+import {DelegatedPhonePilotHost,PhonePilotError} from './src/delegatedPhonePilotHost';
+import {koreanSayVoice,nativeDefaultInput,nativeKakaoAccessibility,nativeKakaoCall,nativeKakaoVoiceTalk,nativePhone} from './src/delegatedPhoneNative';
+import {delegatedPhoneInputRecord} from './src/delegatedPhoneInputRecord';
+import {createDelegatedPhoneClone} from './src/delegatedPhoneClone';
+import {createDelegatedPhoneKat} from './src/delegatedPhoneKat';
 import {GEMINI_VOICE_SETTINGS_PATH} from './src/geminiVoiceSettings';
 import {createGeminiVoiceSettingsHost} from './src/geminiVoiceSettingsHost';
 import {createVoiceCaptionTranslator} from './src/voiceCaption';
@@ -273,11 +486,24 @@ import {
 } from "node:fs";
 import { readFile as readFileAsync, realpath as realpathAsync, stat as statAsync } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces, tmpdir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import {AGENT_DIALOGUE_CONTROL_MOBILE_TIMEOUT_MS,AgentDialogueHost,AgentDialogueHostError} from './src/agentDialogueHost';
+import {resolveRoomDevice,routeRoomPost,routerDevicesFromControlList,withSeats,type RoomRoute,type RoomSenior} from './src/agentstozRoomRouter';
+import {CommunitySeniorLease,freshCommunitySeatRead,SENIOR_LEASE_TICK_MS,seatLabel,seniorEligibility,seniorPostText} from './src/communitySeniorLease';
+import {SeatProofError,SeatProofVerifier,seatOwnerKey} from './src/communitySeatProof';
+import {buildAutomationList} from './src/automationList';
+import {MOBILE_WORKROOM_ARCHIVE_LIMIT,MOBILE_WORKROOM_SCHEDULE_NOT_FOUND,MOBILE_WORKROOM_SCHEDULE_PAGE,type MobileScheduleItem,type MobileScheduleRun,type MobileWorkroomScheduleRequest,type MobileWorkroomScheduleResult} from './src/mobileWorkroomSchedule';
+import {configuredHallReportSlot,createScheduledHallFollower,hallAutomationRun,HALL_REPORT_FILE,HALL_REPORT_RETRY_MS,hallReportDue,hallReportId,hallReportLast,hallReportProgress,hallReportQuestion,hallReportSlot,hallReportState} from './src/hallReport';
+import {communityDeviceShortName} from './src/workroomDeviceLabel';
+import {REMOTE_ROOM_POST_ACTION,REMOTE_ROOM_TASKS_ACTION,type RemoteRoomTask} from './src/remoteRoomPost';
+import {requestView as phoneRoomRequestView} from './src/agentstozRoomsTimeline';
 import {createViewerCommunityPublisher} from './src/viewerCommunityDirectory';
+import {communityDevicePlatform,communityDeviceRef,phoneRoomTaskTarget} from './src/communityDeviceRef';
+import {controlProfileThisDevice} from './src/controlProfileThisDevice';
 import {AGENT_DIALOGUE_HEARTBEAT_MS} from './src/communityDeviceLiveness';
-import {createCommunityControlExecutor,communityControlPollDelay} from './src/agentDialogueControl';
+import {CommunityControlArrivals,createCommunityControlExecutor,communityControlInboxLog,communityControlPollDelay,communityControlSegmentLabel,communityControlSegmentLine,communityReceiptOwner,type CommunityControlInboxNote} from './src/agentDialogueControl';
+import {WakeableLoop} from './src/wakeableLoop';
 import {workroomProjectsFromPorts} from './src/workroomProjects';
 import {parseAgentDialogueRequest,parseAgentDialogueTarget,AgentDialogueContractError} from './src/agentDialogueContract';
 import { PORTMGR_TABLES, SCHEMA_TABLE_COUNT, migrationSqlForAllowedEmails } from "./src/schemaSql";
@@ -296,6 +522,7 @@ import {
   recoverProjectMemoryDocument,
   readMemoryDocument,
   initializeProjectMemory as initializeProjectMemoryUncached,
+  linkMemoryFromManifest,
   installProjectMentionAdapters,
   installHermesProjectMemoryAdapter,
   ProjectMemoryError,
@@ -304,7 +531,8 @@ import {
   markProjectMemoryRemembered,
   inspectProjectMemory,
   reviewProjectMemoryCorrections,
-  prepareProjectMemoryCorrectionTask,
+  prepareProjectMemoryTask,
+  registerTaskMemoryOutcomeCounts,
   detectProjectMemoryForRecall,
   projectMemoryPrivateGitHubArchiveSnapshot,
   recallProjectMemory,
@@ -327,11 +555,16 @@ import {
   type ProjectMemoryAgent,
   type ProjectMemoryStatus,
 } from "./project-memory-server";
-import { createWorktreePortDiscovery } from "./src/worktreePortDiscovery";
+import { createWorktreePortDiscovery, runWorktreeLsof } from "./src/worktreePortDiscovery";
+import {reviewWorktrees,worktreeRemovalRefusal,parseWorktreeReviewStatus,WORKTREE_HEAD_PATTERN,WORKTREE_REVIEW_PATH,WORKTREE_REVIEW_STATUS_ARGS} from './src/worktreeCleanupRules';
+import {listenerDirectories,runningSessionFolders,worktreeDirectoryLeaseHeld,worktreeLeaseHeldByOtherJob,worktreeRegisteredProjects,worktreeUseReasons} from './src/worktreeCleanupReviewServer';
 import { loadServiceRoleKey, normalizeServerSupabaseUrl, serviceRoleKeyPath } from "./server-supabase-service";
+import { COMMUNITY_JOIN_TICKET_PATH, issueCommunityJoinTicket, parseCommunityJoinTicketIssue } from './src/communityJoinTicketIssue';
+import {COMMUNITY_LOCAL_CONSENT_PATH, COMMUNITY_LOCAL_CONSENT_REQUEST_LIMIT, CommunityLocalConsentSetup, parseCommunityLocalConsentSetup} from './src/communityLocalConsentSetup';
 import {
   clearRemoteControlHostDisabledTombstone,
   disableRemoteControlHostRecord,
+  type RemoteControlHostDisableCause,
   readRemoteControlHostRecord,
   remoteControlHostRejected,
   writeRemoteControlHostRecord,
@@ -361,11 +594,13 @@ import {
   normalizeVercelPortalDeployUrl,
   selectVercelProductionPortalUrl,
 } from "./src/portalDeployUrl";
-import { isDefaultRemoteControllerOrigin, resolveRemoteControllerOrigin } from "./src/defaultRemoteControllerOrigin";
+import { DEFAULT_REMOTE_CONTROLLER_ORIGIN, isDefaultRemoteControllerOrigin, resolveRemoteControllerOrigin } from "./src/defaultRemoteControllerOrigin";
 import {
   MAX_VOC_COMMENT_LENGTH,
   checkRemoteVocAccess,
+  configuredVocEndpoint,
   loadVocAdminSettings,
+  readOrCreateVocInstallationId,
   removeVocDeviceBlock,
   submitRemoteVoc,
   submitUnlimitedVoc,
@@ -373,6 +608,19 @@ import {
   upsertVocDeviceBlock,
   verifyVocAdminContext,
 } from "./voc-remote";
+import {
+  buildDiagnosticBundle,
+  forgetPreparedBundle,
+  macDiagnosticSources,
+  macOSVersion,
+  preparedBundle,
+  rememberPreparedBundle,
+  saveLocalDiagnosticCopy,
+  sendDiagnosticBundle,
+  vocLogEndpoint,
+} from "./src/diagnosticLogs.server";
+import { AutomaticErrorReports } from "./src/automaticErrorReport.server";
+import { AUTOMATIC_ERROR_CONSENT_VERSION, AUTOMATIC_ERROR_REPORT_PATH, LIVE_ACTIVITY_CONSENT_VERSION, automaticErrorClass, parseAutomaticErrorEvent } from "./src/automaticErrorReport";
 import { archiveFileName, archiveHeader, summarizeMemory } from "./src/memoryArchive";
 import {
   HERMES_CLI_NOT_FOUND_CODE,
@@ -391,19 +639,28 @@ import {
   resolvePrimaryWorktreeBranch,
 } from "./git-worktree-list";
 import {
+  readGitBranchHygieneRefs,
   summarizeGitBranchHygiene,
-  type GitBranchHygieneObservation,
 } from "./src/gitBranchHygiene";
 import {
   REGISTERED_WORKTREE_DISCOVERY_CACHE_MAX_PAGES,
   WorktreeDiscoveryPageCache,
 } from "./src/worktreeDiscoveryPageCache";
 import { buildCodeAppDeepLink, type CodeAppAgent } from "./code-app-links";
-import { checkOpenCodeAppRequest, planCodeAppTask, type CodeAppTaskPlan } from "./src/codeAppTask";
+import { checkOpenCodeAppRequest, normalizeCodeAppTask, planCodeAppTask, type CodeAppTaskPlan, CodeAppTaskError } from "./src/codeAppTask";
+import { orcaAgentTaskArgs } from "./src/orcaAgentTask";
 import { WORKROOM_TEAM_PANEL_PATH, parseTeamPanelRequest, teamsForSession } from './src/workroomTeamPanel';
 import {teamPanelActionRequest} from './src/workroomTeamPanelActions';
-import { HERMES_VARIANTS_PATH, hermesVariantItems, hermesVariantModel, splitHermesVariantStart } from './src/hermesVariants';
-import { HermesProviderCredentials } from './src/hermesProviderCredentials';
+import { HERMES_VARIANTS_PATH, HERMES_VARIANT_PROVIDER, hermesVariantItems, hermesVariantModel, splitHermesVariantStart } from './src/hermesVariants';
+import { HermesProviderCredentials, hermesProviderReadiness, hermesProviderRefusal, hermesUsableProviders } from './src/hermesProviderCredentials';
+import { HERMES_SIGN_IN_PATH, hermesSignInItems, hermesSignInShellCommand, parseHermesSignInVariant } from './src/hermesSignIn';
+import { HermesRegisteredAccounts, readHermesAuthList } from './src/hermesRegisteredAccounts';
+import { EXTERNAL_PROVIDER_APPS_PATH, parseExternalProviderApp, parseOmherAgent } from './src/externalProviderApps';
+import { launchExternalProviderApp, localOmherProfiles, omherProfileCommand, projectOmherProfile } from './src/externalProviderAppsHost';
+import { hermesExternalReceipt, planHermesExternalLaunch, withHermesExternalArgs, HermesExternalVariantError, type HermesExternalLaunchPlan } from './src/hermesExternalLaunch';
+import { hermesExternalVariantLabel } from './src/hermesExternalVariants';
+import { WORKROOM_START_FROM_PATH, WorkroomStartFromError } from './src/workroomStartFrom';
+import { createWorkroomStartFromHost } from './src/workroomStartFromHost';
 import { WORKROOM_APP_DISPATCH_MAX_REQUEST_BYTES, WORKROOM_APP_DISPATCH_PATH, WorkroomAppDispatchRequestError, normalizeWorkroomAppDispatchRequest, workroomAppDispatchPublicBody, workroomAppOpenCodeAppBody, type WorkroomAppDispatchRequest } from './src/workroomAppRoute';
 import { ANTIGRAVITY_APP_LAUNCH_DEADLINE_MS, ANTIGRAVITY_APP_MDFIND_TIMEOUT_MS, ANTIGRAVITY_APP_PROJECT_NOTE, antigravityLaunchCommand, antigravityLaunchEnv, antigravityMdfindCommand, classifyAntigravityLaunch, createAntigravityAppLocator, type AntigravityLaunchOutcome } from "./src/antigravityAppLaunch";
 import {
@@ -488,6 +745,7 @@ import {
   type WorkspaceLease,
 } from "./src/workspaceLease";
 import {workspaceLeaseMessage} from './src/workspaceLeaseMessage';
+import {createWorkspaceLeaseHolderRegistry} from './src/workspaceLeaseHolders';
 import { listOrphanedWorkspaceLeases, recoverOrphanedWorkspaceLeases } from "./src/workspaceLeaseRecovery";
 import { localWebRequestOrigin } from "./src/localWebRequestOrigin";
 import {
@@ -520,6 +778,8 @@ import {
   whatISaidDatabasePath,
   whatISaidStoreAllowsInitialKey,
   WhatISaidStoreError,
+  WHAT_I_SAID_AGENTS,
+  type WhatISaidAgent,
   type WhatISaidEntry,
   type WhatISaidLocation,
   type WhatISaidRetention,
@@ -553,6 +813,7 @@ import {
 } from "./src/whatISaidSharedPolicy";
 import {
   collectWhatISaidTranscripts,
+  defaultAntigravityHistoryFile,
   whatISaidCollectionScope,
   type WhatISaidTranscriptCollectionResult,
 } from "./src/whatISaidTranscriptCollector";
@@ -564,20 +825,23 @@ import { isInstalledHermesProfile } from "./src/hermesProfileInventory";
 import { readHermesTelegramStatus } from "./src/hermesTelegramStatus";
 import { buildChannelHealthReport, type ChannelProbeResult } from "./src/channelHealth";
 import { probeAgentsToZUseMcp } from "./src/channelHealthProbe";
-import { AGENTSTOZ_USE_MCP_BUILD_NUMBER, AGENTSTOZ_USE_MCP_SERVER_VERSION } from "./src/agentstozUseMcpVersion";
+import { AGENTSTOZ_USE_MCP_BUILD_NUMBER, AGENTSTOZ_USE_MCP_CONTRACT_VERSION, AGENTSTOZ_USE_MCP_SERVER_VERSION } from "./src/agentstozUseMcpVersion";
 import { AGENTSTOZ_USE_CONTROLLER_ENV } from "./src/agentstozUseCodexMcpEntry";
 import type { ControlProfileAgent } from "./src/controlProfileConnections";
 import { liveHermesDesktopProfiles } from "./src/hermesDesktopBackendInventory";
 import {
   hermesSessionDeepLink,
+  readHermesDesktopProjectSessions,
   selectLatestHermesProjectSession,
   type HermesProjectSessionCandidate,
 } from "./src/hermesProjectSession";
 import {
   hermesDesktopCommandUsesUserDataDir,
   hermesDesktopExecutableCandidates,
+  selectLiveHermesDesktopReceiver,
+  type RunningHermesDesktop,
 } from "./src/hermesDesktopInstallation";
-import { hermesDashboardReadyPort } from "./src/hermesDesktopReadyReceipt";
+import { hermesDashboardReadyPort, waitForHermesDesktopLaunch, type HermesDesktopLaunchVerdict } from "./src/hermesDesktopReadyReceipt";
 import { remoteControlExternalLaunchRoute } from "./src/remoteControlExternalLaunchRoute";
 import {
   MentionAliasRegistry,
@@ -593,8 +857,10 @@ import { prepareAutoRememberProjectResolver } from "./src/codexAutoRememberProje
 import type { CodexAutoRememberObservation } from "./src/codexAutoRememberContract";
 import {claudeAutoRememberObservation} from './src/claudeAutoRememberObservation';
 import {PreCompactionRecovery,type RecoveryTarget} from './src/preCompactionRecovery';
-import {readRecoveryJsonl,readHermesRecovery} from './src/preCompactionSources';
-import {readPreCompactionHookRequest,type PreCompactionHookRequest} from './src/preCompactionBridge';
+import {readRecoveryJsonl,readHermesRecovery,readAgyRecoverySource} from './src/preCompactionSources';
+import {HermesMemoryBridge} from './src/hermesMemoryBridge';
+import {AgyMemoryBridge} from './src/agyMemoryBridge';
+import {AGY_OBSERVATION_HEADER,readPreCompactionHookRequest,type PreCompactionHookRequest} from './src/preCompactionBridge';
 import {claudeProjectSlugCandidates} from './src/sessionTranscript';
 import {
   summarizeCodexRolloutLines,
@@ -649,6 +915,9 @@ import {
   AgentsToZUseControlError,
   parseAgentsToZUseActionRequest,
 } from "./src/agentstozUseControl";
+import { collectWorktreeObservations, readProjectGit, readProjectWorktrees, ProjectGitReadError } from "./src/projectGitRead";
+import { projectOpenSessions, projectWorktreeFolders } from "./src/projectOpenSessions";
+import type { ContextSession } from "./src/contextSessionMemoryPath";
 import {
   ensureServiceMemory,
   inspectServiceMemory,
@@ -684,15 +953,16 @@ import {
   withOrcaAgentTerminalEnvironment,
 } from "./src/orcaFloatingTerminal";
 import { inspectOrcaFloatingVisibility } from "./src/orcaFloatingVisibility";
-import { windowsHermesExecutableCandidates } from "./src/windowsAgentExecutable";
+import { firstWindowsRunnableWhereResult, isWindowsRunnablePath, resolveWindowsStoreCodexExecutable, windowsHermesExecutableCandidates } from "./src/windowsAgentExecutable";
 import { classifyClaudeSessionOrigin, classifyCodexSessionOrigin } from "./src/sessionOrigin";
-import { PROJECT_MEMORY_FEEDBACK_PROMOTION_ENABLED,isProjectMemoryCorrection } from "./src/projectMemoryFeedback";
+import { PROJECT_MEMORY_AGENT_POSITIVE_FEEDBACK_ACCEPTED,isProjectMemoryCorrection } from "./src/projectMemoryFeedback";
 import {
   resolveClaudeSessionNavigation,
   resolveCodexSessionNavigation,
 } from "./src/contextSessionNavigation";
 import { findLiveOrcaTerminal, findOrcaSessionBinding } from "./src/orcaSessionLookup";
 import { readOrcaWorkspaceSessionState } from "./src/orcaProfileState";
+import { readOrcaClaudeCurrentSession } from "./src/orcaClaudeCurrentSession";
 import {
   formatOrcaFloatingFallbackNotice,
   isOrcaWorktreeSelectorMissing,
@@ -750,7 +1020,7 @@ import {
   type ChatGptVoiceAutomationMethod,
   type ChatGptVoiceStartSurface,
 } from "./src/projectCodexVoiceLaunch";
-import { normalizeCodexRateLimits, readCodexLiveRateLimits } from "./codex-rate-limits";
+import { normalizeCodexRateLimits, normalizeCodexAccountUsageRequest, readCodexLiveRateLimits, readResolvedCodexRateLimits } from "./codex-rate-limits";
 import {
   CONTEXT_API_SCHEMA_VERSION,
   AGENT_RUNTIME_HEALTH_PROOF_CONTRACT,
@@ -759,10 +1029,12 @@ import {
   REQUIRED_CONTEXT_API_CAPABILITIES,
   contextApiCapabilities,
   disabledContextApiCapabilities,
+  VIEWER_WORKROOM_HEALTH_PROOF_CONTRACT,
 } from "./src/contextApiVersion";
 import {
   createAgentRuntimeHealthProof,
   createLocalApiHealthProof,
+  createViewerWorkroomHealthProof,
 } from "./src/localApiHealthProof";
 import { resolveAppDataDirFromEnvironment } from "./src/appDataDir";
 import { tmuxSessionName } from "./src/tmuxSessionName";
@@ -786,11 +1058,44 @@ import {
   findCreationAttempt,
 } from "./src/projectCreationLeftover";
 import { HERMES_POST_INSTALL_HINT } from "./src/hermesProjectMemoryAdapter";
-import { installDeviceSharedOutputStyle } from "./src/agentOutputStyleInstaller";
-import { installAgentsToZInvocation, configuredHermesInvocationHomes } from "./src/agentstozInvocationInstaller";
+import { configuredHermesInvocationHomes } from "./src/agentstozInvocationInstaller";
+import {
+  AgentInstructionsError,
+  agentInstructionsIntegrationAllowed,
+  applyAgentInstructionsChoice,
+  existingHermesHomes,
+  handleAgentInstructionsRequestAsync,
+  outputStyleSectionsFor,
+  readAgentInstructionsConsent,
+  resolveAgentInstructionsConsent,
+  syncAgentInstructions,
+  type AgentInstructionHomes,
+} from "./src/agentInstructionsConsent";
+import { runModelDocsCheck, startModelDocsWatch } from "./src/modelDocsWatch";
+import { AGENT_INSTRUCTIONS_PATH } from "./src/agentInstructionsProtocol";
+import { MODEL_AUTO_PATH, createWorkroomModelAutoSetting, handleModelAutoRequest } from "./src/workroomModelAutoSetting";
+import { createWorkroomEffortRaiseSetting } from "./src/workroomEffortRaiseSetting";
+import {createWorkroomContinuitySetting,workroomContinuitySettingResponse} from './src/workroomContinuitySetting';
+// 외부 AI 서비스 스위치 (Round 1: framework only, both services not ready): docs/claude/external-ai.md.
+import {EXTERNAL_AI_OWNER_PATH,EXTERNAL_AI_PATH} from './src/external-ai/protocol';
+import {ExternalAiRequestError,handleExternalAiOwnerRequest,handleExternalAiRequest} from './src/external-ai/management';
+import {createExternalAiRuntime} from './src/external-ai/runtime';
+import {bunExternalAiSecrets} from './src/external-ai/keyring';
+import {createJevConnectionAdapter} from './src/external-ai/jevConnection';
+import {createJevHandsDecision,createJevPreviewDecision} from './src/external-ai/jevLiveHandsPreview';
+import {createLiveHandsPreview} from './src/liveHandsPreviewApi';
+import {createJevEffort} from './src/external-ai/jevEffort';
+import {createTavilyConnectionAdapter, TavilySearch} from './src/external-ai/tavily';
+import {parseTavilyRequest, TAVILY_MCP_PATH} from './src/external-ai/tavilyProtocol';
+import {ExternalAiOwnerProofVerifier} from './src/external-ai/ownerProof';
+import {requestExternalAiOwnerKey} from './src/external-ai/ownerKey';
+import { takeScopeFence } from "./src/effortScopeFence";
+import { defaultOrcaDataDir, orcaNextTurnEvidence, readOrcaProviderPs, readOrcaTitledClaudeSessions } from "./src/orcaNextTurnEvidence";
+import { ORCA_EFFORT_APP } from "./src/computerUseEffortDesktopSelection";
 import { PROJECT_DOCUMENT_EXTENSIONS } from "./src/projectDocumentPath";
 import { windowsListenerPidsForPort, windowsListeningPorts } from "./src/windowsNetstat";
 import { buildWindowsCommandLaunch, buildWindowsSupervisedLaunch, buildWindowsTerminalLaunch } from "./src/windowsCommandLaunch";
+import {windowsPtyAvailable} from './src/windowsPty';
 import {
   buildWindowsWorkflowDispatchArgs,
   resolveGitHubActionsRepository,
@@ -805,7 +1110,16 @@ import { handleGithubSetup, onboardingHealthProof } from "./src/onboardingGithub
 import { CodexInstallHost, CodexInstallStore } from "./src/onboardingCodexInstallHost";
 import { CodexLoginHost } from "./src/onboardingCodexLoginHost";
 import {MacSetupHost} from './src/macSetupHost';
+import {IosAutomationHost,IosAutomationError} from './src/iosAutomationHost';
+import {createIosAutomationEffects} from './src/iosAutomationEffects';
+import {handleIosAutomation,IOS_AUTOMATION_PATH,runIosAutomation} from './src/iosAutomationHttp';
+import {IosRemoteHost} from './src/iosAutomationRemoteHost';
+import {IosRemoteError} from './src/iosAutomationRemoteProtocol';
+import {createIosRemoteWdaEffects} from './src/iosAutomationRemoteEffects';
+import {createIosRemoteSender,createIosRemoteSentLedger} from './src/iosAutomationRemoteSender';
+import {IOS_REMOTE_MANAGEMENT_PATH,iosRemoteManagementWidens,iosRemoteSessionNotice,parseIosRemoteManagement} from './src/iosAutomationRemoteManagement';
 import {HelpdeskHost,readHelpdeskRequest} from './src/helpdeskHost';
+import {HelpdeskDevicesHost} from './src/helpdeskDevicesHost';
 import {createHelpdeskClaude} from './src/helpdeskClaude';
 import {HelpdeskAssistHost} from './src/helpdeskAssistHost';
 import {HelpdeskAssistStore} from './src/helpdeskAssistStore';
@@ -813,8 +1127,16 @@ import {EgoAssistDriver} from './src/helpdeskAssistEgo';
 import {OwnedAssistDriver,HELPDESK_ASSIST_SESSION} from './src/helpdeskAssistOwnedBrowser';
 import {createAssistVerifier,createAssistAiStatus} from './src/helpdeskAssistVerifiers';
 import {resolveCodexLoginExecutable} from './src/onboardingCodexLoginRuntime';
+import {USER_MCP_PATH,UserMcpConnections} from './src/userMcpConnections';
 import {HELPDESK_ASSIST_PATH} from './src/helpdeskAssistProtocol';
-import {createMacSetupEffects} from './src/macSetupEffects';
+import {parseToolSetupRequest, TOOL_SETUP_PATH} from './src/helpdeskToolSetup';
+import {HelpdeskToolSetupHost} from './src/helpdeskToolSetupHost';
+import {createMacSetupEffects,macSetupCommand} from './src/macSetupEffects';
+import {handsAppLocation,handsRunningCopyNotices} from './src/handsRunningCopy';
+import type {HandsLaunchGuard} from './src/liveHands';
+import {handsLaunchApps,type HandsAppRequest} from './src/liveHandsCommand';
+import {handsAgentApps,voiceHandsSteps} from './src/handsAgentHost';
+import {handsAppRoots,listInstalledHandsApps,readInstalledHandsAppNames} from './src/macSetupEffects';
 import {handleMacSetup} from './src/macSetupHttp';
 import { CodexLoginStore } from "./src/onboardingCodexLoginStore";
 import { createCodexLoginEffects } from "./src/onboardingCodexLoginEffects";
@@ -828,7 +1150,9 @@ import {
   type WindowsUrlScheme,
 } from "./src/windowsUrlProtocol";
 import { isWindowsImageRunning, tasklistImageQueryArgs } from "./src/windowsTasklist";
-import { resolveSystemPython } from "./src/pythonExecutable";
+import { resolveSystemPython, systemPythonUnavailableReason } from "./src/pythonExecutable";
+import { macStubIsSafeToRun } from "./src/macDeveloperToolsStub";
+import { isMacGitGuard, macDeveloperTools, macSafeGitCommand, macSafePythonCommand, resolveMacGitPath, MAC_DEVELOPER_TOOLS_MISSING_MESSAGE } from "./src/macDeveloperToolsGuard";
 import { OnboardingProgressStore } from "./src/onboardingProgressStore";
 import { handleOnboardingProgress } from "./src/onboardingProgressHttp";
 import { diagnoseCodexLogin } from './src/onboardingCodexDiagnosis';
@@ -870,6 +1194,7 @@ import {
   type AgentRuntimeService,
 } from "./packages/runtime-sdk/index";
 import {
+  codexAgentChildEnv,
   inspectCodexAgentRuntimeCompatibility,
   inspectCodexConversation,
   mutateCodexConversation,
@@ -911,18 +1236,30 @@ import {
   type AgentRuntimeRegisteredTargetInput,
 } from "./src/agentRuntimeTargetInventory";
 import { LOCAL_API_SHUTDOWN_HARD_CEILING_MS, settleLocalApiShutdown } from "./src/localApiShutdown";
+import { installLocalApiShutdownSignals, watchLocalApiOwnerPipe } from "./src/localApiShutdownSignals";
+import { AgentsToZBotConversations, BOT_CONVERSATIONS_FILE } from "./src/agentstozBotConversations";
+import { BOT_CONVERSATION_RECEIPT_OWNER } from "./src/workroomEffortTurnEnd";
+import { AgentsToZBotMemory } from "./src/agentstozBotMemory";
+import { AgentsToZBotRoutines, BOT_ROUTINE_FILE } from "./src/agentstozBotRoutines";
 import { WorkroomTeamError, WorkroomTeamService, WorkroomTeamStore, parseWorkroomTeamRequest, teamMemberBrief } from "./src/workroomTeam";
 import { createWorkroomTeamHost } from "./src/workroomTeamHost";
-import {createTeamExternalFileJournal,createTeamExternalHostRuntime} from './src/teamExternalHost';
+import { APP_RUNNER_PATH, type AppGeneratedOutput } from "./src/appGeneratedChanges";
+import { generatedActivityHookCommand, generatedProjectAdapterFiles } from "./project-memory-server";
+import {createTeamExternalFileJournal,createTeamExternalHostRuntime,TeamOrcaCliFailure} from './src/teamExternalHost';
 import {createTeamRuntimeBridge} from './src/teamRuntimeBridge';
 import {createTeamOrcaRecoveryInspect} from './src/teamOrcaRecoveryRead';
 import {createTeamProjectLauncher} from './src/teamProjectLauncher';
 import {createTeamCmuxManualLauncher} from './src/teamCmuxManualLauncher';
 import {runTeamMemberOperation} from './src/workroomTeamMemberOperation';
+import {teamAutoModel} from './src/teamMemberAutoModel';
+import {PROJECT_MENTION_FILES, projectFileChangesSentence, trackProjectFileChanges} from './src/projectFileChanges';
 import {REMOTE_TEAMS_PATH} from './src/remoteTeamProtocol';
-import {RemoteTeamHost,RemoteTeamStore,RemoteTeamError,remoteTeamDeviceChoices,type RemoteTeamFrom,type RemoteTeamScope} from './src/remoteTeamHost';
+import {RemoteTeamHost,RemoteTeamStore,RemoteTeamError,remoteTeamDeviceDirectory,type RemoteTeamFrom,type RemoteTeamScope} from './src/remoteTeamHost';
+import {findProjectDevices} from './src/remoteTeamProjectSearch';
+import {remoteTeamsCommunityStep} from './src/remoteTeamsCommunityGate';
 import {RemoteTeamClient} from './src/remoteTeamClient';
 import {AuthenticatedCommunityTransport,createBunCommunityRelaySockets} from './src/authenticatedCommunityTransport';
+import {createTailnetDirectNetwork} from './src/communityDirectRoute';
 import {createTeamOrcaCheckout,createTeamOrcaCheckoutJournal,type TeamOrcaCheckoutGit} from './src/teamOrcaCheckout';
 import {
   RemoteControlLanServer,
@@ -944,9 +1281,12 @@ import {
   readRemoteControlLanRecord,
   writeRemoteControlLanRecord,
 } from "./src/remoteControlLanVault";
+import { RemoteControlLanIdentityUnavailableError, loadOrCreateRemoteControlLanHostIdentity, type RemoteControlLanHostIdentity } from './src/remoteControlLanHostIdentity';
 import {
   RemoteControlInternetAgent,
+  SCREEN_BOUND_FORWARD_REFUSED,
   createRemoteControlInternetAgent,
+  type CreateRemoteControlInternetAgentOptions,
   type RemoteControlInternetStatus,
 } from "./src/remoteControlInternetAgent";
 import {
@@ -973,6 +1313,7 @@ import {
   loadRemoteControlWorktreeDiscoveryFailClosed,
   registeredRemoteControlTarget,
   sortRemoteControlTargetsByName,
+  waitForRemoteProjectListener,
   type RemoteControlProjectAction,
   type RemoteControlRegisteredTarget,
 } from "./src/remoteControlProcessGateway";
@@ -1009,7 +1350,8 @@ async function registeredTesterPortIdForFolder(folderPath:string):Promise<string
   let root:string;
   try{root=realpathSync(folderPath);}catch{return null;}
   try{
-    const listed=Bun.spawnSync(['git','-C',root,'-c','core.quotePath=false','worktree','list','--porcelain'],{stdout:'pipe',stderr:'ignore',timeout:5000});
+    // GIT_PATH, not the PATH's `git`: on a Mac without developer tools that is the stub (src/macDeveloperToolsGuard.ts).
+    const listed=Bun.spawnSync([GIT_PATH,'-C',root,'-c','core.quotePath=false','worktree','list','--porcelain'],{stdout:'pipe',stderr:'ignore',timeout:5000});
     const first=listed.exitCode===0?/^worktree (.+)$/m.exec(listed.stdout.toString())?.[1]:undefined;
     if(first)root=realpathSync(first);
   }catch{/* not a Git checkout: the folder itself is the project */}
@@ -1044,11 +1386,14 @@ async function listTesterOverview(input:unknown){
     return await testerOverview(input,{targets:inventory.registered.filter(t=>t.scopeHint==='main').map(t=>({projectId:t.targetId,name:names.get(t.targetId)??t.label,root:t.cwd})),complete:inventory.complete},getTesterAgentHost().store,hostname());
   }finally{testerOverviewBusy=false;}
 }
+/** The tester runner this sidecar installs: the app bundle's copy, or this checkout's source in a dev sidecar. */
+const TESTER_RUNNER_PATH=IS_BUNDLED_API_SIDECAR?join(dirname(process.execPath),'templates','tester-agent','agentstoz-maintainer.py'):join(import.meta.dir,'scripts','agentstoz-maintainer.py');
 function getTesterAgentHost():TesterAgentHost {
   return testerAgentHost??=new TesterAgentHost({
     directory:APP_DATA_DIR,
-    runner:IS_BUNDLED_API_SIDECAR?join(dirname(process.execPath),'templates','tester-agent','agentstoz-maintainer.py'):join(import.meta.dir,'scripts','agentstoz-maintainer.py'),
+    runner:TESTER_RUNNER_PATH,
     python:resolveSystemPython,
+    pythonUnavailableReason:systemPythonUnavailableReason,
     resolveSets:async(ref:TesterTarget)=>{
       if(ref.workspaceTargetId&&ref.workspaceTargetId!==ref.portId)return null;
       // Visible project rows read a fresh, filesystem-verified registry, not an execution
@@ -1069,7 +1414,7 @@ function getTesterAgentHost():TesterAgentHost {
       const target=await resolveAgentRuntimeRegisteredTarget(selected.targetId);
       return {root:target.cwd,label:target.projectLabel,targets:inventory.targets.filter(t=>t.targetId===base.targetId||t.projectTargetId===base.targetId).map(t=>({id:t.targetId,label:t.label}))};
     },
-    lease:async root=>{const lease=await acquireManagedWorkspaceLease(root);return {release:()=>{releaseManagedWorkspaceLease(lease,'project tester');}};},
+    lease:async root=>{const lease=await acquireManagedWorkspaceLease(root,'manual',{purpose:'project tester'});return {release:()=>{releaseManagedWorkspaceLease(lease,'project tester');}};},
     // 전수 클릭 「켜기」: 등록된 포트의 loopback 주소. 워크트리는 그 포트의 서버가 주 체크아웃을 띄우므로 대상이 아니다.
     localUrl:async(ref:TesterTarget)=>{
       if(ref.workspaceTargetId&&ref.workspaceTargetId!==ref.portId)return null;
@@ -1091,21 +1436,52 @@ const ORCHESTRATION_MISSION_TEST_KEY_HEX = process.env.NODE_ENV === 'test'
   ? process.env.PORTMGR_ORCHESTRATION_MISSION_TEST_KEY
   : undefined;
 const EMBEDDED_PARENT_PID = Number(process.env.PORTMGR_PARENT_PID);
-const WHAT_I_SAID_MANAGEMENT_CAPABILITY = /^[0-9a-f]{64}$/.test(process.env.PORTMGR_WHAT_I_SAID_CAPABILITY ?? '')
-  ? process.env.PORTMGR_WHAT_I_SAID_CAPABILITY!
-  : null;
-const REMOTE_CONTROL_MANAGEMENT_CAPABILITY = /^[0-9a-f]{64}$/.test(process.env.PORTMGR_REMOTE_CONTROL_CAPABILITY ?? '')
-  ? process.env.PORTMGR_REMOTE_CONTROL_CAPABILITY!
-  : null;
-const ONBOARDING_MANAGEMENT_CAPABILITY = /^[0-9a-f]{64}$/.test(process.env.PORTMGR_ONBOARDING_CAPABILITY ?? '') ? process.env.PORTMGR_ONBOARDING_CAPABILITY! : null;
-const AGENT_RUNTIME_MANAGEMENT_CAPABILITY = /^[0-9a-f]{64}$/.test(process.env.PORTMGR_AGENT_RUNTIME_CAPABILITY ?? '')
-  ? process.env.PORTMGR_AGENT_RUNTIME_CAPABILITY!
-  : null;
+// The run's first line in logs/api-sidecar.log (Tailscale design C2): which run, which build, whose child, which Main
+// links. Later link lines carry the same boot id, and Main's own link lines carry this pid.
+if (IS_BUNDLED_API_SIDECAR) console.log(sidecarBootLine(new Date(), {
+  pid: process.pid,
+  build: Number(process.env.PORTMGR_APP_BUILD) || 0,
+  parentPid: Number.isInteger(EMBEDDED_PARENT_PID) && EMBEDDED_PARENT_PID > 1 ? EMBEDDED_PARENT_PID : null,
+  mainLinks: [...inheritedMainLinkNames, ...(inheritedWindowsCommunityMainLink ? ['windows-pipe'] : [])],
+}));
+// `/api/device-health` (Tailscale design C3): how late a quarter-second timer runs, over 30-second windows.
+const deviceLoopDelay = new LoopDelayWindow();
+deviceLoopDelay.start();
+const EMBEDDED_WINDOWS_OWNER_PIPE = IS_WIN && IS_BUNDLED_API_SIDECAR && process.env.PORTMGR_WINDOWS_OWNER_PIPE === '1';
+delete process.env.PORTMGR_WINDOWS_OWNER_PIPE;
+// The app passes all of these through an inherited descriptor (src/sidecarInheritedSecrets.ts): a deleted variable is
+// still in the process's initial environment, readable by any same-user process with `ps -E`. The environment path
+// remains only for a dev server that has no app parent; once a descriptor is supplied the environment is ignored.
+const SIDECAR_INHERITED_SECRETS = readSidecarInheritedSecrets();
+const sidecarSecret = (inherited: string | null, variable: string): string | null => {
+  if (SIDECAR_INHERITED_SECRETS.supplied) return inherited;
+  const value = process.env[variable];
+  return value && /^[0-9a-f]{64}$/.test(value) ? value : null;
+};
+const WHAT_I_SAID_MANAGEMENT_CAPABILITY = sidecarSecret(SIDECAR_INHERITED_SECRETS.whatISaid, 'PORTMGR_WHAT_I_SAID_CAPABILITY');
+const REMOTE_CONTROL_MANAGEMENT_CAPABILITY = sidecarSecret(SIDECAR_INHERITED_SECRETS.remoteControl, 'PORTMGR_REMOTE_CONTROL_CAPABILITY');
+const ONBOARDING_MANAGEMENT_CAPABILITY = sidecarSecret(SIDECAR_INHERITED_SECRETS.onboarding, 'PORTMGR_ONBOARDING_CAPABILITY');
+const AGENT_RUNTIME_MANAGEMENT_CAPABILITY = sidecarSecret(SIDECAR_INHERITED_SECRETS.agentRuntime, 'PORTMGR_AGENT_RUNTIME_CAPABILITY');
 // This secret authenticates only the Tauri -> sidecar management proxy. Keep
 // it in this process constant, then remove it before any registered project,
 // CLI, build, or helper process can inherit the sidecar environment.
 delete process.env.PORTMGR_WHAT_I_SAID_CAPABILITY;
 delete process.env.PORTMGR_REMOTE_CONTROL_CAPABILITY;
+const VIEWER_WORKROOM_CAPABILITY_HEX = sidecarSecret(SIDECAR_INHERITED_SECRETS.viewerWorkroom, 'PORTMGR_VIEWER_WORKROOM_CAPABILITY');
+const VIEWER_WORKROOM_CAPABILITY = IS_BUNDLED_API_SIDECAR && process.platform === 'darwin' && VIEWER_WORKROOM_CAPABILITY_HEX
+  ? Buffer.from(VIEWER_WORKROOM_CAPABILITY_HEX, 'hex')
+  : null;
+delete process.env.PORTMGR_VIEWER_WORKROOM_CAPABILITY;
+/** The app process's owner key, read once (a dev server has none). Seat writes (src/communitySeatProof.ts) and widening a
+ *  Screen-registered device's scope (src/screenWorkroomScopeProof.ts) are signed with it only after Touch ID; each proof
+ *  starts with its own label, so one never stands in for the other. */
+const appOwnerKey = IS_BUNDLED_API_SIDECAR ? seatOwnerKey(SIDECAR_INHERITED_SECRETS, process.env) : null;
+const communitySeatProofs=new SeatProofVerifier(appOwnerKey);
+const screenScopeProofs = new ScreenScopeProofVerifier(appOwnerKey);
+// 결재할 휴대폰 (2026-12-11): added only with the app's Touch ID proof (src-tauri/src/cross_device_approver.rs), never by a remote path.
+const crossDeviceApproverProofs = new CrossDeviceApproverProofVerifier(appOwnerKey);
+// 인증키 백업 파일 (src/deviceKeyBackupHost.ts): export and import need Main's Touch ID proof under its own label.
+const deviceKeyBackupProofs = new DeviceKeyBackupProofVerifier(appOwnerKey);
 delete process.env.PORTMGR_AGENT_RUNTIME_CAPABILITY;
 delete process.env.PORTMGR_ONBOARDING_CAPABILITY;
 delete process.env.AGENTSTOZ_LOCAL_RUNTIME_TEST_MODE;
@@ -1151,11 +1527,23 @@ preserve_browser_runtime() {
   return 0
 }
 preserve_browser_runtime || exit 21
+if [ ! -x "$staged_path/Contents/MacOS/app" ]; then
+  echo "Install aborted: staged app executable is missing."
+  exit 22
+fi
+
+reopen_installed_app() {
+  if /usr/bin/open -n "$destination_path"; then
+    echo "Reopen requested: $destination_path"
+    return 0
+  fi
+  echo "Reopen failed: $destination_path"
+  return 1
+}
 
 # Let the HTTP/Tauri caller receive the scheduled result before its app exits.
 /bin/sleep 1
-/usr/bin/osascript -e 'tell application id "com.intenet.agentstozbycs" to quit' >/dev/null 2>&1 || true
-/bin/sleep 1
+/usr/bin/osascript -e 'with timeout of 30 seconds' -e 'tell application id "com.intenet.agentstozbycs" to quit' -e 'end timeout' >/dev/null 2>&1 || true
 
 is_agentstoz_pid() {
   running_command=$(/bin/ps -p "$1" -o command= 2>/dev/null || true)
@@ -1165,14 +1553,10 @@ is_agentstoz_pid() {
   esac
 }
 
-for app_pid in "$@"; do
-  if is_agentstoz_pid "$app_pid"; then
-    /bin/kill -TERM "$app_pid" 2>/dev/null || true
-  fi
-done
-
 wait_round=0
-while [ "$wait_round" -lt 50 ]; do
+# Give Chromium time to close every view and flush its profile. A forced signal here can interrupt
+# CEF shutdown and lose session cookies. If the app does not exit, leave the installed bundle intact.
+while [ "$wait_round" -lt 150 ]; do
   still_running=0
   for app_pid in "$@"; do
     if is_agentstoz_pid "$app_pid"; then
@@ -1190,11 +1574,12 @@ if [ "$still_running" -ne 0 ]; then
   exit 20
 fi
 
-preserve_browser_runtime || { /usr/bin/open -n "$destination_path" || true; exit 21; }
+preserve_browser_runtime || { reopen_installed_app || true; exit 21; }
 had_destination=0
 if [ -e "$destination_path" ]; then
   if ! /bin/mv "$destination_path" "$backup_path"; then
     echo "Install aborted: could not move existing app to backup."
+    if [ -x "$destination_path/Contents/MacOS/app" ]; then reopen_installed_app || true; fi
     exit 30
   fi
   had_destination=1
@@ -1202,7 +1587,7 @@ fi
 
 if /bin/mv "$staged_path" "$destination_path"; then
   echo "Install complete. Previous app backup: $backup_path"
-  /usr/bin/open -n "$destination_path" || true
+  reopen_installed_app || exit 31
   exit 0
 fi
 
@@ -1210,6 +1595,7 @@ echo "Install failed while activating staged app; attempting rollback."
 if [ "$had_destination" -eq 1 ] && [ -e "$backup_path" ] && [ ! -e "$destination_path" ]; then
   if /bin/mv "$backup_path" "$destination_path"; then
     echo "Rollback complete."
+    reopen_installed_app || exit 41
   else
     echo "Rollback failed. Backup remains at: $backup_path"
   fi
@@ -1246,7 +1632,12 @@ async function stageMacosAppInstall(): Promise<StagedMacosAppInstall> {
   if (!existsSync(sourcePath) || !statSync(sourcePath).isDirectory()) {
     throw new Error(`빌드된 앱을 찾을 수 없습니다: ${sourcePath}`);
   }
+  assertMacosInstallableReleaseSource(sourcePath);
   assertMacosBrowserUpgrade(sourcePath, destinationPath);
+  // Phase 1 D5: a sealed install stays sealed and a connected runtime community is not dropped; Control is asked only when the
+  // community kind would change (src/macosCommunityUpgrade.ts). sealed→sealed never calls Control.
+  const readCommunityStatus = () => readCommunityAnchorStatus(inheritedComputerUseMainLink);
+  await assertMacosCommunityUpgrade(sourcePath, destinationPath, readCommunityStatus);
 
   const token = `${Date.now()}-${process.pid}`;
   const stagedPath = join('/Applications', `.AgentsToZ_byCS-installing-${token}.app`);
@@ -1278,7 +1669,11 @@ async function stageMacosAppInstall(): Promise<StagedMacosAppInstall> {
     rmSync(stagedPath, { recursive: true, force: true });
     throw new Error(`설치 준비된 앱의 서명 검증에 실패했습니다: ${verified.output || `exit ${verified.exitCode}`}`);
   }
-  try { assertMacosBrowserUpgrade(stagedPath, destinationPath); }
+  try {
+    assertMacosInstallableReleaseSource(stagedPath);
+    assertMacosBrowserUpgrade(stagedPath, destinationPath);
+    await assertMacosCommunityUpgrade(stagedPath, destinationPath, readCommunityStatus);
+  }
   catch (error) { rmSync(stagedPath, {recursive:true,force:true});throw error; }
 
   return { sourcePath, destinationPath, stagedPath, backupPath, logPath };
@@ -1299,6 +1694,8 @@ async function scheduleMacosAppInstall(plan: StagedMacosAppInstall): Promise<num
         plan.logPath,
         ...appPids.map(String),
       ],
+      // Replaces, not merges: the relaunched GUI must not inherit this sidecar's capability tokens.
+      env: macosAppInstallHelperEnv(process.env),
       stdin: 'ignore',
       stdout: 'ignore',
       stderr: 'ignore',
@@ -1323,12 +1720,22 @@ function resolveGitPath(): string {
     if (p) return p;
     return 'git';
   }
+  // macOS: /usr/bin/git is a stub that opens Apple's installer window when the developer tools are missing. Without
+  // them this is a Homebrew git or a guard script that re-checks on every call (src/macDeveloperToolsGuard.ts).
+  if (process.platform === 'darwin') return resolveMacGitPath({ appDataDir: resolveAppDataDirFromEnvironment() });
   if (existsSync('/usr/bin/git')) return '/usr/bin/git';
-  if (existsSync('/opt/homebrew/bin/git')) return '/opt/homebrew/bin/git';
   if (existsSync('/usr/local/bin/git')) return '/usr/local/bin/git';
   return 'git';
 }
 const GIT_PATH = resolveGitPath();
+/**
+ * The git a workspace lease may run, or null when this Mac has no git that runs without the installer window. Null
+ * leases a plain folder without spawning anything, and refuses a folder with `.git` with a clear message.
+ */
+function workspaceLeaseGitExecutable(): string | null {
+  if (!isMacGitGuard(GIT_PATH) && GIT_PATH !== '/usr/bin/git') return GIT_PATH;
+  return macSafeGitCommand({ fallback: '/usr/bin/git' });
+}
 
 /**
  * clone 은 네트워크 작업이라 끝을 보장할 수 없다. 무한정 매달려 있으면 사용자는 앱이
@@ -1504,18 +1911,46 @@ interface GitWorktreeStatus extends ParsedGitCheckoutStatus {
   statusError?: string;
 }
 
+type GitStatusResult = { ok: boolean; stdout: string; stderr: string; timedOut: boolean };
+
 async function runGitForStatus(
   cwd: string,
   args: string[],
   timeoutMs = 8_000,
   isolateRepositoryContext = false,
-): Promise<{ ok: boolean; stdout: string; stderr: string; timedOut: boolean }> {
+  // Read-only callers only: never set this on a writer. `git status` otherwise
+  // refreshes the index and takes `.git/index.lock` for it, so a periodic
+  // panel read could make a person's own `git commit` fail with "index.lock exists".
+  noOptionalLocks = false,
+): Promise<GitStatusResult> {
+  return enqueueGitStatusTask(() => spawnGitForStatus(cwd, args, timeoutMs, isolateRepositoryContext, noOptionalLocks));
+}
+
+/**
+ * One turn of the process-wide git queue: `task` starts after every earlier queued git
+ * call settles, and the next starts after it settles. A task that spawns git itself uses
+ * spawnGitForStatus — calling runGitForStatus inside it would wait for its own turn.
+ */
+function enqueueGitStatusTask<T>(task: () => Promise<T>): Promise<T> {
+  const turn = gitStatusProcessQueue.then(task, task);
+  gitStatusProcessQueue = turn.then(() => undefined, () => undefined);
+  return turn;
+}
+
+/** Spawns one git process now, outside the queue. Use runGitForStatus unless inside a queued turn. */
+function spawnGitForStatus(
+  cwd: string,
+  args: string[],
+  timeoutMs = 8_000,
+  isolateRepositoryContext = false,
+  noOptionalLocks = false,
+): Promise<GitStatusResult> {
   // Bun 1.3.1의 spawn/spawnSync를 장시간 폴링에서 수천 번 호출하면 종료된
   // 핸들이 누적돼 API 프로세스가 SIGSEGV로 끝나는 것이 실측됐다. Node 호환
   // execFile callback은 자원을 회수하며, 전역 큐로 동시에 하나만 실행한다.
-  const run = () => new Promise<{ ok: boolean; stdout: string; stderr: string; timedOut: boolean }>((resolveRun) => {
+  return new Promise<GitStatusResult>((resolveRun) => {
     let settled = false;
-    const finish = (value: { ok: boolean; stdout: string; stderr: string; timedOut: boolean }) => {
+    const finish = (value: GitStatusResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(hardStop);
@@ -1530,6 +1965,7 @@ async function runGitForStatus(
       gitEnvironment.LC_ALL = 'C';
       gitEnvironment.LANG = 'C';
     }
+    if (noOptionalLocks) gitEnvironment.GIT_OPTIONAL_LOCKS = '0';
     gitEnvironment.GIT_TERMINAL_PROMPT = '0';
     const child = nodeExecFile(
       GIT_PATH,
@@ -1563,10 +1999,12 @@ async function runGitForStatus(
     }, timeoutMs + 5_000);
     (hardStop as any).unref?.();
   });
-  const task = gitStatusProcessQueue.then(run, run);
-  gitStatusProcessQueue = task.then(() => undefined, () => undefined);
-  return task;
 }
+
+// gc.auto=0 and maintenance.auto=false: no detached auto-gc/maintenance (packing refs,
+// gc.pid) outlives the fetch's lease. Git that lacks maintenance.auto (before 2.29)
+// ignores the key; --no-auto-maintenance would make that Git refuse the fetch.
+const PANEL_REMOTE_FETCH_ARGS = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--prune', 'origin'];
 
 /** 워크트리 생성 시각. git이 기록하지 않으므로 `.git` 표식의 생성 시각을 쓴다.
  *  연결 워크트리에서 `.git`은 생성 시점에 쓰이는 파일이라 정확하고,
@@ -1640,6 +2078,9 @@ async function readGitWorktreeStatus(path: string, branch?: string): Promise<Git
       '.',
       ...GIT_VOLATILE_ARTIFACT_PATHSPECS,
     ],
+    8_000,
+    false,
+    true,
   );
   if (!statusResult.ok) {
     return {
@@ -1909,6 +2350,13 @@ async function cmuxSendNodeWithRetry(cli: string, payload: string): Promise<{ ok
  *  세그폴트로 죽는 것을 확인(Bun 1.3.1 자체 버그로 보이나 우리 쪽에서 유발).
  *  Orca 작업은 항상 이 락을 통해 한 번에 하나씩만 실행 — 동시 요청은 대기열로 직렬화. */
 let orcaLock: Promise<unknown> = Promise.resolve();
+let herdrLock: Promise<unknown> = Promise.resolve();
+/** Double clicks must not create two workspaces: Herdr launches run one at a time, like Orca's. */
+function withHerdrLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = herdrLock.then(fn, fn);
+  herdrLock = run.then(() => undefined, () => undefined);
+  return run;
+}
 function withOrcaLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = orcaLock.then(fn, fn);
   orcaLock = run.then(() => undefined, () => undefined);
@@ -1965,7 +2413,7 @@ async function nodeOrcaRun(
   args: string[],
   timeoutMs = 40000,
   cwd?: '/',
-): Promise<{ ok: boolean; stderr: string; stdout: string }> {
+): Promise<{ ok: boolean; stderr: string; stdout: string; timedOut: boolean }> {
   // Windows: 직접 실행
   if (IS_WIN) {
     const cleanEnv: Record<string, string> = {
@@ -1987,7 +2435,7 @@ async function nodeOrcaRun(
         (error: any, stdout: string, stderr: string) => {
           const timedOut = !!error && (error.killed === true || error.code === 'ETIMEDOUT');
           resolveRun({
-            ok: !error,
+            ok: !error, timedOut,
             stderr: timedOut
               ? `Orca CLI 응답 시간 초과 (${Math.round(timeoutMs / 1000)}초)`
               : String(stderr ?? error?.message ?? '').trim(),
@@ -2019,7 +2467,7 @@ async function nodeOrcaRun(
       (error: any, stdout: string, stderr: string) => {
         const timedOut = !!error && (error.killed === true || error.code === 'ETIMEDOUT');
         resolveRun({
-          ok: !error,
+          ok: !error, timedOut,
           stderr: timedOut
             ? `Orca CLI 응답 시간 초과 (${Math.round(timeoutMs / 1000)}초)`
             : String(stderr ?? error?.message ?? '').trim(),
@@ -2051,15 +2499,22 @@ async function nodeOrcaRunJson(
   cli: string,
   args: string[],
   timeoutMs = 15000,
-): Promise<{ ok: boolean; error: string; result: any }> {
+): Promise<OrcaProjectCliReply & {error: string}> {
   const r = await nodeOrcaRun(cli, [...args, '--json'], timeoutMs);
-  if (!r.ok) return { ok: false, error: r.stderr || r.stdout || 'unknown', result: null };
   const parsed = parseCliJsonOutput(r.stdout);
+  const runtime = typeof parsed?._meta?.runtimeId === 'string' ? {runtimeId: parsed._meta.runtimeId} : {};
+  if (parsed?.ok === false) {
+    const verb = args[0] === 'agent' && (args[1] === 'launch' || args[1] === 'send') ? args[1] : undefined;
+    const recovery = verb ? readOrcaChatRecovery(verb, parsed.error) : undefined;
+    return { ok: false, error: parsed?.error?.message ?? 'unknown', result: null, ...runtime,
+      ...(typeof parsed.error?.code === 'string' ? {errorCode: parsed.error.code} : {}), ...(recovery ? {recovery} : {}) };
+  }
+  if (!r.ok) return { ok: false, error: r.stderr || r.stdout || 'unknown', result: null,
+    ...(r.timedOut ? {errorCode: 'runtime_timeout'} : {}) };
   if (!parsed) {
     return { ok: false, error: `JSON 파싱 실패: ${r.stdout.slice(0, 200)}`, result: null };
   }
-  if (parsed?.ok === false) return { ok: false, error: parsed?.error?.message ?? 'unknown', result: null };
-  return { ok: true, error: '', result: parsed?.result ?? null };
+  return { ok: true, error: '', result: parsed.result ?? null, ...runtime };
 }
 
 /**
@@ -2290,7 +2745,7 @@ function buzzApiErrorResponse(error: unknown, headers: Record<string, string>): 
 }
 
 function agentsToZUseErrorResponse(error: unknown, headers: Record<string, string>): Response {
-  if (error instanceof AgentsToZUseControlError || error instanceof ControlProfileError || error instanceof CommonMemoryError) {
+  if (error instanceof AgentsToZUseControlError || error instanceof ControlProfileError || error instanceof CommonMemoryError || error instanceof AgentsToZBotError) {
     const details = error instanceof AgentsToZUseControlError ? error.details : {};
     return new Response(JSON.stringify({ ...details, success: false, performed: false, code: error.code, error: error.message }), {
       status: error.status,
@@ -2397,6 +2852,386 @@ function agentsToZUseProjectRoles<T extends ProjectRoleCandidate>(registered: re
     return true;
   });
   return { unique, roles: resolveProjectRoles(unique, { opsProjectId: boundOpsProjectId() }) };
+}
+
+/**
+ * The rows of 「열린 AI 세션」 (`/api/context-usage`), also read by `agentstoz_use_project_status` (src/projectOpenSessions.ts).
+ * A plain directory read of the status-line snapshots plus the Codex rollouts — no transcript parsing, no tokens.
+ */
+async function readContextUsageSnapshot() {
+        const dir = join(APP_DATA_DIR, 'context');
+        const now = Date.now();
+        const claudeSnapshots = existsSync(dir) ? readdirSync(dir)
+          .filter((f: string) => f.endsWith('.json'))
+          .map((f: string) => {
+            const full = join(dir, f);
+            try { return { full, mtimeMs: statSync(full).mtimeMs }; } catch { return null; }
+          })
+          .filter((entry): entry is { full: string; mtimeMs: number } => entry !== null)
+          .sort((left, right) => right.mtimeMs - left.mtimeMs)
+          // Context files are disposable UI snapshots. Bound each five-second
+          // response so years of stale sessions cannot grow memory/JSON forever.
+          .slice(0, 256)
+          .map(({ full }) => {
+            try {
+              const snap = JSON.parse(readFileSync(full, 'utf-8'));
+              const cw = snap.contextWindow ?? {};
+              const capturedAt = snap.capturedAt ?? new Date(statSync(full).mtimeMs).toISOString();
+              const ageMs = now - new Date(capturedAt).getTime();
+              return {
+                launchContext: snap.launchContext ?? null,
+                session: {
+                  sessionId: snap.sessionId,
+                  sourceAgent: 'claude',
+                  cwd: snap.cwd ?? null,
+                  projectDir: snap.projectDir ?? null,
+                  modelId: snap.model?.id ?? null,
+                  modelName: snap.model?.display_name ?? null,
+                  windowSize: cw.context_window_size ?? null,
+                  usedPercent: cw.used_percentage ?? null,
+                  remainingPercent: cw.remaining_percentage ?? null,
+                  usedTokens: cw.current_usage
+                    ? (cw.current_usage.input_tokens ?? 0)
+                      + (cw.current_usage.cache_creation_input_tokens ?? 0)
+                      + (cw.current_usage.cache_read_input_tokens ?? 0)
+                    : null,
+                  costUsd: snap.cost?.total_cost_usd ?? null,
+                  capturedAt,
+                  ageMs,
+                  // Origin and navigation are resolved after the runtime probes
+                  // below: a session with an empty launch context is only
+                  // recognizable as a background agent from the agent listing.
+                  // The status line only re-renders while the session is being used, so a
+                  // stale file is a finished or idle session, not a live reading.
+                  state: ageMs < 5 * 60_000 ? 'active' : ageMs < 6 * 60 * 60_000 ? 'idle' : 'stale',
+                },
+              };
+            } catch { return null; }
+          })
+          .filter((row): row is NonNullable<typeof row> => row !== null && !!row.session.sessionId)
+          : [];
+        // After /clear the same terminal's capture appears under a new session ID — often before its first reply, so
+        // before it has a reading of its own. Match successors over every capture, then list only rows with a reading.
+        const nextClaudeConversation = nextClaudeConversations(claudeSnapshots
+          .filter(({ session }) => isSafeContextSessionId(session.sessionId))
+          .map(({ session, launchContext }) => ({
+            sessionId: session.sessionId, capturedAt: session.capturedAt, usedPercent: session.usedPercent,
+            usedTokens: session.usedTokens, launchContext,
+          })));
+        const claudeSnapshotRows = claudeSnapshots.filter(({ session }) => session.usedPercent !== null);
+
+        // Codex stores session metadata at the start of each rollout and the current
+        // context count near its tail. Read bounded head/tail slices so the five-second
+        // UI poll never loads multi-megabyte transcripts or prompt bodies into memory.
+        const codexSessions: any[] = [];
+        const chatGptThreadMetadataSnapshot = readChatGptThreadMetadataSnapshot();
+        const chatGptThreadMetadata = chatGptThreadMetadataSnapshot.metadata;
+        // This compact metadata scan includes project-bound Voice threads even
+        // when they have no token-count event, which is normal for a Voice
+        // conversation. Its stamp cache keeps the 5s panel poll inexpensive.
+        const chatGptVoiceSnapshot = readChatGptVoiceCandidateSnapshot();
+        const voiceBindingStateFor = (candidate: ProjectCodexVoiceCandidate) => {
+          // A cached project assignment is useful for keeping the row visible,
+          // but not proof that this Voice is still safe to attach to durable
+          // project memory. Fail closed until the current desktop state parses.
+          if (chatGptThreadMetadataSnapshot.availability !== 'fresh' || !chatGptVoiceSnapshot.available) {
+            return 'unverifiable';
+          }
+          const entry = chatGptThreadMetadata.get(candidate.sessionId);
+          const hint = entry?.projectHint;
+          const folderPath = hint?.pendingPath ?? hint?.assignedPath ?? hint?.path ?? null;
+          if (!folderPath) {
+            return 'not-associated';
+          }
+          return classifyProjectCodexSession({
+            folderPath,
+            candidates: [candidate],
+            metadata: chatGptThreadMetadata,
+            projectMetadataAvailable: true,
+            rolloutHeadersAvailable: true,
+          }).voice.state;
+        };
+        const sessionsDir = join(homedir(), '.codex', 'sessions');
+        if (existsSync(sessionsDir)) {
+          // Subagents are intentionally hidden below. Inspect a wider recent
+          // window first so a burst of implementation rollouts cannot crowd
+          // out the user's desktop/voice chat from this panel.
+          const files = await recentCodexRolloutFiles(96);
+
+          for (const file of files) {
+            try {
+              const summary = cachedCodexRolloutFileSummary(file);
+              const meta = summary?.meta ?? null;
+              const turn = summary?.turn ?? null;
+              const tokenEvent = summary?.tokenEvent ?? null;
+              // Subagent rollouts are implementation detail and would swamp the human
+              // session list. Their parent Codex app session remains visible.
+              if (!meta || isInternalContextSessionSource(meta.thread_source)) continue;
+              const sessionId = typeof meta.id === 'string'
+                ? meta.id
+                : typeof meta.session_id === 'string' ? meta.session_id : null;
+              if (!sessionId) continue;
+              const isDesktopVoice = meta.originator === 'Codex Desktop'
+                && meta.thread_source === 'realtime_voice';
+              const info = tokenEvent?.payload?.info ?? null;
+              const usedTokens = typeof info?.last_token_usage?.total_tokens === 'number'
+                ? info.last_token_usage.total_tokens
+                : null;
+              const windowSize = typeof (info?.model_context_window ?? meta.context_window) === 'number'
+                ? (info?.model_context_window ?? meta.context_window) as number
+                : null;
+              const hasUsageReading = usedTokens !== null && windowSize !== null && windowSize > 0;
+              // Voice rollouts commonly do not emit a token-count event. They
+              // still need a context row when ChatGPT records a project move;
+              // ordinary no-usage rollouts remain hidden to avoid turning this
+              // panel into a raw session-history dump.
+              if (!hasUsageReading && !isDesktopVoice) continue;
+              const usedPercent = hasUsageReading
+                ? Math.min(100, Math.round((usedTokens / windowSize) * 1000) / 10)
+                : null;
+              const capturedAt = tokenEvent?.timestamp ?? new Date(file.mtimeMs).toISOString();
+              const ageMs = now - new Date(capturedAt).getTime();
+              const cwd = turn?.cwd ?? meta.cwd ?? null;
+              const origin = classifyCodexSessionOrigin({
+                originator: meta.originator,
+                source: meta.source,
+                cwd,
+                threadSource: meta.thread_source,
+              });
+              const desktopMetadata = meta.originator === 'Codex Desktop' && typeof sessionId === 'string'
+                ? chatGptThreadMetadata.get(sessionId) ?? null
+                : null;
+              const voiceCandidate = isDesktopVoice
+                ? chatGptVoiceSnapshot.candidates.find((candidate) => candidate.sessionId === sessionId) ?? null
+                : null;
+              codexSessions.push({
+                sessionId,
+                sourceAgent: 'codex',
+                cwd,
+                initialCwd: meta.cwd ?? null,
+                projectDir: null,
+                threadSource: typeof meta.thread_source === 'string' ? meta.thread_source : null,
+                threadTitle: desktopMetadata?.threadTitle ?? null,
+                projectHint: desktopMetadata?.projectHint ?? null,
+                modelId: turn?.model ?? null,
+                modelName: turn?.model ?? (isDesktopVoice ? 'Codex Voice' : 'Codex'),
+                windowSize,
+                usedPercent,
+                remainingPercent: usedPercent === null ? null : Math.max(0, Math.round((100 - usedPercent) * 10) / 10),
+                usedTokens,
+                costUsd: null,
+                capturedAt,
+                ageMs,
+                ...origin,
+                originator: meta.originator ?? null,
+                voiceBindingState: voiceCandidate ? voiceBindingStateFor(voiceCandidate) : undefined,
+                navigation: resolveCodexSessionNavigation(origin),
+                // Codex rollout JSONL has no public foreground-window signal.
+                // Keep it as a recent record rather than claiming a live surface.
+                surfacePresence: 'not-applicable' as ContextSurfacePresence,
+                state: ageMs < 5 * 60_000 ? 'active' : ageMs < 6 * 60 * 60_000 ? 'idle' : 'stale',
+              });
+              if (codexSessions.length >= 24) break;
+            } catch { /* skip an unreadable rollout */ }
+          }
+        }
+
+        // A project-bound Voice conversation can be older than the recent 96
+        // rollout window, or have no token-count event at all. Add those
+        // records explicitly so a user who moved a Voice chat into a project
+        // can still find it in AI usage and continue that project's memory.
+        const displayedCodexSessionIds = new Set(
+          codexSessions
+            .map((session) => typeof session.sessionId === 'string' ? session.sessionId : null)
+            .filter((sessionId): sessionId is string => !!sessionId),
+        );
+        let addedProjectVoiceRows = 0;
+        for (const candidate of chatGptVoiceSnapshot.candidates
+          .filter((entry) => entry.originator === 'Codex Desktop' && entry.threadSource === 'realtime_voice')
+          .sort((left, right) => right.modifiedAtMs - left.modifiedAtMs)) {
+          if (displayedCodexSessionIds.has(candidate.sessionId)) continue;
+          const desktopMetadata = chatGptThreadMetadata.get(candidate.sessionId) ?? null;
+          if (!desktopMetadata?.projectHint) continue;
+          const cwd = candidate.latestTurnCwd ?? desktopMetadata.projectHint.appliedPath ?? null;
+          const origin = classifyCodexSessionOrigin({
+            originator: candidate.originator,
+            source: null,
+            cwd,
+            threadSource: candidate.threadSource,
+          });
+          const ageMs = Math.max(0, now - candidate.modifiedAtMs);
+          codexSessions.push({
+            sessionId: candidate.sessionId,
+            sourceAgent: 'codex',
+            cwd,
+            initialCwd: null,
+            projectDir: null,
+            threadSource: candidate.threadSource,
+            threadTitle: desktopMetadata.threadTitle,
+            projectHint: desktopMetadata.projectHint,
+            modelId: null,
+            modelName: 'Codex Voice',
+            windowSize: null,
+            usedPercent: null,
+            remainingPercent: null,
+            usedTokens: null,
+            costUsd: null,
+            capturedAt: new Date(candidate.modifiedAtMs).toISOString(),
+            ageMs,
+            ...origin,
+            originator: candidate.originator,
+            voiceBindingState: voiceBindingStateFor(candidate),
+            navigation: resolveCodexSessionNavigation(origin),
+            surfacePresence: 'not-applicable' as ContextSurfacePresence,
+            state: ageMs < 5 * 60_000 ? 'active' : ageMs < 6 * 60 * 60_000 ? 'idle' : 'stale',
+          });
+          displayedCodexSessionIds.add(candidate.sessionId);
+          addedProjectVoiceRows += 1;
+          if (addedProjectVoiceRows >= 24) break;
+        }
+
+        // The filesystem snapshot proves only when the usage was captured. For
+        // Orca/cmux it must agree with the live runtime before the UI treats a
+        // row as an open surface. Probe only rows that could be displayed; old
+        // history remains on disk without spending a CLI call every poll.
+        //
+        // Codex's rollout has no persisted Orca pane/session binding, but its
+        // origin can still say it came from Orca. Run the same single passive
+        // Orca status probe in that case so a stopped Orca cannot leave a
+        // falsely-current "Orca 플로팅" Codex row in the list.
+        const hasCodexOrcaSurface = codexSessions.some((session) => (
+          session.state !== 'stale'
+          && (session.surfaceKind === 'orca-floating' || session.surfaceKind === 'orca-worktree')
+        ));
+        // Codex's process state and the Claude/Orca/cmux probes are independent.
+        const hasCodexCliSession = codexSessions.some((session) => (
+          session.originator === 'codex-tui' && session.state !== 'stale'
+        ));
+        const [claudeSurfaceInspection, codexCliState] = await Promise.all([
+          inspectClaudeContextSurfacePresence(
+            claudeSnapshotRows
+              .filter(({ session }) => session.state !== 'stale')
+              .map(({ session, launchContext }) => ({ sessionId: session.sessionId, launchContext })),
+            { probeOrcaRuntimeWhenEmpty: hasCodexOrcaSurface },
+          ),
+          hasCodexCliSession ? readCodexTuiRuntimeState() : 'unverified' as const,
+        ]);
+        const claudeSessions = claudeSnapshotRows.map(({ session, launchContext }) => {
+          const runtimeFacts = claudeAgentRuntimeFacts(
+            claudeSurfaceInspection.agentInventory,
+            session.sessionId,
+          );
+          const metadata = readClaudeSessionMetadata(session.sessionId);
+          const nextConversation = nextClaudeConversation.get(session.sessionId);
+          const workroomId=launchContext?.agentstozWorkroomSessionId;
+          const automaticCompaction=isSafeContextSessionId(workroomId)
+            ?aiTerminalService.automaticCompactionOutcome(workroomId,session.sessionId)
+            :isSafeContextSessionId(session.sessionId)&&launchContext?.orcaPaneKey
+              ?orcaSavedCompactions.outcome(session.sessionId):externalClaudeCompactions.outcome(session.sessionId);
+          return {
+            ...session,
+            // What the dock reads to tell a /compact or /clear outcome (src/contextCommandOutcome.ts). Local API only.
+            ...(metadata?.lastCompaction ? { lastCompaction: metadata.lastCompaction } : {}),
+            ...(automaticCompaction ? { automaticCompaction } : {}),
+            ...(nextConversation ? { nextConversation } : {}),
+            // `projectDir` is the repository root, while `cwd` may legitimately
+            // be a subdirectory. Preserve the actual initial cwd so the UI does
+            // not report a project move just because Claude started in /src.
+            initialCwd: session.cwd ?? session.projectDir ?? null,
+            threadSource: null,
+            threadTitle: metadata?.threadTitle ?? null,
+            projectHint: metadata?.projectHint ?? null,
+            ...classifyClaudeSessionOrigin(launchContext, runtimeFacts),
+            navigation: resolveClaudeSessionNavigation(launchContext, runtimeFacts),
+            surfacePresence: claudeSurfaceInspection.presence.get(session.sessionId) ?? 'not-applicable',
+            // The Workroom its environment named: copy only (src/contextSessionCommandAvailability.ts), never a binding.
+            ...(isSafeContextSessionId(launchContext?.agentstozWorkroomSessionId)
+              ? { workroomSessionId: launchContext.agentstozWorkroomSessionId }
+              : {}),
+          };
+        });
+        for (const session of codexSessions) {
+          const automaticCompaction=isSafeContextSessionId(session.sessionId)
+            ?aiTerminalService.automaticCodexCompactionOutcome(session.sessionId)??externalCodexCompactions.outcome(session.sessionId):undefined;
+          if(automaticCompaction)session.automaticCompaction=automaticCompaction;
+          if (session.surfaceKind === 'orca-floating' || session.surfaceKind === 'orca-worktree') {
+            session.surfacePresence = unboundOrcaContextSurfacePresence(
+              claudeSurfaceInspection.orcaRuntimeState,
+            );
+          } else if (session.originator === 'codex-tui') {
+            session.surfacePresence = codexTuiSurfacePresence(codexCliState);
+          }
+        }
+
+        const sessions = [...claudeSessions, ...codexSessions].sort((a, b) => a.ageMs - b.ageMs);
+        return { sessions, captureInstalled: existsSync(dir), codexCaptureAvailable: existsSync(sessionsDir) };
+}
+
+/**
+ * The AI conversations open on this Mac for one registered project (src/projectOpenSessions.ts): the 「열린 AI 세션」 rows
+ * whose folder is this project or one of its linked worktrees. Null when this Mac could not read them — never a guess.
+ */
+async function agentsToZUseProjectOpenSessions(project: RegisteredUseProject) {
+  try {
+    const [snapshot, registered, worktrees] = await Promise.all([
+      readContextUsageSnapshot(),
+      loadPortsData() as Promise<Array<Record<string, unknown>>>,
+      readProjectWorktrees(project.canonicalPath).catch(() => [] as string[]),
+    ]);
+    const text = (value: unknown) => typeof value === 'string' ? value : null;
+    const projects = registered.flatMap(row => typeof row.id === 'string' && typeof row.name === 'string'
+      ? [{id: row.id, name: row.name, folderPath: text(row.folderPath), worktreePath: text(row.worktreePath), worktreeParentId: text(row.worktreeParentId)}] : []);
+    return projectOpenSessions({
+      projectId: project.projectId,
+      sessions: snapshot.sessions as unknown as ContextSession[],
+      projects,
+      worktreePaths: projectWorktreeFolders(project.canonicalPath, worktrees),
+      captureInstalled: snapshot.captureInstalled,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What runs in these worktrees right now, for the cleanup review and the removal's re-check (src/worktreeCleanupRules.ts):
+ * this app's running Workroom sessions, the dock's AI sessions that run now (not ones idle for hours), registered servers whose
+ * port listens, and any process listening on a port from inside the folder. `registered` names the worktrees that are a
+ * registered project card's folder. `complete` is false when one of them could not be read — then nothing is removed (unknown
+ * is not "not in use").
+ */
+async function worktreeUseEvidence(paths: readonly string[]) {
+  let complete = true;
+  const workrooms: string[] = [];
+  try {
+    for (const context of aiTerminalService.historySessions()) {
+      if (context.summary.state === 'running' && typeof context.cwd === 'string') workrooms.push(context.cwd);
+    }
+  } catch { complete = false; }
+  const openSessions: string[] = [];
+  try {
+    const snapshot = await readContextUsageSnapshot();
+    openSessions.push(...runningSessionFolders(snapshot.sessions as unknown as ContextSession[]));
+  } catch { complete = false; }
+  const servers: { folder: string; port: number }[] = [];
+  let registered: Set<string> = new Set();
+  try {
+    const rows = await loadPortsData() as Array<Record<string, unknown>>;
+    registered = worktreeRegisteredProjects(paths, rows);
+    const candidates = rows.filter(row => Number.isInteger(row.port));
+    if (candidates.length) {
+      const listening = await getListeningPortsSnapshot();
+      for (const row of candidates) {
+        if (!listening.has(row.port as number)) continue;
+        for (const folder of [row.worktreePath, row.folderPath]) if (typeof folder === 'string') servers.push({ folder, port: row.port as number });
+      }
+    }
+  } catch { complete = false; }
+  let listeners: string[] | null = null;
+  if (!IS_WIN) {
+    try { listeners = await listenerDirectories(args => runWorktreeLsof(LSOF_EXECUTABLE, args)); } catch { complete = false; }
+  }
+  return { byPath: worktreeUseReasons(paths, { workrooms, openSessions, servers, listeners }), complete, registered };
 }
 
 async function agentsToZUseProjectStatus(project: RegisteredUseProject) {
@@ -3045,14 +3880,15 @@ async function registerExistingAgentsToZUseProject(input: {workspaceRootId:strin
     }
     const registered=await readPortsFileStrict() as Array<PortRecord & {id:string;name:string;folderPath?:string}>;
     const prior=registered.find(port=>typeof port.folderPath==='string'&&(()=>{try{return realpathSync(port.folderPath)===canonical}catch{return false}})());
-    installProjectMentionAdapters(canonical);
-    if(prior)return {effect:'already-registered',project:{projectId:prior.id,projectName:prior.name,workspaceRoot:agentsToZUseWorkspaceRootResponse(root)}};
+    // What it wrote is read back from the files, so the reply names them instead of claiming the folder was untouched.
+    const changedFiles=trackProjectFileChanges(canonical,PROJECT_MENTION_FILES,()=>installProjectMentionAdapters(canonical));
+    if(prior)return {effect:'already-registered',changedFiles,project:{projectId:prior.id,projectName:prior.name,workspaceRoot:agentsToZUseWorkspaceRootResponse(root)}};
     const projectId=crypto.randomUUID();
     await savePortsData({basePorts:registered,ports:[{
       id:projectId,name:input.folderName,role:'managed',folderPath:canonical,
       category:'프로젝트',description:'AgentsToZ USE 채널에서 등록한 기존 폴더',
     } as PortRecord,...registered],source:'agentstoz-use-register-existing-project'});
-    return {effect:'registered-existing-project',project:{projectId,projectName:input.folderName,workspaceRoot:agentsToZUseWorkspaceRootResponse(root)}};
+    return {effect:'registered-existing-project',changedFiles,project:{projectId,projectName:input.folderName,workspaceRoot:agentsToZUseWorkspaceRootResponse(root)}};
   });
 }
 
@@ -3286,7 +4122,7 @@ async function reviewOpsMemoryCandidateUnwrapped(action:RemoteControlOpsReviewAc
 let agentsToZUseWorkroomNavigation: {
   nonce: string;
   targetId: string;
-  agent: 'codex' | 'claude' | 'hermes' | 'agy';
+  agent: 'codex' | 'claude' | 'hermes' | 'agy' | GenericAgentCliId;
   sessionId: string;
   expiresAt: number;
 } | {nonce: string; panel: 'ops'; expiresAt: number}
@@ -3388,6 +4224,23 @@ async function ensureOrcaReady(
   return { ok: true, error: '' };
 }
 
+// A delegated prompt must leave the person's active window and terminal alone.
+async function ensureOrcaReadyInBackground(cli: string): Promise<{ ok: boolean; error: string }> {
+  const ready = async (): Promise<boolean> => {
+    const status = await nodeOrcaRunJson(cli, ['status'], 1500);
+    return status.ok && status.result?.app?.running === true && status.result?.runtime?.reachable === true;
+  };
+  if (await ready()) return { ok: true, error: '' };
+  const launch = nodeSpawnSync('open', ['-g', '-a', 'Orca'], { stdio: 'pipe', timeout: 5000 });
+  if (launch.status === 0) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      if (await ready()) return { ok: true, error: '' };
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  }
+  return { ok: false, error: '현재 창을 유지하면서 Orca 연결을 준비하지 못했습니다.' };
+}
+
 /** repo add — 멱등 (이미 등록된 경로면 기존 repo 반환). 비 git 폴더면 명확한 안내. */
 async function orcaEnsureRepo(
   cli: string,
@@ -3433,6 +4286,7 @@ async function createOrcaFloatingTerminal(
   cli: string,
   title: string,
   initialCommand: string | null = null,
+  focus = true,
 ): Promise<{ ok: boolean; handle?: string; worktreeId?: string; hostPlatform?: string; error: string }> {
   const args = [
     'terminal', 'create',
@@ -3443,7 +4297,7 @@ async function createOrcaFloatingTerminal(
     // focus is explicit. Without this the terminal and agent start correctly,
     // but the previously selected project's tab stays in front and the launch
     // looks like it did nothing.
-    '--focus',
+    ...(focus ? ['--focus'] : []),
   ];
   const created = await nodeOrcaRunJsonRetry(cli, args, { attempts: 3, backoffMs: 700 });
   if (!created.ok) return { ok: false, error: `Orca Floating Terminal 생성 실패: ${created.error}` };
@@ -3564,13 +4418,14 @@ async function createOrcaWorktreeTerminal(
   title: string,
   worktreePath: string,
   initialCommand: string | null = null,
+  focus = true,
 ): Promise<{ ok: boolean; handle?: string; worktreeId?: string; hostPlatform?: string; error: string }> {
   const args = [
     'terminal', 'create',
     '--worktree', `path:${worktreePath}`,
     '--title', title,
     ...(initialCommand ? ['--command', initialCommand] : []),
-    '--focus',
+    ...(focus ? ['--focus'] : []),
   ];
   const created = await nodeOrcaRunJsonRetry(cli, args, { attempts: 3, backoffMs: 700 });
   if (!created.ok) return { ok: false, error: `Orca 워크트리 터미널 생성 실패: ${created.error}` };
@@ -3812,7 +4667,7 @@ function spawnWslTmux(bashCmd: string, title?: string): void {
  * 반환한다 — 강제 재실행이 자기 UI/서버를 죽여서 진행 중이던 요청이
  * "TypeError: Failed to fetch"로 끊기던 원인이다. dev.ts는 같은 이유로 이미
  * `-sTCP:LISTEN`을 쓰고 있었지만, 정작 stop/force-restart 경로에는 빠져 있었다. */
-async function getPidsByPort(port: number): Promise<string[]> {
+async function getPidsByPort(port: number, signal?: AbortSignal): Promise<string[]> {
   // 포트 값 검증 — Supabase 동기화 등 외부 데이터가 들어올 수 있으므로 인젝션 방지
   const p = Number(port);
   if (!Number.isInteger(p) || p < 1 || p > 65535) return [];
@@ -3823,6 +4678,7 @@ async function getPidsByPort(port: number): Promise<string[]> {
     const proc = spawn({
       cmd: ['netstat', '-ano'],
       stdout: 'pipe', stderr: 'pipe',
+      signal,
     });
     await proc.exited;
     const out = await new Response(proc.stdout).text();
@@ -3831,6 +4687,7 @@ async function getPidsByPort(port: number): Promise<string[]> {
     const proc = spawn({
       cmd: [LSOF_EXECUTABLE, '-ti', `:${p}`, '-sTCP:LISTEN'],
       stdout: 'pipe', stderr: 'pipe',
+      signal,
     });
     await proc.exited;
     const out = await new Response(proc.stdout).text();
@@ -4023,14 +4880,14 @@ async function launchBrowserVerified(cmd: string[], kind: BrowserLaunchKind): Pr
 // Bun.spawnSync가 throw하므로 이 경로가 API 서버 기동 자체를 막아서는 안 된다.
 function resolveClaudeThroughLoginShell(shell: string): string | null {
   try {
-    const result = Bun.spawnSync([shell, '-l', '-c', 'command -v claude'], {
+    const result = Bun.spawnSync([shell, '-l', '-c', 'which -a claude'], {
       env: { ...process.env },
       stdout: 'pipe',
       stderr: 'pipe',
     });
     if (!result.success) return null;
-    const candidate = (result.stdout.toString().trim().split(/\r?\n/)[0] ?? '').trim();
-    return candidate && existsSync(candidate) ? candidate : null;
+    const shims=aiCliShimDirectory(resolveAppDataDirFromEnvironment());
+    return result.stdout.toString().split(/\r?\n/).map(line=>line.trim()).find(path=>actualAiCli(path,shims))??null;
   } catch {
     return null;
   }
@@ -4153,6 +5010,7 @@ async function runClaudePrompt(
 // 어디에도 없다 → bare `agy`로 실행하면 "command not found"로 조용히 실패한다.
 // 그래서 실행 명령 문자열에 바이너리를 박아 넣을 때는 항상 절대경로로 해석해서 넣는다.
 const AGENT_BIN_CACHE = new Map<string, string>();
+let windowsStoreCodexRetryAt = 0;
 
 type AgentName = 'claude' | 'codex' | 'agy' | 'hermes';
 
@@ -4164,7 +5022,6 @@ const AGENT_BYPASS_FLAG: Record<AgentName, string> = {
   hermes: '',
 };
 
-type RunningHermesDesktop = { pid: number; executable: string; command: string };
 
 function runningHermesDesktops(): RunningHermesDesktop[] {
   if (process.platform !== 'darwin') return [];
@@ -4196,6 +5053,10 @@ function runningHermesDesktopForUserData(projectUserData: string): RunningHermes
   )) ?? null;
 }
 
+function runningHermesDesktopForLive(projectUserData:string) {
+  return selectLiveHermesDesktopReceiver(runningHermesDesktops(),projectUserData);
+}
+
 function installedHermesDesktopExecutable(): string | null {
   const running = runningHermesDesktop();
   if (running) return running.executable;
@@ -4221,33 +5082,7 @@ function readHermesProjectSessionCandidates(): HermesProjectSessionCandidatesSna
   let database: Database | null = null;
   try {
     database = new Database(databasePath, { readonly: true, create: false });
-    const rows = database.query(`
-      SELECT id, source, started_at, last_activity_at, cwd, git_repo_root,
-             profile_name, archived, hidden
-        FROM sessions
-       WHERE source = 'desktop'
-    `).all() as Array<{
-      id: string;
-      source: string;
-      started_at: number | null;
-      last_activity_at: number | null;
-      cwd: string | null;
-      git_repo_root: string | null;
-      profile_name: string | null;
-      archived: number | null;
-      hidden: number | null;
-    }>;
-    return { state: 'available', sessions: rows.map(row => ({
-      id: row.id,
-      source: row.source,
-      startedAt: row.started_at,
-      lastActivityAt: row.last_activity_at,
-      cwd: row.cwd,
-      gitRepoRoot: row.git_repo_root,
-      profileName: row.profile_name,
-      archived: row.archived,
-      hidden: row.hidden,
-    })) };
+    return { state: 'available', sessions: readHermesDesktopProjectSessions(database) };
   } catch {
     return { state: 'unavailable', sessions: [] };
   } finally {
@@ -4267,28 +5102,16 @@ async function verifyHermesDesktopRunning(
   projectUserData: string,
   childPid: number,
   timeoutMs = 30_000,
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const receiver = runningHermesDesktopForUserData(projectUserData);
-    try {
-      process.kill(childPid, 0);
-    } catch {
-      if (!receiver) return false;
-    }
-    try {
-      const port = hermesDashboardReadyPort(JSON.parse(readFileSync(readyFile, 'utf8')));
-      if (port && receiver) {
-        process.kill(receiver.pid, 0);
-        const status = await fetch(`http://127.0.0.1:${port}/api/status`, {
-          signal: AbortSignal.timeout(1_000),
-        });
-        if (status.ok) return true;
-      }
-    } catch { /* wait for Hermes' atomic {port} receipt and live backend */ }
-    await Bun.sleep(250);
-  }
-  return false;
+): Promise<HermesDesktopLaunchVerdict> {
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  return waitForHermesDesktopLaunch({
+    receiptPort: () => { try { return hermesDashboardReadyPort(JSON.parse(readFileSync(readyFile, 'utf8'))); } catch { return null; } },
+    receiverPid: () => runningHermesDesktopForUserData(projectUserData)?.pid ?? null,
+    childAlive: () => alive(childPid),
+    pidAlive: alive,
+    backendAnswers: async port => (await fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(1_000) })).ok,
+    now: () => Date.now(), sleep: ms => Bun.sleep(ms), timeoutMs,
+  });
 }
 
 function unwrapWindowsAgentShim(shimPath: string, name: AgentName): string | null {
@@ -4344,7 +5167,7 @@ async function verifyOrcaAgentStarted(cli: string, handle: string): Promise<{ ok
  *  PATH에 우연히 들어온 npm shim을 믿지 않고 실제 실행 파일을 찾아 반환한다. */
 function resolveAgentBin(name: AgentName): string {
   const cached = AGENT_BIN_CACHE.get(name);
-  if (cached) return cached;
+  if (cached && (process.platform !== 'win32' || name !== 'codex' || existsSync(cached))) return cached;
   if (process.platform === 'win32') {
     const appData = process.env.APPDATA ?? '';
     const localAppData = process.env.LOCALAPPDATA ?? '';
@@ -4383,9 +5206,18 @@ function resolveAgentBin(name: AgentName): string {
         }
       }
     }
+    if (name === 'codex' && Date.now() >= windowsStoreCodexRetryAt) {
+      const packagedCodex = resolveWindowsStoreCodexExecutable();
+      if (packagedCodex) {
+        AGENT_BIN_CACHE.set(name, packagedCodex);
+        return packagedCodex;
+      }
+      windowsStoreCodexRetryAt = Date.now() + 30_000;
+    }
     return name;
   }
   const home = homedir();
+  const aiShims=aiCliShimDirectory(APP_DATA_DIR);
   const candidates = [
     ...(name === 'codex' ? [
       '/Applications/ChatGPT.app/Contents/Resources/codex',
@@ -4398,13 +5230,12 @@ function resolveAgentBin(name: AgentName): string {
     `${home}/.npm-global/bin/${name}`,
     `${home}/.volta/bin/${name}`,
   ];
-  let found = candidates.find((p) => existsSync(p)) ?? null;
+  let found = candidates.find(p=>actualAiCli(p,aiShims)) ?? null;
   if (!found) {
     // login shell 폴백 — 사용자 프로파일(PATH 확장)을 로드한 뒤 탐색
     try {
-      const r = nodeSpawnSync('zsh', ['-lc', `command -v ${name}`], { encoding: 'utf-8', timeout: 5000 });
-      const p = ((r.stdout ?? '').toString().trim().split('\n')[0] ?? '').trim();
-      if (p && existsSync(p)) found = p;
+      const r = nodeSpawnSync('zsh', ['-lc', `which -a ${name}`], { encoding: 'utf-8', timeout: 5000 });
+      found=String(r.stdout??'').split(/\r?\n/).map(path=>path.trim()).find(path=>actualAiCli(path,aiShims))??null;
     } catch { /* ignore — bare 이름으로 폴백 */ }
   }
   if (found) {
@@ -4427,6 +5258,41 @@ function resolveAgentBin(name: AgentName): string {
  */
 function hermesCliPath(): string | null {
   return hermesCliPathFromResolved(resolveAgentBin('hermes'));
+}
+
+/**
+ * Where AgentsToZ's shared instructions live in this person's own AI config (src/agentInstructionsConsent.ts).
+ * `hermes`: the resolved Hermes CLI. New copies go to Hermes only when it is really there; removal and status also look in
+ * Hermes homes left behind. A profile folder that cannot be listed leaves the default and active homes; it stops no sync.
+ */
+function agentInstructionHomes(hermes: string | null = hermesCliPath()): AgentInstructionHomes {
+  const home = homedir();
+  let configured: string[] = [];
+  try { configured = configuredHermesInvocationHomes(home, process.env.HERMES_HOME); } catch { /* unreadable ~/.hermes/profiles */ }
+  return {
+    home,
+    hermesHome: hermes ? join(home, ".hermes") : null,
+    hermesHomes: hermes ? configured : [],
+    existingHermesHomes: existingHermesHomes([join(home, ".hermes"), process.env.HERMES_HOME, ...configured]),
+  };
+}
+
+/**
+ * Whether the integration may be written on an agy launch or an AI connect. Reading the decision looks only at files on disk
+ * (a grandfathered block is found through the existing Hermes homes), so it resolves no Hermes CLI: a miss there is never
+ * cached and costs a blocking login-shell lookup (resolveAgentBin).
+ */
+function agentInstructionsIntegrationAllowedHere(): boolean {
+  return agentInstructionsIntegrationAllowed(APP_DATA_DIR, agentInstructionHomes(null));
+}
+
+/** The Hermes adapter writes the shared block into SOUL.md too; it carries only what the person agreed to. One CLI lookup per call. */
+function hermesAdapterOptions() {
+  const hermes = hermesCliPath();
+  return {
+    hermesCliPath: hermes,
+    outputStyle: outputStyleSectionsFor(resolveAgentInstructionsConsent(APP_DATA_DIR, agentInstructionHomes(hermes))),
+  };
 }
 
 const HERMES_PROFILE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -4498,12 +5364,23 @@ function agentCliForWindowsCmd(name: AgentName, bypass: boolean): string | null 
   return buildWindowsCmdAgentCommand(name, resolved, bypass);
 }
 
-/** 에이전트 실행 명령 문자열 (절대경로 + bypass 플래그) */
-function agentCli(name: AgentName, bypass: boolean): string {
+/** 에이전트 실행 명령 문자열 (절대경로 + bypass 플래그). promptArgs는 첫 메시지(`-- <요청>`)로 맨 뒤에 붙는다.
+ *  firstEffort는 그 첫 요청에 계획한 강도다(externalLaunchEffortLevel). 실행 플래그를 넣을지는 CLI가 실제로 도는 셸에서
+ *  래퍼가 정한다(externalFirstEffortArgs) — 이 사이드카의 환경은 Orca 셸과 다를 수 있다. */
+function agentCli(name: AgentName, bypass: boolean, promptArgs?: readonly string[], firstEffort?: WorkroomEffortLevel | null,
+  /** Hermes 실행 종류 (src/hermesExternalLaunch.ts): `chat -m <model> --provider <provider>`, right after the executable. */
+  launchArgs: readonly string[] = []): string {
   const executable = resolveAgentBin(name);
   const bin = shQuoteIfNeeded(executable);
-  const command = bypass ? `${bin} ${AGENT_BYPASS_FLAG[name]}` : bin;
+  const command = withHermesExternalArgs(bypass ? `${bin} ${AGENT_BYPASS_FLAG[name]}` : bin, launchArgs);
   return externalCliEffortCommand({agent:name,executable,command,appDataDir:APP_DATA_DIR,platform:process.platform,
+    launcher:externalCliEffortLauncher(process.execPath,import.meta.dir,IS_BUNDLED_API_SIDECAR),
+    ...(promptArgs?.length ? {trailingArgs:promptArgs} : {}),...(firstEffort ? {firstEffort} : {})});
+}
+
+/** A Herdr-app tab's agent line inside the 「에포트 자동」 host (src/herdrAppLaunch.ts `herdrAppAgentArgv`). macOS only, like the app. */
+function herdrAppEffortLine(name: AgentName, command: string): string {
+  return externalCliEffortCommand({agent:name,executable:resolveAgentBin(name),command,appDataDir:APP_DATA_DIR,platform:process.platform,
     launcher:externalCliEffortLauncher(process.execPath,import.meta.dir,IS_BUNDLED_API_SIDECAR)});
 }
 
@@ -4511,10 +5388,15 @@ function agentCli(name: AgentName, bypass: boolean): string {
  * POSIX single quotes used by zsh/tmux. Fail before opening a terminal when
  * discovery did not prove an executable path, rather than reporting a fake
  * successful launch for a bare command that cmd.exe cannot resolve. */
-function terminalAgentCli(name: AgentName, bypass: boolean): string {
-  if (!IS_WIN) return agentCli(name, bypass);
+function terminalAgentCli(name: AgentName, bypass: boolean, launchArgs: readonly string[] = []): string {
+  if (!IS_WIN) return agentCli(name, bypass, undefined, undefined, launchArgs);
+  // planHermesExternalLaunch refuses a variant on Windows first; never drop one silently here.
+  if (launchArgs.length) throw new Error('Windows 외부 터미널은 아직 Hermes 실행 종류를 받지 않습니다.');
   const command = agentCliForWindowsCmd(name, bypass);
-  if (command) return command;
+  // The same effort host as a macOS window, on ConPTY (src/cliEffortWindows.ts): the host decides per request, and with
+  // 「에포트 자동」 off it only passes keystrokes through.
+  if (command) return windowsEffortCliCommand({appDataDir: APP_DATA_DIR, agent: name, executable: resolveAgentBin(name), command, trailing: []},
+    externalCliEffortLauncher(process.execPath, import.meta.dir, IS_BUNDLED_API_SIDECAR));
   if (name === 'hermes') throw new Error(HERMES_CLI_NOT_FOUND_MESSAGE);
   throw new Error(`${name} CLI 실행 파일을 찾을 수 없습니다. 설치 후 AgentsToZ를 다시 시작해주세요.`);
 }
@@ -4705,7 +5587,7 @@ const GITHUB_WORKFLOW = process.env.PORTMGR_GITHUB_WORKFLOW || 'build-windows.ym
 
 function currentCheckoutOriginRemote(): string {
   try {
-    const result = Bun.spawnSync(['git', 'remote', 'get-url', '--push', 'origin'], {
+    const result = Bun.spawnSync([GIT_PATH, 'remote', 'get-url', '--push', 'origin'], {
       cwd: import.meta.dir,
       stdout: 'pipe',
       stderr: 'pipe',
@@ -4765,14 +5647,101 @@ function resolveGitHubCliPath(): string | null {
 // Windows: %APPDATA%\com.portmanager.portmanager
 // Linux/AWS Ubuntu: ${XDG_CONFIG_HOME:-~/.config}/com.portmanager.portmanager
 const APP_DATA_DIR = resolveAppDataDirFromEnvironment();
+const DIAGNOSTIC_STARTED_AT = Date.now();
+// 외부 AI 서비스 스위치: off by default and paused after every restart. Owner changes need Main's proof, signed with a key
+// Main hands over once on the verified computer-use link (never env, argv or a file); without it view and OFF still work.
+const externalAiVerifier=new ExternalAiOwnerProofVerifier(null);
+const externalAiRuntime=createExternalAiRuntime({appDataDir:APP_DATA_DIR,platform:process.platform,
+  secrets:bunExternalAiSecrets(),verifier:externalAiVerifier,adapters:{jev:createJevConnectionAdapter(),tavily:createTavilyConnectionAdapter()}});
+const tavilySearch = new TavilySearch(APP_DATA_DIR, externalAiRuntime);
+const liveHandsPreview = process.env.AGENTSTOZ_LIVE_HANDS_PREVIEW === '1'
+  ? createLiveHandsPreview({
+    decide:createJevPreviewDecision(externalAiRuntime),voice:true,
+    jevReady:()=>externalAiRuntime.effective('jev')&&externalAiRuntime.hasReadyKey('jev'),
+  })
+  : undefined;
+if (liveHandsPreview) {
+  console.log(liveHandsPreview.link(`http://127.0.0.1:${Number(process.env.API_PORT) || 3001}`));
+}
+
+const jevEffort = createJevEffort(externalAiRuntime);
+void requestExternalAiOwnerKey(inheritedComputerUseMainLink,{bundled:IS_BUNDLED_API_SIDECAR,platform:process.platform})
+  .then(key=>{if(key)externalAiVerifier.setKey(key);});
 // 「휴대폰 알림」: per Mac, OFF by default; handed to AgentsToZ Screen (macOS only), which signs and sends through the screen-push relay.
 const weeklyUsagePushHost=process.platform==='darwin'?new WeeklyUsagePushHost({root:join(APP_DATA_DIR,'weekly-usage'),
   screenStatusPath:join(homedir(),'Library','Application Support','AgentsToZ Screen','status.json'),log:message=>console.warn(message)}):null;
-const weeklyUsageHost=new WeeklyUsageHost({appDataDir:APP_DATA_DIR,home:homedir(),python:Bun.which('python3'),available:provider=>provider==='claude'?!!CLAUDE_PATH:!!Bun.which('agy'),codex:()=>getLiveCodexRateLimits(false),...(weeklyUsagePushHost?{alerts:weeklyUsagePushHost}:{})});
+// 「워크룸 알림」: per Mac, OFF by default, macOS only; notify-policy decisions handed to AgentsToZ Screen (kind workroom-activity).
+const workroomPushHost=process.platform==='darwin'?new WorkroomPushHost({root:join(APP_DATA_DIR,'workroom-push'),
+  screenStatusPath:join(homedir(),'Library','Application Support','AgentsToZ Screen','status.json'),log:message=>console.warn(message),
+  label:async targetId=>basename(realpathSync((await resolveAiTerminalRegisteredTarget(targetId)).cwd)),
+  // Someone at this Mac who already looked (or answered) is not buzzed on the phone too (wr-paseo-gap).
+  presence:{graceMs:WORKROOM_PUSH_PRESENCE_GRACE_MS,idleLimitSeconds:WORKROOM_PUSH_PRESENCE_IDLE_S,humanIdleSeconds:macHumanIdleSeconds}}):null;
+// 「AI가 답을 기다릴 때」 on this Mac by default, told from here (the page's loop pauses while hidden) and shown by the app (mac_notify.rs).
+const deviceNotifyMacHost=process.platform==='darwin'?new DeviceNotifyMacHost({root:join(APP_DATA_DIR,'device-notify'),log:message=>console.warn(message),
+  label:async targetId=>{const port=(await loadPortsData() as Array<{id?:unknown;name?:unknown}>).find(item=>item.id===targetId);
+    return typeof port?.name==='string'&&port.name.trim()?port.name:basename(realpathSync((await resolveAiTerminalRegisteredTarget(targetId)).cwd));}}):null;
+/**
+ * Claude's weekly figure from the CLI's own `/usage` report (src/claudeUsageReport.ts) when the status-line hook has none —
+ * a Mac that keeps its own status line otherwise never shows a Claude figure on the dock or the phone. The key is the
+ * account and a digest of the login it holds, so a changed login never shows the previous login's figure. A local slash
+ * command, no model turn; neutral settings (--safe-mode), no session file, 30 s at most, one at a time (the cache).
+ */
+const claudeUsageReports=new ClaudeUsageReportCache({run:async key=>{
+  const accountId=key.slice(0,key.indexOf('\n'));
+  const account=cliAccountManager.claudeUsageReportEnvironment(accountId);
+  if(!CLAUDE_PATH||!account)throw Error('Claude CLI를 확인하지 못했습니다.');
+  const proc=Bun.spawn([CLAUDE_PATH,'--safe-mode','-p','--no-session-persistence','--model','haiku','--tools',''],{cwd:account.cwd,
+    env:{...account.env,...(IS_WIN?{}:{PATH:'/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin'})},stdin:Buffer.from('/usage'),stdout:'pipe',stderr:'ignore'});
+  const timer=setTimeout(()=>proc.kill(),30_000);
+  try{const text=await new Response(proc.stdout).text();await proc.exited;if(proc.exitCode!==0)throw Error('Claude /usage를 읽지 못했습니다.');return text.slice(0,65_536);}
+  finally{clearTimeout(timer);}
+}});
+function claudeUsageReportKey(accountId:string){
+  const identity=cliAccountManager.claudeUsageSource(accountId)?.identity;
+  // No login digest (signed out, or an account this Mac does not have): nothing to read, and no CLI is started.
+  return identity?`${accountId}\n${identity}`:null;
+}
+function claudeUsageReport(accountId:string){
+  const key=claudeUsageReportKey(accountId);
+  return key?claudeUsageReports.peek(key):null;
+}
+const weeklyUsageHost=new WeeklyUsageHost({appDataDir:APP_DATA_DIR,home:homedir(),python:()=>macSafePythonCommand(Bun.which('python3')),
+  developerToolsMissing:()=>!macDeveloperTools.present(),available:provider=>provider==='claude'?!!CLAUDE_PATH:!!Bun.which('agy'),codex:()=>getLiveCodexRateLimits(false),grok:()=>readGrokBotWeeklyUsage(homedir()),claudeReport:()=>claudeUsageReport(HOST_CLI_ACCOUNT_ID),...(weeklyUsagePushHost?{alerts:weeklyUsagePushHost}:{}),...(workroomPushHost?{workroomAlerts:workroomPushHost}:{}),...(process.platform==='darwin'?{banner:new DeviceNotifyBannerHost()}:{}),...(deviceNotifyMacHost?{macNotices:deviceNotifyMacHost}:{})});
 // A connected Mac gets the current hook (and with it the dock's Claude context capture) without reconnecting.
+const workroomWeeklyUsage=new WorkroomWeeklyUsageReader({appDataDir:APP_DATA_DIR,bindings:()=>aiTerminalService.weeklyUsageCaptureBindings(),connected:b=>weeklyUsageHost.workroomCaptureConnected(b.configDirectory)});
+// A Claude account's figure from wherever its CLI last ran (terminal, IDE, Workroom), not only from a live Workroom.
+const claudeAccountUsage=new ClaudeAccountUsageReader({appDataDir:APP_DATA_DIR,source:id=>cliAccountManager.claudeUsageSource(id),connected:dir=>weeklyUsageHost.workroomCaptureConnected(dir)});
+const claudeAccountWeekly=(id:string)=>{
+  const observed=latestClaudeAccountUsage(workroomWeeklyUsage.status('claude',id),claudeAccountUsage.status(id));
+  if(observed.buckets.length)return observed;
+  const report=withClaudeUsageReport(observed,claudeUsageReport(id));
+  const key=claudeUsageReportKey(id);
+  return !report.buckets.length&&key&&claudeUsageReports.checking(key)?{...report,reportChecking:true}:report;
+};
+function agyAccountWeekly(id:string){
+  const home=cliAccountManager.agyUsageHome(id);
+  return home?weeklyUsageHost.agyAccountStatus(home,id!==HOST_CLI_ACCOUNT_ID):null;
+}
+function usageAccountGroups(agent:CliAccountAgent){
+  const items=cliAccountManager.list(agent);
+  return weeklyAccountGroups(items,cliAccountManager.aliases(agent,items),cliAccountManager.defaults(agent,[]).mac);
+}
+async function codexAccountUsage(accountId:string){
+  try{
+    const result=await cliAccountManager.readCodexUsage(accountId,(executable,account)=>readResolvedCodexRateLimits(executable,account));
+    const buckets=weeklyBuckets('codex',result.rateLimits).map(bucket=>({...bucket,resetsAt:bucket.resetsAt!==null&&bucket.resetsAt>0?bucket.resetsAt:null}));
+    return {accountId,state:buckets.length?'ready' as const:'no-weekly' as const,buckets,checkedAt:result.checkedAt,session:pickSessionWindow(result.rateLimits),monthly:pickMonthlyWindow(result.rateLimits)};
+  }catch{return {accountId,state:'unavailable' as const,buckets:[],checkedAt:null};}
+}
+// 「계정별 주간 잔여」 and the phone's 사용량 tab read the same accounts through one Codex cache.
+const accountUsageReader=createAccountUsageReader({groups:usageAccountGroups,claude:claudeAccountWeekly,codex:codexAccountUsage,agy:agyAccountWeekly});
 weeklyUsageHost.upgradeHook();
 // Reads by itself every 5 minutes only while the switch is on; off costs one small file read.
 weeklyUsagePushHost?.start(()=>weeklyUsageHost.status());
+// Reads the in-memory activity log once a second only while 「워크룸 알림」 is on.
+workroomPushHost?.start({activityEvents:after=>aiTerminalService.activityEvents(after)});
+// Reads the same log once a second only while this Mac tells about questions (the page said so; nothing before it did).
+deviceNotifyMacHost?.start({activityEvents:after=>aiTerminalService.activityEvents(after)});
 const remoteProjectCreateReceipts = new FileProjectLaunchReceiptStore(APP_DATA_DIR);
 const remoteProjectCreation = new ProjectCreationCoordinator(remoteProjectCreateReceipts);
 const memorySaveDispatcher = new MemorySaveDispatcher();
@@ -4780,6 +5749,7 @@ const memorySessionStore = new MemorySessionStore(join(APP_DATA_DIR, "memory-ses
 const whatISaidPromptOrigins = new WhatISaidPromptOriginRegistry(APP_DATA_DIR);
 const promptGuideStore = new PromptGuideStore({ appDataDir: APP_DATA_DIR });
 const userProfileHost = new UserProfileHost({ appDataDir: APP_DATA_DIR,
+  community: (operation, args) => agentDialogueHost.userProfileCommunity(operation, args),
   registeredProjects: userProfileRegisteredProjects, resolveProject: userProfileResolveProject });
 const orchestrationMissionTestKeyProvider = ORCHESTRATION_MISSION_TEST_KEY_HEX === undefined
   ? undefined
@@ -4834,18 +5804,23 @@ const LAST_VISITS_FILE = join(APP_DATA_DIR, "last-visits.json");
 const PORTAL_DATA_FILE = join(APP_DATA_DIR, "portal.json");
 const commonMemoryService=createCommonMemoryService(sharedMentionClient);
 const commonMemoryProjectManager=createCommonMemoryProjectManager({
-  appDataDir:APP_DATA_DIR,roots:agentsToZUseWorkspaceRoots,sources:id=>commonMemoryService.projectSources(id),
+  appDataDir:APP_DATA_DIR,roots:agentsToZUseWorkspaceRoots,sources:(id,source)=>source?commonMemoryService.longTermProjectSources(id):commonMemoryService.projectSources(id),
   async inventory(){
-    const ports=(await readPortsFileStrict() as MetaMemoryRegisteredPort[]).filter(p=>p.folderPath&&(IS_WIN?/^(?:[A-Za-z]:[\\/]|\\\\)/.test(p.folderPath):p.folderPath.startsWith('/')));
+    const ports=(await readPortsFileStrict() as Array<MetaMemoryRegisteredPort&Parameters<typeof githubRepositoryUrls>[0]>).filter(p=>p.folderPath&&(IS_WIN?/^(?:[A-Za-z]:[\\/]|\\\\)/.test(p.folderPath):p.folderPath.startsWith('/')));
     if(ports.length>256)throw new CommonMemoryError('COMMON_MEMORY_BUDGET_EXCEEDED','이 기기의 등록 프로젝트가 조회 한도를 넘습니다. 등록 목록을 확인하세요.');
     const result:import('./src/commonMemoryProjects').CommonMemoryLocalProject[]=[];
-    for(let offset=0;offset<ports.length;offset+=8){result.push(...await Promise.all(ports.slice(offset,offset+8).map(async row=>{let githubUrl:string|null=null,memoryId:string|null=null,available=true;try{const identity=await detectProjectMemoryIdentity(row.folderPath!);memoryId=identity.config?.memoryId??null;const proc=Bun.spawn([GIT_PATH,'remote','get-url','origin'],{cwd:row.folderPath,stdout:'pipe',stderr:'ignore'});const timer=setTimeout(()=>proc.kill(),2000);const text=await new Response(proc.stdout).text();await proc.exited;clearTimeout(timer);githubUrl=normalizeGitHubRepositoryUrl(text.trim());}catch{available=false;}return {id:row.id,memoryId,githubUrl,available};})));}
+    for(let offset=0;offset<ports.length;offset+=8){
+      result.push(...await Promise.all(ports.slice(offset,offset+8).map(row=>
+        readCommonMemoryProjectRegistration({...row,folderPath:row.folderPath!},async folderPath=>
+          (await detectProjectMemoryIdentity(folderPath)).config?.memoryId??null,GIT_PATH),
+      )));
+    }
     return result;
   },
   lease:(root,task)=>withAgentsToZUseWorkspaceLease(root,'common memory projects parent reservation',task),
   async clone(url,path){const proc=Bun.spawn([GIT_PATH,'clone','--',url,path],{stdout:'ignore',stderr:'pipe',env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_ASKPASS:'',SSH_ASKPASS:''}});const errors=new Response(proc.stderr).text();const timer=setTimeout(()=>proc.kill('SIGKILL'),40_000);try{await proc.exited;await errors;if(proc.exitCode!==0)throw new CommonMemoryError('COMMON_MEMORY_CLONE_FAILED','GitHub 접근 권한·연결을 확인한 뒤 같은 추가 요청으로 다시 시도하세요.');}finally{clearTimeout(timer);}},
-  async restore(path,member,assertActive,scopeId){const service=createCommonMemoryService(sharedMentionClient,assertActive);await withManagedWorkspaceLease(path,'restore common memory member',async()=>{
-    const cloud=await service.projectSources((activeCommonProjectGroup.getStore())!);
+  async restore(path,member,assertActive,scopeId,source){const service=createCommonMemoryService(sharedMentionClient,assertActive);await withManagedWorkspaceLease(path,'restore common memory member',async()=>{
+    const cloud=source?await service.longTermProjectSources(member.memoryId):await service.projectSources((activeCommonProjectGroup.getStore())!);
     if(cloud.scopeId!==scopeId||!cloud.projects.some((p:any)=>p.memoryId===member.memoryId&&p.revisionId===member.revisionId&&p.githubUrl&&normalizeGitHubRepositoryUrl(p.githubUrl)===member.githubUrl))throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','Clone 중 원본 기억·GitHub 주소가 바뀌었습니다. 현재 프로젝트를 보존하고 계획을 다시 확인하세요.');
     const own=detectProjectMemory(path);if(own.config&&own.config.memoryId!==member.memoryId)throw new CommonMemoryError('COMMON_MEMORY_PROJECT_CONFLICT','저장소의 기존 장기기억 ID가 원본과 다릅니다. 기존 기억을 보존했습니다.');
     assertActive();initializeProjectMemory({folderPath:path,projectName:member.name,agent:'codex',autoBackup:true,memoryId:member.memoryId});
@@ -4858,8 +5833,10 @@ const commonMemoryProjectManager=createCommonMemoryProjectManager({
   });},
   async register(path,name,projectId,memoryId,githubUrl){
     const ports=await readPortsFileStrict() as MetaMemoryRegisteredPort[];
-    if(ports.some(p=>p.folderPath&&(()=>{try{return realpathSync(p.folderPath)===realpathSync(path)}catch{return false}})()))return;
+    const existing=ports.find(p=>p.folderPath&&(()=>{try{return realpathSync(p.folderPath)===realpathSync(path)}catch{return false}})());
+    if(existing&&existing.id!==projectId)throw new CommonMemoryError('COMMON_MEMORY_PROJECT_CONFLICT','가져오는 동안 이 폴더가 다른 프로젝트로 등록됐습니다. 등록 목록을 확인하세요.');
     if(detectProjectMemory(path).config?.memoryId!==memoryId)throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','등록 직전 기억 계보가 변경됐습니다.');
+    if(existing)return;
     await savePortsData({basePorts:ports,ports:[{id:projectId,name,role:'managed',folderPath:path,githubUrl,githubUrls:[githubUrl],category:'프로젝트'} as PortRecord,...ports],source:'common-memory-projects-add'});
     invalidateAgentsToZUseProjects();
   },
@@ -4923,14 +5900,23 @@ const controlProfileHost = createControlProfileHost({
   deviceRecall:query=>deviceOperatingMemoryHost?.store.recall(query)??[],
 });
 
-const communityComponentIdentity=inheritedComputerUseMainLink?new NativeCommunityComponentIdentity(inheritedComputerUseMainLink):undefined;
-const communityAdapterAuthorization=inheritedComputerUseMainLink?new CommunityAdapterAuthorization(inheritedComputerUseMainLink):undefined;
+// The screen read only picks the sentence for Control's signing refusal (a locked Mac); it gates nothing. The anchor status
+// read is injected so the portal-reachable identity module has no value path to the anchor core.
+const communityComponentMainLink=inheritedComputerUseMainLink??inheritedWindowsCommunityMainLink;
+const communityIdentityMainLink=inheritedCommunityIdentityMainLink??inheritedWindowsCommunityMainLink;
+const communityComponentIdentity=communityIdentityMainLink?new NativeCommunityComponentIdentity(communityIdentityMainLink,undefined,undefined,createMacScreenLockProbe(),readCommunityAnchorStatus):undefined;
+const communityAdapterAuthorization=communityComponentMainLink?new CommunityAdapterAuthorization(communityComponentMainLink):undefined;
 let activeCommunityMobileIdentity:NativeCommunityMobileIdentity|undefined;
-const communityControlTransport=communityComponentIdentity?new AuthenticatedCommunityTransport(APP_DATA_DIR,communityComponentIdentity,createBunCommunityRelaySockets(),true):undefined;
+// The direct (Tailscale) route rides under the same transport, ledger and identity (src/communityDirectRoute.ts): it is
+// tried only for a peer that sealed an offer over the relay, and AGENTSTOZ_COMMUNITY_DIRECT=off leaves the relay alone.
+const communityControlTransport=communityComponentIdentity?new AuthenticatedCommunityTransport(APP_DATA_DIR,communityComponentIdentity,createBunCommunityRelaySockets(),true,Date.now,
+  process.env.AGENTSTOZ_COMMUNITY_DIRECT==='off'?undefined:createTailnetDirectNetwork()):undefined;
 const agentDialogueHost = new AgentDialogueHost({
   appDataDir:APP_DATA_DIR,
-  ...(communityControlTransport?{controlTransport:communityControlTransport,trustedTeamsDispatcher:(request,from,controlId)=>remoteTeams().dispatch(request,from,controlId)}:{}),
+  ...(communityControlTransport?{controlTransport:communityControlTransport,trustedTeamsDispatcher:async(request,from,controlId)=>(await remoteTeams()).dispatch(request,from,controlId)}:{}),
   communityDirectory:process.platform==='darwin'?createViewerCommunityPublisher(APP_DATA_DIR):undefined,
+  platform:communityDevicePlatform(process.platform)??undefined,
+  seatOf:deviceId=>communitySeatNumber(deviceId),
   identity:()=>{
     // Called on every control/community poll tick: the light check only (no memory snapshot, see sharedProfileId).
     const profileId=controlProfileHost.store.sharedProfileId();
@@ -4966,16 +5952,32 @@ const agentDialogueHost = new AgentDialogueHost({
   rpc:async(operation,profileId,deviceId,secret,args)=>{
     const {url,serviceRoleKey}=loadDesktopSupabaseProxyTarget();
     const client=createClient(url,serviceRoleKey,{auth:{persistSession:false,autoRefreshToken:false}});
+    const profileOperation=operation.startsWith('profile-'),seatOperation=operation.startsWith('seat:');
+    const hallScheduleOperation=operation.startsWith('hall-schedule:');
     // A stalled fetch (sleep/wake, captive Wi-Fi) must not hold the control mailbox poll forever.
-    const {data,error}=await client.rpc('portmgr_agent_dialogue_call',{
-      p_operation:operation,p_profile_id:profileId,p_device_id:deviceId,p_secret:secret,p_args:args,
-    }).abortSignal(AbortSignal.timeout(15_000));
+    const {data,error}=await client.rpc(profileOperation?'portmgr_user_profile_call':seatOperation?'portmgr_community_seat_call':hallScheduleOperation?'portmgr_hall_report_schedule_call':'portmgr_agent_dialogue_call',{
+      p_operation:profileOperation?operation.slice('profile-'.length):seatOperation?operation.slice('seat:'.length):hallScheduleOperation?operation.slice('hall-schedule:'.length):operation,
+      p_profile_id:profileId,p_device_id:deviceId,p_secret:secret,p_args:args,
+    }).abortSignal(AbortSignal.timeout(profileOperation||seatOperation||hallScheduleOperation?5_000:15_000));
     if(error){
+      if(profileOperation)throw new UserProfileError(/^USER_PROFILE_[A-Z_]+$/.test(error.message)?error.message:'USER_PROFILE_COMMUNITY_UNAVAILABLE');
+      if(seatOperation){
+        if(error.code==='PGRST202'||error.code==='42883')throw new AgentDialogueHostError('COMMUNITY_SEAT_SCHEMA_UPGRADE_REQUIRED','자리·선임 DB 마이그레이션이 아직 적용되지 않았습니다.');
+        throw new AgentDialogueHostError(/^COMMUNITY_SEAT_[A-Z_]+$/.test(error.message)?error.message:'COMMUNITY_SEAT_REMOTE_FAILED',
+          /^COMMUNITY_SEAT_[A-Z_]+$/.test(error.message)?error.message:'자리·선임 정보를 읽지 못했습니다.');
+      }
+      if(hallScheduleOperation){
+        if(error.code==='PGRST202'||error.code==='42883')throw new AgentDialogueHostError('HALL_REPORT_SCHEDULE_SCHEMA_REQUIRED','전체방 업무보고 일정 DB가 아직 준비되지 않았습니다.');
+        const code=/^(HALL_REPORT_SCHEDULE|COMMUNITY_SEAT)_[A-Z_]+$/.test(error.message)?error.message:'HALL_REPORT_SCHEDULE_UNAVAILABLE';
+        const message=code==='HALL_REPORT_SCHEDULE_CONFLICT'?'다른 기기에서 보고 시각을 바꿨습니다. 새 일정을 읽고 다시 저장하세요.'
+          :code==='HALL_REPORT_SCHEDULE_INVALID'?'보고 시각과 시간대를 확인하세요.':'전체방 업무보고 일정을 확인하지 못했습니다.';
+        throw new AgentDialogueHostError(code,message,code==='HALL_REPORT_SCHEDULE_CONFLICT'?409:code==='HALL_REPORT_SCHEDULE_INVALID'?400:503);
+      }
       if(error.code==='PGRST202'||error.code==='42883'){
         throw new AgentDialogueHostError('AGENT_DIALOGUE_SCHEMA_UPGRADE_REQUIRED','대화 DB 마이그레이션을 먼저 적용하세요.');
       }
       throw new AgentDialogueHostError('AGENT_DIALOGUE_REMOTE_FAILED',
-        /^AGENT_DIALOGUE_[A-Z_]+$/.test(error.message)?error.message:'대화 DB 요청을 처리하지 못했습니다.');
+        /^(AGENT_DIALOGUE|USER_PROFILE)_[A-Z_]+$/.test(error.message)?error.message:'대화 DB 요청을 처리하지 못했습니다.');
     }
     if(!data||typeof data!=='object'||Array.isArray(data))throw new AgentDialogueHostError('AGENT_DIALOGUE_BAD_RECEIPT','대화 DB 영수증을 확인하지 못했습니다.');
     return data as Record<string,unknown>;
@@ -5019,40 +6021,183 @@ function assertGenericProjectMemoryMutationAllowed(folderPath: unknown): void {
  * 홈 아래 고정 런처를 적고, 런처가 실행 시점에 진짜 바이너리를 찾는다. 런처를 쓸 수 없으면(쓰기 실패)
  * 예전처럼 번들 경로를 적는다 — 연결이 아예 없는 것보다는 낫다.
  */
-function agentsToZUseMcpCommandPath(): {command: string | null; bundled: string | null} {
+function agentsToZUseMcpCommandPath(prepareLauncher = true): {command: string | null; bundled: string | null} {
   const bundled = resolveAgentsToZUseMcpExecutable();
   if (!bundled) return {command: null, bundled: null};
-  if (process.platform === 'win32') return {command: bundled, bundled};
   const launcher = agentsToZUseMcpLauncherPath(homedir());
+  if (process.platform === 'win32') {
+    // AI configs keep the bundled path on Windows. The fixed .cmd only gives one-shot calls (Grok Bot's CEO skill)
+    // the same path on every Windows PC; a write failure leaves the configs exactly as they were.
+    const script = IS_BUNDLED_API_SIDECAR && prepareLauncher ? agentsToZUseMcpWindowsCallLauncherScript(bundled) : null;
+    if (script) try { writeLauncherAside(launcher, script); } catch { /* the bundled path still works */ }
+    return {command: bundled, bundled};
+  }
   // ⚠️ Only the installed app owns the shared launcher. A dev, worktree or test server would point it at
   // its own checkout — and once that worktree is gone every new CLI waits 20s and starts with no tools
   // (2026-10-06 review). Those servers use an existing launcher as-is and never create or rewrite it.
   if (!IS_BUNDLED_API_SIDECAR) return {command: existsSync(launcher) ? launcher : bundled, bundled};
+  if (!prepareLauncher) return {command: bundled, bundled};
   try {
     const dev = join(import.meta.dir, 'src-tauri', 'resources', 'agentstoz-use-mcp');
     const script = agentsToZUseMcpLauncherScript({bundled, dev: existsSync(dev) ? dev : null});
-    let current: string | null = null;
-    try { current = readFileSync(launcher, 'utf8'); } catch { /* not written yet */ }
-    if (current !== script) {
-      // Never truncate in place: a /bin/sh may be running the script right now. Write aside and rename.
-      mkdirSync(dirname(launcher), {recursive: true});
-      const tmp = `${launcher}.${process.pid}.tmp`;
-      writeFileSync(tmp, script, {mode: 0o755});
-      chmodSync(tmp, 0o755);
-      renameSync(tmp, launcher);
-    }
+    writeLauncherAside(launcher, script);
     return {command: launcher, bundled};
   } catch {
     return {command: bundled, bundled};
   }
 }
+/** Never truncate in place: a shell may be running the launcher right now. Write aside and rename; skip an unchanged file. */
+function writeLauncherAside(launcher: string, script: string): void {
+  try { if (readFileSync(launcher, 'utf8') === script) return; } catch { /* not written yet */ }
+  mkdirSync(dirname(launcher), {recursive: true});
+  const tmp = `${launcher}.${process.pid}.tmp`;
+  writeFileSync(tmp, script, {mode: 0o755});
+  chmodSync(tmp, 0o755);
+  renameSync(tmp, launcher);
+}
 
+const userMcpConnections = new UserMcpConnections(async args=>{
+  const bin=resolveCodexLoginExecutable();
+  if(!bin)throw Error('Codex CLI를 확인하세요.');
+  return runWithTimeout([bin,...args],homedir(),10_000,undefined,{maxOutputBytes:256*1024});
+});
+
+/** The Claude desktop app, whose chat reads claude_desktop_config.json (src/controlProfileConnections.ts `claude-app`). */
+function claudeDesktopAppPath() {
+  if (process.platform === 'darwin') return ['/Applications/Claude.app', join(homedir(), 'Applications', 'Claude.app')].find(path => existsSync(path)) ?? null;
+  if (process.platform === 'win32') { const folder = join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Claude'); return existsSync(folder) ? folder : null; }
+  return null;
+}
 function controlProfileConnections() {
   const installed=(name:AgentName)=>{const path=resolveAgentBin(name);return path!==name&&existsSync(path)?path:null;};
   const mcp=agentsToZUseMcpCommandPath();
   return createControlProfileConnections({home:homedir(),appDataDir:APP_DATA_DIR,executable:mcp.command,bundledExecutable:mcp.bundled,
-    agents:{codex:installed('codex'),claude:installed('claude'),hermes:installed('hermes'),agy:installed('agy')},
+    agents:{codex:installed('codex'),claude:installed('claude'),hermes:installed('hermes'),agy:installed('agy'),'claude-app':claudeDesktopAppPath()},
     activeHermesHome:process.env.HERMES_HOME,run:(argv,cwd,timeout)=>runWithTimeout(argv,cwd,timeout,undefined,{maxOutputBytes:64*1024}),
+    invocationAllowed:agentInstructionsIntegrationAllowedHere,
+  });
+}
+let communityLocalConsentSetup: CommunityLocalConsentSetup | undefined;
+function localConsentSetup(): CommunityLocalConsentSetup {
+  if (!communityComponentIdentity) throw Error('Native community enrollment required');
+  return communityLocalConsentSetup ??= new CommunityLocalConsentSetup(join(APP_DATA_DIR, 'community-local-consent.sqlite'), communityComponentIdentity,
+    async (item, english, reviewedAt) => {
+      if (item === 'agent.instructions') {
+        const current = readAgentInstructionsConsent(APP_DATA_DIR);
+        if (current?.source === 'user' && Date.parse(current.decidedAt) > reviewedAt) return 'conflict';
+        const status = applyAgentInstructionsChoice(APP_DATA_DIR, agentInstructionHomes(), {integration: true, englishTranslation: english});
+        if (!status.installed.integration || status.installed.englishTranslation !== english) throw Error('local instructions unconfirmed');
+        return 'applied';
+      }
+      const agent = item.slice('agent.mcp.'.length) as ControlProfileAgent;
+      const connections = controlProfileConnections();
+      const status = await connections.inspect(agent);
+      if (status.state === 'needs-attention') return 'conflict';
+      if (status.state === 'unavailable') return 'unavailable';
+      await connections.install(agent);
+      return 'applied';
+    });
+}
+/** 아젠투지봇 (src/agentstozBotHost.ts): created on first use, after the terminal service exists. */
+let agentsToZBotHostInstance: AgentsToZBotHost | null = null;
+function agentsToZBotHost(): AgentsToZBotHost {
+  const port = Number(process.env.API_PORT) || 3001;
+  return agentsToZBotHostInstance ??= new AgentsToZBotHost({
+    store: new AgentsToZBotStore(APP_DATA_DIR),
+    project: async projectId => { const project = await resolveRegisteredUseProject(projectId); return {projectId: project.projectId, projectName: project.projectName}; },
+    ops: async () => {
+      const project = await resolveOpsSurfaceProject({readBinding: () => controlProfileHost.store.read().binding, resolveProject: resolveRegisteredUseProject, registered: loadPortsData});
+      return {projectId: project.projectId, projectName: project.projectName};
+    },
+    projects: async () => (await loadPortsData() as Array<PortRecord & {name?: string; folderPath?: string}>)
+      .filter(row => row.folderPath && row.role !== 'ops').map(row => ({projectId: row.id, projectName: row.name || row.id})),
+    mcpCommand: () => agentsToZUseMcpCommandPath().command,
+    ...(port !== 3001 ? {endpoint: `http://127.0.0.1:${port}/api/agentstoz-use/action`} : {}),
+    terminals: {perform: (value, authority, options) => aiTerminalService.perform(value, authority, options) as Promise<{session?: {id: string; targetId: string; agent: string}}>,
+      runningSession: sessionId => aiTerminalService.runningSession(sessionId) ?? null},
+    memory: botId => agentsToZBotMemory().read(botId).text,
+  });
+}
+/**
+ * 아젠투지봇 대화 창 (src/agentstozBotConversations.ts): chat bubbles over each bot's own session, in a journal file an
+ * older host never reads. Created on first use, after the terminal service exists.
+ */
+let agentsToZBotConversationsInstance: AgentsToZBotConversations | null = null;
+let agentsToZBotMemoryInstance: AgentsToZBotMemory | null = null;
+/** 아젠투지봇 기억 (src/agentstozBotMemory.ts): one note per bot, editable by the owner or saved by a chat instruction. */
+function agentsToZBotMemory(): AgentsToZBotMemory { return agentsToZBotMemoryInstance ??= new AgentsToZBotMemory(APP_DATA_DIR); }
+let agentsToZBotRoutinesInstance: AgentsToZBotRoutines | null = null;
+/** 아젠투지봇 루틴 (src/agentstozBotRoutines.ts): sent through the chat window's own send, at the person's times. */
+function agentsToZBotRoutines(): AgentsToZBotRoutines {
+  return agentsToZBotRoutinesInstance ??= new AgentsToZBotRoutines(APP_DATA_DIR, {
+    bot: botId => agentsToZBotHost().bot(botId),
+    send: input => agentsToZBotConversations().send(input),
+    delivery: (conversationId, requestId) => agentsToZBotConversations().delivery(conversationId, requestId),
+    ready: botId => {
+      const live = agentsToZBotHost().liveSession(botId);
+      if (!live) return {ready: true};
+      const state = aiTerminalService.activitySnapshot().find(entry => entry.sessionId === live.id)?.state;
+      if (state === 'idle' || state === 'turn-finished') return {ready: true};
+      // What the bot is doing only: the routine says what happens next (src/agentstozBotRoutines.ts).
+      return {ready: false, reason: state === 'needs-answer' ? '봇이 터미널에서 답을 기다립니다.' : '봇이 앞 요청을 처리하는 중입니다.'};
+    },
+  });
+}
+function agentsToZBotConversations(): AgentsToZBotConversations {
+  return agentsToZBotConversationsInstance ??= new AgentsToZBotConversations({
+    store: new WorkroomThreadStore(APP_DATA_DIR, undefined, {fileName: BOT_CONVERSATIONS_FILE}),
+    bot: botId => agentsToZBotHost().bot(botId),
+    live: botId => agentsToZBotHost().liveSession(botId),
+    rememberUserRequest:(botId,text,allowed)=>agentsToZBotMemory().rememberUserRequest(botId,text,allowed),
+    open: async (botId, expectedRevision, firstRequest,allowed) => {
+      const opened = await agentsToZBotHost().open({botId, expectedRevision}, {firstRequest,allowed});
+      return {session: opened.session, reused: opened.reused, warnings: opened.warnings};
+    },
+    submit: async ({id, sessionId, text, revision, active, writeEffectGate}) => ({written: (await aiTerminalService.submitHostInstruction({id, sessionId, data: text + '\r',
+      receiptOwner: BOT_CONVERSATION_RECEIPT_OWNER, revision, active, writeEffectGate})).state === 'written'}),
+    inspect: sessionId => {
+      const running = aiTerminalService.runningSession(sessionId);
+      if (!running) return null;
+      const inspected = aiTerminalService.inspectSession(sessionId, running.targetId);
+      return {inputRevision: inspected.inputRevision, state: inspected.state};
+    },
+  });
+}
+/** Hermes 봇: one line per Hermes profile; registration only through the Hermes CLI (src/hermesBotConnection.ts). */
+function hermesBotConnection(prepareLauncher: boolean) {
+  const mcp=agentsToZUseMcpCommandPath(prepareLauncher);
+  // A read must judge the bots against the fixed launcher they are registered with: without preparing, the installed app
+  // answers its bundled path, and every correctly connected bot then read 「예전 경로로 연결돼 있습니다」 (4933, 2026-12-22).
+  const fixed=agentsToZUseMcpLauncherPath(homedir());
+  const launcher=!prepareLauncher&&process.platform!=='win32'&&mcp.bundled&&existsSync(fixed)?fixed:mcp.command;
+  return createHermesBotConnection({home:homedir(),appDataDir:APP_DATA_DIR,launcher,bundledLauncher:mcp.bundled,hermes:hermesCliPath(),
+    exists:existsSync,displayName:readHermesProfileDisplayName,
+    run:(argv,cwd,timeout,stdin)=>runWithTimeout(argv,cwd,timeout,stdin,{maxOutputBytes:64*1024}),
+    launch:botAppLaunch});
+}
+/** `open -b <bundle id>` for a bot line (src/botConnectionCore.ts copyAndBringForward). */
+async function botAppLaunch(argv: string[]): Promise<GrokBotLaunchOutcome> {
+  const child=Bun.spawn(argv,{env:antigravityLaunchEnv(process.env),stdout:'ignore',stderr:'ignore'});
+  let deadline:ReturnType<typeof setTimeout>|undefined;
+  try{
+    return await Promise.race<GrokBotLaunchOutcome>([
+      child.exited.then(exitCode=>({kind:'exited',exitCode}),()=>({kind:'spawn-error'})),
+      // Silence is «not confirmed», never a failure — and `open` is not killed: it may still deliver.
+      new Promise(resolve=>{deadline=setTimeout(()=>resolve({kind:'timeout'}),ANTIGRAVITY_APP_LAUNCH_DEADLINE_MS);}),
+    ]);
+  }finally{if(deadline)clearTimeout(deadline);}
+}
+/** Grok Bot uses the one-shot command bridge. Status probes the bundled command without preparing the shared launcher. */
+function grokBotConnection(prepareLauncher: boolean) {
+  return createGrokBotConnection({home:homedir(),appDataDir:APP_DATA_DIR,launcher:agentsToZUseMcpCommandPath(prepareLauncher).command,exists:existsSync,
+    deviceName:()=>deviceHostName(readPortalJson(PORTAL_DATA_FILE)),
+    ceoReference:()=>{const id=controlProfileHost.store.sharedProfileId();return id?ceoProfileReference(id):null;},
+    verifyCeoProfile:async ref=>{
+      try { await userProfileHost.requireCeoProfile(ref); }
+      catch (error) { const detail=userProfilePublicError(error);throw new ControlProfileError(detail.code,detail.error,detail.status); }
+    },
+    run:(argv,cwd,timeout,stdin)=>runWithTimeout(argv,cwd,timeout,stdin,{maxOutputBytes:64*1024}),
+    launch:botAppLaunch,
   });
 }
 // 「채널 연동 상태」: last probe per agent, in memory only (a restart forgets it,
@@ -5147,9 +6292,14 @@ async function probeChannelAgent(agent: ControlProfileAgent): Promise<ChannelPro
 const PORTAL_LOCAL_METADATA_FILE = join(APP_DATA_DIR, "portal-local-metadata.json");
 const PORTAL_DEVICE_IDENTITY_FILE = join(APP_DATA_DIR, PORTAL_DEVICE_IDENTITY_FILE_NAME);
 const PORTAL_LOCK_FILE = join(APP_DATA_DIR, "portal.json.lock");
+const PORTAL_LOCK_RECOVERY = { recoverReusedMacSystemPid: true };
 const WORKSPACE_LEASE_ATTEMPTS = 45;
 const WORKSPACE_LEASE_RETRY_MS = 25;
 const WORKSPACE_LEASE_DEAD_OWNER_GRACE_MS = 1_000;
+// Display-only record of which job in this process holds each lease, so a busy
+// refusal can name it (「장기기억 저장」 중, 12초째) instead of blaming 「다른 에이전트」.
+// It never grants, refuses or recovers a lease.
+const workspaceLeaseHolders = createWorkspaceLeaseHolderRegistry({ appDataDir: APP_DATA_DIR });
 // Ordinary workspace mutations use manual-recovery owners, so an unavailable
 // Agent Runtime guard registry must not disable fresh Git/memory operations.
 // This flag is reserved for uncertainty in the workspace lease authority
@@ -5206,7 +6356,10 @@ const WORKSPACE_MUTATION_PATH_FIELD = new Map<string, 'folderPath' | 'worktreePa
   ['/api/repository-workflow/upgrade', 'folderPath'],
   ['/api/repository-workflow/complete-first-task', 'folderPath'],
   ['/api/repository-workflow/worktree-launch', 'worktreePath'],
-  ['/api/list-git-worktrees', 'folderPath'],
+  // '/api/list-git-worktrees' is not listed: the inventory is read-only, and its
+  // remote refresh takes the lease itself around `git fetch --prune origin` only
+  // (one short try; skipped when busy) — see the handler. Holding the lease for
+  // the whole request made a busy lease hide the worktree list.
   ['/api/git-pull', 'folderPath'],
   ['/api/git-push', 'folderPath'],
   ['/api/git-commit', 'worktreePath'],
@@ -5239,33 +6392,53 @@ function closeManagedWorkspaceLeaseAdmission(): void {
 
 function assertManagedWorkspaceLeaseAdmission(): void {
   if (!managedWorkspaceLeaseAdmissionClosed) return;
-  throw new WorkspaceLeaseError(
+  const error = new WorkspaceLeaseError(
     'WORKSPACE_LEASE_BUSY',
     '앱이 종료 중이라 새 작업공간 작업을 시작하지 않았습니다.',
   );
+  // Nothing holds the lease: the app is closing. Say that, not "another job".
+  workspaceLeaseHolders.explain(error, { origin: 'shutdown' });
+  throw error;
+}
+
+interface ManagedWorkspaceLeaseOptions {
+  /** Shown to a refused request as the job holding this lease. Display only. */
+  purpose?: string;
+  /** Best-effort work (the panel's remote refresh) takes one short try instead of waiting. */
+  attempts?: number;
+  retryMs?: number;
 }
 
 async function acquireManagedWorkspaceLease(
   workspacePath: string,
   deadOwnerRecoveryClass: WorkspaceLeaseDeadOwnerRecoveryClass = 'manual',
+  options: ManagedWorkspaceLeaseOptions = {},
 ): Promise<WorkspaceLease> {
   if (workspaceLeaseDegraded) throw workspaceLeaseUnavailable();
   assertManagedWorkspaceLeaseAdmission();
-  return acquireWorkspaceLease({
-    workspacePath,
-    appDataDir: APP_DATA_DIR,
-    gitExecutable: GIT_PATH,
-    attempts: WORKSPACE_LEASE_ATTEMPTS,
-    retryMs: WORKSPACE_LEASE_RETRY_MS,
-    staleAfterMs: 60_000,
-    // The grace period only avoids an immediate PID-exit race. Manual owners
-    // remain fail-closed after owner death; it is not process-tree proof.
-    deadOwnerGraceMs: WORKSPACE_LEASE_DEAD_OWNER_GRACE_MS,
-    deadOwnerRecoveryClass,
-    canRecoverDeadOwner: deadOwnerRecoveryClass === 'guarded'
-      ? canRecoverWorkspaceDeadOwner
-      : undefined,
-  });
+  let lease: WorkspaceLease;
+  try {
+    lease = await acquireWorkspaceLease({
+      workspacePath,
+      appDataDir: APP_DATA_DIR,
+      gitExecutable: workspaceLeaseGitExecutable(),
+      attempts: options.attempts ?? WORKSPACE_LEASE_ATTEMPTS,
+      retryMs: options.retryMs ?? WORKSPACE_LEASE_RETRY_MS,
+      staleAfterMs: 60_000,
+      // The grace period only avoids an immediate PID-exit race. Manual owners
+      // remain fail-closed after owner death; it is not process-tree proof.
+      deadOwnerGraceMs: WORKSPACE_LEASE_DEAD_OWNER_GRACE_MS,
+      deadOwnerRecoveryClass,
+      canRecoverDeadOwner: deadOwnerRecoveryClass === 'guarded'
+        ? canRecoverWorkspaceDeadOwner
+        : undefined,
+    });
+  } catch (error) {
+    workspaceLeaseHolders.explainBusy(error, workspacePath);
+    throw error;
+  }
+  workspaceLeaseHolders.record(lease, options.purpose ?? '');
+  return lease;
 }
 
 async function acquireManagedWorkspaceDirectoryLease(workspacePath: string): Promise<WorkspaceDirectoryLease> {
@@ -5288,7 +6461,7 @@ async function promoteManagedWorkspaceDirectoryLease(
   if (workspaceLeaseDegraded) throw workspaceLeaseUnavailable();
   assertManagedWorkspaceLeaseAdmission();
   return lease.promote({
-    gitExecutable: GIT_PATH,
+    gitExecutable: workspaceLeaseGitExecutable(),
     attempts: WORKSPACE_LEASE_ATTEMPTS,
     retryMs: WORKSPACE_LEASE_RETRY_MS,
     staleAfterMs: 60_000,
@@ -5304,6 +6477,8 @@ async function promoteManagedWorkspaceDirectoryLease(
  * cross-process authority.
  */
 function releaseManagedWorkspaceLease(lease: WorkspaceLease, context: string): boolean {
+  // Forget first: once the file lock is gone the job must not be named as running.
+  workspaceLeaseHolders.forget(lease);
   try {
     if (lease.release()) return true;
     workspaceLeaseDegraded = true;
@@ -5323,7 +6498,7 @@ async function withManagedWorkspaceLease<T>(
   context: string,
   operation: (lease: WorkspaceLease) => Promise<T> | T,
 ): Promise<T> {
-  const lease = await acquireManagedWorkspaceLease(workspacePath);
+  const lease = await acquireManagedWorkspaceLease(workspacePath, 'manual', { purpose: context });
   try {
     return await operation(lease);
   } finally {
@@ -5342,8 +6517,8 @@ async function withAgentsToZUseWorkspaceLease<T>(
     if (error instanceof WorkspaceLeaseError) {
       const busy = error.code === 'WORKSPACE_LEASE_BUSY';
       throw new AgentsToZUseControlError(
-        busy
-          ? '이 프로젝트에서 다른 에이전트 또는 Git 작업이 진행 중입니다.'
+        busy || error.code === 'WORKSPACE_LEASE_GIT_UNAVAILABLE'
+          ? workspaceLeaseMessage(error.code, workspaceLeaseHolders.holderOf(error))
           : '이 프로젝트의 작업공간 잠금 상태를 안전하게 확인하지 못했습니다.',
         error.code,
         busy ? 409 : error.code === 'WORKSPACE_LEASE_UNSAFE' ? 400 : 503,
@@ -5392,9 +6567,6 @@ async function workspaceMutationPathForRequest(req: Request, url: URL): Promise<
       '요청 본문과 쿼리의 작업공간이 일치하지 않습니다.',
     );
   }
-  // Listing is read-only unless the caller explicitly asks for the remote
-  // refresh, which executes `git fetch --prune` before producing inventory.
-  if (url.pathname === '/api/list-git-worktrees' && body?.fetchRemote !== true) return null;
   // `git-init` is also the read-only repository probe used by the UI. It must
   // remain available while a writer is active and must not claim a write lease.
   if (url.pathname === '/api/git-init' && body?.checkOnly === true) return null;
@@ -5415,7 +6587,7 @@ function workspaceLeaseHttpResponse(
     success: false,
     ok: false,
     code: controlled.code,
-    error: workspaceLeaseMessage(controlled.code),
+    error: workspaceLeaseMessage(controlled.code, workspaceLeaseHolders.holderOf(controlled)),
   }), {
     status: busy ? 409 : unsafe ? 400 : 503,
     headers: { ...headers, 'Cache-Control': 'private, no-store' },
@@ -5453,7 +6625,7 @@ function writePortalJsonAtomic(path: string, value: Record<string, any>): void {
 }
 
 async function withPortalFileLock<T>(operation: () => T | Promise<T>): Promise<T> {
-  return withOwnedPortalFileLock(PORTAL_LOCK_FILE, operation);
+  return withOwnedPortalFileLock(PORTAL_LOCK_FILE, operation, PORTAL_LOCK_RECOVERY);
 }
 
 function readPortalDeviceIdentityRecordFile(): PortalDeviceIdentityRecord | null {
@@ -5744,6 +6916,7 @@ async function acquirePortalSafetyLease(): Promise<{
   let release: OwnedFileLockRelease;
   try {
     release = await acquireOwnedFileLock(PORTAL_LOCK_FILE, {
+      ...PORTAL_LOCK_RECOVERY,
       label: 'portal safety operation',
       attempts: 150,
       retryMs: 20,
@@ -5921,6 +7094,16 @@ function storedPortalIntegrationOrigin(): string | null {
 let onboardingProgressStore: OnboardingProgressStore | undefined;
 let onboardingGithubHost: OnboardingGithubHost | undefined;
 let macSetupHost: MacSetupHost | undefined;
+let macSetupEffects:ReturnType<typeof createMacSetupEffects>|undefined;
+const getMacSetupEffects=()=>macSetupEffects??=createMacSetupEffects(APP_DATA_DIR);
+// iPhone UI 자동화 유지 (src/iosAutomationHost.ts). Created on first use; it re-adopts a WDA a previous sidecar started.
+// Deliberately absent from settleLocalApiShutdown: the detached xcodebuild must outlive this sidecar, or the
+// iPhone asks for its passcode again after every app update.
+let iosAutomationHostInstance: IosAutomationHost | undefined;
+const iosAutomationHost = () => iosAutomationHostInstance ??= new IosAutomationHost(APP_DATA_DIR, createIosAutomationEffects(), async () => {
+  const ports = await loadPortsData().catch(() => []);
+  return (Array.isArray(ports) ? ports : []).flatMap((port: any) => !port?.worktreeParentId && typeof port?.folderPath === 'string' && port.folderPath ? [port.folderPath] : []).slice(0, 80);
+});
 let onboardingCodexLoginHost: CodexLoginHost | undefined;
 let onboardingCodexHost: CodexInstallHost | undefined;
 const ONBOARDING_TOOLS_CACHE_TTL_MS = 30_000;
@@ -5971,19 +7154,47 @@ function compactVersionLabel(value: string): string | undefined {
 }
 
 function resolveLocalExecutable(command: string, candidates: string[] = []): string | null {
-  const direct = candidates.find(candidate => candidate && existsSync(candidate));
+  // On Windows only a runnable file counts: an extensionless npm shell script
+  // exists but cannot be executed, and returning it made every Workroom start
+  // fail while preparing the project CLI shims (2호, 2026-11-13).
+  const direct = candidates.find(candidate => candidate && existsSync(candidate) && (!IS_WIN || isWindowsRunnablePath(candidate)));
   if (direct) return direct;
   try {
     const result = Bun.spawnSync(IS_WIN ? ['where', command] : ['which', command], {
       stdout: 'pipe', stderr: 'pipe', timeout: 2_000,
     });
-    const found = result.exitCode === 0
-      ? result.stdout.toString().trim().split(/\r?\n/)[0]?.trim()
-      : '';
+    const found = result.exitCode !== 0 ? ''
+      : IS_WIN ? firstWindowsRunnableWhereResult(result.stdout.toString())
+      : result.stdout.toString().trim().split(/\r?\n/)[0]?.trim();
     return found || null;
   } catch {
     return null;
   }
+}
+
+/**
+ * 「다른 에이전트 CLI」 (src/genericAgentCli.ts): the usual install folders first, then PATH. macOS and Linux only — a Windows
+ * PTY needs a runnable .exe that this table does not name, so a generic CLI is not offered there. Never spawns the CLI itself.
+ */
+function resolveGenericAgentCli(id: GenericAgentCliId): string | null {
+  if (IS_WIN) return null;
+  const names = genericAgentCliCandidates(id, homedir());
+  const direct = names.find(candidate => { try { return statSync(candidate).isFile(); } catch { return false; } });
+  if (direct) return direct;
+  for (const name of new Set(names.map(path => basename(path)))) { const found = resolveLocalExecutable(name, []); if (found && isAbsolute(found)) return found; }
+  return null;
+}
+
+/** Preserve the Workroom and account manager's CLI preference when the desktop bundle also includes Codex. */
+function resolveWorkroomAiCli(agent:AgentName):string|null {
+  if(IS_WIN)return resolveAgentBin(agent);
+  const candidates=[join(homedir(),'.local/bin',agent),'/opt/homebrew/bin/'+agent,'/usr/local/bin/'+agent];
+  if(process.platform!=='darwin')return resolveLocalExecutable(agent,candidates);
+  const shims=aiCliShimDirectory(APP_DATA_DIR);
+  const local=candidates.find(path=>actualAiCli(path,shims))??aiCliOnPath(agent,process.env.PATH,shims);
+  if(local)return local;
+  const fallback=resolveAgentBin(agent);
+  return actualAiCli(fallback,shims)?fallback:null;
 }
 
 function runOnboardingProbeAsync(executable: string, args: string[], timeout = 2_500): Promise<{ ok: boolean; output: string; timedOut: boolean }> {
@@ -6062,7 +7273,12 @@ async function buildOnboardingToolsDiagnostics(): Promise<OnboardingToolsRespons
   const home = homedir();
   const diagnostics: OnboardingToolDiagnostic[] = [];
   diagnostics.push({ id: 'bun', state: 'ready', installed: true, version: `bun ${Bun.version}` });
-  diagnostics.push(await executableDiagnosticAsync('git', resolveLocalExecutable('git', [GIT_PATH])));
+  // The guard script stands in for the stub: judge it as /usr/bin/git so the row says 「개발자 도구 필요」, not an error.
+  const onboardingGit = resolveLocalExecutable('git', [isMacGitGuard(GIT_PATH) ? '/usr/bin/git' : GIT_PATH]);
+  // On a Mac without Apple's developer tools /usr/bin/git is a stub that opens an installer window when run.
+  diagnostics.push(await macStubIsSafeToRun(process.platform, onboardingGit, async () => (await runOnboardingProbeAsync('/usr/bin/xcode-select', ['-p'], 2_000)).ok)
+    ? await executableDiagnosticAsync('git', onboardingGit)
+    : { id: 'git', state: 'missing', installed: false, detail: 'Apple 개발자 도구(Git 포함)가 아직 없습니다. 「한 번에 준비」가 Mac 암호 창 한 번으로 설치합니다.' });
 
   if (isPackagedOnboardingRuntime()) {
     diagnostics.push({
@@ -6177,6 +7393,7 @@ async function onboardingToolsStatus(force = false): Promise<OnboardingToolsResp
     // resolveAgentBin intentionally caches normal launch paths. Diagnostics
     // refresh is the one place where a just-installed CLI must be rediscovered.
     AGENT_BIN_CACHE.clear();
+    windowsStoreCodexRetryAt = 0;
   }
   if (onboardingToolsInFlight) return onboardingToolsInFlight;
   const task = buildOnboardingToolsDiagnostics();
@@ -6311,6 +7528,31 @@ async function prepareMetaCommonMemoryProject(portId: string, assertActive = () 
       if (!current.exists || !current.config) initializeProjectMemory({ folderPath: row.folderPath!, projectName: row.name, agent: 'codex', autoBackup: true });
     });
 }
+const programProfileSecretService='com.agentstoz.program-profiles.v1';
+const programProfiles=new ProgramProfileHost({
+  root:APP_DATA_DIR,
+  device:()=>{
+    const id=readPortalJson(PORTAL_DATA_FILE).deviceId;
+    if(typeof id!=='string'||!RUNTIME_UUID_RE.test(id))throw new ProfileFault(409,'DEVICE','아젠투지에서 이 기기를 먼저 등록하세요.');
+    return id;
+  },
+  projects:async()=>{
+    const ops=boundOpsProjectId();
+    return (await metaCommonMemoryProjects()).flatMap(project=>project.state==='ready'&&project.memoryId
+      ?[{id:project.id,name:project.name,memoryId:project.memoryId,...(project.id===ops?{ops:true as const}:{})}]:[]);
+  },
+  accountSets:()=>accountSetStore.list(),
+  googleAccounts:()=>platformCliHost.store.list('google-workspace').filter(account=>account.state==='ready')
+    .map(account=>({id:account.id,label:account.label})),
+  secret:{
+    get:async name=>await Bun.secrets.get({service:programProfileSecretService,name})??null,
+    set:async(name,value)=>{
+      const key={service:programProfileSecretService,name};
+      await Bun.secrets.set({...key,value});
+      if(await Bun.secrets.get(key)!==value)throw new ProfileFault(503,'KEY','이 기기의 보안 저장소에 프로그램 프로필 키를 저장하지 못했습니다.');
+    },
+  },
+});
 const commonMemoryMigration=createCommonMemoryMigration(metaCommonMemoryStore,commonMemoryService,metaCommonMemoryProjects);
 deviceOperatingMemoryHost=createDeviceOperatingMemoryHost({
   appDataDir:APP_DATA_DIR,portalDataFile:PORTAL_DATA_FILE,legacy:metaCommonMemoryStore,
@@ -6541,22 +7783,16 @@ const sameContextMetadataFileStamp = (
   left?.mtimeMs === right?.mtimeMs && left?.size === right?.size
 );
 
-const CHATGPT_CODEX_STATE_FILE = join(homedir(), '.codex', '.codex-global-state.json');
+// Codex Desktop in ChatGPT.app keeps this in `.codex-global-state.sqlite` (2026-12-13); the JSON is the fallback.
+const chatGptCodexGlobalState = createCodexGlobalStateReader({ paths: codexGlobalStatePaths(join(homedir(), '.codex')) });
 const CHATGPT_CODEX_SESSION_INDEX_FILE = join(homedir(), '.codex', 'session_index.jsonl');
 
 const isSameChatGptWorkspacePath = sameCodexWorkspacePath;
 
-// Never reuse a stale snapshot as proof of registration after a partial desktop write.
-let codexDesktopStateCache: { stamp: NonNullable<ContextMetadataFileStamp>; state: unknown } | null = null;
+// Never reuse a stale snapshot as proof of registration after a partial desktop write:
+// the reader returns a cached state only for the identical store stamp, otherwise null.
 function readCodexDesktopBindingState(): unknown {
-  const stamp = contextMetadataFileStamp(CHATGPT_CODEX_STATE_FILE);
-  if (!stamp || stamp.size > 4 * 1024 * 1024) return null;
-  if (codexDesktopStateCache && sameContextMetadataFileStamp(codexDesktopStateCache.stamp, stamp)) return codexDesktopStateCache.state;
-  try {
-    const state: unknown = JSON.parse(readFileSync(CHATGPT_CODEX_STATE_FILE, 'utf8'));
-    codexDesktopStateCache = { stamp, state };
-    return state;
-  } catch { return null; }
+  return chatGptCodexGlobalState.read()?.state ?? null;
 }
 
 const codexDesktopRegistrationsInFlight = new Map<string, Promise<CodexDesktopProject>>();
@@ -6566,7 +7802,8 @@ function ensureProjectCodexDesktopRegistration(folderPath: string): Promise<Code
   if (pending) return pending;
   const task = ensureCodexDesktopRegistration({
     folderPath, read: readCodexDesktopBindingState,
-    registerBackend: () => ensureCodexBackendProject({ codexPath: resolveAgentBin('codex'), folderPath }),
+    requireExistingRegistration: IS_WIN,
+    registerBackend: options => ensureCodexBackendProject({ codexPath: resolveAgentBin('codex'), folderPath, create: options?.create }),
     openFolder: () => runAppDeepLinkCommand(codexDesktopFolderOpenCommand(folderPath, process.platform), 'Codex 앱에서 기존 프로젝트 폴더를 열지 못했습니다.'),
     now: () => performance.now(), sleep: milliseconds => Bun.sleep(milliseconds),
   }).finally(() => { if (codexDesktopRegistrationsInFlight.get(key) === task) codexDesktopRegistrationsInFlight.delete(key); });
@@ -6627,18 +7864,10 @@ function cachedCodexRolloutFileSummary(file: CodexRolloutFile): CodexRolloutSumm
   return readCodexRolloutSummary(
     file.full,
     { mtimeMs: file.mtimeMs, size: file.size },
-    () => {
-      const headSize = Math.min(file.size, 64 * 1024);
-      const tailSize = Math.min(file.size, 512 * 1024);
-      const fd = openSync(file.full, 'r');
-      const head = Buffer.alloc(headSize);
-      const tail = Buffer.alloc(tailSize);
-      try {
-        readSync(fd, head, 0, headSize, 0);
-        readSync(fd, tail, 0, tailSize, Math.max(0, file.size - tailSize));
-      } finally {
-        closeSync(fd);
-      }
+    () => withLocalRegularFile(file.full, (fd, {size}) => {
+      const head = readTranscriptBytes(fd, 0, Math.min(size, 64 * 1024));
+      const tailSize = Math.min(size, 512 * 1024);
+      const tail = readTranscriptBytes(fd, size - tailSize, tailSize);
       const headSummary = summarizeCodexRolloutLines(head.toString('utf8').split('\n'));
       const tailSummary = summarizeCodexRolloutLines(tail.toString('utf8').split('\n'));
       return {
@@ -6653,8 +7882,14 @@ function cachedCodexRolloutFileSummary(file: CodexRolloutFile): CodexRolloutSumm
         usagePeak: tailSummary.usagePeak,
         usagePeaks: tailSummary.usagePeaks,
       };
-    },
+    }),
   );
+}
+
+function readTranscriptBytes(fd: number, position: number, length: number): Buffer {
+  const buffer = Buffer.alloc(length);
+  const count = length ? readSync(fd, buffer, 0, length, position) : 0;
+  return buffer.subarray(0, count);
 }
 
 /** Content-free observations for the host-side automatic memory scheduler.
@@ -6708,7 +7943,7 @@ async function readCodexAutoRememberObservations(): Promise<CodexAutoRememberObs
   return [...observations.values()];
 }
 let chatGptThreadMetadataCache: {
-  stateStamp: ContextMetadataFileStamp;
+  stateStamp: string;
   indexStamp: ContextMetadataFileStamp;
   metadata: Map<string, ContextSessionMetadata>;
 } | null = null;
@@ -6719,21 +7954,23 @@ function readChatGptThreadMetadataSnapshot(): {
   metadata: Map<string, ContextSessionMetadata>;
   availability: ChatGptThreadMetadataAvailability;
 } {
-  const stateStamp = contextMetadataFileStamp(CHATGPT_CODEX_STATE_FILE);
+  // A missing, unreadable or partially written store keeps the last parse, marked 'cached'.
+  const snapshot = chatGptCodexGlobalState.read();
   const indexStamp = contextMetadataFileStamp(CHATGPT_CODEX_SESSION_INDEX_FILE);
-  if (!stateStamp) {
+  if (!snapshot) {
     return chatGptThreadMetadataCache
       ? { metadata: chatGptThreadMetadataCache.metadata, availability: 'cached' }
       : { metadata: new Map<string, ContextSessionMetadata>(), availability: 'unavailable' };
   }
+  const stateStamp = snapshot.stamp;
   if (chatGptThreadMetadataCache
-    && sameContextMetadataFileStamp(chatGptThreadMetadataCache.stateStamp, stateStamp)
+    && chatGptThreadMetadataCache.stateStamp === stateStamp
     && sameContextMetadataFileStamp(chatGptThreadMetadataCache.indexStamp, indexStamp)) {
     return { metadata: chatGptThreadMetadataCache.metadata, availability: 'fresh' };
   }
 
   try {
-    const globalState = JSON.parse(readFileSync(CHATGPT_CODEX_STATE_FILE, 'utf-8'));
+    const globalState = snapshot.state;
     const titles = indexStamp
       ? parseChatGptThreadTitles(readFileSync(CHATGPT_CODEX_SESSION_INDEX_FILE, 'utf-8'))
       : new Map<string, string>();
@@ -6819,15 +8056,9 @@ const chatGptVoiceCandidateHeaderCache = new Map<string, {
 
 function parseChatGptVoiceCandidateHeader(
   filePath: string,
-  size: number,
-  modifiedAtMs: number,
 ): ProjectCodexVoiceCandidate | null {
-  const headSize = Math.min(size, 64 * 1024);
-  if (!headSize) return null;
-  const fd = openSync(filePath, 'r');
-  try {
-    const head = Buffer.alloc(headSize);
-    readSync(fd, head, 0, headSize, 0);
+  return withLocalRegularFile(filePath, (fd, {size, mtimeMs: modifiedAtMs}) => {
+    const head = readTranscriptBytes(fd, 0, Math.min(size, 64 * 1024));
     let meta: Record<string, unknown> | null = null;
     for (const line of head.toString('utf8').split('\n')) {
       try {
@@ -6852,8 +8083,7 @@ function parseChatGptVoiceCandidateHeader(
     // only the bounded tail's turn_context metadata, never conversation text.
     if (meta.originator === 'Codex Desktop') {
       const tailSize = Math.min(size, 128 * 1024);
-      const tail = Buffer.alloc(tailSize);
-      readSync(fd, tail, 0, tailSize, Math.max(0, size - tailSize));
+      const tail = readTranscriptBytes(fd, size - tailSize, tailSize);
       for (const line of tail.toString('utf8').split('\n')) {
         try {
           const row = JSON.parse(line);
@@ -6873,9 +8103,7 @@ function parseChatGptVoiceCandidateHeader(
       modifiedAtMs,
       latestTurnCwd,
     };
-  } finally {
-    closeSync(fd);
-  }
+  });
 }
 
 /** Read only rollout headers plus a Voice turn's current working folder. This
@@ -6896,7 +8124,8 @@ function readChatGptVoiceCandidateSnapshot(
       const filePath = join(sessionsDir, relative);
       seenPaths.add(filePath);
       let stat: ReturnType<typeof statSync>;
-      try { stat = statSync(filePath); } catch { continue; }
+      try { stat = lstatSync(filePath); } catch { continue; }
+      if (!stat.isFile()) continue;
       const stamp = { mtimeMs: stat.mtimeMs, size: stat.size };
       let cached = chatGptVoiceCandidateHeaderCache.get(filePath);
       // The launch confirmation loop only cares about new/changed rollouts.
@@ -6905,7 +8134,7 @@ function readChatGptVoiceCandidateSnapshot(
       if (!cached || !sameContextMetadataFileStamp(cached.stamp, stamp)) {
         let candidate: ProjectCodexVoiceCandidate | null = null;
         try {
-          candidate = parseChatGptVoiceCandidateHeader(filePath, stat.size, stat.mtimeMs);
+          candidate = parseChatGptVoiceCandidateHeader(filePath);
         } catch {
           // Keep a missing/partially written header retryable: the next file
           // stamp change reparses it instead of treating it as a valid non-Voice.
@@ -7400,20 +8629,15 @@ const CLAUDE_SESSION_METADATA_DIR = join(homedir(), '.claude', 'projects');
 const CLAUDE_SESSION_METADATA_INDEX_TTL_MS = 30_000;
 const CLAUDE_SESSION_METADATA_TAIL_BYTES = 512 * 1024;
 const CLAUDE_SESSION_METADATA_INDEX_MAX = 512;
-let claudeSessionMetadataPathIndex: { checkedAt: number; paths: Map<string, string> } | null = null;
+/** One forced rescan answers the misses that follow it for this long (src/sessionTranscriptPathIndex.ts). */
+const CLAUDE_SESSION_METADATA_FORCED_RESCAN_MIN_GAP_MS = 1_000;
 const claudeSessionMetadataCache = new Map<string, {
   filePath: string;
   stamp: ContextMetadataFileStamp;
   metadata: ContextSessionMetadata;
 }>();
 
-function refreshClaudeSessionMetadataPathIndex(force = false): Map<string, string> {
-  const now = Date.now();
-  if (!force && claudeSessionMetadataPathIndex
-    && now - claudeSessionMetadataPathIndex.checkedAt < CLAUDE_SESSION_METADATA_INDEX_TTL_MS) {
-    return claudeSessionMetadataPathIndex.paths;
-  }
-
+function scanClaudeSessionMetadataPaths(): Map<string, string> | null {
   const paths = new Map<string, { filePath: string; mtimeMs: number }>();
   try {
     for (const entry of readdirSync(CLAUDE_SESSION_METADATA_DIR, { recursive: true }) as string[]) {
@@ -7431,7 +8655,7 @@ function refreshClaudeSessionMetadataPathIndex(force = false): Map<string, strin
   } catch {
     // Claude metadata is optional. Keep any last successful index on a
     // temporary filesystem/read race instead of suppressing current rows.
-    return claudeSessionMetadataPathIndex?.paths ?? new Map<string, string>();
+    return null;
   }
 
   const indexed = new Map(
@@ -7443,31 +8667,29 @@ function refreshClaudeSessionMetadataPathIndex(force = false): Map<string, strin
   for (const sessionId of claudeSessionMetadataCache.keys()) {
     if (!indexed.has(sessionId)) claudeSessionMetadataCache.delete(sessionId);
   }
-  claudeSessionMetadataPathIndex = { checkedAt: now, paths: indexed };
   return indexed;
+}
+
+// A row whose transcript is older than the newest 512 misses on every lookup. Each miss used to rescan the whole
+// folder (57 rescans, ~1.3 s of synchronous work per context snapshot on 2026-11-24); one rescan now answers them all.
+const claudeSessionMetadataPathIndex = createSessionTranscriptPathIndex({
+  scan: scanClaudeSessionMetadataPaths,
+  ttlMs: CLAUDE_SESSION_METADATA_INDEX_TTL_MS,
+  forcedMinGapMs: CLAUDE_SESSION_METADATA_FORCED_RESCAN_MIN_GAP_MS,
+});
+function refreshClaudeSessionMetadataPathIndex(force = false): Map<string, string> {
+  return claudeSessionMetadataPathIndex.current(force);
 }
 
 function readClaudeSessionMetadataTail(filePath: string, size: number): string {
   const readSize = Math.min(size, CLAUDE_SESSION_METADATA_TAIL_BYTES);
-  const buffer = Buffer.alloc(readSize);
-  const fd = openSync(filePath, 'r');
-  try {
-    readSync(fd, buffer, 0, readSize, Math.max(0, size - readSize));
-  } finally {
-    closeSync(fd);
-  }
-  return buffer.toString('utf-8');
+  return readClaudeTranscriptRange(filePath, size - readSize, readSize).toString('utf8');
 }
 
-function readClaudeTranscriptRange(filePath: string, position: number, length: number): Uint8Array {
-  const buffer = Buffer.alloc(Math.max(0, length));
-  const fd = openSync(filePath, 'r');
-  try {
-    const read = readSync(fd, buffer, 0, buffer.length, position);
-    return buffer.subarray(0, read);
-  } finally {
-    closeSync(fd);
-  }
+function readClaudeTranscriptRange(filePath: string, position: number, length: number): Buffer {
+  const bytes = withLocalRegularFile(filePath, fd => readTranscriptBytes(fd, position, length));
+  if (bytes === null) throw new Error('Local Claude transcript is unavailable');
+  return bytes;
 }
 
 function readClaudeSessionMetadata(sessionId: string): ContextSessionMetadata | null {
@@ -7939,19 +9161,17 @@ function isRecordedChatGptCodexSession(sessionId: string): boolean {
       .filter(file => file.endsWith('.jsonl'))
       .map(file => {
         const full = join(sessionsDir, file);
-        try { return { full, mtimeMs: statSync(full).mtimeMs }; } catch { return null; }
+        try {
+          const stat = lstatSync(full);
+          return stat.isFile() ? { full, mtimeMs: stat.mtimeMs } : null;
+        } catch { return null; }
       })
       .filter((file): file is { full: string; mtimeMs: number } => file !== null)
       .sort((a, b) => b.mtimeMs - a.mtimeMs)
       .slice(0, 48);
     for (const file of files) {
-      const fd = openSync(file.full, 'r');
-      const bytes = Buffer.alloc(Math.min(64 * 1024, statSync(file.full).size));
-      try {
-        readSync(fd, bytes, 0, bytes.length, 0);
-      } finally {
-        closeSync(fd);
-      }
+      const bytes = withLocalRegularFile(file.full, (fd, {size}) => readTranscriptBytes(fd, 0, Math.min(size, 64 * 1024)));
+      if (bytes === null) continue;
       for (const line of bytes.toString('utf8').split('\n')) {
         if (!line.trim().startsWith('{')) continue;
         try {
@@ -7976,7 +9196,7 @@ function hasJsonValue(value: unknown, expected: string): boolean {
   return false;
 }
 
-async function focusCmuxContextSession(context: Record<string, any>): Promise<ContextSessionFocusOutcome> {
+async function focusCmuxContextSession(context: Record<string, any>, allowed?:()=>boolean, options: ContextSessionNavigationOptions = {}): Promise<ContextSessionFocusOutcome> {
   const workspaceId = context.cmuxWorkspaceId;
   const surfaceId = context.cmuxSurfaceId;
   if (!isRuntimeUuid(workspaceId) || !isRuntimeUuid(surfaceId)) {
@@ -7986,9 +9206,14 @@ async function focusCmuxContextSession(context: Record<string, any>): Promise<Co
   if (!cli && !cmuxAppExists()) {
     return { success: false, code: 'CMUX_NOT_INSTALLED', error: 'cmux가 설치되어 있지 않습니다.' };
   }
-  if (cmuxAppExists()) nodeSpawnSync('open', ['-a', 'cmux'], { stdio: 'pipe' });
+  // A phone press switches only inside a cmux that is already running: its session's window cannot exist otherwise, and
+  // waiting out the socket's start-up timeout would only delay the same answer.
+  if (options.existingWindowOnly && await macAppPresence('cmux', bunMacAppPresenceDeps) !== 'running') {
+    return { success: false, code: 'CMUX_NOT_RUNNING', error: 'cmux가 실행 중이 아니어서 이동하지 않았습니다.' };
+  }
+  if (!allowed && cmuxAppExists()) nodeSpawnSync('open', ['-a', 'cmux'], { stdio: 'pipe' });
   const cliPath = cli ?? 'cmux';
-  if (!(await waitCmuxReadyNode(cliPath))) {
+  if (!(await waitCmuxReadyNode(cliPath, options.existingWindowOnly ? 3000 : undefined))) {
     return { success: false, code: 'CMUX_NOT_READY', error: cmuxAccessHelp('cmux 소켓 준비 대기 시간 초과') };
   }
 
@@ -8006,6 +9231,7 @@ async function focusCmuxContextSession(context: Record<string, any>): Promise<Co
     return { success: false, code: 'CMUX_TARGET_UNVERIFIED', error: 'cmux가 이 workspace와 surface의 연결을 확인하지 못했습니다. 이동하지 않았습니다.' };
   }
 
+  if (allowed && !allowed()) return contextFocusRevoked();
   const selected = nodeCmuxRun(cliPath, ['select-workspace', '--workspace', workspaceId]);
   if (!selected.ok) {
     return { success: false, code: 'CMUX_WORKSPACE_FOCUS_FAILED', error: cmuxAccessHelp(`cmux 워크스페이스 이동 실패: ${selected.stderr || 'unknown'}`) };
@@ -8014,12 +9240,18 @@ async function focusCmuxContextSession(context: Record<string, any>): Promise<Co
   if (!focused.ok) {
     return { success: false, code: 'CMUX_SURFACE_FOCUS_FAILED', error: cmuxAccessHelp(`cmux 패널 이동 실패: ${focused.stderr || 'unknown'}`) };
   }
+  if (allowed && !allowed()) return contextFocusRevoked();
+  if (allowed && nodeSpawnSync('open', ['-a', 'cmux'], { stdio: 'pipe' }).status !== 0) {
+    return { success: false, code: 'CMUX_SURFACE_FOCUS_FAILED', error: 'cmux 창을 앞으로 가져오지 못했습니다.' };
+  }
   return { success: true, message: 'cmux의 해당 세션 창으로 이동했습니다.', exact: true };
 }
 
 async function focusOrcaWorktreeContextSession(
   sessionId: string,
   context: Record<string, any>,
+  allowed?:()=>boolean,
+  options: ContextSessionNavigationOptions = {},
 ): Promise<ContextSessionFocusOutcome> {
   const paneKey = typeof context.orcaPaneKey === 'string' ? context.orcaPaneKey : null;
   const snapshotWorktreeId = context.orcaWorktreeId;
@@ -8035,11 +9267,17 @@ async function focusOrcaWorktreeContextSession(
     return { success: false, code: 'ORCA_TARGET_STALE', error: 'Orca의 저장된 세션과 현재 컨텍스트가 일치하지 않습니다. 이동하지 않았습니다.' };
   }
   const cli = resolveOrcaCli();
-  if (!cli) return { success: false, code: 'ORCA_NOT_INSTALLED', error: bootstrapOrcaInstall() };
+  // A phone press never opens Orca's download page, and switches only inside an Orca that is already running.
+  if (!cli) return { success: false, code: 'ORCA_NOT_INSTALLED', error: options.existingWindowOnly ? 'Orca가 설치되어 있지 않아 이동하지 않았습니다.' : bootstrapOrcaInstall() };
+  if (options.existingWindowOnly && await macAppPresence('orca', bunMacAppPresenceDeps) !== 'running') {
+    return { success: false, code: 'ORCA_NOT_RUNNING', error: 'Orca가 실행 중이 아니어서 이동하지 않았습니다.' };
+  }
 
   return withOrcaLock(async () => {
-    const ready = await ensureOrcaReady(cli);
-    if (!ready.ok) return { success: false, code: 'ORCA_NOT_READY', error: ready.error };
+    if (!allowed) {
+      const ready = await ensureOrcaReady(cli);
+      if (!ready.ok) return { success: false, code: 'ORCA_NOT_READY', error: ready.error };
+    }
     const listed = await nodeOrcaRunJsonRetry(cli, ['terminal', 'list', '--limit', '200'], {
       attempts: 2, backoffMs: 400, timeoutMs: 8000,
     });
@@ -8057,11 +9295,16 @@ async function focusOrcaWorktreeContextSession(
     if (!verified || verified.handle !== live.handle) {
       return { success: false, code: 'ORCA_TARGET_STALE', error: 'Orca 터미널을 다시 검증하지 못했습니다. 이동하지 않았습니다.' };
     }
+    if (allowed && !allowed()) return contextFocusRevoked();
     const switched = await nodeOrcaRunJsonRetry(cli, ['terminal', 'switch', '--terminal', live.handle], {
-      attempts: 2, backoffMs: 300, timeoutMs: 5000,
+      attempts: allowed ? 1 : 2, backoffMs: 300, timeoutMs: 5000,
     });
     if (!switched.ok) {
       return { success: false, code: 'ORCA_FOCUS_FAILED', error: `Orca 세션 이동 실패: ${switched.error}` };
+    }
+    if (allowed && !allowed()) return contextFocusRevoked();
+    if (allowed && nodeSpawnSync('open', ['-a', 'Orca'], { stdio: 'pipe' }).status !== 0) {
+      return { success: false, code: 'ORCA_FOCUS_FAILED', error: 'Orca 창을 앞으로 가져오지 못했습니다.' };
     }
     return { success: true, message: 'Orca의 해당 세션 창으로 이동했습니다.', exact: true };
   });
@@ -8081,6 +9324,78 @@ async function revealOrcaFloatingContextSession(): Promise<ContextSessionFocusOu
       exact: false,
     };
   });
+}
+
+/** `existingWindowOnly`: the phone's 「이 창 열기」 (`external-sessions.focus`). It switches only inside an app that is already
+ *  running and never launches one, installs one or opens a web page on the Mac (2026-11-28). The Mac panel and AgentsToZ
+ *  Live keep their own behavior. */
+type ContextSessionNavigationOptions = { existingWindowOnly?: boolean };
+
+function contextFocusRevoked(): ContextSessionFocusOutcome {
+  return {success:false,code:'SESSION_FOCUS_REVOKED',error:'외부 AI 세션 창 열기 권한이 변경되었습니다.'};
+}
+
+/** The one Mac-side switch to a context session's own window, by its server-verified ID only. Shared by the Mac panel
+ *  (`/api/context-sessions/navigate`) and the phone's `external-sessions.focus`, which accepts only an outcome marked `exact`. */
+async function navigateContextSessionById(sessionId: string, sourceAgent: 'claude' | 'codex', allowed?:()=>boolean, options: ContextSessionNavigationOptions = {}): Promise<ContextSessionFocusOutcome> {
+  if (allowed && !allowed()) return contextFocusRevoked();
+  let outcome: ContextSessionFocusOutcome;
+  if (sourceAgent === 'codex') {
+    if (!isRecordedChatGptCodexSession(sessionId)) {
+      outcome = {
+        success: false,
+        code: 'CODEX_SESSION_UNAVAILABLE',
+        error: '현재 ChatGPT 데스크톱 Codex 세션으로 확인되지 않아 이동하지 않았습니다.',
+      };
+    } else if (IS_WIN) {
+      outcome = {
+        success: false,
+        code: 'CHATGPT_THREAD_NAVIGATION_UNSUPPORTED',
+        error: '현재 Windows에서는 ChatGPT Codex 작업 이동을 지원하지 않습니다.',
+      };
+    } else if (options.existingWindowOnly && await macAppPresence('codex', bunMacAppPresenceDeps) !== 'running') {
+      // `open -b` would start the app; a thread whose app is closed has no window to bring forward.
+      outcome = { success: false, code: 'CODEX_APP_NOT_RUNNING', error: 'Mac에서 Codex 앱이 실행 중이 아니어서 이동하지 않았습니다.' };
+    } else {
+      // The installed ChatGPT app owns the `codex` scheme. This is the
+      // existing-thread route, deliberately not `threads/new`.
+      const command = buildCodexDesktopDeepLinkCommand(
+        `codex://threads/${sessionId}`,
+        process.platform,
+      );
+      try {
+        if (allowed && !allowed()) return contextFocusRevoked();
+        await runAppDeepLinkCommand(command, 'ChatGPT 앱 URL 핸들러를 실행하지 못했습니다.');
+        outcome = { success: true, exact: true, message: 'ChatGPT 앱의 해당 Codex 작업으로 이동했습니다.' };
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        outcome = { success: false, code: 'CHATGPT_THREAD_FOCUS_FAILED', error: `ChatGPT 작업을 열지 못했습니다.${detail ? ` (${detail})` : ''}` };
+      }
+    }
+  } else {
+    const snapshot = readClaudeContextSnapshot(sessionId);
+    if (!snapshot) {
+      outcome = {
+        success: false,
+        code: 'CLAUDE_SESSION_UNAVAILABLE',
+        error: '현재 컨텍스트 스냅샷을 찾지 못했습니다. 세션이 종료됐거나 오래된 정보일 수 있습니다.',
+      };
+    } else {
+      const navigation = resolveClaudeSessionNavigation(snapshot.launchContext);
+      if (!navigation.available || !navigation.kind) {
+        outcome = { success: false, code: 'SESSION_NAVIGATION_UNSUPPORTED', error: navigation.detail };
+      } else if (navigation.kind === 'cmux-surface') {
+        outcome = await focusCmuxContextSession(snapshot.launchContext ?? {}, allowed, options);
+      } else if (navigation.kind === 'orca-worktree-terminal') {
+        outcome = await focusOrcaWorktreeContextSession(sessionId, snapshot.launchContext ?? {}, allowed, options);
+      } else if (!allowed && navigation.kind === 'orca-floating-workspace') {
+        outcome = await revealOrcaFloatingContextSession();
+      } else {
+        outcome = { success: false, code: 'SESSION_NAVIGATION_UNSUPPORTED', error: '지원하지 않는 세션 이동 방식입니다.' };
+      }
+    }
+  }
+  return outcome;
 }
 
 type OrcaFloatingTerminalRecord = {
@@ -8305,6 +9620,18 @@ async function rotateLogIfNeeded(portId: string): Promise<void> {
   }
 }
 
+// A raw (non-file) command runs with the project folder as its cwd. Bun.spawn throws
+// synchronously on a cwd that is gone (`ENOENT ... posix_spawn '/bin/bash'`), which reads
+// as "bash is missing". Check it before any running server is killed. File launchers and
+// Windows do not use folderPath as cwd, so they are never refused here.
+function missingLaunchWorkingFolder(isFilePath: boolean, folderPath: unknown): string | null {
+  if (IS_WIN || isFilePath || typeof folderPath !== 'string' || !folderPath) return null;
+  try {
+    if (statSync(folderPath).isDirectory()) return null;
+  } catch { /* missing or unreadable */ }
+  return folderPath;
+}
+
 /** logs/{portId}.log를 append 모드로 열어 fd 반환 (spawn stdout/stderr 리다이렉트용).
  * 실패 시 null — 호출부는 'inherit'로 폴백. spawn 직후 parent 쪽 fd는 닫을 것. */
 function openLogAppendFd(portId: string): number | null {
@@ -8316,6 +9643,17 @@ function openLogAppendFd(portId: string): number | null {
   } catch (e) {
     console.error('[LogRotate] failed to open log fd:', e);
     return null;
+  }
+}
+
+/** Run `start` (a spawn that inherits `logFd`) and close the parent's copy of the fd afterwards,
+ * also when spawn throws — Bun.spawn throws synchronously (missing cwd), and an unclosed fd would
+ * leak one descriptor per failed attempt in the long-lived sidecar. */
+function spawnClosingLogFd<T>(logFd: number | null, start: () => T): T {
+  try {
+    return start();
+  } finally {
+    if (logFd !== null) { try { closeSync(logFd); } catch { /* already closed */ } }
   }
 }
 
@@ -8504,7 +9842,7 @@ function agentRuntimeRegisteredInventory(
   };
 }
 
-async function loadAgentRuntimeTargetInventory(): Promise<{
+async function loadAgentRuntimeTargetInventory(projectFamilyId?: string): Promise<{
   targets: AgentRuntimeInternalTarget[];
   complete: boolean;
 }> {
@@ -8523,7 +9861,7 @@ async function loadAgentRuntimeTargetInventory(): Promise<{
       for (let page = 0;
         cursor !== null && page < REGISTERED_WORKTREE_DISCOVERY_CACHE_MAX_PAGES;
         page += 1) {
-        const result = await discoverRegisteredGitWorktrees(cursor, registeredRows);
+        const result = await discoverRegisteredGitWorktrees(cursor, registeredRows, projectFamilyId);
         for (const family of result.families) {
           families.push({
             projectTargetId: family.projectId,
@@ -9055,11 +10393,12 @@ async function resolveAgentRuntimeRegisteredTarget(
 /** The PTY stays bound to its original checkout. Check only that checkout's
  * filesystem evidence between keystrokes; any authority change returns to
  * the same full registry/Git proof used for a new execution. */
-async function resolveAiTerminalRegisteredTarget(targetId:string) {
+async function resolveAiTerminalRegisteredTarget(targetId:string,captureProjectId?:(projectId:string)=>void) {
   const resolveBinding = async() => {
     let binding:{scope:AgentRuntimeInternalTarget['scope'];projectTargetId:string;parentCwd:string}|undefined;
     const target = await resolveAgentRuntimeRegisteredTarget(targetId,(resolved,parentCwd)=>{
       binding = {scope:resolved.scope,projectTargetId:resolved.projectTargetId,parentCwd};
+      captureProjectId?.(resolved.projectTargetId);
     });
     if (!binding) throw agentRuntimeTargetInventoryError(false);
     return {...target,...binding};
@@ -9197,7 +10536,7 @@ async function acquireAgentRuntimeWorkspaceLeaseForTarget(
   const beforeLease = await captureAgentRuntimeLeasedTargetIdentity(target.targetId, target.cwd);
   let lease: WorkspaceLease | null = null;
   try {
-    lease = await acquireManagedWorkspaceLease(target.cwd);
+    lease = await acquireManagedWorkspaceLease(target.cwd, 'manual', { purpose: `agent runtime ${target.targetId}` });
     const afterLease = await captureAgentRuntimeLeasedTargetIdentity(target.targetId, target.cwd);
     if (!sameAgentRuntimeLeasedTargetIdentity(beforeLease, afterLease)
       || !agentRuntimeWorkspaceLeaseMatchesIdentity(lease, afterLease)) {
@@ -9268,7 +10607,7 @@ const terminalMemoryQueue = new TerminalMemoryQueue(join(APP_DATA_DIR,'workroom-
   const identity=await detectProjectMemoryIdentity(target.cwd);
   if(!identity.exists||!identity.config)return 'unavailable';
   if(memoryAutomaticHost.owns(identity.config.memoryId))return 'pending';
-  const resolver=await prepareCodexAutoRememberProjectResolver();
+  const resolver=await prepareAutomaticMemoryWriterResolver();
   const project=await resolver({sessionId:job.sessionId,cwd:job.cwd,usedPercent:0,
     capturedAt:new Date().toISOString(),turnState:'unknown',turnId:null,turnCompletedAt:null});
   if(!project)return 'unavailable';
@@ -9291,11 +10630,16 @@ const terminalMemoryQueue = new TerminalMemoryQueue(join(APP_DATA_DIR,'workroom-
     return result.backupError?'backup-pending':'saved';
   });
 });
+const accountSetStore=new AccountSetStore(APP_DATA_DIR);
 const cliAccountManager: CliAccountManager = new CliAccountManager({
-  store: new CliAccountStore(APP_DATA_DIR),
-  executable: agent => IS_WIN ? resolveAgentBin(agent as AgentName)
-    : resolveLocalExecutable(agent,[join(homedir(),'.local/bin',agent),'/opt/homebrew/bin/'+agent,'/usr/local/bin/'+agent]),
+  // 「이 Mac 설정 함께 쓰기」 links an added account to this Mac's own Codex/Claude setup (src/cliAccountSetup.ts).
+  store: new CliAccountStore(APP_DATA_DIR,{hostSetup:agent=>cliAccountHostSetupDirectory(agent,process.env,join(APP_DATA_DIR,'cli-accounts-v1'))}),
+  executable: resolveWorkroomAiCli,
   inUse: (id): boolean => aiTerminalService.accountInUse(id),
+  // Antigravity accounts (macOS): each its own keychain, signed in on agy's own screen in Terminal (src/cliAccountAgy.ts).
+  ...(process.platform === 'darwin' ? {agyKeychain: new AgyAccountKeychain(),
+    selectionChanged: async () => {await platformCliEverywhere(platformCliHost)?.reconcile('bind').catch(error=>console.warn('[AI 계정] 터미널 적용 확인 실패:',error instanceof Error?error.message:error));},
+    openTerminal: async (command: string, cwd: string, title: string) => { await openTerminalWithCmd(command, cwd, title, 'terminal'); }} : {}),
 });
 const platformCliHost: PlatformCliHost = new PlatformCliHost({
   store:new PlatformCliStore(APP_DATA_DIR),
@@ -9322,10 +10666,15 @@ registerPlatformNativeSwitch(platformCliHost,new PlatformNativeSwitch(platformCl
 // A project's own CLI account in every terminal and in git, not only Workrooms (docs/platform-cli-accounts.md).
 // Only the installed app applies the default by itself; a dev or test server waits until the person turns it on.
 registerPlatformCliEverywhere(platformCliHost,new PlatformCliEverywhere({store:platformCliHost.store,launcher:agentsToZUseMcpLauncherPath(homedir()),git:GIT_PATH,
-  executable:provider=>platformCliHost.deps.executable(provider),autoApply:IS_BUNDLED_API_SIDECAR}));
+  executable:provider=>platformCliHost.deps.executable(provider),autoApply:IS_BUNDLED_API_SIDECAR,
+  // 「직접 친 AI CLI에도 에포트 자동」 + CLI effort not off puts the AI shims in the block with no AI account chosen (audit G6).
+  cliEffortMode:()=>createWorkroomEffortSetting(APP_DATA_DIR).getMode?.()??'auto',
+  ...(process.platform==='darwin'||IS_WIN?{aiAccounts:{hasSelection:()=>cliAccountManager.store.hasCustomSelections(),executable:resolveWorkroomAiCli}}:{})}));
 setTimeout(()=>{void platformCliEverywhere(platformCliHost)?.reconcile('start').then(s=>{if(s.message)console.warn('[CLI 계정] 어디서든 적용:',s.message);}).catch(error=>console.warn('[CLI 계정] 어디서든 적용 확인 실패:',error instanceof Error?error.message:error));},5_000).unref?.();
 const onboardingCloudHost = new OnboardingCloudHost(join(APP_DATA_DIR,'helpdesk','onboarding'),createOnboardingCloudEffects(platformCliHost,{
   configured:()=>!!readPortalJson(PORTAL_DATA_FILE).supabaseUrl||!!loadServiceRoleKey(APP_DATA_DIR),
+  // Which project this Mac already points to: a join to another one is refused before anything is recorded.
+  configuredUrl:()=>{const url=readPortalJson(PORTAL_DATA_FILE).supabaseUrl;return typeof url==='string'&&url?url:null;},
   connected:job=>readPortalJson(PORTAL_DATA_FILE).supabaseUrl===`https://${job.ref}.supabase.co`&&!!loadServiceRoleKey(APP_DATA_DIR),
   save:async(value,job,signal)=>{
     const {hostname}=await import('node:os');
@@ -9336,8 +10685,198 @@ const onboardingCloudHost = new OnboardingCloudHost(join(APP_DATA_DIR,'helpdesk'
     },value,job,signal);
   },
 }));
+// 헬프데스크 「여러 기기」: this device's `tailscale status --json`, read-only (src/helpdeskDevicesHost.ts).
+const helpdeskDevicesHost = new HelpdeskDevicesHost();
 const mobileGoogleSetup = new MobileGoogleSetup(join(APP_DATA_DIR,'helpdesk','google-login'),createMobileGoogleSetupEffects(platformCliHost,()=>readPortalJson(PORTAL_DATA_FILE).supabaseUrl));
 const platformGithubPush = new PlatformGithubPush(platformCliHost,GIT_PATH);
+/**
+ * What this build writes into a project (src/appGeneratedChanges.ts) — 팀 작전 and 반납 점검 prove from it which changes are the
+ * app's. The runner only from the app bundle: a dev sidecar's runner is this checkout's own source, never proof.
+ */
+function appGeneratedOutput(folder:string):AppGeneratedOutput{
+  return {
+    files:new Map<string,Buffer>([...[...generatedProjectAdapterFiles(folder)].map(([path,text])=>[path,Buffer.from(text,'utf8')] as [string,Buffer]),
+      ...(IS_BUNDLED_API_SIDECAR?[[APP_RUNNER_PATH,readFileSync(TESTER_RUNNER_PATH)] as [string,Buffer]]:[])]),
+    activityHookCommands:{claude:generatedActivityHookCommand(folder,'claude'),codex:generatedActivityHookCommand(folder,'codex')},
+  };
+}
+// 기기 백업·이식 (src/deviceBackupRoutes.ts): registered folders → hidden refs on each project's own remote.
+let deviceBackupRunner:Promise<DeviceGitRunner>|null=null;
+const deviceBackupRuntime={
+  appDataDir:APP_DATA_DIR,platform:process.platform,appBuild:AGENTSTOZ_USE_MCP_BUILD_NUMBER||null,
+  runner:()=>(deviceBackupRunner??=createDeviceGitRunner(join(APP_DATA_DIR,'device-backup')).catch(error=>{deviceBackupRunner=null;throw error;})),
+  inventory:async()=>({
+    projects:(await readPortsFileStrict()).flatMap(row=>{const r=row as unknown as {id:string;name?:unknown;folderPath?:unknown};
+      return typeof r.folderPath==='string'&&isAbsolute(r.folderPath)?[{portId:r.id,name:typeof r.name==='string'&&r.name.trim()?r.name:r.id,folderPath:r.folderPath}]:[];}),
+    roots:(await agentsToZUseWorkspaceRoots()).map(root=>({rootKey:root.workspaceRootId,name:root.name,path:root.path})),
+  }),
+  withLease:(folder,work)=>withManagedWorkspaceLease(folder,'device backup',()=>work()),
+  resolveRemote:async(item,runner)=>{
+    if(item.remote?.kind==='file'&&item.remote.pushUrl&&item.repoRoot)return fileBackupRemote(runner,item.repoRoot,item.remote.pushUrl,item.remote.repoKey??'file');
+    if(item.remote?.kind!=='github'||!item.repoRoot)return {skip:'REMOTE_UNSUPPORTED'};
+    // The project's own GitHub account only; without one the project is skipped, never pushed with another login.
+    try{return githubBackupRemote(runner,item.repoRoot,await platformGithubPush.backupAccess(item.portId));}catch{return {skip:'GITHUB_ACCOUNT_UNAVAILABLE'};}
+  },
+  device:async()=>({deviceId:readPortalDeviceIdentityRecordFile()?.deviceId??null,profileId:null}),
+  // 반납 점검 (src/deviceReturnCheck.ts): memory backup state from each project's own files, credential names/presence only.
+  // Each half on its own: a memory read failure never makes the key rows unreadable.
+  returnCheck:{memories:()=>deviceReturnMemories(),credentials:()=>deviceReturnCredentials()},
+  // 반납 점검 (2026-12-18): the same proof as 팀 작전, so files AgentsToZ wrote are not reported as the person's work.
+  appGenerated:folder=>appGeneratedOutput(folder),
+} satisfies DeviceBackupHostDeps;
+async function withDeviceCloudGithub<T>(accountId:string,work:(remote:DeviceCloudBackupRemote)=>Promise<T>):Promise<T>{
+  const account=await platformCliHost.account(accountId,'github').catch(()=>null);
+  if(!account||account.provider!=='github'||account.state!=='ready')
+    throw new DeviceCloudBackupError('CLOUD_BACKUP_GITHUB_LOGIN','앱 설정에서 GitHub 계정을 연결하세요.',403);
+  return platformCliHost.using(account,{id:'device-cloud-backup',cwd:APP_DATA_DIR,label:'GitHub 기기 백업'},[],async execution=>{
+    const token=execution.env.GH_TOKEN;
+    if(!token)throw new DeviceCloudBackupError('CLOUD_BACKUP_GITHUB_LOGIN','앱 설정에서 GitHub 계정을 연결하세요.',403);
+    return work(createDeviceCloudGithub(token));
+  });
+}
+const deviceCloudBackupHost=createDeviceCloudBackupHost({
+  parent:deviceBackupRuntime,seat:deviceBackupSeat,
+  withDefaultRemote:work=>withDeviceCloudGithub(PLATFORM_CLI_DEFAULT_ACCOUNT,work),
+  withProjectRemote:async(item,work)=>{
+    const binding=platformCliHost.store.binding(item.portId,'github');
+    if(item.remote?.kind==='github'||item.remote?.kind==='ambiguous'||binding?.resourceId){
+      return platformGithubPush.backupAccess(item.portId).then(access=>access.withCredential(({env})=>{
+        if(!env.GH_TOKEN)throw new DeviceCloudBackupError('CLOUD_BACKUP_GITHUB_LOGIN','프로젝트에 연결된 GitHub 계정을 확인하세요.',403);
+        return work(createDeviceCloudGithub(env.GH_TOKEN),access.repository);
+      }));
+    }
+    const port=(await readPortsFileStrict()).find(row=>row.id===item.portId);
+    const registered=port?githubRepositoryUrls(port as PortRecord&Parameters<typeof githubRepositoryUrls>[0]):[];
+    if(registered.length>1)throw new DeviceCloudBackupError('CLOUD_BACKUP_GITHUB_DESTINATION','이 프로젝트의 GitHub 저장소를 하나로 지정하세요.',409);
+    return withDeviceCloudGithub(binding?.accountId??PLATFORM_CLI_DEFAULT_ACCOUNT,remote=>work(remote,registered[0]?.slice('https://github.com/'.length)??null));
+  },
+  roots:async()=>(await agentsToZUseWorkspaceRoots()).map(root=>({id:root.workspaceRootId,name:root.name,path:root.path})),
+  defaultRoot:join(homedir(),'AgentsToZ Projects'),register:registerTransplantedProject,
+});
+const deviceGithubSync=createDeviceGithubSync({
+  runner:deviceBackupRuntime.runner,
+  inventory:async()=>(await readPortsFileStrict()).flatMap(row=>{
+    const r=row as unknown as {id:string;name?:string;folderPath?:unknown}&Parameters<typeof githubRepositoryUrls>[0];
+    return typeof r.folderPath==='string'&&isAbsolute(r.folderPath)?[{
+      id:r.id,name:r.name||r.id,folderPath:r.folderPath,githubRepositories:githubRepositoryUrls(r),
+    }]:[];
+  }),
+  push:platformGithubPush,
+  withLease:(folder,work)=>withManagedWorkspaceLease(folder,'GitHub commit sync',work),
+  register:async(project,repository)=>{
+    const rows=await readPortsFileStrict() as Array<PortRecord&Record<string,unknown>>;
+    const current=rows.find(row=>row.id===project.id);
+    if(!current||current.folderPath!==project.folderPath||githubRepositoryUrls(current as Parameters<typeof githubRepositoryUrls>[0]).length)
+      throw new Error('프로젝트의 GitHub 등록이 변경되었습니다.');
+    const fields=githubRepositoryUrlFields(['https://github.com/'+repository]);
+    await savePortsData({basePorts:rows,ports:rows.map(row=>row.id===project.id?{...row,...fields}:row),source:'github-repository-create'});
+  },
+});
+const deviceBackupHost=createDeviceBackupHost({...deviceBackupRuntime,cloud:deviceCloudBackupHost,githubSync:deviceGithubSync});
+// 인증키 백업 파일 (src/deviceKeyBackupHost.ts): app screen only, export/import behind the owner's Touch ID. Values never logged.
+const deviceKeyBackupHost=createDeviceKeyBackupHost({
+  appDataDir:APP_DATA_DIR,platform:process.platform,verifier:deviceKeyBackupProofs,
+  sources:[
+    externalAiKeySource('ext-ai.tavily',externalAiRuntime.keyrings.tavily,bunExternalAiSecrets(),EXTERNAL_AI_SERVICES.tavily.keychainService),
+    externalAiKeySource('ext-ai.jev',externalAiRuntime.keyrings.jev,bunExternalAiSecrets(),EXTERNAL_AI_SERVICES.jev.keychainService),
+    voiceKeySource(()=>sharedVoiceCredentials()),
+    // Lazy: the Gemini voice settings host is made further down this file.
+    geminiKeySource(()=>geminiVoiceSettings),
+    katKeySource(bunSingleSecret(KAT_CLOUD_KEYCHAIN)),
+    githubAccountKeySource(()=>platformCliHost.store),
+  ],
+});
+// 반납 점검's 장기기억 (src/deviceReturnMemories.ts): one row per memoryId; the GitHub address from its latest pushed cloud
+// revision — what the new device's 「장기기억에서 가져오기」 reads — not ports.json.
+async function deviceReturnMemories(){
+  return collectDeviceReturnMemories({ports:await readPortsFileStrict(),exists:existsSync,isAbsolute,detect:folder=>detectProjectMemory(folder),
+    cloudGithub:async memoryId=>{
+      const cloud=await commonMemoryService.longTermProjectSources(memoryId);
+      const head=cloud.projects.find((p:any)=>p.memoryId===memoryId) as {githubUrl?:unknown}|undefined;
+      if(!head)throw Error('no cloud revision');
+      return typeof head.githubUrl==='string'?normalizeGitHubRepositoryUrl(head.githubUrl):null;
+    }});
+}
+async function deviceReturnCredentials(){
+  const keys=await deviceKeyBackupHost.presence();
+  let otherCli:boolean|null=null;
+  try{otherCli=platformCliHost.store.list().some(a=>a.provider!=='github'&&deviceKeyManagedAccount(a.id));}catch{}
+  return {rows:[...keys.sources,{id:'platform-cli.other',present:otherCli}],lastExport:keys.lastExport,needsFile:keys.needsFile,
+    changed:keys.changed,unverifiable:keys.unverifiable,ownerConfirm:keys.ownerConfirm};
+}
+// 기기 이식 (src/deviceTransplantRoutes.ts): an exported backup file → clone or fetch into this device's registered roots,
+// then a NEW folder-only project entry per moved project (provenance stays in the transplant receipt, never ports.json).
+// GitHub reads use this device's DEFAULT GitHub login (not a project binding: the project is not registered here yet),
+// through gh's credential helper. Each clone or fetch runs inside `platformCliHost.using` after `assertCurrent`, so the
+// token lives only for that one git call, in git's env. Read again for every call (no cache): a login changed or removed
+// meanwhile is not used. With no usable login the call reads anonymously (public repositories still arrive; a private
+// one reports CLONE_FAILED). A failure after git started is never retried anonymously.
+async function withDeviceTransplantGithubCredential<T>(run:(credential:{config:string[];env:Record<string,string>}|undefined)=>Promise<T>):Promise<T>{
+  let account:Awaited<ReturnType<typeof platformCliHost.account>>|null=null;
+  try{account=await platformCliHost.account(PLATFORM_CLI_DEFAULT_ACCOUNT,'github');}catch{account=null;}
+  if(!account||account.provider!=='github'||account.state!=='ready')return run(undefined);
+  const ready=account;
+  let started=false;
+  try{
+    return await platformCliHost.using(ready,{id:'device-transplant',cwd:APP_DATA_DIR,label:'기기 이식'},[],async execution=>{
+      await platformCliHost.assertCurrent(ready);
+      const env:Record<string,string>={GH_PROMPT_DISABLED:'1'};
+      for(const key of ['GH_TOKEN','GH_HOST','GH_CONFIG_DIR'] as const){const v=execution.env[key];if(typeof v==='string')env[key]=v;}
+      started=true;
+      return run({config:['credential.helper=',`credential.https://github.com.helper=${gitCredentialHelperCommand(execution.executable)}`,'http.extraHeader='],env});
+    });
+  }catch(error){
+    if(started)throw error;
+    return run(undefined);
+  }
+}
+const deviceTransplantHost=createDeviceTransplantHost({
+  appDataDir:APP_DATA_DIR,platform:process.platform,
+  runner:()=>(deviceBackupRunner??=createDeviceGitRunner(join(APP_DATA_DIR,'device-backup')).catch(error=>{deviceBackupRunner=null;throw error;})),
+  roots:async()=>(await agentsToZUseWorkspaceRoots()).map(root=>({id:root.workspaceRootId,name:root.name,path:root.path})),
+  withLease:(folder,work)=>withManagedWorkspaceLease(folder,'device transplant',()=>work()),
+  resolveSource:async item=>{
+    const url=item.repoKey?githubTransplantSourceUrl(item.repoKey):null;
+    return url?{url,withCredential:withDeviceTransplantGithubCredential}:{skip:'SOURCE_UNRESOLVED'};
+  },
+  registerProject:registerTransplantedProject,
+  linkMemory:(folderPath,memoryId)=>{
+    const link=linkMemoryFromManifest(folderPath,memoryId);
+    return link.state==='created'?{state:'created'}:{state:'exists',matches:link.matches};
+  },
+  projectFolder:async portId=>{
+    const row=(await readPortsFileStrict()).find(port=>port.id===portId) as {folderPath?:unknown}|undefined;
+    return typeof row?.folderPath==='string'&&isAbsolute(row.folderPath)?row.folderPath:null;
+  },
+  memoryIdAt:folderPath=>{try{return detectProjectMemory(folderPath).config?.memoryId??null;}catch{return null;}},
+});
+/**
+ * Step 4 of a transplant: a NEW folder-only entry (no port number, so it never collides with a port this device uses),
+ * unless some entry already points at the same real folder. The check and the write happen under the ports lock, so a
+ * registration from another path in between is seen, never duplicated.
+ */
+async function registerTransplantedProject({name,folderPath,githubUrl}:{name:string;folderPath:string;githubUrl:string|null}):Promise<{portId:string;created:boolean}>{
+  invalidateAgentsToZUseProjects();
+  const real=(path:string)=>{try{return realpathSync(path);}catch{return null;}};
+  const target=real(folderPath);
+  const release=await acquirePortsFileLock();
+  try{
+    const current=await readPortsFileStrict() as Array<PortRecord&{id:string;folderPath?:string}>;
+    const prior=target?current.find(port=>typeof port.folderPath==='string'&&real(port.folderPath)===target):undefined;
+    if(prior)return {portId:prior.id,created:false};
+    const portId=crypto.randomUUID();
+    const merged=[{id:portId,name,role:'managed',folderPath,...(githubUrl?{githubUrl,githubUrls:[githubUrl]}:{}),
+      category:'프로젝트',description:'기기 이식으로 옮긴 프로젝트'} as PortRecord,...current];
+    atomicWritePorts(merged);
+    try{appendFileSync(PORTS_AUDIT_FILE,JSON.stringify({at:new Date().toISOString(),pid:process.pid,source:'device-transplant',
+      baseCount:current.length,desiredCount:merged.length,previousCount:current.length,savedCount:merged.length})+'\n');}
+    catch(auditError){console.warn('[Data] Ports save committed, but audit append failed:',auditError);}
+    return {portId,created:true};
+  }finally{
+    release();
+    invalidateAgentsToZUseProjects();
+  }
+}
 async function pushWithConfiguredPlatformAccount(workingPath:string,requestId:string,projectId?:string):Promise<string|null> {
   const canonical=realpathSync(workingPath),inventory=await loadAgentRuntimeTargetInventory();
   const projects=[...new Set(inventory.targets.filter(t=>t.cwd===canonical&&(!projectId||t.projectTargetId===projectId)).map(t=>t.projectTargetId))];
@@ -9347,15 +10886,33 @@ async function pushWithConfiguredPlatformAccount(workingPath:string,requestId:st
   if(!bound.length)return null;
   if(bound.length!==1)throw Error('프로젝트의 CLI 계정 연결을 하나로 확인하지 못했습니다. 프로젝트를 지정해 다시 실행하세요.');
   const receipt=await platformGithubPush.pushDefault(bound[0]!,requestId,canonical);
-  if(receipt.state!=='completed')throw Error('푸시 결과가 미확정입니다. 자동 재전송하지 않았습니다. 원격 커밋을 확인하세요.');
+  // outcomeUnknown: git push ran and may have reached the server (the Workroom shows «unknown», not «failed»).
+  if(receipt.state!=='completed')throw Object.assign(Error('푸시 결과가 미확정입니다. 자동 재전송하지 않았습니다. 원격 커밋을 확인하세요.'),{outcomeUnknown:true});
   return '프로젝트에 연결한 GitHub 계정으로 푸시했습니다.';
 }
+// M5-6: the encrypted 14-day turn store (src/workroomTurnStore.ts) — this Mac only, its own Keychain namespace, excluded
+// from Time Machine. The sink writes a session's turns behind a microtask; restricted (USE) and generic sessions never.
+const workroomTurnStore = new WorkroomTurnStore({ appDataDir: APP_DATA_DIR,
+  // Made in the background when a turn first ends, with nobody waiting on it: never a keychain window (see backgroundCreate).
+  keys: createProductionPromptGuideKeyProvider({ appDataDir: APP_DATA_DIR, namespace: WORKROOM_TURN_STORE_KEY_NAMESPACE, backgroundCreate: true }) });
+const workroomTurnSink = new WorkroomTurnSink({ store: workroomTurnStore,
+  segment: sessionId => workroomConversationService.turnSegment(sessionId),
+  turns: sessionId => aiTerminalService.historyTurns(sessionId) });
 const workroomConversationService = new WorkroomConversationService({
   appDataDir: APP_DATA_DIR,
   // Recorded per boot: a restart into another build is an update (「업데이트 전 실행 중이던 작업 세션」, w14).
   build: String(AGENTSTOZ_USE_MCP_BUILD_NUMBER),
   contexts: () => aiTerminalService.historySessions(),
+  resolveProjectTargets: async targetId => {
+    const inventory = await loadAgentRuntimeTargetInventory(targetId);
+    if (!inventory.complete) throw Error('프로젝트의 작업 폴더를 모두 확인하지 못했습니다. 다시 확인하세요.');
+    if (!inventory.targets.some(target => target.targetId === targetId && target.scope === 'main')) return [];
+    return inventory.targets.filter(target => target.projectTargetId === targetId).map(target => target.targetId);
+  },
   prepare: record => aiTerminalService.prepareHistoryContext(record),
+  // M5: a saved conversation's earlier turns — this boot's memory first (src/workroomHistoryTurnsHost.ts).
+  historyTurns: { memory: sessionId => aiTerminalService.historyTurns(sessionId), held: sessionId => aiTerminalService.heldTurns(sessionId),
+    stored: segment => workroomTurnStore.read(segment) },
   launch: (record,requestId,cols,rows,historyResume) => aiTerminalService.perform({operation:'start',requestId,
     targetId:record.targetId,agent:record.agent,accountId:record.accountId,cols,rows},undefined,{historyResume,
       ...(historyResume.launchModel?{launchModel:historyResume.launchModel}:{}),...(historyResume.startGuard?{startGuard:historyResume.startGuard}:{}),...(historyResume.startEffectGate?{startEffectGate:historyResume.startEffectGate}:{})}),
@@ -9384,6 +10941,8 @@ async function verifyContextMemorySynced(cwd:string){
 const contextOrcaHost:ContextOrcaHost={
   snapshot:readClaudeContextSnapshot,
   sessionState:()=>readOrcaWorkspaceSessionState(ORCA_LOCAL_PROFILE_DIR),
+  currentClaudeSession:readOrcaClaudeCurrentSession,
+  questionTranscript:sessionId=>refreshClaudeSessionMetadataPathIndex().get(sessionId)??refreshClaudeSessionMetadataPathIndex(true).get(sessionId)??null,
   cli:()=>IS_WIN?null:resolveOrcaCli(),
   run:async(cli,args,timeoutMs)=>{
     const r=await nodeOrcaRun(cli,[...args,'--json'],timeoutMs,'/'),parsed=r.ok?parseCliJsonOutput(r.stdout):null;
@@ -9401,25 +10960,88 @@ const contextOrcaHost:ContextOrcaHost={
   journal:()=>workroomConversationService.submissionJournal(),
   lock:withOrcaLock,
 };
+const orcaSavedCompactions=new OrcaSavedCompactions(contextOrcaHost);
+const externalCodexCompactions=new ExternalCodexCompactions(APP_DATA_DIR);
+const externalClaudeCompactions=new ExternalClaudeCompactions(APP_DATA_DIR);
+const externalHermesCompactions=new ExternalHermesCompactions(APP_DATA_DIR);
+const externalAgyCompactions=new ExternalTurnCompactions(APP_DATA_DIR,'agy');
+// Files changed per turn (mission 8) and the diff review beside it (mission 9) share one record: a turn's diff needs the
+// commit it started from, which only the turn counter keeps.
+const workroomTurnChanges = new WorkroomTurnChanges();
+// A normal app relaunch has a fresh environment. Recover admitted owners independently of the pilot for new starts.
+const localOwnedWorkrooms=IS_BUNDLED_API_SIDECAR && process.platform==='darwin'
+  ? new WorkroomPtyRegistry({appDataDir:APP_DATA_DIR,runtimeParent:'/private/tmp',ownerCommand:[process.execPath]})
+  : undefined;
+const windowsOwnedWorkrooms=IS_BUNDLED_API_SIDECAR && process.platform==='win32' && inheritedWindowsWorkroomLink
+  ? new WindowsWorkroomPtyRecovery(inheritedWindowsWorkroomLink)
+  : undefined;
+const workroomContinuitySetting=localOwnedWorkrooms
+  ? createWorkroomContinuitySetting(APP_DATA_DIR,process.env.AGENTSTOZ_EXPERIMENTAL_OWNED_WORKROOMS==='1')
+  : undefined;
 const aiTerminalService: AiTerminalService = createProjectAgentTerminal({appDataDir: APP_DATA_DIR, dependencies: {
+  jevEffort,
+  // 「Hermes · Claude/Codex」 and any pinned Hermes provider: refused before launch without a usable login (src/hermesSignIn.ts).
+  hermesProviderGate:provider=>hermesProviderGate(provider),
+  ownedPtys:localOwnedWorkrooms??windowsOwnedWorkrooms,
+  ownedPtyStartsEnabled:workroomContinuitySetting?.get??(windowsOwnedWorkrooms?()=>windowsOwnedWorkrooms.canLaunch():undefined),
+  // 「더 올리기」 (workroom-effort-raise.json, read on every decision): this Mac's Workroom only. Another embedder of
+  // createProjectAgentTerminal passes nothing and never goes above high.
+  effortRaise:createWorkroomEffortRaiseSetting(APP_DATA_DIR),
+  agentInstructionsAllowed:agentInstructionsIntegrationAllowedHere,
+  observeAgyContext:async(targetId,cwd)=>{
+    if(!IS_BUNDLED_API_SIDECAR||remoteControlApiShutdown)return null;
+    const policy=memoryAutomaticHost.policy();
+    if(!policy.compaction?.enabled||policy.agyEnabledAt===undefined)return null;
+    const target=await resolveAiTerminalRegisteredTarget(targetId);
+    if(realpathSync(target.cwd)!==cwd)return null;
+    const memoryId=(await detectProjectMemoryIdentity(cwd)).config?.memoryId;
+    if(!memoryId)return null;
+    return {memoryId,active:()=>{
+      const current=memoryAutomaticHost.policy();
+      return !remoteControlApiShutdown&&current.revision===policy.revision&&current.compaction?.revision===policy.compaction!.revision
+        &&memoryAutomaticHost.handles(memoryId);
+    }};
+  },
+  effortHelperMcpCommand: () => agentsToZUseMcpCommandPath().command,
+  effortAttention:entry=>currentComputerUseRuntime().noteEffortAttention(entry),
   communityEffortPolicy:async(owner,setting)=>{
     if(!communityAdapterAuthorization||!communityComponentIdentity)throw Error('네이티브 공통 설정 조정이 지원되지 않습니다.');
     return communityWorkroomEffortPolicy({adapter:communityAdapterAuthorization,identity:communityComponentIdentity,devices:()=>agentDialogueHost.controlDevices()},owner,setting);
   },
+  weeklyStop: weeklyUsageHost,
   history: workroomConversationService,
   // A project's own CLI account inside its Workrooms: shims and git's helper ask at each call, never a token in env.
-  cliAccountEnvironment:({cwd,env})=>platformCliWorkroomEnvironment({shimDirectory:join(platformCliHost.store.root,'shims'),launcher:agentsToZUseMcpLauncherPath(homedir()),cwd,env,git:GIT_PATH,executable:provider=>platformCliHost.deps.executable(provider)}),
-  threadInput:(sessionId,text,revision)=>workroomThreadService.linkedSession(sessionId)?workroomThreadService.prepareInput(sessionId,text,revision):Promise.resolve(undefined),
-  threadQuestion:(id,rows,revision)=>workroomThreadService.linkedSession(id)?workroomThreadService.questionScreen(id,rows,revision):Promise.resolve(),
-  threadCompleted:(id,completion,revision,active)=>workroomThreadService.linkedSession(id)?workroomThreadService.completed(id,completion,revision,active):Promise.resolve(),
-  threadEnded:id=>workroomThreadService.linkedSession(id)?workroomThreadService.ended(id):Promise.resolve(),
+  cliAccountEnvironment:async({targetId,cwd,env,profileServices})=>{
+    const routed = await platformCliWorkroomEnvironment({
+      shimDirectory:join(platformCliHost.store.root,'shims'),launcher:agentsToZUseMcpLauncherPath(homedir()),
+      cwd,env,git:GIT_PATH,executable:provider=>platformCliHost.deps.executable(provider),
+    });
+    if (!profileServices) return routed;
+    if (process.platform!=='win32'&&!routed.PATH) throw new ProfileFault(503,'ACCOUNT','이 기기의 프로그램 프로필 CLI 실행 연결을 준비하지 못했습니다.');
+    let projectId: string | undefined;
+    const target = await resolveAiTerminalRegisteredTarget(targetId,id=>{projectId=id;});
+    if (!projectId||realpathSync(target.cwd)!==cwd) throw new ProfileFault(409,'PROJECT','프로그램 프로필의 작업 폴더가 변경되었습니다.');
+    return {...routed,[PROGRAM_PROFILE_CLI_SCOPE_ENV]:issueProgramProfileCliScope(APP_DATA_DIR,projectId,cwd,profileServices)};
+  },
+  threadInput:async(sessionId,text,revision,receiptOwner)=>{
+    // Bot chat already journaled this message. During a conversation switch the terminal still belongs to the previous chat
+    // here. Mirroring the new message would put it in that previous conversation before the write gate switches ownership.
+    if(receiptOwner===BOT_CONVERSATION_RECEIPT_OWNER)return;
+    if(workroomThreadService.linkedSession(sessionId))return workroomThreadService.prepareInput(sessionId,text,revision);
+    if(agentsToZBotConversationsInstance?.linkedSession(sessionId))return agentsToZBotConversationsInstance.prepareInput(sessionId,text,revision);
+  },
+  threadQuestion:(id,rows,revision)=>workroomThreadService.linkedSession(id)?workroomThreadService.questionScreen(id,rows,revision):agentsToZBotConversationsInstance?.linkedSession(id)?agentsToZBotConversationsInstance.questionScreen(id,rows,revision):Promise.resolve(),
+  threadCompleted:(id,completion,revision,active)=>workroomThreadService.linkedSession(id)?workroomThreadService.completed(id,completion,revision,active):agentsToZBotConversationsInstance?.linkedSession(id)?agentsToZBotConversationsInstance.completed(id,completion,revision,active):Promise.resolve(),
+  threadEnded:id=>workroomThreadService.linkedSession(id)?workroomThreadService.ended(id):agentsToZBotConversationsInstance?.linkedSession(id)?agentsToZBotConversationsInstance.ended(id):Promise.resolve(),
   remoteAttachments: workroomRemoteAttachments,
   submissions:()=>workroomConversationService.submissionJournal(),
   // Images must be this app's own copies; other files and folders are referenced in place and checked again here.
   submissionAttachments:(paths,files=[])=>{if(paths.length)assertWorkroomImageAttachments(APP_DATA_DIR,paths);if(files.length)assertWorkroomFileAttachments(files);},
   corrections:async(cwd,targetId,text)=>{
     if(targetId===boundOpsProjectId()||controlProfileHost.store.protectsSharedRoot(cwd))return null;
-    return prepareProjectMemoryCorrectionTask(cwd,text);
+    // Feedback v2: related ordinary memory rides the same write, with its own delivery receipt. Read here, not captured
+    // at module load, so this closure never sees a declaration that has not run yet.
+    return prepareProjectMemoryTask(cwd,text,{taskMemories:taskMemoryPipelineActive(process.env)});
   },
   accounts: cliAccountManager,
   verifyContextSync:verifyContextMemorySynced,
@@ -9438,12 +11060,14 @@ const aiTerminalService: AiTerminalService = createProjectAgentTerminal({appData
   // extensionless npm shell script first, and a Workroom PTY cannot execute that
   // (CreateProcess fails with error 193), while resolveAgentBin knows the real
   // .exe inside the package and unwraps a .cmd/extensionless shim.
-  executable: agent => IS_WIN
+  executable: agent => isGenericAgentCliId(agent) ? resolveGenericAgentCli(agent) : IS_WIN
     ? resolveAgentBin(agent as AgentName)
-    : resolveLocalExecutable(agent, [join(homedir(), '.local/bin', agent), '/opt/homebrew/bin/' + agent, '/usr/local/bin/' + agent]),
+    : cliAccountAgent(agent)?resolveWorkroomAiCli(agent):resolveLocalExecutable(agent, [join(homedir(), '.local/bin', agent), '/opt/homebrew/bin/' + agent, '/usr/local/bin/' + agent]),
   rememberEnded: job=>{if(codexAutoRememberCoordinator.settings().enabled)terminalMemoryQueue.enqueue(job);},
   // Exact turn ends for the activity state (Claude transcript end_turn, Codex task_complete), read-only and bounded.
   turnSignals: createWorkroomTranscriptSignals({openFiles:processGroupOpenFiles}),
+  turnChanges: workroomTurnChanges,
+  turnSink: (sessionId, urgent, ended) => workroomTurnSink.notify(sessionId, urgent, ended),
   // 「에포트 자동」 (w16, user decision 2026-10-16: default ON): this Mac's setting decides for every Workroom it runs.
   activity: (projectRoot,agent) => {
     whatISaidAutoCapture.request(projectRoot);
@@ -9453,6 +11077,8 @@ const aiTerminalService: AiTerminalService = createProjectAgentTerminal({appData
 
 /** Both phone saves and Community rotation use the same dispatcher, lease, V2 coverage and durable receipt. */
 async function saveWorkspaceMemory(path:string,validate:()=>Promise<void>,trigger:'manual'|'checkpoint'):Promise<NonNullable<MobileWorkspaceResult['memory']>>{
+  // The shared OPS memory changes only through a reviewed candidate, from the phone too (memory audit 2026-11-06).
+  assertGenericProjectMemoryMutationAllowed(path);
   return withScheduledMemorySave(path,trigger,trigger==='checkpoint'?'community 70% session checkpoint':'mobile session-end',async(signal,lease)=>{
         await validate();
         const current=detectProjectMemory(path);
@@ -9468,6 +11094,16 @@ async function saveWorkspaceMemory(path:string,validate:()=>Promise<void>,trigge
 }
 
 // Installed app adapters require an explicitly registered, revocable product capability.
+// The Workroom's 「변경 사항」 (mission 9): reads with the isolated git of the turn counts; a person's stage/commit/push/pull under
+// the workspace lease, push through the project's bound GitHub account when there is one (no token in any environment).
+if(localOwnedWorkrooms||windowsOwnedWorkrooms)queueMicrotask(()=>void aiTerminalService.restoreLocalOwnedWorkrooms());
+const workroomGitReview = new WorkroomGitReview({
+  session: sessionId => aiTerminalService.localSessionFolder(sessionId),
+  turnChanges: workroomTurnChanges,
+  withLease: (cwd, label, work) => withManagedWorkspaceLease(cwd, label, () => work()),
+  // By folder, like the app's Push without a project choice: the session's target may be a worktree's, not the project's.
+  pushConfigured: (cwd, requestId) => pushWithConfiguredPlatformAccount(cwd, requestId),
+});
 const shadowLoopUseConnector=new ShadowLoopUseConnector(APP_DATA_DIR);
 const appUseConnector=new AppUseConnector(APP_DATA_DIR);
 const serviceUseHost=new ServiceUseHost({appDataDir:APP_DATA_DIR,resolve:resolveRegisteredBuzzProject,adapter:async(id,key)=>{
@@ -9477,8 +11113,15 @@ const serviceUseHost=new ServiceUseHost({appDataDir:APP_DATA_DIR,resolve:resolve
 }});
 // One store instance: thread service writers and P2 read receipts share its writer lock.
 const workroomThreadStore=new WorkroomThreadStore(APP_DATA_DIR);
+const liveReportPush=process.platform==='darwin'?new LiveReportPushHost({store:workroomThreadStore,root:join(APP_DATA_DIR,'live-report-push-outbox'),
+  fingerprint:()=>readWorkroomViewerScreenFingerprint(true),grants:()=>remoteTerminalGrantStore.livePushGrants(Date.now())}):undefined;
+// journey ④ `push.identity`: the Mac a Workroom notice names (the same Screen fingerprint the live push uses), read once per
+// five minutes at most — the read spawns the Screen binary.
+const workroomPushIdentity=createWorkroomPushIdentity(()=>readWorkroomViewerScreenFingerprint(true));
 const workroomThreadService:WorkroomThreadService=new WorkroomThreadService({
   store:workroomThreadStore,
+  push:liveReportPush,
+  teamCompletionVerified:(threadId,targetId,sessionId,resultText)=>workroomTeams().verifiedMobileCompletion(threadId,targetId,sessionId,resultText),
   use:serviceUseHost,
   resolve:async targetId=>{const target=await resolveAiTerminalRegisteredTarget(targetId);const projects=workroomProjectsFromPorts(await loadPortsData() as any[]);return {fingerprint:workroomThreadProjectFingerprint(target.cwd),label:projects.find(p=>p.targetId===targetId)?.label??'프로젝트'};},
   inspect:(id,targetId)=>aiTerminalService.inspectSession(id,targetId),
@@ -9488,6 +11131,8 @@ const workroomThreadService:WorkroomThreadService=new WorkroomThreadService({
     observations:readThreadCheckpointObservations,
     enabled:(cwd,completedAt)=>{
       if(!IS_BUNDLED_API_SIDECAR||remoteControlApiShutdown)return false;
+      // A save there would be refused: no checkpoint (and so no rotation) for the shared OPS root.
+      if(controlProfileHost.store.protectsSharedRoot(cwd))return false;
       const legacy=codexAutoRememberCoordinator.settings(),memoryId=detectProjectMemory(cwd).config?.memoryId;
       return legacy.enabled&&workroomThreadSaveConsent(legacy.enabledAt,completedAt)
         ||!!memoryId&&memoryAutomaticHost.handles(memoryId)&&workroomThreadSaveConsent(memoryAutomaticHost.policy().enabledAt,completedAt);
@@ -9501,19 +11146,96 @@ const workroomThreadService:WorkroomThreadService=new WorkroomThreadService({
     },
   }),
 });
-const workroomScheduleHost=new WorkroomScheduleHost(new WorkroomScheduleStore(APP_DATA_DIR),
+const workroomScheduleStore=new WorkroomScheduleStore(APP_DATA_DIR);
+/** Schedules run only in the installed host (or a dev sidecar that opts in); 「자동화 · 이 Mac」 says so when they cannot. */
+const workroomSchedulesEnabled=()=>!remoteControlApiShutdown&&(IS_BUNDLED_API_SIDECAR||process.env.AGENTSTOZ_WORKROOM_SCHEDULES==='1');
+const workroomScheduleHost=new WorkroomScheduleHost(workroomScheduleStore,
   createWorkroomScheduleAdapter(aiTerminalService,workroomConversationService),
-  {enabled:()=>!remoteControlApiShutdown&&(IS_BUNDLED_API_SIDECAR||process.env.AGENTSTOZ_WORKROOM_SCHEDULES==='1')});
+  {enabled:workroomSchedulesEnabled,remoteGrantActive:remoteAutomationGrantActive,refreshRemoteGrant:screenScheduleGrantRefresh(()=>screenWorkroomHost?.freshen())});
 process.once('exit',()=>workroomScheduleHost.dispose());
+const accountVaultHost=new AccountVaultHost();
+const accountVaultLoginHost=new AccountVaultLoginHost();
+const mailAccountStore=new MailAccountStore(APP_DATA_DIR);
 // Registration requires the native app's session policy AND native composer witness. A gateway connection,
 // installed executable, or a user-supplied adapter name is not sufficient evidence to register an Auto adapter.
 const desktopEffortHost=new DesktopEffortHost();
 process.once('exit',()=>desktopEffortHost.dispose());
 // Other devices' OPS tasks run only in the installed app's sidecar (or with AGENTSTOZ_OPS_REQUESTS=1):
 // a source or worktree server shares the real app data and must not recover or start that work.
-const OPS_REQUESTS_ENABLED=opsRequestsAllowed({bundledSidecar:IS_BUNDLED_API_SIDECAR,env:process.env});
+const OPS_REQUESTS_ENABLED=opsRequestsAllowed({bundledSidecar:IS_BUNDLED_API_SIDECAR,env:process.env})
+  &&(!IS_WIN||!!communityControlTransport);
+/**
+ * This Windows install's own OPS receive state (src/windowsOpsReceiver.ts), null off Windows: why an install cannot take OPS
+ * work and where its steps resume. A bounded reason only. Display and wording — it opens nothing; OPS_REQUESTS_ENABLED and
+ * the authenticated transport stay the gate, and a heartbeat (the online dot) is never readiness.
+ */
+function windowsOpsSelf(){
+  return windowsOpsSelfStatus({platform:process.platform,opsAllowed:opsRequestsAllowed({bundledSidecar:IS_BUNDLED_API_SIDECAR,env:process.env}),
+    link:windowsCommunityMainLinkState(),transport:!!communityControlTransport,
+    inbox:{...agentDialogueHost.controlInboxState,agentRefusal:agentDialogueHost.controlAgentInboxRefusal}});
+}
+/** A refusal's sentence: an installed Windows PC that cannot take OPS work says why (not 「개발 서버」); otherwise `fallback`. Codes stay. */
+const opsReceiveOffMessage=(fallback:string)=>windowsOpsReceiveOffMessage(windowsOpsSelf())??fallback;
+const WINDOWS_NATIVE_TRANSPORT_MISSING=process.platform==='win32'&&!communityControlTransport;
+/** Why this Windows install has no authenticated transport to send with (a source run keeps the plain sentence). Wording only. */
+function windowsNativeTransportWhy(){
+  const status=windowsOpsSelf();
+  return status?.receive==='blocked'&&status.reason?windowsOpsSenderWhy(status.reason):null;
+}
+// Every 3 s, and at once when a submission is queued (C5). No AI calls while the queue is empty; started at the end of startup.
+const opsRequestLoop=new WakeableLoop(async()=>{
+  if(remoteControlApiShutdown){opsRequestLoop.stop();return;}
+  try{await opsRequestHost.tick();}catch(error){devLog(`[OPS request] ${error instanceof Error?error.message:'failed'}`);}
+},()=>3_000);
+const opsRequestStore=new OpsRequestStore(APP_DATA_DIR);
+const crossDeviceApprovers=new CrossDeviceApproverRegistry(APP_DATA_DIR);
+/**
+ * 휴대폰 결재 (docs/plans/cross-device-mobile-approval-2026-12-11.md, 2026-12-11). One approval host per process and community
+ * device: its ledger lives in the OPS request file, its challenges are signed by Control with this Mac's issuer-certified
+ * community `controlKey` (the key the phones already verify this Mac's mobile-agent channel with), and its approvers are the
+ * phones registered at this Mac's own screen. Null while this Mac's community identity is not available.
+ */
+const crossDeviceApprovalBootId=crypto.randomUUID();
+const crossDeviceApprovalStore=new CrossDeviceApprovalStore(opsRequestStore);
+let crossDeviceApprovalHostCache:{key:string;host:CrossDeviceApprovalHost}|null=null;
+async function crossDeviceApprovalHost():Promise<CrossDeviceApprovalHost|null>{
+  const identity=activeCommunityMobileIdentity;if(!identity||identity.ended||remoteControlApiShutdown)return null;
+  const deviceId=(await identity.context()).deviceId;
+  if(crossDeviceApprovalHostCache?.key===deviceId)return crossDeviceApprovalHostCache.host;
+  const h=createHash('sha256').update(JSON.stringify(['agentstoz-cross-device-approval-host',deviceId])).digest('hex');
+  const hostId=`${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-${(8|parseInt(h[16]!,16)&3).toString(16)}${h.slice(17,20)}-${h.slice(20,32)}`;
+  const host=new CrossDeviceApprovalHost(hostId,{store:crossDeviceApprovalStore,executorDeviceId:deviceId,bootId:crossDeviceApprovalBootId,
+    approvers:async()=>crossDeviceApprovers.approvers(),
+    signChallenge:async(_bytes,challenge)=>{const current=activeCommunityMobileIdentity;if(!current||current.ended)throw Error('CROSS_DEVICE_APPROVAL_UNAVAILABLE');return current.signApprovalChallenge(challenge);}});
+  crossDeviceApprovalHostCache={key:deviceId,host};return host;
+}
+async function requireCrossDeviceApprovalHost(){return await crossDeviceApprovalHost()??(()=>{throw Error('MOBILE_AGENT_COMMAND_UNAVAILABLE');})();}
+/** The phones this Mac may register: its own profile's phones in the issuer-signed directory, as the issuer signed them. */
+async function crossDeviceApproverCandidates():Promise<CrossDeviceApproverCandidate[]>{
+  const identity=activeCommunityMobileIdentity;if(!identity||identity.ended)return [];
+  const own=await identity.authorization('mobile-agent'),now=Date.now();
+  return (await identity.directory('mobile-agent')).filter(row=>row.body.deviceKind==='mobile'&&row.body.profileId===own.body.profileId&&row.permits('mobile-agent',now))
+    .map(row=>({deviceId:row.body.deviceId,enrollmentId:row.body.enrollmentId,biometricPublicKey:new Uint8Array(Buffer.from(row.body.biometricPublicKey,'base64url')),name:row.body.name}));
+}
+const opsStartApprovalGate=createOpsStartApprovalGate({
+  hasApprovers:()=>crossDeviceApprovers.hasApprovers(),
+  host:crossDeviceApprovalHost,
+  originDeviceId:async origin=>{
+    try{const identity=activeCommunityMobileIdentity;if(identity&&!identity.ended){
+      const row=(await identity.directory('mobile-agent')).find(r=>r.body.deviceKind==='desktop'&&r.body.agentDeviceId===origin.deviceId);if(row)return row.body.deviceId;}}catch{/* the card then says 등록되지 않은 기기 */}
+    return origin.deviceId;
+  },
+  projectLabel:()=>'OPS',
+  ownDeviceId:()=>readPortalJson(PORTAL_DATA_FILE)?.deviceId??null,
+});
 const opsRequestHost:OpsRequestHost=new OpsRequestHost({
-  store:new OpsRequestStore(APP_DATA_DIR),
+  store:opsRequestStore,
+  startApproval:opsStartApprovalGate,
+  queued:()=>opsRequestLoop.wake(),
+  workerState:(sessionId,targetId)=>{
+    if(!OPS_REQUESTS_ENABLED||remoteControlApiShutdown)return undefined;
+    try{return aiTerminalService.sessionActivity(sessionId,targetId).state;}catch{return 'missing';}
+  },
   revision:(sessionId,targetId)=>{try{return aiTerminalService.inspectSession(sessionId,targetId).inputRevision;}catch{return null;}},
   close:async(sessionId,options)=>{await aiTerminalService.perform({operation:'close',requestId:crypto.randomUUID(),sessionId,memoryPolicy:options.memoryPolicy});},
   binding:()=>{
@@ -9524,8 +11246,11 @@ const opsRequestHost:OpsRequestHost=new OpsRequestHost({
       targetId:binding.projectId,agent:opsWorkroomAgentFrom(readOpsLaunchPreference(APP_DATA_DIR))};
   },
   peerActive:origin=>origin.kind==='mobile'?activeCommunityMobileIdentity&&!activeCommunityMobileIdentity.ended?communityMobileOpsMemberActive(origin,activeCommunityMobileIdentity):Promise.resolve(false):agentDialogueHost.controlPeerActive(origin.endpointId,origin.deviceId),
+  ceoProfile: query=>userProfileHost.recallCeoProfile(query),
   start:async input=>{
-    const {origin,...launch}=input;
+    // Effort is decided from the person's task alone (taskText), as for a team member. The whole worker prompt carries
+    // ~2,000 characters of fixed handover rules, so even «README 오타 수정» was classified medium, never low.
+    const {origin,taskText,access,...launch}=input;
     const effortPolicy=opsRequestEffortPolicy(origin);
     const mobileTaskFence=async()=>{
       if(origin?.kind!=='mobile'||!activeCommunityMobileIdentity)throw Error('모바일 OPS 실행 권한을 확인하지 못했습니다.');
@@ -9534,14 +11259,43 @@ const opsRequestHost:OpsRequestHost=new OpsRequestHost({
       return communityMobileOpsTaskFence(origin,activeCommunityMobileIdentity,t.isCurrent);
     };
     // No bypass. Only the AgentsToZ tools a handover needs skip the CLI's per-tool approval (opsWorkerToolApproval.ts).
-    const result=await aiTerminalService.perform({operation:'start',...launch,cols:100,rows:28,bypassPermissions:false},undefined,{opsWorker:true,...(effortPolicy?{effortPolicy}:{}),
+    const result=await aiTerminalService.perform({operation:'start',...launch,cols:100,rows:28,bypassPermissions:false},undefined,{opsWorker:true,launchEffort:{requestText:taskText},
+      // No skipCorrections: the terminal service takes it only for a host submission and refuses a start that carries it
+      // (a start's first prompt gets no corrections anyway). With it every external question failed before its CLI ran
+      // and the caller saw only 「unknown」 (Vooy → 1호, 2026-12-06).
+      ...(access===OPS_EXTERNAL_QUESTION_ACCESS?{opsWorker:'question' as const}:{}),
+      // A CEO task from the person's own phone (src/ceoRole.ts) also may hand work to the other Macs.
+      ...(origin?.kind==='mobile'&&taskText.startsWith(OPS_CEO_HEADER)?{opsWorker:'ceo' as const}:{}),...(effortPolicy?{effortPolicy}:{}),
       ...(origin?.kind==='mobile'?{admittedEffortFallback:mobileTaskFence,startGuard:async()=>{const fence=await mobileTaskFence();if(!fence())throw Error('모바일 OPS 실행 권한이 해제되었습니다.');return()=>{if(!fence())throw Error('모바일 OPS 실행 권한이 해제되었습니다.');};}}:{})});
     if(!result.session)throw Error('OPS 워크룸 시작 영수증이 없습니다.');return result.session;
   },
   inspect:async(sessionId,targetId)=>{
     const s=aiTerminalService.sessionActivity(sessionId,targetId);
     const screen=s.state==='running'?await aiTerminalService.screenText(sessionId,targetId):null;
-    return {state:s.state,awaitingAnswer:s.state==='running'&&(!screen||workroomScreenAwaitsAnswer(screen.rows)),lastOutputAt:s.lastOutputAt};
+    // The kind lets the sender's receipt say why (opsAttention.ts). A screen that could not be read is its own kind and no
+    // longer 「waiting for an answer」 (2026-12-11): that held the whole OPS queue with no bound (opsWorkerScreenVerdict).
+    const verdict=s.state==='running'?opsWorkerScreenVerdict(screen?.rows??null):{awaitingAnswer:false};
+    return {state:s.state,...verdict,lastOutputAt:s.lastOutputAt};
+  },
+  // The worker hands project work to a 업무 스레드 owned by the requesting device (src/opsRequestHost.ts `startThread`):
+  // the same owner the community Workroom route gives that device, so its room reads and answers the thread there.
+  thread:async({threadId,targetId,agent,text,origin})=>{
+    const result=await workroomThreadService.perform('workroom.threads.create',{agent,text},targetId,threadId,
+      {owner:communityReceiptOwner(origin.endpointId),active:()=>!remoteControlApiShutdown,readAll:false});
+    if(result.refusal)throw new OpsRequestError('OPS_REQUEST_INVALID',result.refusal.message);
+    const project=workroomProjectsFromPorts(await loadPortsData() as any[]).find(p=>p.targetId===targetId);
+    return {label:project?.label??targetId};
+  },
+  // 2026-12-21: every task this OPS runs is also this Mac's own 업무 스레드 under the OPS project (src/opsRequestHost.ts
+  // `opsTaskThreadView`), so its report and the person's follow-up are in 커뮤니티 · 업무 스레드 instead of only in a Workroom
+  // the queue retires. Only the task text, the submitted (redacted) result and the queue's own notes are written there.
+  mirror:{
+    started:({threadId,row,session,view})=>workroomThreadService.adoptOpsTask({id:threadId,targetId:session.targetId,agent:session.agent,sessionId:session.id,
+      requestId:row.receipt.requestId,from:view.from,title:view.title,text:view.text,notice:view.notice}),
+    result:({threadId,row})=>workroomThreadService.opsTaskResult(row.receipt.sessionId!,{id:threadId,requestId:row.receipt.requestId,
+      state:row.receipt.state==='failed'?'failed':'completed',result:row.receipt.result??'',evidence:row.receipt.evidence??''}),
+    settled:({threadId,row})=>workroomThreadService.opsTaskSettled(row.receipt.sessionId!,{id:threadId,requestId:row.receipt.requestId,
+      message:row.receipt.message??'OPS 작업 결과를 확인해야 합니다. 자동으로 다시 실행하지 않습니다.'}),
   },
 });
 function opsRequestEffortPolicy(origin?:OpsRequestOrigin):AiTerminalEffortPolicy|undefined{
@@ -9566,9 +11320,358 @@ async function communityMobileOpsTarget():Promise<CommunityMobileOpsTarget|null>
     return {scope:binding.scope,identity:createHash('sha256').update(JSON.stringify([binding.scope,binding.targetId,binding.agent,endpoint,cwd,root])).digest('hex'),name,isCurrent};
   }catch{return null;}
 }
-const opsRequestDispatchDeps={devices:()=>agentDialogueHost.controlDevices(),
-  call:(endpointId:string,request:Record<string,unknown>,timeoutMs:number)=>agentDialogueHost.controlCall(endpointId,request,timeoutMs)};
-const dispatchOpsRequest=createOpsRequestDispatch({host:opsRequestHost,...opsRequestDispatchDeps});
+// What this Mac sent (src/opsSentLedger.ts): the app, the phone and the MCP tools all submit through these deps, so
+// every request is recorded once, before it leaves. Unlike receiving, sending is not limited to the installed sidecar.
+const opsSentLedger=new OpsSentLedger(APP_DATA_DIR);
+const opsRequestDispatchDeps={devices:()=>agentDialogueHost.controlDevicesForOps(),
+  call:(endpointId:string,request:Record<string,unknown>,timeoutMs:number,expectedTargetDeviceId?:string)=>
+    agentDialogueHost.controlCall(endpointId,request,timeoutMs,communityControlTransport&&expectedTargetDeviceId?{expectedTargetDeviceId}:undefined),
+  windowsNativeTransportMissing:WINDOWS_NATIVE_TRANSPORT_MISSING,windowsNativeTransportWhy,
+  ledger:opsSentLedger};
+/**
+ * Remote tester shards (src/testerShardProtocol.ts): another community Mac's share of a tester run, received like an OPS
+ * task — only by the installed app's sidecar (OPS_REQUESTS_ENABLED) — and run without an AI in a disposable worktree.
+ */
+async function testerShardProjects(){
+  const inventory=await loadAgentRuntimeTargetInventory();
+  return inventory.targets.filter(t=>t.scope==='main').map(t=>({targetId:t.targetId,label:t.label,folder:t.cwd}));
+}
+const testerShardHost=new TesterShardHost({
+  file:join(APP_DATA_DIR,'tester-shards.v1.json'),
+  workDir:join(APP_DATA_DIR,'tester-shards'),
+  enabled:()=>OPS_REQUESTS_ENABLED&&process.platform==='darwin',
+  peerActive:origin=>agentDialogueHost.controlPeerActive(origin.endpointId,origin.deviceId),
+  projects:testerShardProjects,
+  git:createTesterGit(),
+  prepare:input=>prepareTesterWorktree(input),
+  runCheck:input=>runTesterCheck(input),
+  removeTree:removeTesterTree,
+});
+const testerShardSender=createTesterShardSender({
+  plans:createTesterShardPlanFile(join(APP_DATA_DIR,'tester-shard-plans.v1.json')),
+  project:async portId=>{
+    const target=(await testerShardProjects()).find(t=>t.targetId===portId);
+    if(!target)throw new TesterShardError('TESTER_SHARD_INVALID','이 Mac에 등록된 프로젝트를 다시 고르세요.');
+    return {label:target.label,folder:target.folder};
+  },
+  git:createTesterGit(),
+  durations:testerCheckDurations,
+  devices:()=>agentDialogueHost.controlDevices(),
+  call:opsRequestDispatchDeps.call,
+  local:testerShardHost,
+});
+const dispatchOpsRequest=createOpsRequestDispatch({host:opsRequestHost,...opsRequestDispatchDeps,testerShards:testerShardSender});
+/**
+ * iPhone UI automation from another of the owner's Macs (src/iosAutomationRemoteHost.ts). Receiving needs the installed
+ * app's sidecar on macOS and the person's own switch (default off, changed only through the management route below);
+ * actions run against this Mac's kept-alive WDA. Sending is the same community call OPS requests use.
+ */
+const iosRemoteHost=new IosRemoteHost({
+  ledgerFile:join(APP_DATA_DIR,'ios-automation','remote-ledger.v1.json'),
+  settingsFile:join(APP_DATA_DIR,'ios-automation','remote-settings.v2.json'),
+  // The switch is sealed with a keychain key (created only when the person turns it on in the app): a process that
+  // rewrites the file can turn it off, never on.
+  switchKey:createProductionPromptGuideKeyProvider({appDataDir:APP_DATA_DIR,backgroundCreate:true,namespace:{
+    keychainService:'com.portmanager.portmanager.ios-remote-switch.v1',keychainAccount:'switch-seal-v1',
+    dpapiFile:'ios-remote-switch.v1.key.dpapi',dpapiEntropy:'agentstoz-ios-remote-switch-v1'}}),
+  enabled:()=>OPS_REQUESTS_ENABLED&&process.platform==='darwin',
+  peerActive:origin=>agentDialogueHost.controlPeerActive(origin.endpointId,origin.deviceId),
+  automation:{status:input=>iosAutomationHost().status(input),start:input=>iosAutomationHost().start(input),stop:()=>iosAutomationHost().stop()},
+  wda:createIosRemoteWdaEffects(),
+  // The community room says when another Mac's AI starts or stops driving this Mac's iPhone (visible on every device).
+  onSession:event=>{void agentDialogueHost.communityNotice(iosRemoteSessionNotice(event,deviceHostName(readPortalJson(PORTAL_DATA_FILE))),
+    `ios-remote-${event.type}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0,8)}`).catch(()=>{});},
+});
+const iosRemoteSender=createIosRemoteSender({devices:()=>agentDialogueHost.controlDevices(),call:opsRequestDispatchDeps.call,
+  sent:createIosRemoteSentLedger(join(APP_DATA_DIR,'ios-automation','remote-sent.v1.json'))});
+/**
+ * The 선임 lease (src/communitySeniorLease.ts, PLAN 4-1). Only the installed app's sidecar, which receives OPS work, asks to
+ * lead; a dev server reads who leads. A post that names nobody goes to the holder.
+ */
+const communitySeniorLease=new CommunitySeniorLease({call:operation=>agentDialogueHost.communitySeat(operation,
+  operation==='lease-renew'?{hallScheduleVersion:1}:{}),
+  // Read without asking Main anything (`available`/`closeCode`, never `verifiedMain`), like /api/device-health. A passing
+  // blip (`unsteady`) keeps a held lease for a grace; only `deaf` hands it on at once (src/communitySeniorLease.ts).
+  canLead:()=>OPS_REQUESTS_ENABLED&&process.platform==='darwin'&&seniorEligibility({shuttingDown:remoteControlApiShutdown!==null,
+    mainLink:mainLinkHealth(inheritedComputerUseMainLink,remoteControlApiShutdown!==null),inbox:inboxHealth(agentDialogueHost.controlInboxState)}),
+  log:line=>console.log(line)});
+/** A device's seat number only (「3호」), for log lines: never its alias or name. Null when unseated or unknown. */
+function communitySeatNumber(deviceId:string):string|null{
+  const seat=communitySeniorLease.snapshot()?.seats.find(row=>row.deviceId===deviceId);
+  return seat?`${seat.number}호`:null;
+}
+function roomSenior(listed:readonly {deviceId?:string;displayName:string}[]):RoomSenior{
+  const state=communitySeniorLease.state();
+  if(state.state==='off')return state;
+  if(state.state==='asleep')return {state:'asleep',label:state.seat?seatLabel(state.seat):null};
+  const device=listed.find(d=>d.deviceId===state.deviceId);
+  const label=state.seat?seatLabel(state.seat):device?communityDeviceShortName(device.displayName):'선임 Mac';
+  return {state:'held',self:state.self,deviceKey:`device:${state.deviceId}`,label};
+}
+/**
+ * A post that names nobody, when this Mac leads: it goes into this Mac's own OPS as one request from this Mac, under the
+ * post's ID, like work another device gave it — the 「이 Mac」 room shows it with its answer.
+ */
+async function seniorSelfPost(postId:string,mode:'ask'|'task',text:string,phoneRoom?:{scope:string;intent:string},active:()=>boolean=()=>true){
+  if(!OPS_REQUESTS_ENABLED)throw new OpsRequestError('OPS_REQUEST_PERMISSION',opsReceiveOffMessage('이 실행(개발 서버)은 OPS 작업을 받지 않습니다. 설치한 앱에서 보내 주세요.'));
+  const self=await agentDialogueHost.controlSource();
+  if(!self)throw new OpsRequestError('OPS_REQUEST_PERMISSION','「커뮤니티 입장·승인」에서 커뮤니티에 입장하세요.');
+  const task=seniorPostText(mode,text);
+  if(!active())throw Error('모바일 작업 권한이 변경되었습니다.');
+  if(phoneRoom){
+    await opsSentLedger.beginRequest({requestId:postId,endpointId:self.endpointId,deviceId:self.deviceId,displayName:'선임 · 이 Mac',text:task,
+      phoneRoom:{...phoneRoom,local:true}},Date.now());
+  }
+  if(!active())throw Error('모바일 작업 권한이 변경되었습니다.');
+  const receipt=await opsRequestHost.receive({kind:'ops-request',operation:'submit',requestId:postId,text:task},
+    {endpointId:self.endpointId,deviceId:self.deviceId,name:'전체방 · 이 Mac'});
+  if(phoneRoom)await opsSentLedger.recordRequest(postId,{receipt},Date.now());
+  return receipt;
+}
+const phoneRoomTaskScope=(owner:string)=>createHash('sha256').update('mobile-room-task-v1\0'+owner).digest('hex');
+const phoneRoomTaskText=(text:string,limit:number)=>Array.from(text.replace(/[\x00-\x09\x0b-\x1f\x7f]/g,' ').trim()).slice(0,limit).join('');
+/** The phone's room requests with their newest receipts (a pending one is read once more first). */
+async function readPhoneRoomRequests(ids:readonly string[],owner:string,active:()=>boolean){
+  const read=()=>opsSentLedger.phoneRoomRequests(ids,phoneRoomTaskScope(owner),Date.now());
+  let requests=await read();
+  if(OPS_REQUESTS_ENABLED&&await opsSentFinisher.observePending(requests.filter(row=>!row.local).map(row=>row.request),active))requests=await read();
+  if(!active())throw Error('모바일 작업 권한이 변경되었습니다.');
+  return Promise.all(requests.map(async({request,local})=>{
+    if(local){
+      try{
+        request.receipt=await opsRequestHost.readReceivedReceipt(request.requestId,request.deviceId);
+        if(request.receipt.state==='completed'||request.receipt.state==='failed'||request.receipt.state==='unknown')
+          await opsSentLedger.recordRequest(request.requestId,{receipt:request.receipt},Date.now());
+      }catch(error){
+        if(!(error instanceof OpsRequestError)||error.code!=='OPS_REQUEST_NOT_FOUND')throw error;
+      }
+    }
+    return request;
+  }));
+}
+async function readPhoneRoomTasks(ids:readonly string[],owner:string,active:()=>boolean):Promise<RemoteRoomTask[]>{
+  return (await readPhoneRoomRequests(ids,owner,active)).map(request=>{
+    const view=phoneRoomRequestView(request,Date.now());
+    const receipt=request.receipt;
+    const text=receipt?.result??receipt?.message??view.note??'';
+    const result=phoneRoomTaskText(text,300);
+    return {requestId:request.requestId,device:phoneRoomTaskText(request.displayName,80)||'OPS',at:request.createdAt,
+      label:phoneRoomTaskText(view.label,100),settled:!view.canCheck&&(receipt!==undefined||!view.canResend),
+      ...(result?{result}:{}),...(Array.from(text.trim()).length>300?{shortened:true as const}:{})};
+  });
+}
+/** 「진행 알림」 (src/requestAlertsHost.ts): watches the phone registered, handed to the Workroom push outbox (macOS only). */
+const requestAlertsHost=workroomPushHost?new RequestAlertsHost({root:join(APP_DATA_DIR,'request-push'),
+  screen:()=>readScreenPushStatus(join(homedir(),'Library','Application Support','AgentsToZ Screen','status.json')),
+  deliver:handoff=>workroomPushHost.handOff(handoff),log:message=>console.warn(message),
+  read:async(watch,owner)=>{
+    if(watch.kind==='room'){
+      const [request]=await readPhoneRoomRequests([watch.id],owner,()=>true);
+      if(!request)return null;
+      const track=ladderFromOpsRequest(request);
+      return {step:track.step,at:track.at[track.step]??Date.now()};
+    }
+    const page=await agentsToZBotConversations().read(watch.botId,watch.conversationId);
+    const at=Date.parse(page.conversation.updatedAt);
+    return {step:ladderStepFromBot(page.conversation.state),at:Number.isFinite(at)?at:Date.now()};
+  },
+  label:async(watch,owner)=>{
+    if(watch.kind==='bot')return agentsToZBotHost().bot(watch.botId)?.name??null;
+    const [row]=await opsSentLedger.phoneRoomRequests([watch.id],phoneRoomTaskScope(owner),Date.now());
+    return row?communityDeviceShortName(row.request.displayName):null;
+  }}):null;
+requestAlertsHost?.start();
+/**
+ * 전체방 정기 업무보고 (src/hallReport.ts): at 06·12·18·24시 the Mac holding the 선임 lease asks every OPS — the others by the
+ * read-only fan-out, itself through its own OPS — for the last six hours. The slot records dispatch.
+ * An unfinished report keeps gathering receipts, and transient unsent requests retry with the original IDs and recipients.
+ */
+let hallReportBusy=false,hallReportRetryAt=0;
+/** The phone's 자동화 view (src/automationList.ts): this Mac's workroom schedules, 아젠투지봇 routines and the hall report. Read only. */
+async function phoneAutomations(){
+  let partial=false;
+  const schedules=await workroomScheduleStore.list().catch(()=>{partial=true;return [];});
+  let routines:ReturnType<AgentsToZBotRoutines['all']>=[];
+  try{routines=agentsToZBotRoutines().all();}catch{partial=true;}
+  const hall=await scheduledHallAutomationStatus();
+  return buildAutomationList({schedules,routines,now:Date.now(),partial,hall});
+}
+/** Each maintenance step's last failure (src/desktopAutomations.ts); the two automation steps are shown in 「자동화 · 이 Mac」. */
+const automationTickHealth=new AutomationTickHealth();
+const AUTOMATION_TICK_SOURCES={'workroom-schedules':'workroom','bot-routines':'bot'} as const;
+const botRoutinesPresent=()=>!!agentsToZBotRoutinesInstance||existsSync(join(APP_DATA_DIR,'bots',BOT_ROUTINE_FILE));
+/**
+ * 「자동화 · 이 Mac」 (src/desktopAutomations.ts, docs/claude/mcp-ops.md): the desktop's full list, ended ones included, each with
+ * the host's reason, whether its session still runs and the last failed maintenance step. Read only; local management route only.
+ * The phone's `phoneAutomations` above stays as it is.
+ */
+async function desktopAutomations(){
+  const unread:DesktopAutomationSource[]=[];
+  let schedules:WorkroomSchedule[]=[],runs:WorkroomScheduleRun[]=[];
+  try{schedules=await workroomScheduleStore.list();runs=await workroomScheduleStore.runs();}catch{unread.push('workroom');}
+  let routines:ReturnType<AgentsToZBotRoutines['all']>=[];
+  if(botRoutinesPresent())try{routines=agentsToZBotRoutines().all();}catch{unread.push('bot');}
+  const labels=new Map<string,string>();
+  if(schedules.length)try{for(const row of await loadPortsData())if(typeof row.id==='string')labels.set(row.id,safeAgentRuntimeTargetLabel((row as {aiName?:unknown}).aiName,safeAgentRuntimeTargetLabel(row.name,'등록 프로젝트')));}catch{/* The row keeps its project id. */}
+  const bots=new Map<string,string|null>();
+  const botLabel=(botId:string)=>{
+    if(!bots.has(botId)){let name:string|null=null;try{name=agentsToZBotHost().bot(botId)?.name??null;}catch{name=null;}bots.set(botId,name?safeAgentRuntimeTargetLabel(name,'아젠투지봇'):null);}
+    return bots.get(botId)??null;
+  };
+  const hall=await scheduledHallAutomationStatus();
+  return buildDesktopAutomations({schedules,runs,routines,now:Date.now(),hostEnabled:workroomSchedulesEnabled(),hall,
+    sessionLive:id=>!!aiTerminalService.runningSession(id),targetLabel:id=>labels.get(id)??null,botLabel,
+    unread,problems:automationTickHealth.problems(AUTOMATION_TICK_SOURCES)});
+}
+async function desktopAutomationRuns(kind:DesktopAutomationSource,id:string,limit?:number){
+  if(kind==='workroom')return desktopWorkroomRuns(await workroomScheduleStore.runs(id),limit);
+  return botRoutinesPresent()?desktopBotRuns(agentsToZBotRoutines().all().find(r=>r.id===id)):[];
+}
+async function handleDesktopAutomations(req:Request,authorized:boolean){
+  const headers={'Cache-Control':'private, no-store'};
+  if(!authorized)return Response.json({success:false,error:'이 연결에서는 자동화 목록을 볼 수 없습니다.'},{status:403,headers});
+  try{
+    const request=parseDesktopAutomationsRequest(await localManagedJson(req,1024));
+    if(request.operation==='list')return Response.json({success:true,...await desktopAutomations()},{headers});
+    return Response.json({success:true,runs:await desktopAutomationRuns(request.kind,request.id,request.limit)},{headers});
+  }catch(error){
+    return Response.json({success:false,error:error instanceof Error&&/[가-힣]/.test(error.message)?error.message:'자동화 목록을 읽지 못했습니다.'},{status:400,headers});
+  }
+}
+/** 「일시 중지」 from the phone: only a pause, of exactly the revision the phone saw (a moved revision is refused). */
+async function phonePauseAutomation(target:{kind:'workroom'|'bot';id:string;revision:number}){
+  if(target.kind==='workroom')await workroomScheduleHost.manage({operation:'pause',id:target.id,expectedRevision:target.revision});
+  else await agentsToZBotRoutines().change({id:target.id,expectedRevision:target.revision,change:'pause'});
+  console.log(`[Automation] 휴대폰이 ${target.kind==='workroom'?'워크룸 예약':'아젠투지봇 루틴'}을 일시 중지했습니다`);
+  return phoneAutomations();
+}
+type HallScheduleReading=NonNullable<Awaited<ReturnType<typeof agentDialogueHost.communityHallReportSchedule>>>;
+let hallScheduleRead:{room:string;expiresAt:number;value:HallScheduleReading}|null=null;
+let hallDispatchOwnerElsewhere:{room:string;slot:string}|null=null;
+async function readScheduledHallPreference(room:string){
+  const cached=hallScheduleRead;
+  const now=Date.now();
+  if(cached?.room===room&&now<cached.expiresAt&&(!cached.value.schedule||cached.value.schedule.nextAt>now))
+    return cached.value.schedule;
+  let value:HallScheduleReading,ttl=15_000;
+  try{value=await agentDialogueHost.communityHallReportSchedule('read');}
+  catch(error){
+    if(!(error instanceof AgentDialogueHostError)||error.code!=='HALL_REPORT_SCHEDULE_SCHEMA_REQUIRED'||(cached?.room===room&&cached.value.schedule))throw error;
+    value={roomId:room,schedule:null};ttl=10*60_000;
+  }
+  if(value.roomId!==room||communitySeniorLease.snapshot()?.roomId!==room)throw Error('업무보고 커뮤니티 연결이 바뀌었습니다.');
+  hallScheduleRead={room,value,expiresAt:Date.now()+ttl};
+  return value.schedule;
+}
+async function scheduledHallAutomationStatus():Promise<import('./src/automationList').HallAutomationStatus>{
+  const state=communitySeniorLease.state();
+  const status={enabled:OPS_REQUESTS_ENABLED,lead:state.state==='held'?(state.self?'self':'other') as 'self'|'other':state.state};
+  const room=communitySeniorLease.snapshot()?.roomId;
+  if(!status.enabled||!room||state.state!=='held')return status;
+  let schedule;
+  try{schedule=await readScheduledHallPreference(room);}catch{return {...status,nextAt:null};}
+  const scheduled=schedule?{...status,nextAt:schedule.nextAt}:status;
+  if(status.lead!=='self')return scheduled;
+  try{
+    const now=Date.now(),current=schedule?configuredHallReportSlot(schedule):hallReportSlot(new Date(now));
+    const today=current&&await opsSentLedger.scheduledHallFanout(hallReportId(current.key,'fanout'),now);
+    if(today?.asked)return {...scheduled,run:hallAutomationRun(today)};
+    if(current&&(schedule?.previousLeadDispatched||(hallDispatchOwnerElsewhere?.room===room&&hallDispatchOwnerElsewhere.slot===current.key)))
+      return {...scheduled,previousLeadDispatched:true};
+    const last=hallReportLast(readFileSync(join(APP_DATA_DIR,HALL_REPORT_FILE),'utf8'));
+    if(last&&last!==current?.key){
+      const previous=await opsSentLedger.scheduledHallFanout(hallReportId(last,'fanout'),now);
+      if(previous?.asked)return {...scheduled,run:hallAutomationRun(previous)};
+    }
+  }catch{/* A read failure must not imply a report was sent. */}
+  return scheduled;
+}
+async function hallReportTick(){
+  if(!OPS_REQUESTS_ENABLED||hallReportBusy||remoteControlApiShutdown||Date.now()<hallReportRetryAt)return;
+  const lead=communitySeniorLease.state(),room=communitySeniorLease.snapshot()?.roomId;
+  // A lead that can no longer receive (its Main link closed at an app update) neither asks nor retries the report.
+  if(lead.state!=='held'||!lead.self||!communitySeniorLease.leadsNow())return;
+  if(!room)return;
+  const active=()=>{
+    const current=communitySeniorLease.snapshot();
+    return !remoteControlApiShutdown&&communitySeniorLease.leadsNow()&&current?.roomId===room
+      &&current.deviceId===lead.deviceId&&current.senior.holderDeviceId===lead.deviceId
+      &&current.senior.epoch===lead.epoch&&Date.parse(current.senior.expiresAt??'')>Date.now();
+  };
+  if(!active())return;
+  hallReportBusy=true;
+  let slotKey:string|null=null;
+  try{
+    const schedule=await readScheduledHallPreference(room);
+    if(!active())return;
+    const now=new Date(),current=schedule?configuredHallReportSlot(schedule):hallReportSlot(now);
+    if(!current)return;
+    slotKey=current.key;
+    const file=join(APP_DATA_DIR,HALL_REPORT_FILE);
+    let raw:string|null=null;try{raw=readFileSync(file,'utf8');}catch{/* none yet */}
+    const progress=hallReportProgress(raw),last=progress?.last??null,slot=hallReportDue(now,last,current);
+    if(!slot&&last!==current.key)return;
+    const save=(selfPending:boolean)=>{
+      const temp=`${file}.${process.pid}.tmp`;
+      writeFileSync(temp,hallReportState(current.key,selfPending),{mode:0o600});
+      renameSync(temp,file);
+    };
+    if(!slot)await followScheduledHall(current,active);
+    // Keep collecting remote receipts even when local admission failed or its retry window has closed.
+    const own=hallReportDue(new Date(),progress?.selfPending?null:last,current);
+    if(!own||!active())return;
+    const fanoutId=hallReportId(own.key,'fanout');
+    const original=await opsSentLedger.scheduledHallFanout(fanoutId,Date.now());
+    const question=hallReportQuestion(own,original?.question);
+    if(!active())return;
+    if(slot){
+      if(!original?.asked){
+        if(schedule){
+          if(schedule.previousLeadDispatched||(hallDispatchOwnerElsewhere?.room===room&&hallDispatchOwnerElsewhere.slot===slot.key))return;
+          const claim={at:new Date(slot.at).toISOString(),revision:schedule.revision,epoch:lead.epoch};
+          const reserved=await agentDialogueHost.communityHallReportDispatch('reserve',claim);
+          if(reserved==='other')hallDispatchOwnerElsewhere={room,slot:slot.key};
+          if(reserved!=='owned'||!active())return;
+          const started=await agentDialogueHost.communityHallReportDispatch('start-dispatch',claim);
+          if(started!=='owned'||!active())return;
+        }
+        await dispatchOpsRequest({operation:'ask',fanoutId,question},active);
+      }
+      if(!active())return;
+      save(true);
+    }
+    await seniorSelfPost(hallReportId(own.key,'self'),'ask',question,undefined,active);
+    if(!active())return;
+    save(false);
+    console.log(`[HallReport] ${current.key} 정기 업무보고를 물었습니다`);
+  }catch(error){
+    hallReportRetryAt=Date.now()+HALL_REPORT_RETRY_MS;
+    console.log(`[HallReport] ${slotKey??'일정'} 정기 업무보고 처리 실패: ${error instanceof Error?error.message:String(error)}`);
+  }finally{hallReportBusy=false;}
+}
+/** This Mac's seat as get_control_profile says it (「3호-회사」), from the lease's last read; null when unseated or unknown. */
+async function thisDeviceSeat():Promise<string|null>{
+  const seats=communitySeniorLease.snapshot()?.seats;
+  if(!seats?.length)return null;
+  const self=await agentDialogueHost.controlSource().catch(()=>null);
+  const seat=self?seats.find(s=>s.deviceId===self.deviceId):undefined;
+  return seat?seatLabel(seat):null;
+}
+/** A phone looking at 전체방 reads its waiting fan-outs again, as the Mac window does (src/remoteCommunityAsksHost.ts). */
+const followPhoneHall=createPhoneHallFollower(target=>dispatchOpsRequest({operation:'ask-wait',fanoutId:target.fanoutId,endpointIds:target.endpointIds,timeoutMs:0}));
+const followScheduledHall=createScheduledHallFollower({
+  readReport:(id,now)=>opsSentLedger.scheduledHallFanout(id,now),
+  readResults:report=>followPhoneHall([report]),
+  retry:(report,active)=>dispatchOpsRequest.retryScheduledHall(report,active),
+});
+/** Sent OPS requests finish by themselves: same-ID resend when nothing left, same-ID status reads otherwise (src/opsSentFinisher.ts). */
+const opsSentFinisher=new OpsSentFinisher({list:()=>opsSentLedger.list({kind:'request',limit:200,since:Date.now()-OPS_SENT_FOLLOW_UP_WINDOW_MS}),devices:()=>agentDialogueHost.controlDevices(),
+  dispatch:request=>dispatchOpsRequest(request),readPending:dispatchOpsRequest.readOriginal,seatOf:communitySeatNumber,log:line=>console.log(line)});
+// Only the installed app's sidecar, like receiving: a dev server on the same app data must not send real requests.
+if(OPS_REQUESTS_ENABLED){
+  const opsSentFinisherTimer=setInterval(()=>{void opsSentFinisher.tick().catch(()=>{});},15_000);
+  (opsSentFinisherTimer as {unref?:()=>void}).unref?.();
+}
 const dutyAgentHost = new DutyAgentHost({
   dataDir: APP_DATA_DIR,
   terminals: aiTerminalService as unknown as DutyAgentTerminals,
@@ -9592,16 +11695,136 @@ let computerUseRecovery:ComputerUseRecovery|null=null;
  * required. A dev server answers each computer-use row unsupported and never creates the runtime for it.
  */
 const COMPUTER_USE_REMOTE_RECEIVES=()=>computerUseRemoteReceives({bundled:IS_BUNDLED_API_SIDECAR,platform:process.platform,verifiedMain:inheritedComputerUseMainLink?.verifiedMain===true,executablePath:process.execPath});
+// The 「커뮤니티 기능 등록」 card reads the same authorization and directory a remote computer use call does (cached 30 s).
+const computerUseCommunityRegistration=createComputerUseCommunityRegistrationReader(communityComponentIdentity);
+let effortHelperAttached=false;
+/**
+ * 에포트 도우미 (src/computerUseEffortHelperPool.ts): one Claude CLI and one Codex CLI Workroom in OPS that change a
+ * desktop app conversation's effort for the AI inside that app (it never operates its own app). Only the desktop effort
+ * and Computer Use tools skip the CLI's approval; their Computer Use access is still the person's (or standing allowance).
+ */
+/** 「AI가 여는 워크룸에도 적용」 (src/workroomAiBypassSetting.ts): saved by the person on this Mac, off when missing. */
+const workroomAiBypassSetting=createWorkroomAiBypassSetting(APP_DATA_DIR);
+const effortHelperPool:EffortHelperPool=new EffortHelperPool({
+  ready:()=>currentComputerUseRuntime().effortHelperReady(),
+  ops:()=>{const b=controlProfileHost.store.boundLocation();return b?.state==='ready'&&b.backend==='control-folder'&&b.projectId?b.projectId:null;},
+  start:async(agent,targetId,prompt)=>{
+    const request=()=>({operation:'start' as const,requestId:crypto.randomUUID(),targetId,agent,cols:100,rows:28,bypassPermissions:false,...(prompt?{prompt}:{})});
+    // A pinned level the CLI cannot take (Codex without a proven model, a person's CLAUDE_CODE_EFFORT_LEVEL) refuses the
+    // start before anything runs; that known non-start alone is tried once more at the CLI's own level.
+    const result=await aiTerminalService.perform(request(),undefined,{effortHelper:true,launchEffort:{pinned:EFFORT_HELPER_LEVEL}})
+      .catch(error=>{if(error instanceof Error&&/^고정 에포트 \S+를 적용할 수 없어 시작하지 않았습니다/.test(error.message))return aiTerminalService.perform(request(),undefined,{effortHelper:true});throw error;});
+    if(!result.session)throw Error('도우미 워크룸 시작 영수증이 없습니다.');return result.session.id;
+  },
+  running:id=>!!aiTerminalService.runningSession(id),
+  awaitsAnswer:async(id,targetId)=>{const screen=await aiTerminalService.screenText(id,targetId);return !screen||workroomScreenAwaitsAnswer(screen.rows);},
+  send:async(sessionId,text,submissionId)=>{await deliverAgentsToZUseWorkroomInstruction(aiTerminalService,{submissionId,rawRequestId:submissionId,sessionId,data:`${text}\r`});},
+  close:async id=>{await aiTerminalService.perform({operation:'close',requestId:crypto.randomUUID(),sessionId:id,memoryPolicy:'skip'});},
+  id:()=>crypto.randomUUID(),
+});
+// The person's choice: the two helpers stay up. Tried 30 s after launch and then each minute (at most 30 times) until both
+// have started once: after an update AgentsToZ Control restarts itself and reconnects later, and OPS may still be
+// preparing — a single try at 30 s found Control unavailable and left both helpers down (2026-11-16, v2849). These retries
+// never reopen a helper that already started once (the person may have closed it); its next job starts it.
+let effortHelperBootTries=0,effortHelperBootWhy:string|null=null;
+const effortHelperBoot=()=>{void currentComputerUseRuntime().refreshStanding().catch(()=>{}).then(()=>effortHelperPool.ensure({boot:true})).then(why=>{
+  if(why!==effortHelperBootWhy){effortHelperBootWhy=why;if(why)console.warn(`[EffortHelper] 도우미 워크룸을 아직 열지 못했습니다: ${why}`);}
+  if(!why&&effortHelperPool.booted()){console.log('[EffortHelper] 에포트 도우미 워크룸 2개(Claude CLI · Codex CLI)를 OPS에 열었습니다.');return;}
+  if(why!==EFFORT_SWITCH_OFF&&++effortHelperBootTries<30)setTimeout(effortHelperBoot,60_000).unref();
+},()=>{});};
+setTimeout(effortHelperBoot,30_000).unref();
 function currentComputerUseRuntime(){
   // callerHost: a connection's own host app (process ancestry of its loopback socket) is never a computer use target.
   // remoteHumanInput: no AI input while a person controls this Mac from another device through AgentsToZ Screen (SR-34).
   // remoteSettings: the person's 「다른 Mac의 AI 받기」 and blocks (§8.6), changed only by the management route.
-  return computerUseRuntime??=new ComputerUseRuntime(inheritedComputerUseMainLink??{available:false,request:async()=>({success:false,code:'signed-main-link-required',notDispatched:true}),dispose(){}},computerUseRecovery??=new ComputerUseRecovery(join(APP_DATA_DIR,'computer-use-recovery.sqlite')),
+  const created=computerUseRuntime??=new ComputerUseRuntime(inheritedComputerUseMainLink??{available:false,request:async()=>({success:false,code:'signed-main-link-required',notDispatched:true}),dispose(){}},computerUseRecovery??=new ComputerUseRecovery(join(APP_DATA_DIR,'computer-use-recovery.sqlite')),
     {...(inheritedComputerUseMainLink?{receiveAuthorization:new CommunityReceiveAuthorization(inheritedComputerUseMainLink,Date.now,async()=>{if(!communityComponentIdentity)throw Error('공통 등록을 확인하세요.');await communityComponentIdentity.currentAuthorization('agent');})}:{}),callerHost:createComputerCallerHostResolver(),remoteHumanInput:createRemoteHumanInputReader(),
       acceptRemote:COMPUTER_USE_REMOTE_RECEIVES,remoteSettings:computerUseRemoteSettingsFile(join(APP_DATA_DIR,'computer-use-remote.json')),
-      remoteLink:()=>computerUseRemotePanelLink(computerUseRemote.client,controlProfileHost.store)});
+      remoteLink:()=>computerUseRemotePanelLink(computerUseRemote.client,controlProfileHost.store),
+      communityRegistration:computerUseCommunityRegistration,
+      handsDecision:createJevHandsDecision(externalAiRuntime),
+      ...(process.platform==='darwin'?{handsApps:handsAgentApps({
+        run:(executable,args)=>macSetupCommand(executable,args,{HOME:homedir(),LANG:'en_US.UTF-8'},undefined,5000),
+        installed:(name,active)=>getMacSetupEffects().resolveInstalledHandsApp(name,active),
+        open:(app,active)=>openHandsApp(app,active),
+        // The call's AI reads the installed names (hands_apps) the way an MCP agent lists /Applications.
+        installedApps:find=>listInstalledHandsApps(find,handsAppRoots(homedir()),paths=>readInstalledHandsAppNames(
+          (executable,args,timeout)=>macSetupCommand(executable,args,{HOME:homedir(),LANG:'en_US.UTF-8'},undefined,timeout),paths)),
+      })}:{}),
+      accessSwitch:computerUseAccessSwitchFile(join(APP_DATA_DIR,COMPUTER_USE_ACCESS_FILE)),
+      // The person's Hands 「다시 묻지 마」 list: this Mac's app data only, changed only by the management route.
+      handsAllowList:handsAllowListFile(join(APP_DATA_DIR,HANDS_ALLOW_FILE)),
+      // effortSwitch: the person's 「앱 에포트 자동 조절」 (on by default; a saved off or an unreadable file is off), changed only by the management route.
+      effortSwitch:computerUseEffortSwitchFile(join(APP_DATA_DIR,'computer-use-effort.json')),
+      ...(process.platform==='darwin'?{
+        // The app in front when a person's request ends (read-only lsappinfo): an app held behind is looked at again once it is.
+        frontmostBundleId:()=>frontmostBundleId(bunMacAppPresenceDeps),
+        jevEffort,
+        bindCodexTurn:createCodexDesktopTurnBinder(join(homedir(), '.codex'), baseRecentCodexRolloutFiles),
+        bindClaudeTurn:createClaudeDesktopTurnBinder(()=>[...refreshClaudeSessionMetadataPathIndex().values()],'claude-desktop',{
+          titled:conversation=>readClaudeDesktopLiveSessions(claudeDesktopLiveRoot).filter(row=>row.title===conversation)
+            .flatMap(row=>claudeDesktopLiveTranscriptPaths(join(homedir(),'.claude','projects'),row)??[]),
+        }),
+        // Orca's structured Claude chats write the same transcripts, tagged "entrypoint":"orca" (src/computerUseEffortClaudeTurn.ts).
+        // Its next-turn evidence also reads the chat's Orca session record (a read-only copy) and a restarted provider's
+        // arguments from `ps` (src/orcaNextTurnEvidence.ts): read once, with the transcript's next turn.
+        // Claude Code under Orca may write no custom-title row: then Orca's record (one chat with exactly this name → its
+        // Claude session) names the transcript, read from a copy only when no transcript carries the title itself.
+        bindOrcaTurn:createClaudeDesktopTurnBinder(()=>[...refreshClaudeSessionMetadataPathIndex().values()],'orca',{
+          recordTitled:conversation=>readOrcaTitledClaudeSessions(defaultOrcaDataDir(homedir()),conversation).flatMap(id=>{
+            const path=refreshClaudeSessionMetadataPathIndex().get(id)??refreshClaudeSessionMetadataPathIndex(true).get(id);
+            return path?[path]:[];}),
+          evidence:(sessionId:string,since:number)=>orcaNextTurnEvidence({dataDir:defaultOrcaDataDir(homedir()),ps:()=>readOrcaProviderPs()},sessionId,since)}),
+        // The scope fence (src/effortScopeFence.ts): global CLI setting hashes, and for Orca a read-only copy of its settings.
+        effortScopeFence:{take:({bundleId}:{bundleId:string})=>takeScopeFence({home:homedir(),orca:bundleId===ORCA_EFFORT_APP})},
+        // Paseo's composer shows its provider as an icon only: the local daemon names it for the one agent with that title.
+        paseoProvider:localPaseoProviderByTitle(join(homedir(),'.paseo')),
+        bindPaseoTurn:createPaseoTurnBinder(join(homedir(),'.paseo'),CLAUDE_SESSION_METADATA_DIR,{recentCodex:baseRecentCodexRolloutFiles}),
+        paseoNative:(authorize)=>createPaseoNativeExecutor({
+          home:join(homedir(),'.paseo'),
+          receiptPath:join(APP_DATA_DIR,'computer-use-paseo-native-receipts.json'),
+          bind:createPaseoTurnBinder(join(homedir(),'.paseo'),CLAUDE_SESSION_METADATA_DIR,{recentCodex:baseRecentCodexRolloutFiles}),
+          authorize,
+        }),
+      }:{}),
+      // 「모델 자동」 (default off), read at each Live plan, claim and click: off keeps the conversation's model.
+      modelAuto:()=>createWorkroomModelAutoSetting(APP_DATA_DIR).get(),
+      // 「더 올리기」 (default on): desktop auto uses xhigh/max for requests that need them and lowers them when not.
+      effortRaise:()=>createWorkroomEffortRaiseSetting(APP_DATA_DIR).get(),
+      // Conversations a person changed by hand stay stopped across an app restart or update.
+      effortStops:computerUseEffortStopsFile(join(APP_DATA_DIR,'computer-use-effort-stops.json')),
+      // So do the conversations the scope fence stopped (src/effortScopeFence.ts), in their own file of the same format.
+      effortScopeStops:computerUseEffortStopsFile(join(APP_DATA_DIR,'computer-use-effort-scope-stops.json')),
+      // This host's own model picks (10 minutes): an update right after a pick does not hold the next automatic boundary.
+      effortOwnPicks:computerUseEffortOwnPicksFile(join(APP_DATA_DIR,'computer-use-effort-own-picks.json')),
+      // The pair this host last confirmed on a closed picker (10 minutes): a restart does not hold the next routine boundary.
+      effortConfirmed:computerUseEffortConfirmedFile(join(APP_DATA_DIR,'computer-use-effort-confirmed.json'))});
+  if(!effortHelperAttached){effortHelperAttached=true;created.setEffortHelper(effortHelperPool);}
+  return created;
 }
+
 const computerUseReaper=setInterval(()=>computerUseRuntime?.reap(),10000);computerUseReaper.unref();
+// Slice 2 of the effort coverage audit (src/computerUseEffortHostTrigger.ts): AgentsToZ itself follows the desktop apps' own
+// records for a request the person sent that has ended, classifies it locally and hands the tier to the effort helper, so the
+// conversation's next request runs at it even when no AI sent a boundary. Reads nothing unless desktop effort auto is on.
+const desktopEffortHostTrigger=process.platform==='darwin'?new DesktopEffortHostTrigger([
+  codexDesktopTurnReader(join(homedir(),'.codex'),()=>baseRecentCodexRolloutFiles(32)),
+  // The Claude desktop app's Code conversations (its plain chats leave no local transcript, so they stay with their AI). The
+  // newest 64 transcripts are followed; a conversation's name is proven against the whole session index (512).
+  claudeTranscriptTurnReader('claude-desktop',()=>[...refreshClaudeSessionMetadataPathIndex().values()].slice(0,64),()=>[...refreshClaudeSessionMetadataPathIndex().values()]),
+  // Orca's structured Claude chats (`"entrypoint":"orca"`); its Codex and terminal chats leave no such record. Orca's chats share
+  // their project's name as a title, so an Orca request is seen and held 「대화 이름을 확인하지 못함」, never named by a guess.
+  claudeTranscriptTurnReader('orca',()=>[...refreshClaudeSessionMetadataPathIndex().values()].slice(0,64)),
+],{
+  active:()=>!!computerUseRuntime&&computerUseRuntime.hostDesktopEffortActive(),
+  queue:input=>currentComputerUseRuntime().queueHostDesktopEffort(input),
+  note:input=>currentComputerUseRuntime().noteEffortAttention({...input,source:'host'}),
+},Date.now,[
+  // Paseo desktop: its local daemon's agent records announce a request; the daemon's own timeline (loopback, read-only) has its
+  // words. Only this Mac's daemon — a linked SSH host's agents are not followed.
+  paseoDesktopTurnPoller(paseoAgentRecordReader(join(homedir(),'.paseo')),localPaseoTurnDaemon(join(homedir(),'.paseo'))),
+]):null;
+const desktopEffortHostTimer=desktopEffortHostTrigger?setInterval(()=>{void desktopEffortHostTrigger.scan().catch(()=>{});},5000):null;desktopEffortHostTimer?.unref();
 process.once('exit',()=>{clearInterval(computerUseReaper);computerUseRuntime?.dispose();computerUseRecovery?.close();});
 /**
  * Computer use between community Macs (src/computerUseRemoteSidecar.ts). Receiving: the community executor's
@@ -9621,7 +11844,16 @@ const computerUseRemote=createComputerUseRemoteSidecar({
 /** The host app B shows in its grant label, read once per MCP instance from its loopback socket. Display only. */
 const computerUseRemoteCallerHost=computerUseRemoteCallerHosts(createComputerCallerHostResolver());
 const workroomBrowserRecovery=new WorkroomBrowserRecovery(join(APP_DATA_DIR,'workroom-browser-recovery.sqlite'));
-const workroomBrowserHost=new WorkroomBrowserHost({runningSession:id=>aiTerminalService.runningSession(id),recovery:workroomBrowserRecovery,community:communityAdapterAuthorization});
+// r8: an AI's approved download lands under app data, one folder per session; an AI may name a file to attach only
+// inside the Workroom's registered project folder. Both wait for the person's 「허용」 in the browser bar.
+const workroomBrowserHost=new WorkroomBrowserHost({runningSession:id=>browserHubRunningSession(id,id=>aiTerminalService.runningSession(id)),personal:isBrowserHubSession,
+  // 2026-12-12: the AgentsToZ Browser's profile list lives in app data; the panel's localStorage is its cache.
+  hubProfiles:createBrowserHubProfileStore(APP_DATA_DIR),recovery:workroomBrowserRecovery,community:communityAdapterAuthorization,native:inheritedWorkroomBrowserLink,
+  files:{downloads:APP_DATA_DIR,project:async targetId=>{try{const target=await resolveAiTerminalRegisteredTarget(targetId);return typeof target?.cwd==='string'&&target.cwd?target.cwd:null;}catch{return null;}},
+    // r9: the person may choose any file for a paused upload in the native chooser (「파일 고르기」 in the bar).
+    pick:workroomBrowserFileChooser()},
+  // 2026-12-01: route saved-login only where the person turned on filling saved logins on this Mac (off by default).
+  signInFill:()=>readWorkroomSignInEnabled(APP_DATA_DIR)});
 const workroomBrowserReaper=setInterval(()=>workroomBrowserHost.reap(),60000);workroomBrowserReaper.unref();
 process.once('exit',()=>{clearInterval(workroomBrowserReaper);workroomBrowserHost.dispose();workroomBrowserRecovery.close();});
 /** One screen read for an orchestrating AI; a wide 300×150 screen of CJK text would be larger. */
@@ -9810,19 +12042,26 @@ async function openTerminalWithCmd(shellCmd: string, folderPath: string | null, 
 
 let workroomTeamService: WorkroomTeamService | null = null;
 let workroomTeamBridge: ReturnType<typeof createTeamRuntimeBridge> | null = null;
-let remoteTeamStore:RemoteTeamStore|null=null;
+let remoteTeamStore:Promise<RemoteTeamStore>|null=null;
 let remoteTeamHost:RemoteTeamHost|null=null;
 let remoteTeamClient:RemoteTeamClient|null=null;
-function remoteTeamsStore(){return remoteTeamStore??=new RemoteTeamStore(join(APP_DATA_DIR,'remote-teams.v1.sqlite'));}
+function remoteTeamsStore():Promise<RemoteTeamStore>{
+  if(remoteControlApiShutdown)return Promise.reject(new RemoteTeamError('REMOTE_TEAMS_CLOSED','원격 Teams 연결이 종료되었습니다.'));
+  return remoteTeamStore??=RemoteTeamStore.open(join(APP_DATA_DIR,'remote-teams.v1.sqlite')).then(store=>{
+    if(remoteControlApiShutdown){store.close();throw new RemoteTeamError('REMOTE_TEAMS_CLOSED','원격 Teams 연결이 종료되었습니다.');}
+    return store;
+  }).catch(error=>{remoteTeamStore=null;throw error;});
+}
 async function remoteTeamsScope(from?:RemoteTeamFrom):Promise<RemoteTeamScope>{
-  if(!communityComponentIdentity)throw new RemoteTeamError('REMOTE_TEAMS_CONSENT_REQUIRED','네이티브 Teams 공통 인증 연결을 확인하세요.');
-  const own=await communityComponentIdentity.currentAuthorization('teams'),source=await agentDialogueHost.controlSource();
+  if(!communityComponentIdentity)throw new RemoteTeamError('REMOTE_TEAMS_CONSENT_REQUIRED','「도구 및 설정 → AI 대화·도구 → 커뮤니티 입장·승인」에서 AgentsToZ Viewer를 열고, 「커뮤니티 기기 등록·승인…」의 「Teams 작업」을 등록해 승인을 받으세요.');
+  const identity=communityComponentIdentity;
+  const own=await remoteTeamsCommunityStep('authorization',()=>identity.currentAuthorization('teams')),source=await agentDialogueHost.controlSource();
   if(!source||source.deviceId!==own.body.agentDeviceId||controlProfileHost.store.sharedProfileId()!==own.body.profileId)throw new RemoteTeamError('REMOTE_TEAMS_CONSENT_REQUIRED','이 Main의 커뮤니티 기기 결속을 확인하세요.');
   let peer=own;
   if(from){
     const devices=await agentDialogueHost.controlDevices();
     if(!devices.inside||!devices.devices.some(d=>d.deviceId===from.deviceId&&d.endpointId===from.endpointId))throw new RemoteTeamError('REMOTE_TEAMS_CONSENT_REQUIRED','현재 커뮤니티 발신 끝점을 확인하지 못했습니다.');
-    const directory=await communityComponentIdentity.directory('teams'),found=directory.filter(a=>a.body.agentDeviceId===from.deviceId&&a.permits('teams',Date.now()));
+    const directory=await remoteTeamsCommunityStep('directory',()=>identity.directory('teams')),found=directory.filter(a=>a.body.agentDeviceId===from.deviceId&&a.permits('teams',Date.now()));
     if(found.length!==1||found[0]!.body.deviceId===own.body.deviceId)throw new RemoteTeamError('REMOTE_TEAMS_CONSENT_REQUIRED','발신 Mac의 서명된 Teams 등록을 확인하지 못했습니다.');
     peer=found[0]!;
   }
@@ -9840,16 +12079,24 @@ async function communityTeamProjects(){
     }catch{return[];}
   });
 }
-function remoteTeams():RemoteTeamHost{return remoteTeamHost??=new RemoteTeamHost({store:remoteTeamsStore(),service:workroomTeams,authorize:remoteTeamsScope,effortPolicy:async(from,setting)=>{
+async function remoteTeams():Promise<RemoteTeamHost>{
+  const store=await remoteTeamsStore();
+  return remoteTeamHost??=new RemoteTeamHost({store,service:workroomTeams,authorize:remoteTeamsScope,
+  awaitingLocalInput:async(sessionId,targetId)=>workroomScreenInputBlock((await aiTerminalService.screenText(sessionId,targetId))?.rows)==='question',
+  effortPolicy:async(from,setting)=>{
   if(!communityAdapterAuthorization||!communityComponentIdentity||!from.endpointId)throw Error('네이티브 공통 설정 조정이 지원되지 않습니다.');
   return communityWorkroomEffortPolicy({adapter:communityAdapterAuthorization,identity:communityComponentIdentity,devices:()=>agentDialogueHost.controlDevices()},`community:${from.endpointId}`,setting);
 },projects:communityTeamProjects});}
-function remoteTeamsClient(){return remoteTeamClient??=new RemoteTeamClient(remoteTeamsStore(),agentDialogueHost);}
+async function remoteTeamsClient(){
+  const store=await remoteTeamsStore();
+  return remoteTeamClient??=new RemoteTeamClient(store,agentDialogueHost);
+}
 async function remoteTeamsDevices(){
   await remoteTeamsScope();if(!communityComponentIdentity)throw new RemoteTeamError('REMOTE_TEAMS_CONSENT_REQUIRED','네이티브 Teams 연결을 확인하세요.');
-  const own=await communityComponentIdentity.currentAuthorization('teams'),peers=await communityComponentIdentity.directory('teams'),devices=await agentDialogueHost.controlDevices();
+  const identity=communityComponentIdentity;
+  const own=await remoteTeamsCommunityStep('authorization',()=>identity.currentAuthorization('teams')),peers=await remoteTeamsCommunityStep('directory',()=>identity.directory('teams')),devices=await agentDialogueHost.controlDevices();
   if(!devices.inside||devices.deviceId!==own.body.agentDeviceId)throw new RemoteTeamError('REMOTE_TEAMS_CONSENT_REQUIRED','현재 Main의 커뮤니티 연결을 확인하세요.');
-  return remoteTeamDeviceChoices(own,peers,devices.devices);
+  return remoteTeamDeviceDirectory(own,peers,devices.devices);
 }
 async function communityMobileWorkrooms(){
   if(remoteControlApiShutdown)return[];
@@ -9867,17 +12114,20 @@ async function communityMobileWorkrooms(){
     }catch{/* A stale or unregistered Workroom is absent from the mobile scope. */}
   }return rows;
 }
-const communityMobileMainLink=IS_BUNDLED_API_SIDECAR?inheritedComputerUseMainLink:null;
-const communityMobileRuntime=communityMobileMainLink&&communityAdapterAuthorization?new CommunityMobileRuntime(()=>{
+const communityMobileMainLink=IS_BUNDLED_API_SIDECAR?communityComponentMainLink:null;
+const communityMobileRuntime=communityMobileMainLink&&communityAdapterAuthorization?new CommunityMobileRuntime(async()=>{
+  const store=await remoteTeamsStore();
   const identity=new NativeCommunityMobileIdentity(communityMobileMainLink);activeCommunityMobileIdentity=identity;
-  const consumers=createCommunityMobileConsumers({agent:createCommunityMobileAgent({host:opsRequestHost,target:communityMobileOpsTarget}),
-    teams:{store:remoteTeamsStore(),service:workroomTeams,projects:communityTeamProjects,authorizeOwn:async()=>{
+  const consumers=createCommunityMobileConsumers({agent:createCommunityMobileAgent({host:opsRequestHost,target:communityMobileOpsTarget,
+    approvals:{inbox:async mobile=>(await requireCrossDeviceApprovalHost()).inbox(mobile),decide:async(mobile,raw,operationId)=>(await requireCrossDeviceApprovalHost()).decide(mobile,raw,operationId),
+      stop:async(mobile,taskId,operationId)=>(await requireCrossDeviceApprovalHost()).stop(mobile,taskId,operationId),receipt:async operationId=>(await requireCrossDeviceApprovalHost()).receipt(operationId)}}),
+    teams:{store,service:workroomTeams,projects:communityTeamProjects,authorizeOwn:async()=>{
       const own=await identity.authorization('mobile-teams');if(own.body.profileId!==controlProfileHost.store.sharedProfileId()||own.body.agentDeviceId!==readPortalJson(PORTAL_DATA_FILE)?.deviceId)throw Error('모바일 Teams의 실제 Main 결속을 확인하세요.');
       return {grantScope:createHash('sha256').update(JSON.stringify([own.body.communityId,own.body.enrollmentId,own.body.controlKey])).digest('hex'),active:()=>!remoteControlApiShutdown&&!identity.ended&&own.permits('mobile-teams',Date.now())&&own.body.profileId===controlProfileHost.store.sharedProfileId()&&own.body.agentDeviceId===readPortalJson(PORTAL_DATA_FILE)?.deviceId};
     }},terminal:aiTerminalService,workrooms:communityMobileWorkrooms,browser:workroomBrowserHost,adapter:communityAdapterAuthorization,effortSetting:createProjectAgentEffortSetting(APP_DATA_DIR)});
   const host=new CommunityMobileControlHost(identity,consumers,createBunCommunityRelaySockets(),async(receiver,purpose)=>{
     const key=await prepareCommunityMobileDataKey({appDataDir:APP_DATA_DIR,receiver,purpose});
-    try{return new CommunityMobileControlLedger(APP_DATA_DIR,{profileId:receiver.body.profileId,communityId:receiver.body.communityId,deviceId:receiver.body.deviceId},key);}finally{key.fill(0);}
+    try{return await CommunityMobileControlLedger.open(APP_DATA_DIR,{profileId:receiver.body.profileId,communityId:receiver.body.communityId,deviceId:receiver.body.deviceId},key);}finally{key.fill(0);}
   });return {identity,host};
 }):undefined;
 process.once('exit',()=>communityMobileRuntime?.close());
@@ -9901,19 +12151,48 @@ async function inspectTeamOrcaGit(primary:string,checkout:string):Promise<TeamOr
  * `~/.hermes/auth.json` is never opened and no token, key or credential label is read, kept or returned. stderr is
  * dropped, the call is bounded, and a CLI that cannot be asked answers 「unknown」 — then every item stays offered.
  */
-const hermesProviderCredentials = new HermesProviderCredentials(async () => {
-  const executable = IS_WIN ? resolveAgentBin('hermes' as AgentName)
+/** The Hermes CLI the credential check asks, and the one the 「Hermes 로그인」 Terminal runs (src/hermesSignIn.ts). */
+function hermesCliExecutable(): string | null {
+  return IS_WIN ? resolveAgentBin('hermes' as AgentName)
     : resolveLocalExecutable('hermes', [join(homedir(), '.local/bin/hermes'), '/opt/homebrew/bin/hermes', '/usr/local/bin/hermes']);
+}
+const hermesProviderCredentials = new HermesProviderCredentials(async () => {
+  const executable = hermesCliExecutable();
   if (!executable) throw new Error('Hermes CLI를 찾지 못했습니다.');
-  const child = Bun.spawn([executable, 'auth', 'list'], {stdout: 'pipe', stderr: 'ignore', stdin: 'ignore',
-    env: {...process.env, NO_COLOR: '1', HERMES_NO_UPDATE_CHECK: '1'}});
-  const timer = setTimeout(() => { try { child.kill(); } catch {} }, 8_000);
-  try {
-    const stdout = await new Response(child.stdout).text();
-    await child.exited;
-    return stdout.slice(0, 64_000);
-  } finally { clearTimeout(timer); }
+  return readHermesAuthList(executable, {...process.env, NO_COLOR: '1', HERMES_NO_UPDATE_CHECK: '1'});
 });
+const hermesRegisteredAccounts = new HermesRegisteredAccounts({
+  appDataDir: APP_DATA_DIR, home: homedir(), executable: hermesCliExecutable,
+  omhExecutable: () => resolveLocalExecutable('omh', [join(homedir(), '.local/bin/omh'), '/opt/homebrew/bin/omh', '/usr/local/bin/omh']),
+  accounts: agent => cliAccountManager.list(agent),
+  identities: (agent, accounts) => cliAccountManager.identities(agent, accounts),
+  openTerminal: (command, title) => openTerminalWithCmd(command, homedir(), title, 'terminal'),
+});
+
+/**
+ * One external Hermes launch's `hermesVariant` (「외부 터미널」·「외부 공급자 앱」, src/hermesExternalVariants.ts), checked like the
+ * Workroom path before anything opens: the fixed preset, and this Mac's Hermes credential names. The CLI is asked only when
+ * a variant was named, so a plain Hermes press starts exactly as before.
+ */
+async function hermesExternalLaunchPlan(surface: 'terminal' | 'app', raw: unknown): Promise<HermesExternalLaunchPlan> {
+  const named = raw !== undefined && raw !== null && raw !== 'default';
+  const states = named ? await hermesProviderCredentials.states() : null;
+  return planHermesExternalLaunch(surface, raw, states ? hermesUsableProviders(states) : null, { windows: IS_WIN, states });
+}
+/**
+ * The last check before a Hermes Workroom starts on a variant's provider (aiTerminalService `hermesProviderGate`): every
+ * start path — this Mac's panels, MCP start_workroom_session, a phone's 「Hermes · Claude/Codex」, a team member, a schedule
+ * — passes through it, so none starts Hermes into 「No Codex credentials stored」. Only the two providers the variants use
+ * are judged (a team member's other provider may live in config Hermes does not list); a CLI that cannot be asked
+ * refuses nothing.
+ */
+async function hermesProviderGate(provider: string): Promise<string | null> {
+  if (!(Object.values(HERMES_VARIANT_PROVIDER) as string[]).includes(provider)) return null;
+  const states = await hermesProviderCredentials.states();
+  return states ? hermesProviderRefusal(provider, hermesProviderReadiness(states, provider)) : null;
+}
+const hermesVariantRefusal = (error: unknown, headers: Record<string, string>): Response | null => error instanceof HermesExternalVariantError
+  ? Response.json({ success: false, code: error.code, error: error.message }, { status: 409, headers }) : null;
 
 function workroomTeams(): WorkroomTeamService {
   if(workroomTeamService)return workroomTeamService;
@@ -9927,8 +12206,14 @@ function workroomTeams(): WorkroomTeamService {
   };
   const isCurrent=(scope:import('./src/teamExternalRuntime').TeamExternalScope)=>workroomTeamBridge?.isCurrent(scope)??false;
   const runOrca:import('./src/teamExternalHost').TeamExternalOrcaRunner=async(cli,args,options)=>{
-    const r=await nodeOrcaRun(cli,[...args],options.timeoutMs,options.cwd),parsed=r.ok?parseCliJsonOutput(r.stdout):null;
-    if(!parsed||parsed.ok===false)throw Error('Orca 실행 결과를 확인하지 못했습니다. 자동으로 다시 보내지 않습니다.');
+    // Orca's own {ok:false, error:{code}} is a refusal (that call did nothing); a timeout or an unreadable answer says nothing.
+    const r=await nodeOrcaRun(cli,[...args],options.timeoutMs,options.cwd),parsed=r.timedOut?null:parseCliJsonOutput(r.stdout);
+    const unconfirmed='Orca 실행 결과를 확인하지 못했습니다. 자동으로 다시 보내지 않습니다.';
+    if(parsed?.ok===false){
+      const code=typeof parsed.error?.code==='string'&&parsed.error.code?String(parsed.error.code).slice(0,80):undefined;
+      throw new TeamOrcaCliFailure(unconfirmed,code?'refused':'unreadable',code,typeof parsed.error?.message==='string'?parsed.error.message.slice(0,300):undefined);
+    }
+    if(!r.ok||!parsed)throw new TeamOrcaCliFailure(unconfirmed,r.timedOut?'timeout':'unreadable');
     return parsed;
   };
   let orcaCheckout:ReturnType<typeof createTeamOrcaCheckout>|null=null;
@@ -9946,12 +12231,62 @@ function workroomTeams(): WorkroomTeamService {
   });
   const launcher=createTeamProjectLauncher({platform:process.platform,isCurrent,runOrca,resolveOrcaCli,openTerminalWithCmd,openCmuxTerminal:cmux.openCmuxTerminal});
   const runtime=createTeamExternalHostRuntime({journal,isCurrent,currentHostInstanceId:()=>teamHostInstanceId,
-    resolveAgentExecutable:agent=>{const path=resolveAgentBin(agent);return isAbsolute(path)&&existsSync(path)?path:resolveLocalExecutable(agent,[]);},
+    resolveAgentExecutable:agent=>{if(isGenericAgentCliId(agent))return resolveGenericAgentCli(agent);const path=resolveAgentBin(agent);return isAbsolute(path)&&existsSync(path)?path:resolveLocalExecutable(agent,[]);},
     resolveOrcaCli,runOrca,openTerminal:launcher.openTerminal,supportsManualLaunch:launcher.supportsManualLaunch,
     cmuxConnection:cmux.connected,
+    // The project page's own launchers for Herdr and Paseo (/api/open-herdr-agent, /api/open-herdr-app, /api/open-paseo-project).
+    // Only whether this Mac has them; a missing one parks the member as needs-setup instead of a failed open.
+    appSurfaceAvailable(surface){
+      if(process.platform!=='darwin')return false;
+      if(surface==='herdr')return !!resolveHerdrCli(homedir(),process.env.PATH);
+      if(surface==='herdr-app')return !!resolveHerdrApp(herdrAppCandidates(homedir()));
+      // The app bundle itself: ~/.paseo is Paseo's state and stays behind when the app is removed.
+      return paseoDesktopInstalled(homedir(),existsSync,async()=>{
+        const found=Bun.spawn(['/usr/bin/mdfind',`kMDItemCFBundleIdentifier == '${PASEO_DESKTOP_BUNDLE}'`],{stdout:'pipe',stderr:'ignore',signal:AbortSignal.timeout(1500)});
+        return (await new Response(found.stdout).text()).split('\n').map(line=>line.trim()).filter(Boolean);
+      });
+    },
     async openCodeApp(plan){
       const target=await resolveAiTerminalRegisteredTarget(plan.scope.targetId);
       if(realpathSync(target.cwd)!==plan.scope.cwd||!isCurrent(plan.scope))throw Error('팀원 실행 대상이 바뀌었습니다.');
+      const surface=plan.scope.surface,agent=plan.agent,cwd=plan.scope.cwd;
+      // A generic agent CLI (src/genericAgentCli.ts) is a Workroom member only; the parser already refuses another surface.
+      if(!aiTerminalCoreAgent(agent))return {opened:false,surface,taskApplied:false as const,failed:'not-opened' as const,note:GENERIC_AGENT_CLI_LOCAL_ONLY};
+      const bypassFlag=agent!=='hermes'&&plan.requested.bypassPermissions===true?AGENT_BYPASS_FLAG[agent]:null;
+      const label={claude:'Claude',codex:'Codex',agy:'Antigravity',hermes:'Hermes'}[agent];
+      // opened:true is confirmed, opened:false is 「열기 요청은 됐지만 확인 못 함」. A launcher failure is returned with its reason:
+      // `not-opened` when nothing was opened or sent, `unknown` once the start (or the brief) may have gone out. Only an
+      // unexpected error still throws, and the runtime keeps that as an unknown outcome.
+      const failed=(kind:'not-opened'|'unknown',note:string)=>({opened:false,surface,taskApplied:false as const,failed:kind,note:note.split(': ')[0]!.slice(0,300)});
+      if(surface==='herdr'){
+        const bin=resolveHerdrCli(homedir(),process.env.PATH);
+        if(!bin)return failed('not-opened','Herdr가 설치되어 있지 않아 아무것도 열지 않았습니다.');
+        // Always a new workspace of the member's own: never an agent pane that was already running (no reuse, no typing into it).
+        const outcome=await withHerdrLock(()=>launchInHerdr({run:createHerdrCliRunner(bin,herdrCliEnv(bin,process.env)),listProcesses:listProcessesWithPs,
+          openClientWindow:()=>openHerdrClientWindow(bin,process.env),activateApp:activateMacApp,sleep:ms=>Bun.sleep(ms)},
+          {target:agent,cwd,agentLabel:label,workspaceLabel:herdrWorkspaceLabel(plan.title,label),command:herdrAgentCommandLine(resolveAgentBin(agent),bypassFlag),forceNew:true}));
+        if(!outcome.ok)return failed('unknown',outcome.error||'Herdr에서 팀원을 열지 못했습니다.');
+        return {opened:outcome.launchVerified===true,surface,taskApplied:false};
+      }
+      if(surface==='herdr-app'){
+        const app=resolveHerdrApp(herdrAppCandidates(homedir()));
+        if(!app)return failed('not-opened','Herdr 앱이 설치되어 있지 않아 아무것도 열지 않았습니다.');
+        const outcome=await withHerdrLock(()=>openInHerdrApp({cli:createHerdrCliRunner(app.binary,macosAppInstallHelperEnv(process.env)),
+          launchApp:()=>activateMacApp(app.appPath),activateApp:()=>activateMacApp(app.appPath),
+          realpath:p=>{try{return realpathSync(p);}catch{return null;}},sleep:ms=>Bun.sleep(ms)},
+          {cwd,spaceName:plan.title.slice(0,60),tabName:label,argv:herdrAppAgentArgv({executable:resolveAgentBin(agent),bypassFlag,wrap:command=>herdrAppEffortLine(agent,command)}),forceNew:true,...(plan.task?{task:plan.task}:{})}));
+        // Once `space.new`/`tab.new` (which carries the brief) went to Herdr, a failure no longer proves nothing was made or sent.
+        if(!outcome.ok)return outcome.issued?{...failed('unknown',outcome.error),...(plan.task?{taskApplied:'sent' as const}:{})}:failed('not-opened',outcome.error);
+        return {opened:outcome.verified,surface,taskApplied:outcome.taskApplied==='sent'?'sent':false};
+      }
+      if(surface==='paseo-app'){
+        // `open` answers 1 when it cannot find or start the app; anything else (a timeout kill) may still have opened it.
+        const outcome=await openPaseoProjectHere(cwd);
+        if(!outcome.ok)return failed(outcome.failed,outcome.note);
+        // `open` returned: the app was asked, nothing shows which conversation (if any) it started there.
+        return {opened:false,surface,taskApplied:false};
+      }
+      if(surface!=='app')throw Error('팀원 실행 위치를 확인하지 못했습니다.');
       const response=await openCodeAppResponse({agent:plan.agent,folderPath:plan.scope.cwd,...(plan.mode?{mode:plan.mode}:{}),...(plan.task?{task:plan.task}:{}),bypass:plan.requested.bypassPermissions===true},{});
       const result=await response.json();
       if(!response.ok||result.success!==true)throw Error('선택한 앱을 열지 못했습니다. 팀원 작업 폴더는 보존했습니다.');
@@ -9963,22 +12298,93 @@ function workroomTeams(): WorkroomTeamService {
     const b=binding(ref.teamId,ref.memberId);
     return !!b&&b.active&&b.targetId===ref.targetId&&b.cwd===ref.cwd&&b.agent===ref.agent&&b.surface===ref.surface&&b.generation===ref.generation;
   }});
-  workroomTeamBridge=createTeamRuntimeBridge({journal,runtime,hostInstanceId:teamHostInstanceId,binding,inspectAfterHostRestart});
+  // An unpinned member outside the Workroom gets this Mac's 「에포트 자동」 on its start only (teamExternalAutoEffort);
+  // the mode is read at each start, like every Workroom start.
+  workroomTeamBridge=createTeamRuntimeBridge({journal,runtime,hostInstanceId:teamHostInstanceId,binding,inspectAfterHostRestart,
+    autoEffortLevel:(agent,requestText)=>externalLaunchEffortLevel({agent,request:requestText,mode:createProjectAgentEffortSetting(APP_DATA_DIR).getMode!()}),
+    // Codex with no chosen model (cmux·iTerm·Terminal·PowerShell·WSL take none): read-only proof of this Mac's configured model
+    // for the member's folder, the same proof a Workroom start uses. The window's shell is not observed, so it stays a request.
+    codexConfiguredLevels:cwd=>{const proof=codexEffortModel({env:process.env,cwd});return proof.ok?proof.allowed:null;}});
   return workroomTeamService = new WorkroomTeamService(createWorkroomTeamHost({
     gitPath: GIT_PATH, terminal: aiTerminalService,
     resolveProject: async portId => { const project = await resolveRegisteredUseProject(portId); return {projectId: project.projectId, projectName: project.projectName, canonicalPath: project.canonicalPath}; },
     targetCwd: async targetId => { try { return (await resolveAiTerminalRegisteredTarget(targetId)).cwd; } catch { return null; } },
     ensureExclude: ensureLocalWorktreeExclude, seedConfig: seedWorktreeLocalConfig,
     withLease: (path, label, work) => withManagedWorkspaceLease(path, label, () => work()),
+    // What this build writes into the project (src/appGeneratedChanges.ts), so 팀 작전 does not refuse a leader for it.
+    appGenerated: appGeneratedOutput,
     externalRuntime:workroomTeamBridge,
-    remoteRuntime:{projects:target=>remoteTeamsClient().projects(target),start:input=>remoteTeamsClient().start(input),observe:ref=>remoteTeamsClient().observe(ref),send:(ref,text,id)=>remoteTeamsClient().send(ref,text,id),close:ref=>remoteTeamsClient().close(ref)},
+    // create_team `model: 'auto'` (src/teamMemberAutoModel.ts): this Mac's installed catalog, same provider and account.
+    autoModel:input=>teamAutoModel(input,{env:process.env}),
+    // Desktop app members (src/teamDesktopEffort.ts): the existing helper path, gated by this Mac's desktop mode and grant;
+    // the conversation name only from the app's own local records, matched by the member's worktree folder.
+    desktopEffort:{
+      host:process.platform==='darwin'?{
+        readiness:(bundleId,conversation)=>currentComputerUseRuntime().teamDesktopEffortReadiness(bundleId,conversation),
+        queue:(owner,input)=>currentComputerUseRuntime().queueTeamDesktopEffort(owner,input),
+      }:null,
+      find:async(agent,cwd)=>agent==='codex'
+        ?codexDesktopConversationForCwd(join(homedir(),'.codex'),(await baseRecentCodexRolloutFiles(96)).map(file=>file.full),cwd)
+        :agent==='claude'?claudeDesktopConversationForCwd([...refreshClaudeSessionMetadataPathIndex().values()],cwd):null,
+    },
+    remoteRuntime:{
+      projects:async target=>(await remoteTeamsClient()).projects(target),
+      start:async input=>(await remoteTeamsClient()).start(input),
+      observe:async ref=>(await remoteTeamsClient()).observe(ref),
+      send:async(ref,text,id)=>(await remoteTeamsClient()).send(ref,text,id),
+      close:async ref=>(await remoteTeamsClient()).close(ref),
+    },
     createExternalWorktree,
+    // An AI already open in an Orca terminal joins as a member or leads (src/teamConversations.ts); messages reach either.
+    conversations: new TeamConversations({orca: contactOrcaRun, contacts: agentContacts,
+      folder: terminal => managedTerminalFolders.get(terminal) ?? null, contactForNumber: managedContactForNumber}),
     // The same read as 「AI별 MCP 사용 설정」: only a known not-configured AI is told to write its result for the leader.
     teamTool: async agent => {
+      // No MCP setup is read or written for a generic agent CLI: whether it reaches the team tool is unknown.
+      if (!aiTerminalCoreAgent(agent)) return 'unknown';
       const connection = await controlProfileConnections().inspect(agent);
       return connection.state === 'configured' ? 'connected' : connection.state === 'not-configured' ? 'missing' : 'unknown';
     },
   }), store);
+}
+let workroomStartFromHost: ReturnType<typeof createWorkroomStartFromHost> | null = null;
+let workroomStartFromGh: {path: string | null; at: number} | null = null;
+function workroomStartFrom() {
+  if (workroomStartFromHost) return workroomStartFromHost;
+  const sameDirectory = (left: string, right: string) => {
+    const real = (value: string) => { try { return realpathSync(value); } catch { return value; } };
+    return normalizeWorktreePath(real(left)) === normalizeWorktreePath(real(right));
+  };
+  return workroomStartFromHost = createWorkroomStartFromHost({
+    gitPath: GIT_PATH,
+    // resolveGitHubCliPath may start a login shell: remember its answer for a minute.
+    ghPath: () => {
+      if (!workroomStartFromGh || Date.now() - workroomStartFromGh.at > 60_000) workroomStartFromGh = {path: resolveGitHubCliPath(), at: Date.now()};
+      return workroomStartFromGh.path;
+    },
+    // The same CLI-account routing a Workroom gets (cliAccountEnvironment): the project's own gh account and git helper.
+    ghEnvironment: async cwd => {
+      const env = await platformCliWorkroomEnvironment({shimDirectory: join(platformCliHost.store.root, 'shims'), launcher: agentsToZUseMcpLauncherPath(homedir()),
+        cwd, env: process.env, git: GIT_PATH, executable: provider => platformCliHost.deps.executable(provider)});
+      const shim = env.PATH ? join(platformCliHost.store.root, 'shims', 'gh') : '';
+      return {env, ...(shim && existsSync(shim) ? {gh: shim} : {})};
+    },
+    project: async targetId => {
+      const inventory = await loadAgentRuntimeTargetInventory();
+      const target = inventory.targets.find(candidate => candidate.targetId === targetId);
+      if (!target) throw agentRuntimeTargetInventoryError(inventory.complete);
+      const main = await resolveAgentRuntimeRegisteredTarget(target.projectTargetId);
+      return {projectTargetId: target.projectTargetId, cwd: main.cwd};
+    },
+    worktreeTargets: async projectTargetId => (await loadAgentRuntimeTargetInventory()).targets
+      .filter(target => target.scope === 'worktree' && target.projectTargetId === projectTargetId)
+      .map(target => ({targetId: target.targetId, label: target.label, branch: target.branch ?? null, locked: target.locked === true})),
+    targetIdForPath: async (projectTargetId, path) => (await loadAgentRuntimeTargetInventory()).targets
+      .find(target => target.projectTargetId === projectTargetId && sameDirectory(target.cwd, path))?.targetId ?? null,
+    withLease: (path, label, work) => withManagedWorkspaceLease(path, label, () => work()),
+    ensureExclude: ensureLocalWorktreeExclude,
+    seedConfig: seedWorktreeLocalConfig,
+  });
 }
 function agentsToZUseCallerSession(hint: WorkroomCallerHint): AiTerminalSummary | null {
   const byProcess = aiTerminalService.sessionForProcesses(hint.processes);
@@ -10070,12 +12476,155 @@ installVoiceMemoryEvidenceReader(async root=>{
 // meaning and would only block the app that is asking. OpenAI's own voice key
 // already saves in both builds on Windows for the same reason.
 const geminiVoiceSettings=createGeminiVoiceSettingsHost({appDataDir:APP_DATA_DIR,supported:process.platform==='darwin'?IS_BUNDLED_API_SIDECAR:process.platform==='win32'});
+const helpdeskToolSetup = new HelpdeskToolSetupHost(geminiVoiceSettings);
 let voiceSessionHost:VoiceSessionHost|null=null;
+const localKakaoHands=new LiveKakaoTalk((owner,allowed)=>
+  currentComputerUseRuntime().liveHandsApplicationInput(owner,handsLaunchApps['kakao-talk'].bundleId,allowed));
+const phonePilotExecutable=join(dirname(process.execPath),'agentstoz-api-sidecar-phone-audio');
+const phonePilotSupported=IS_BUNDLED_API_SIDECAR&&process.platform==='darwin'&&existsSync(phonePilotExecutable);
+// A found voice is cached; a missing one is looked up again so a newly added voice is seen without a restart.
+let phonePilotKoreanVoice:Promise<string|undefined>|undefined;
+const delegatedPhonePilot=new DelegatedPhonePilotHost({
+  native:phonePilotSupported?nativePhone(phonePilotExecutable):undefined,
+  koreanVoice:phonePilotSupported?()=>phonePilotKoreanVoice??=koreanSayVoice().then(voice=>{if(!voice)phonePilotKoreanVoice=undefined;return voice;}):undefined,
+  kakao:phonePilotSupported?nativeKakaoVoiceTalk(phonePilotExecutable):undefined,
+  kakaoCall:phonePilotSupported?nativeKakaoCall(phonePilotExecutable,join(dirname(process.execPath),'agentstoz-kmsg')):undefined,
+  kakaoAccessibility:phonePilotSupported?nativeKakaoAccessibility(phonePilotExecutable):undefined,
+  defaultInput:phonePilotSupported?nativeDefaultInput(phonePilotExecutable):undefined,
+  inputRecord:phonePilotSupported?delegatedPhoneInputRecord(join(APP_DATA_DIR,'delegated-phone-input.json')):undefined,
+  gemini:geminiVoiceSettings,
+  clone:phonePilotSupported?createDelegatedPhoneClone(APP_DATA_DIR):undefined,
+  kat:phonePilotSupported?createDelegatedPhoneKat():undefined,
+  workspaceProjectId:async()=>(await platformCliHost.store.googleClient.status(platformCliHost.deps.env)).projectId,
+  voiceBusy:()=>voiceSessionHost?.localAudioBusy()??false,
+});
+let localBeeper:BeeperWorkroom|null=null;
+function getLocalBeeper():BeeperWorkroom {
+  if(localBeeper)return localBeeper;
+  const store=new BeeperStore(APP_DATA_DIR);store.recoverInterrupted();
+  return localBeeper=new BeeperWorkroom(aiTerminalService,store,async id=>{
+    const target=await resolveAiTerminalRegisteredTarget(id);await target.revalidate?.();
+    const cwd=realpathSync(target.cwd),st=statSync(cwd),authority=agentRuntimeRegistrationAuthoritySignature();
+    return {cwd,label:basename(cwd).slice(0,500),validate:()=>{
+      const current=statSync(cwd);
+      if(remoteControlApiShutdown||agentRuntimeRegistrationAuthoritySignature()!==authority||current.dev!==st.dev||current.ino!==st.ino||realpathSync(target.cwd)!==cwd)throw Error('삐삐의 프로젝트 연결이 변경되었습니다.');
+    }};
+  });
+}
+// One VoiceCredentials per sidecar: the voice host and the 인증키 백업 파일 import share its cached settings and write queue.
+let voiceCredentialsShared:VoiceCredentials|null=null;
+function sharedVoiceCredentials():VoiceCredentials {
+  return voiceCredentialsShared??=new VoiceCredentials(join(APP_DATA_DIR,'voice'),voiceHostEnvironment);
+}
+/** 「열어」 from the call window, the call's own AI, or an agent on the local MCP: one path, one set of checks. */
+async function openHandsApp(app:HandsAppRequest,allowed:()=>boolean,background?:boolean)
+  :Promise<{opened:boolean;notice:string;launchGuard?:HandsLaunchGuard;unclear?:true;offer?:string}>{
+  const lease=await currentComputerUseRuntime().reserveLiveAppLaunch(allowed);
+  if('refused' in lease)return {opened:false,notice:{
+    cancelled:'핸즈 · 앱 열기 요청을 중단했습니다.',
+    'person-control':'핸즈 · 직접 하기 중이라 앱을 열지 않았습니다. 플로팅 바에서 제어를 돌려준 뒤 다시 말해 주세요.',
+    'secure-input':'핸즈 · 암호 입력 중이라 앱을 열지 않았습니다. 암호 입력을 마친 뒤 다시 말해 주세요.',
+    'another-launch':'핸즈 · 다른 앱을 여는 중입니다. 그 앱이 열린 뒤 다시 말해 주세요.',
+    'control-unavailable':'핸즈 · 아젠투지 유즈가 응답하지 않아 앱을 열지 않았습니다. 아젠투지 유즈가 켜져 있는지 확인한 뒤 다시 말해 주세요.',
+  }[lease.refused]};
+  try{
+    const effects=getMacSetupEffects();
+    const authorize=(bundleId:string)=>currentComputerUseRuntime().liveAppLaunchAccess(bundleId,lease.current);
+    const verify={background:lease.verifyBackground,foreground:lease.verify};
+    const leftBehind=()=>lease.othersBusy()?'다른 AI의 제어나 승인 대기가 남아 있어 앞으로 올리지 않았습니다.':'지금 쓰는 앱은 그대로 앞에 두었습니다.';
+    const blockedNotices={
+      cancelled:'핸즈 · 앱 열기 요청을 중단했습니다.',
+      'control-changed':'핸즈 · 직접 조작 중이거나 Control 상태를 확인하지 못해 앱을 열지 않았습니다. 플로팅 바에서 제어를 돌려준 뒤 다시 말해 주세요.',
+      'launch-instance-changed':'핸즈 · 실행 직전 앱 상태가 달라져 앱 열기를 보류했습니다.',
+    };
+    if(typeof app!=='string'){
+      // An app found by sound is named in the answer, so a wrong match is seen at once.
+      let name=app.installedName,near:string[]=[];
+      // Missing instance proof must block the follow-up, even if the app opened.
+      let launchGuard:HandsLaunchGuard=()=>false,copyAt:string|undefined;
+      const result=await effects.openInstalledHandsApp(name,lease.current,authorize,guard=>{launchGuard=guard;},verify,app.profile,
+        names=>{if(names.app)name=names.app;near=names.near??[];},path=>{copyAt=path;});
+      const ask=near.length?` 혹시 ${near.join(', ')} ${near.length>1?'중 하나':'앱'}인가요?`:'';
+      const behind=leftBehind();
+      const notice={
+        opened:app.profile?`핸즈 · ${name}에서 「${app.profile}」 프로필을 열었습니다.`:`핸즈 · ${name} 앱을 열었습니다.`,
+        'opened-behind':app.profile?`핸즈 · ${name}에서 「${app.profile}」 프로필을 열었습니다. ${behind}`:`핸즈 · ${name} 앱을 열었습니다. ${behind}`,
+        'opened-before':`핸즈 · ${name} 앱은 이미 켜져 있습니다. ${behind}`,
+        'profile-missing':`핸즈 · ${name}에서 「${app.profile}」 프로필을 찾지 못했습니다. 다른 프로필로 열지 않았습니다.`,
+        'profile-ambiguous':`핸즈 · ${name}에 「${app.profile}」 프로필이 여러 개 있습니다. 브라우저에서 이름을 구분해 주세요.`,
+        'profile-unconfirmed':`핸즈 · ${name}에 「${app.profile}」 프로필을 요청했지만 그 프로필로 열렸는지 확인하지 못했습니다. 브라우저 창에서 확인해 주세요.`,
+        'profile-unsupported':`핸즈 · ${name}의 프로필 열기는 지원하지 않습니다.`,
+        missing:`핸즈 · 이 Mac의 응용 프로그램 폴더에서 ${name} 앱을 찾지 못했습니다.${ask}`,
+        ambiguous:`핸즈 · ${name} 앱이 여러 개 있습니다.${ask||' 사용할 앱을 확인해 주세요.'}`,
+        ...handsRunningCopyNotices(name,handsAppLocation(copyAt,homedir()),behind,app.profile),
+        unverified:`핸즈 · ${name}의 앱 서명을 확인하지 못했습니다.`,
+        'verification-timeout':`핸즈 · ${name}의 서명 확인 시간이 초과되어 앱 열기를 보류했습니다.`,
+        denied:`핸즈 · 아젠투지 유즈에서 ${name} 또는 전체 Mac 제어 권한을 확인하세요.`,
+        ...blockedNotices,
+        unconfirmed:`핸즈 · ${name} 실행을 확인하지 못했습니다. 앱 창을 확인하세요.`,
+        unsupported:'핸즈 · 설치된 앱 열기는 Mac 호출창에서 사용할 수 있습니다.',
+      }[result];
+      return {opened:result.startsWith('opened'),notice,launchGuard,...(result==='missing'||result==='ambiguous'?{unclear:true as const,...(near.length===1?{offer:near[0]}:{})}:{})};
+    }
+    const {bundleId,name}=handsLaunchApps[app];
+    const launchAllowed=await authorize(bundleId);
+    if(!launchAllowed())return {opened:false,notice:`핸즈 · 아젠투지 유즈에서 ${name} 또는 전체 Mac 제어 권한을 확인하세요.`};
+    let copyAt:string|undefined;
+    const result=await effects.openVerifiedHandsApp(app,launchAllowed,background,verify,path=>{copyAt=path;});
+    const behind=leftBehind();
+    const notice={
+      opened:`핸즈 · ${name}${app==='kakao-talk'?'이':'가'} 열렸습니다.`,
+      'opened-behind':`핸즈 · ${name}${app==='kakao-talk'?'이':'가'} 열렸습니다. ${behind}`,
+      'opened-before':`핸즈 · ${name}${app==='kakao-talk'?'은':'는'} 이미 켜져 있습니다. ${behind}`,
+      missing:`핸즈 · 이 Mac에서 ${name} 앱을 찾지 못했습니다.`,
+      ...handsRunningCopyNotices(name,handsAppLocation(copyAt,homedir()),behind),
+      unverified:`핸즈 · ${name}의 앱 서명을 확인하지 못했습니다.`,
+      'verification-timeout':`핸즈 · ${name}의 서명 확인 시간이 초과되어 앱 열기를 보류했습니다.`,
+      ...blockedNotices,
+      unconfirmed:`핸즈 · ${name} 실행을 확인하지 못했습니다. 앱 창을 확인하세요.`,
+    }[result];
+    return {opened:result.startsWith('opened'),notice};
+  }finally{lease.release();}
+}
 function getVoiceSessionHost():VoiceSessionHost {
   if(voiceSessionHost)return voiceSessionHost;
-  const credentials=new VoiceCredentials(join(APP_DATA_DIR,'voice'),voiceHostEnvironment);
+  const credentials=sharedVoiceCredentials();
   return voiceSessionHost=new VoiceSessionHost({
-    credentials,
+    credentials,opsReceiptsV1:true,opsRecoveryV1:true,
+    liveHandsPreview,
+    hands:{
+      stop:owner=>{
+        const runtime=currentComputerUseRuntime(),step=runtime.handsSteps?.stop(owner);
+        // 「멈춰」 and the end of the call: the held grant ends (Control's bar and outline go) once no step of it runs.
+        runtime.endLiveHandsHold(owner);
+        return !step?.stopped?runtime.hands.stop(owner):step.dispatched
+          ?{success:true,state:'in-flight',notice:'핸즈 · 멈췄습니다. 방금 동작은 이미 앱에 보냈으니 화면을 확인해 주세요.'}
+          :{success:true,state:'cancelled',notice:'핸즈 · 진행하던 일을 멈췄습니다.'};
+      },
+      steps:voiceHandsSteps(()=>currentComputerUseRuntime().handsSteps),
+      kakao:(owner,recipient,text,send,allowed)=>localKakaoHands.run(owner,recipient,text,send,allowed),
+      openApp:openHandsApp,
+      press:(owner,target,requestId,allowed,launchGuard)=>{
+        const runtime=currentComputerUseRuntime();
+        return runtime.hands.press(owner,'voice',target,requestId,
+          (active,bundleId)=>runtime.liveHandsApplicationInput(owner,bundleId,active),allowed,
+          (name,active)=>getMacSetupEffects().resolveInstalledHandsApp(name,active,launchGuard));
+      },
+      fill:(owner,target,requestId,allowed,launchGuard)=>{
+        const runtime=currentComputerUseRuntime();
+        return runtime.hands.fill(owner,target,requestId,
+          (bundleId,active)=>runtime.liveHandsApplicationInput(owner,bundleId,active),
+          allowed,(name,active)=>getMacSetupEffects().resolveInstalledHandsApp(name,active,launchGuard));
+      },
+      closeWindows:(owner,target,requestId,allowed)=>{
+        const runtime=currentComputerUseRuntime();
+        return runtime.hands.closeWindows(owner,target,requestId,
+          (bundleId,active)=>runtime.liveHandsApplicationInput(owner,bundleId,active),
+          allowed,(name,active)=>getMacSetupEffects().resolveInstalledHandsApp(name,active));
+      },
+    },
+    reportFailure:area=>automaticErrorReports?.report({source:'operation-failed',errorClass:'other',build:automaticErrorBuild,line:0,column:0,area}),
+    reportActivity:stage=>automaticLiveActivityReports?.report({source:'live-activity',stage,build:automaticErrorBuild}),
     // Two-language subtitles use the provider the person already consented to for this conversation.
     translate:createVoiceCaptionTranslator({key:provider=>provider==='gemini'?geminiVoiceSettings.runtimeKey():credentials.key()}),
     gemini:{
@@ -10090,11 +12639,45 @@ function getVoiceSessionHost():VoiceSessionHost {
     history:{store:voiceHistoryStore,identity:voiceHistoryIdentity,review:reviewVoiceHistory,remember:rememberVoiceHistory},
     bind:(target,authority)=>bindVoiceRuntime({
       terminal:aiTerminalService,
+      localWorkroomBypass:()=>workroomAiBypassSetting.get(),
+      canManageWorkroomEffort:sessionId=>!effortHelperPool.owns(sessionId),
+      desktopEffort:{
+        status:(title,sessionId)=>currentComputerUseRuntime().liveCodexEffortStatus(title,sessionId),
+        queue:(owner,title,sessionId,requestId,level,active)=>{
+          const authority=agentRuntimeRegistrationAuthoritySignature();
+          return currentComputerUseRuntime().queueLiveCodexEffort(owner,title,sessionId,requestId,level,()=>active()&&agentRuntimeRegistrationAuthoritySignature()===authority);
+        },
+        automatic:(owner,title,sessionId,requestId,text,active)=>{
+          const authority=agentRuntimeRegistrationAuthoritySignature();
+          return currentComputerUseRuntime().queueLiveCodexAutomatic(owner,title,sessionId,requestId,text,()=>active()&&agentRuntimeRegistrationAuthoritySignature()===authority);
+        },
+      },
+      agents:()=>mobileAgents,
+      localDeviceSeat:thisDeviceSeat,
+      orcaChats:async()=>{
+        const authority=agentRuntimeRegistrationAuthoritySignature();
+        const inventory=await readLiveAgentInventory(authority);
+        const observed=await readManagedOrcaCandidates(inventory);
+        if(authority!==agentRuntimeRegistrationAuthoritySignature())return {candidates:[],complete:false};
+        return {...observed,complete:inventory.complete&&observed.complete};
+      },
       serviceUse:async(id,input,owner,active)=>{
         if(input.operation==='status')return publicServiceUseStatus(await serviceUseHost.status(id,owner,input.serviceKey));
         return input.operation==='receipt'?serviceUseHost.receipt(id,owner,input.requestId,active):serviceUseHost.execute(id,owner,input.requestId,input.call,active);
       },
-      remoteOps:{devices:()=>agentDialogueHost.controlDevices(),dispatch:(body,active)=>dispatchOpsRequest(body,active)},
+      remoteOps:{devices:()=>agentDialogueHost.controlDevices(),durableVoiceReceipts:true,dispatch:dispatchOpsRequest,
+        hasVoiceReceipt:async(requestId,scope)=>!!await opsSentLedger.voiceRequestRoute(requestId,scope,Date.now()),
+        latestVoiceRequestId:scope=>opsSentLedger.latestVoiceRequestId(scope,Date.now()),
+        seats:()=>communitySeniorLease.snapshot()?.seats},
+      ...(process.platform==='darwin'?{
+        remotePaseo:(id,request,active,voiceScope)=>launchRemotePaseo(id,request,async()=>{
+          if(remoteControlApiShutdown||!await active())return null;
+          const project=await resolveRegisteredUseProject(id);
+          return remoteControlApiShutdown||!await active()?null:JSON.stringify([project.projectId,project.canonicalPath,project.memoryId]);
+        },voiceScope),
+        recoverPaseoVoiceRoute:(requestId,scopeDigest)=>remoteControlApiShutdown?null:
+          readPaseoVoiceRoute(workroomConversationService.submissionJournal(),requestId,scopeDigest),
+      }:{}),
       // The same directory MCP resolve-target uses (src/conversationTargetDirectory.ts). The runtime
       // label is aiName-first, so voice used to hear 「Claude Agent Config」 for 헤르메스.
       targets:async()=>{
@@ -10112,7 +12695,7 @@ function getVoiceSessionHost():VoiceSessionHost {
         return {label,fingerprint:JSON.stringify([id,path,st.dev,st.ino,row.projectTargetId,row.scope,identity.binding]),...(identity.memoryScope==='ops'?{opsMemoryFingerprint:identity.binding}:{})};
       },
       opsAgent:()=>readOpsLaunchPreference(APP_DATA_DIR)?.agent??null,
-      ops:()=>{const {binding,status}=controlProfileHost.store.read();const access=readControlProfileAccess(APP_DATA_DIR);if(!access||access.profileId!==status.profileId)throw new Error('OPS 연결을 확인하세요.');return {projectId:status.projectId,fingerprint:createHash('sha256').update(JSON.stringify([binding.profileId,binding.memoryId,binding.root,binding.projectId,binding.backend,access.token])).digest('hex')};},
+      ops:async()=>{const {binding,status}=await controlProfileHost.store.readAsync();const access=readControlProfileAccess(APP_DATA_DIR);if(!access||access.profileId!==status.profileId)throw new Error('OPS 연결을 확인하세요.');return {projectId:status.projectId,fingerprint:createHash('sha256').update(JSON.stringify([binding.profileId,binding.memoryId,binding.root,binding.projectId,binding.backend,access.token])).digest('hex')};},
       recall:query=>{const r=controlProfileHost.recall(query);return {scope:'operating',hits:r.hits.map(h=>({title:h.title,body:h.body}))};},
       projectRecall:async(id,query)=>{
         const target=await resolveAiTerminalRegisteredTarget(id),result=await recallProjectMemoryWithCommon({folderPath:target.cwd,query,limit:5,appDataDir:APP_DATA_DIR,includeCommon:false});
@@ -10137,8 +12720,16 @@ const quickLabels=new AgentRuntimeQuickLabels({cwd:quickLabelsDirectory,resolveR
 }});
 const helpdeskDirectory=join(APP_DATA_DIR,'helpdesk');
 const helpdeskClaude=createHelpdeskClaude();
+const helpdeskAiAuth=createAssistAiStatus({claude:()=>helpdeskClaude.check(),codex:{executable:()=>resolveCodexLoginExecutable(),probe:createCodexLoginEffects(APP_DATA_DIR).probe}});
 const helpdeskHost=new HelpdeskHost(helpdeskDirectory,{
-  check:async provider=>provider==='claude'?helpdeskClaude.check():await resolveReadOnlyVerifiedAgentRuntime('codex')?'ready':'unknown',
+  check:async provider=>{
+    if(provider==='claude')return helpdeskClaude.check();
+    const auth=await helpdeskAiAuth('codex');
+    if(auth==='missing'||auth==='signed-out')return auth;
+    if(auth!=='signed-in')return 'unknown';
+    const runtime=await resolveReadOnlyVerifiedAgentRuntime('codex');
+    return runtime?.models.length&&agentRuntimeGuardLaunchers?'ready':'unknown';
+  },
   loginClaude:signal=>helpdeskClaude.login(signal),
   context:()=>({platform:process.platform,programs:macSetupHost?.status().view.rows.map(({id,state})=>({id,state}))??[]}),
   answer:async(provider,prompt,signal,id)=>{
@@ -10153,16 +12744,35 @@ const helpdeskHost=new HelpdeskHost(helpdeskDirectory,{
 // 헬프데스크 도움받기: its own built-in browser host (no Workroom). The view's session is accepted only while the run
 // that chose this browser is unfinished; its run id is the target, so another run never inherits the page.
 let helpdeskAssist:HelpdeskAssistHost|null=null;
-const helpdeskAssistBrowserHost=new WorkroomBrowserHost({runningSession:id=>{if(id!==HELPDESK_ASSIST_SESSION||!helpdeskAssist)return null;const run=helpdeskAssist.activeOwnedRun();return run?{targetId:run}:null;}});
+const helpdeskAssistBrowserHost=new WorkroomBrowserHost({runningSession:id=>{if(id!==HELPDESK_ASSIST_SESSION||!helpdeskAssist)return null;const run=helpdeskAssist.activeOwnedRun();return run?{targetId:run}:null;},native:inheritedWorkroomBrowserLink});
 try{
   helpdeskAssist=new HelpdeskAssistHost({store:new HelpdeskAssistStore(helpdeskDirectory),
     drivers:{ego:()=>new EgoAssistDriver(),agentstoz:()=>new OwnedAssistDriver(helpdeskAssistBrowserHost)},
     // Sign-in status from each official CLI (Codex: the onboarding login host's own probe); a runtime compatibility probe is not a sign-in.
-    verify:createAssistVerifier({platform:value=>handlePlatformCliRequest(platformCliHost,platformGithubPush,value),ai:createAssistAiStatus({claude:()=>helpdeskClaude.check(),codex:{executable:()=>resolveCodexLoginExecutable(),probe:createCodexLoginEffects(APP_DATA_DIR).probe}})}),
-    planner:{claude:(prompt,signal)=>helpdeskClaude.answer(prompt,signal),claudeState:async()=>{const s=await helpdeskClaude.check();return s==='unsupported'?'unknown':s;}},
+    verify:createAssistVerifier({platform:value=>handlePlatformCliRequest(platformCliHost,platformGithubPush,value),ai:helpdeskAiAuth}),
+    planner:{
+      claude:(prompt,signal)=>helpdeskClaude.answer(prompt,signal),
+      claudeState:async()=>{const s=await helpdeskClaude.check();return s==='unsupported'?'unknown':s;},
+      codexState:async()=>{
+        const auth=await helpdeskAiAuth('codex');
+        if(auth==='missing'||auth==='signed-out')return auth;
+        if(auth!=='signed-in'||!agentRuntimeGuardLaunchers)return 'unknown';
+        const runtime=await resolveReadOnlyVerifiedAgentRuntime('codex');
+        return runtime?.models.length?'ready':'unknown';
+      },
+      codex:async(prompt,signal)=>{
+        const runtime=await resolveReadOnlyVerifiedAgentRuntime('codex');
+        const model=runtime?.models.find(m=>m.isDefault)??runtime?.models[0];
+        if(!runtime||!model||!agentRuntimeGuardLaunchers)throw Error('HELPDESK_CODEX_UNAVAILABLE');
+        const result=await runCodexConversationTurn({conversationId:crypto.randomUUID(),providerThreadId:null,ephemeral:true,
+          codexExecutable:runtime.executable,codexExecutableIdentity:runtime.executableIdentity,cwd:helpdeskDirectory,
+          model:model.providerModel,reasoningEffort:model.reasoningEffort,executionMode:'read-only',prompt,signal,
+          emit:async()=>{},bindProviderIds:async()=>{}},{spawn:agentRuntimeGuardLaunchers.spawnCodex,timeoutMs:30_000});
+        return result.finalSummary;
+      }},
     browser:async(runId,request)=>{
       const workspaceId=helpdeskAssistBrowserHost.trustedWorkspace(HELPDESK_ASSIST_SESSION);
-      const value=request.operation==='connect-owned'?{operation:'connect-owned',sessionId:HELPDESK_ASSIST_SESSION,targetId:runId,port:request.port,pageId:request.pageId}
+      const value=request.operation==='connect-owned'?{operation:'connect-owned',sessionId:HELPDESK_ASSIST_SESSION,targetId:runId,pageId:request.pageId}
         :!workspaceId?null:request.operation==='select'?{operation:'select',workspaceId,pageId:request.pageId,confirmProfile:true}:{operation:request.operation,workspaceId};
       if(!value)return {success:true};
       const result=await helpdeskAssistBrowserHost.perform(value);
@@ -10172,7 +12782,25 @@ try{
     }});
 }catch(error){console.error('[helpdesk-assist] storage unavailable:',error instanceof Error?error.message:error);}
 const remoteTerminalGrantStore=new PrivateRemoteTerminalGrantStore(APP_DATA_DIR);
+// 화면 등록으로 여는 워크룸 (docs/claude/screen-workroom.md, C6): its own grant file (one row per device, `screen:<fp>`) and its
+// own agent and listener, made on macOS below. Every 'screen:' gate asks the host: approved ∧ the oracle passes ∧ the device on.
+const screenWorkroomGrantStore=new ScreenWorkroomGrantStore(APP_DATA_DIR);
+// The SAS approval screen's default as the Mac app mirrors it: a new Screen-registered device's first scope (decisions 2, 3).
+const screenWorkroomDefaultScopeStore = new ScreenWorkroomDefaultScopeStore(APP_DATA_DIR);
+/** The default's scope over the projects registered now, or null (none, or none of its projects left). */
+async function screenWorkroomDefaultView(registeredTargetIds: () => Promise<readonly string[]>) {
+  const def = screenWorkroomDefaultScopeStore.read();
+  if (!def) return null;
+  const targetIds = screenWorkroomDefaultTargetIds(def, await registeredTargetIds());
+  return targetIds.length ? { targetIds, workspaceScopes: def.workspaceScopes } : null;
+}
+let screenWorkroomHost:ScreenWorkroomHost|null=null;
+let screenWorkroomListener:ScreenWorkroomListener|null=null;
+function remoteTerminalGrantStoreFor(controllerId:string):ScreenWorkroomGrantStore|PrivateRemoteTerminalGrantStore{
+  return controllerId.startsWith('screen:')?screenWorkroomGrantStore:remoteTerminalGrantStore;
+}
 function remoteTerminalBinding(owner:string):RemoteTerminalGrantBinding|null {
+  if(owner.startsWith('screen:'))return screenWorkroomHost?.binding(owner)??null;
   if(owner.startsWith('lan:')) {
     const row=remoteControlLanServer?.status().sessions.find(s=>'lan:'+s.id===owner&&s.connected);
     return row?.expiresAt?{hostId:remoteTerminalGrantStore.hostId,controllerId:'lan:'+row.controllerId,expiresAt:row.expiresAt}:null;
@@ -10180,15 +12808,73 @@ function remoteTerminalBinding(owner:string):RemoteTerminalGrantBinding|null {
   const row=remoteControlInternetAgent?.status().sessions.find(s=>'internet:'+s.sessionId===owner&&s.approvalState==='approved');
   return row?{hostId:remoteTerminalGrantStore.hostId,controllerId:'internet:'+row.controllerId,expiresAt:row.expiresAt}:null;
 }
+function remoteAutomationGrantActive(origin:WorkroomScheduleRemoteOrigin):boolean{
+  try{
+    const ids=scheduleRemoteOriginController(origin);
+    if(!ids)return false;
+    const {hostId,controllerId}=ids;
+    if(controllerId.startsWith('screen:')){
+      // A schedule a Screen-registered device made runs only while one of its sessions lives with the oracle's gate open.
+      const expiresAt=screenWorkroomHost&&hostId===screenWorkroomHost.hostId?screenWorkroomHost.deviceExecution(controllerId):null;
+      if(!expiresAt)return false;
+      const grant=screenWorkroomGrantStore.current(hostId,controllerId);
+      return remoteTerminalGrantValid(grant,{hostId,controllerId,expiresAt})
+        &&grant.revision===origin.grantRevision&&remoteTerminalAutomationScope(grant)===origin.targetId;
+    }
+    if(hostId!==remoteTerminalGrantStore.hostId)return false;
+    const expiresAt=controllerId.startsWith('lan:')
+      ?remoteControlLanServer?.status().sessions.find(session=>'lan:'+session.controllerId===controllerId)?.expiresAt
+      :remoteControlInternetAgent?.status().sessions.find(session=>'internet:'+session.controllerId===controllerId&&session.approvalState==='approved')?.expiresAt;
+    if(!expiresAt)return false;
+    const grant=remoteTerminalGrantStore.current(hostId,controllerId);
+    return remoteTerminalGrantValid(grant,{hostId,controllerId,expiresAt})
+      &&grant.revision===origin.grantRevision&&remoteTerminalAutomationScope(grant)===origin.targetId;
+  }catch{return false;}
+}
+
+function mobileScheduleItem(schedule:WorkroomSchedule):MobileScheduleItem{
+  const {id,title,state,revision,nextAt,expiresAt,intervalMs,maxRuns,runCount}=schedule;
+  return {id,title,state,revision,nextAt,expiresAt,intervalMs,maxRuns,runCount};
+}
+function mobileScheduleRun(run:WorkroomScheduleRun):MobileScheduleRun{
+  return {state:run.state,at:run.startedAt,reason:run.reason.replace(/[\x00-\x1f\x7f]/g,' ').slice(0,120)};
+}
+async function managePhoneWorkroomSchedule(request:MobileWorkroomScheduleRequest,grant:WorkroomScheduleRemoteContext):Promise<MobileWorkroomScheduleResult>{
+  const {operation}=request;
+  if(operation==='list'||operation==='detail'){
+    const result=await workroomScheduleHost.manage({operation:'list',sessionId:request.sessionId},grant);
+    const schedules=result.schedules??[];
+    if(operation==='list'){
+      const offset=request.offset??0;
+      const end=offset+MOBILE_WORKROOM_SCHEDULE_PAGE;
+      const eligible=result.enabled===true&&result.remoteEligible===true;
+      const scheduleIds=new Set(schedules.map(schedule=>schedule.id));
+      const archivedRuns=offset===0?(result.runs??[]).filter(run=>!scheduleIds.has(run.scheduleId)).slice(0,MOBILE_WORKROOM_ARCHIVE_LIMIT).map(mobileScheduleRun):undefined;
+      return {operation,eligible,items:schedules.slice(offset,end).map(mobileScheduleItem),nextOffset:end<schedules.length?end:null,
+        ...(archivedRuns===undefined?{}:{archivedRuns})};
+    }
+    const schedule=schedules.find(item=>item.id===request.id);
+    if(!schedule)throw Error(MOBILE_WORKROOM_SCHEDULE_NOT_FOUND);
+    const runs=(result.runs??[]).filter(run=>run.scheduleId===schedule.id).slice(0,3).map(mobileScheduleRun);
+    const detail={operation,item:mobileScheduleItem(schedule),prompt:schedule.prompt,runs};
+    while(runs.length&&Buffer.byteLength(JSON.stringify(detail))>8200)runs.pop();
+    return detail;
+  }
+  const result=await workroomScheduleHost.manage(operation==='create'?{...request,mode:'continue'}:request,grant);
+  if(operation==='remove')return {operation,id:request.id};
+  if(!result.schedule)throw Error('워크룸 예약 저장 결과를 확인하지 못했습니다.');
+  return {operation,item:mobileScheduleItem(result.schedule)};
+}
 // Mac management listing only (the panel and the QR dialog). `historyGrantScope` names the scope the history permission
 // was granted for, so the project panel's save carries it only within that scope (src/workroomAccessSave.ts).
 function aiTerminalConnections(roots:readonly {workspaceRootId:string;path:string}[]=[]) {
   return remoteTerminalOwners({lan:remoteControlLanServer?.status().sessions,internet:remoteControlInternetAgent?.status().sessions}).map(s=>{
     const binding=remoteTerminalBinding(s.id);
-    const grant=binding?remoteTerminalGrantStore.current(binding.hostId,binding.controllerId):null;
+    const grant=binding?remoteTerminalGrantStoreFor(binding.controllerId).current(binding.hostId,binding.controllerId):null;
     const durable=!!binding&&remoteTerminalGrantValid(grant,binding);
-    return {...s,allowed:durable||aiTerminalService.remoteAllowed(s.id),durable,expiresAt:durable?grant!.expiresAt:null,workspaceScopes:durable?(grant!.workspaceScopes??[]):[],historyScopes:durable?(grant!.historyScopes??[]):[],
-      historyGrantScope:durable?remoteTerminalHistoryGrantScope(grant!,roots,remoteTerminalWorkspaceRootIdentity):null};
+    return {...s,allowed:durable||aiTerminalService.remoteAllowed(s.id),durable,expiresAt:durable?grant!.expiresAt:null,workspaceScopes:durable?remoteTerminalWorkspaceFeatures(grant!):[],filesTargetId:durable?remoteTerminalFilesScope(grant!):null,automationTargetId:durable?remoteTerminalAutomationScope(grant!):null,externalSessionsTargetId:durable?remoteTerminalExternalSessionsScope(grant!):null,externalSessionsFocusTargetId:durable?remoteTerminalExternalFocusScope(grant!):null,grantRevision:grant&&Number.isSafeInteger(grant.revision)?grant.revision:null,grantScope:durable?remoteTerminalGrantScopeForListing(grant!,roots,remoteTerminalWorkspaceRootIdentity):null,historyScopes:durable?(grant!.historyScopes??[]):[],
+      historyGrantScope:durable?remoteTerminalHistoryGrantScope(grant!,roots,remoteTerminalWorkspaceRootIdentity):null,
+      voiceRemoteOpsTargetId:durable?remoteTerminalVoiceOpsTarget(grant!):null};
   });
 }
 
@@ -10331,8 +13017,10 @@ async function resolveRemoteControlTaskTargetAuthorities(
 // forwarding the local full-access choice. Packaged builds still receive the
 // unavailable service until their independent containment flag opens.
 async function resolveMobileDeviceConsent(owner:string,authorities:readonly {controlId:string;runtimeTargetId:string}[],bindings:readonly RemoteControlTaskTargetBinding[]) {
+  // A Screen-registered device's consent (and the tester start it carries) is decided on a verdict at most 5 s old.
+  if(owner.startsWith('screen:'))await screenWorkroomHost?.freshen();
   const binding=remoteTerminalBinding(owner);if(!binding)return null;
-  const grant=await remoteTerminalGrantStore.find(binding.hostId,binding.controllerId);
+  const grant=await remoteTerminalGrantStoreFor(binding.controllerId).find(binding.hostId,binding.controllerId);
   if(!remoteTerminalGrantValid(grant,binding))return null;
   const targetIds=new Set<string>();
   const checkedRoots:{workspaceRootId:string;path:string;identityHash:string}[]=[];
@@ -10353,29 +13041,870 @@ async function resolveMobileDeviceConsent(owner:string,authorities:readonly {con
   }
   const rootsValid=()=>checkedRoots.every(root=>{try{const rows=JSON.parse(readFileSync(WORKSPACE_ROOTS_FILE,'utf8'));const row=Array.isArray(rows)?rows.find((r:any)=>r.id===root.workspaceRootId):null;return typeof row?.path==='string'&&realpathSync(row.path)===root.path&&remoteTerminalWorkspaceRootIdentity(root.path)===root.identityHash}catch{return false}});
   const executionAllowed=()=>{
-    const paired=binding.controllerId.startsWith('lan:')
+    const paired=binding.controllerId.startsWith('screen:')
+      ?!!screenWorkroomHost?.deviceExecution(binding.controllerId)
+      :binding.controllerId.startsWith('lan:')
       ?remoteControlLanServer?.status().sessions.some(s=>'lan:'+s.controllerId===binding.controllerId)
       :remoteControlInternetAgent?.status().sessions.some(s=>'internet:'+s.controllerId===binding.controllerId&&s.approvalState==='approved');
-    const current=remoteTerminalGrantStore.current(binding.hostId,binding.controllerId);
+    const current=remoteTerminalGrantStoreFor(binding.controllerId).current(binding.hostId,binding.controllerId);
     return !!paired&&remoteTerminalGrantValid(current,binding)&&current.revision===grant.revision&&!!current.workspaceScopes?.includes('tester.run')&&!!current.workspaceScopes?.includes('tester.read')&&rootsValid();
   };
-  return {targetIds,workspaceScopes:grant.workspaceScopes??[],historyScopes:grant.historyScopes??[],projectRoots:grant.scope.kind==='controller-created-projects'?grant.scope.workspaceRoots:[],executionAllowed,requestOwner:`device:${binding.hostId}:${binding.controllerId}`,isActive:()=>{
+  const workspaceScopes=remoteTerminalWorkspaceFeatures(grant).filter(feature=>feature!=='voice.remote-ops'||remoteTerminalVoiceOpsTarget(grant)===boundOpsProjectId());
+  const automationTargetId=remoteTerminalAutomationScope(grant);
+  const automationGrant=automationTargetId?{targetId:automationTargetId,grantRevision:grant.revision,
+    bindingId:Buffer.from(JSON.stringify([binding.hostId,binding.controllerId])).toString('base64url')}:undefined;
+  return {targetIds,revision:grant.revision,workspaceScopes,automationGrant,externalSessionFocusTargetId:remoteTerminalExternalFocusScope(grant),historyScopes:grant.historyScopes??[],projectRoots:grant.scope.kind==='controller-created-projects'?grant.scope.workspaceRoots:[],executionAllowed,requestOwner:`device:${binding.hostId}:${binding.controllerId}`,isActive:()=>{
     const currentBinding=remoteTerminalBinding(owner);if(!currentBinding||currentBinding.controllerId!==binding.controllerId)return false;
-    const current=remoteTerminalGrantStore.current(binding.hostId,binding.controllerId);
+    const current=remoteTerminalGrantStoreFor(binding.controllerId).current(binding.hostId,binding.controllerId);
     return remoteTerminalGrantValid(current,currentBinding)&&current.revision===grant.revision&&checkedRoots.every(root=>{try{const rows=JSON.parse(readFileSync(WORKSPACE_ROOTS_FILE,'utf8'));const row=Array.isArray(rows)?rows.find((r:any)=>r.id===root.workspaceRootId):null;return typeof row?.path==='string'&&realpathSync(row.path)===root.path&&remoteTerminalWorkspaceRootIdentity(root.path)===root.identityHash}catch{return false}});
   }};
 }
-const remoteControlBaseTerminalGateway=createAiTerminalRemoteGateway({service:aiTerminalService,active:owner=>remoteTerminalBinding(owner)!==null,resolve:resolveRemoteControlTaskTargetAuthorities,consent:resolveMobileDeviceConsent});
+// The relay host answers deliveries one at a time: the probe never waits on a cold `hermes auth list` beyond this.
+const REMOTE_LAUNCH_CHOICES_CLI_WAIT_MS=250;
+// 새 워크룸 시작 선택지 (wr-start-choice): a phone's 「새 작업」 offers the same Hermes items as this Mac's panels, from the
+// same credential check (names only, no secret value). The phone sends only the enum; the model stays host-only.
+const remoteControlBaseTerminalGateway=createAiTerminalRemoteGateway({service:aiTerminalService,active:owner=>remoteTerminalBinding(owner)!==null,resolve:resolveRemoteControlTaskTargetAuthorities,consent:resolveMobileDeviceConsent,
+  launchChoices:async()=>({hermes:hermesVariantItems(await hermesProviderCredentials.providersWithin(REMOTE_LAUNCH_CHOICES_CLI_WAIT_MS)).map(item=>({variant:item.variant,available:item.available}))})});
 const mobileWorktreeCleanup=new MobileWorktreeCleanup(runGitForStatus,async path=>{
   const sessions=await aiTerminalService.perform({operation:'list',requestId:crypto.randomUUID()});
   for(const session of sessions.sessions??[]){if(session.state!=='running')continue;const target=await resolveAiTerminalRegisteredTarget(session.targetId);if(realpathSync(target.cwd)===path)throw new Error('실행 중인 워크룸을 먼저 종료하세요.');}
   const targets=await listRemoteControlRegisteredProjects();if(targets.some(t=>(t.worktreePath??t.folderPath)===path&&(t.status==='running'||t.port!==null&&t.status==='unknown')))throw new Error('프로젝트 실행 상태를 확인하고 중지한 뒤 정리하세요.');
 });
 const mobileWorkspaceJobs=new MobileWorkspaceJobs(join(APP_DATA_DIR,'mobile-workspace-jobs'));
+// Reuse only an in-flight passive read of the same registry generation. Each request applies its own grant.
+const readMobileAgentInventory=createMobileAgentInventoryReader(agentRuntimeRegistrationAuthoritySignature,async()=>{
+  const [inventory,snapshot]=await Promise.all([loadAgentRuntimeTargetInventory(),readContextUsageSnapshot()]);
+  return {snapshot,inventory};
+});
+/** One fresh, authority-checked inventory for the approved project. The list, the openable list and every open read it
+ *  again: an open never trusts what an earlier list saw. */
+async function readMobileExternalInventory<T>(targetId:string,use:(input:MobileExternalInventory)=>Promise<T>|T):Promise<T>{
+  const target=await resolveAiTerminalRegisteredTarget(targetId);
+  const authority=agentRuntimeRegistrationAuthoritySignature();
+  const {snapshot,inventory}=await readMobileAgentInventory(authority);
+  if(!inventory.complete)throw Error('등록된 프로젝트 목록이 확인되지 않습니다. 다시 시도하세요.');
+  const result=await use({targetId,targets:inventory.targets,sessions:snapshot.sessions as ContextSession[],
+    captureInstalled:snapshot.captureInstalled,codexCaptureAvailable:snapshot.codexCaptureAvailable,
+    canonical:path=>{try{return realpathSync(path);}catch{return null;}}});
+  if(!target.revalidate)throw Error('프로젝트 결속을 확인하지 못했습니다.');
+  await target.revalidate();
+  if(agentRuntimeRegistrationAuthoritySignature()!==authority)throw Error('등록된 프로젝트 목록이 변경되었습니다. 다시 시도하세요.');
+  return result;
+}
+async function readMobileExternalSessions(targetId:string){
+  return readMobileExternalInventory(targetId,projectMobileExternalSessions);
+}
+// The project binding is re-checked before the switch (inside the inventory read) — the window is switched only after the
+// session, its owning project and its surface are confirmed from fresh evidence; the Mac-local navigation then re-verifies
+// the window itself (cmux identify / Orca pane binding / recorded ChatGPT thread).
+const mobileExternalSessionFocus=createMobileExternalSessionFocusHost({
+  inventory:targetId=>readMobileExternalInventory(targetId,input=>input),
+  // Only a window that already exists: never a launch, an install or a download page from a phone press.
+  navigate:(sessionId,agent,allowed)=>navigateContextSessionById(sessionId,agent,allowed,{existingWindowOnly:true}),
+  screenFingerprint:readWorkroomViewerScreenFingerprint,
+});
+// 「에이전트」 on the phone (src/mobileAgentsHost.ts): the same fresh, authority-checked evidence as the recent-AI list, over
+// every registered project, plus this Mac's running Workrooms. Branch names are read from `.git` without running git.
+const mobileAgentBranches=new Map<string,{at:number;branch:string|null}>();
+const liveDesktopComposer=new LiveDesktopComposer({
+  control:(owner,bundleId,allowed)=>currentComputerUseRuntime().liveApplicationInput(owner,bundleId,allowed),
+  reveal:async({sessionId},allowed)=>{const result=await navigateContextSessionById(sessionId,'codex',allowed);return result.success&&result.exact===true;},
+  turn:async(sessionId,text,cwd)=>{
+    const files=(await baseRecentCodexRolloutFiles(96)).filter(file=>basename(file.full).endsWith(`-${sessionId}.jsonl`));
+    if(files.length!==1)return null;
+    const metadata=cachedCodexRolloutFileSummary(files[0]!)?.meta;
+    return metadata?.id===sessionId&&metadata.cwd&&realpathSync(metadata.cwd)===realpathSync(cwd)?bindLiveCodexTurn(files[0]!.full,sessionId,metadata.cwd,text):null;
+  },
+  journal:()=>workroomConversationService.submissionJournal(),
+  wait:ms=>Bun.sleep(ms),
+});
+const hermesHome=join(homedir(),'.hermes');
+const hermesLiveDatabase=join(hermesHome,'state.db');
+const hermesLiveDesktopLog=join(hermesHome,'logs','desktop.log');
+const hermesDesktopProjectDataDirectory=(cwd:string)=>join(hermesHome,'desktop-projects',Buffer.from(cwd).toString('base64url'));
+const liveHermesComposer=new LiveDesktopComposer({
+  control:(owner,bundleId,allowed,acceptsPid)=>currentComputerUseRuntime().liveApplicationInput(owner,bundleId,allowed,acceptsPid),
+  checkBeforeReveal:true,
+  reveal:async(target,allowed)=>{
+    if(!target.projectCwd)return false;
+    const projectUserData=hermesDesktopProjectDataDirectory(target.projectCwd);
+    return revealHermesLiveConversation(hermesLiveDatabase,target,allowed,
+      ()=>runningHermesDesktopForLive(projectUserData),
+      async (receiver,url)=>{
+        try{
+          const env=macosAppInstallHelperEnv(process.env);
+          const args=receiver.projectUserData?[receiver.executable,`--user-data-dir=${receiver.projectUserData}`,url]
+            :['/usr/bin/open','-b',HERMES_DESKTOP_BUNDLE,url];
+          if(receiver.projectUserData)env.HERMES_DESKTOP_USER_DATA_DIR=receiver.projectUserData;
+          const delivery=Bun.spawn(args,{env,stdout:'ignore',stderr:'ignore',signal:AbortSignal.timeout(5_000)});
+          return await delivery.exited;
+        }catch{return null;}
+      },id=>bindHermesLinkDelivery(hermesLiveDesktopLog,id));
+  },
+  acceptsProcess:(target,pid)=>!!target.projectCwd&&runningHermesDesktopForLive(hermesDesktopProjectDataDirectory(target.projectCwd))?.pid===pid,
+  keepVisibleConversation:(target,pid)=>{
+    const receiver=target.projectCwd?runningHermesDesktopForLive(hermesDesktopProjectDataDirectory(target.projectCwd)):null;
+    return receiver?.pid===pid&&!!receiver.projectUserData;
+  },
+  turn:async(sessionId,text,cwd,title)=>{
+    const executable=resolveWorkroomAiCli('hermes');
+    const runtime=executable&&workroomEffortRuntimeSupport(executable,'hermes',{},cwd).hermesSessionModelEffort;
+    return bindHermesLiveTurn(hermesLiveDatabase,sessionId,cwd,title,text,runtime?{home:hermesHome,
+      automatic:()=>currentComputerUseRuntime().canAutomaticallyConfigureDesktop(HERMES_DESKTOP_BUNDLE,title),
+      modelAuto:()=>createWorkroomModelAutoSetting(APP_DATA_DIR).get(),
+    }:undefined);
+  },
+  journal:()=>workroomConversationService.submissionJournal(),
+  wait:ms=>Bun.sleep(ms),
+});
+const claudeDesktopLiveRoot=join(homedir(),'Library','Application Support','Claude','claude-code-sessions');
+const claudeDesktopBundle='com.anthropic.claudefordesktop';
+async function revealLiveClaudeDesktop(sessionId:string,cwd:string|undefined,allowed:()=>boolean){
+  const record=readClaudeDesktopLiveSessions(claudeDesktopLiveRoot).find(row=>row.sessionId===sessionId&&(!cwd||row.cwd===cwd));
+  const url=record?claudeDesktopLiveOpenUrl(record):null;
+  if(!url||!allowed())return false;
+  const process=Bun.spawn(['/usr/bin/open','-b',claudeDesktopBundle,url],{stdout:'ignore',stderr:'ignore',signal:AbortSignal.timeout(3000)});
+  // Dispatch is useful for navigation, but only Control's own WebArea witness can authorize an input afterwards.
+  return await process.exited===0&&allowed();
+}
+const liveClaudeDesktopComposer=new LiveDesktopComposer({
+  control:(owner,bundleId,allowed)=>currentComputerUseRuntime().liveApplicationInput(owner,bundleId,allowed),
+  reveal:({sessionId,cwd},allowed)=>revealLiveClaudeDesktop(sessionId,cwd,allowed),
+  turn:async(sessionId,text,cwd,title)=>{
+    const record=readClaudeDesktopLiveSessions(claudeDesktopLiveRoot).find(row=>row.sessionId===sessionId&&row.cwd===cwd&&row.title===title);
+    const transcripts=record?claudeDesktopLiveTranscriptPaths(join(homedir(),'.claude','projects'),record):null;
+    return record&&transcripts?bindClaudeDesktopLiveTurn(claudeDesktopLiveRoot,record,transcripts,text):null;
+  },
+  journal:()=>workroomConversationService.submissionJournal(),
+  wait:ms=>Bun.sleep(ms),
+});
+const paseoHome=join(homedir(),'.paseo');
+// 「Paseo에서 열기」 (src/paseoProjectOpen.ts): the newest conversation or the local daemon workspace for this folder.
+const paseoOpenDeps:PaseoProjectOpenDeps={home:paseoHome,
+  get cli(){return paseoCliCandidates(homedir()).find(path=>existsSync(path))??null;},
+  get hermesCli(){return resolveLocalExecutable('hermes',[join(homedir(),'.local/bin/hermes'),'/opt/homebrew/bin/hermes','/usr/local/bin/hermes']);},
+  async runCli(args,timeoutMs){
+    const cli=paseoCliCandidates(homedir()).find(path=>existsSync(path));
+    if(!cli)return {code:null,stdout:''};
+    // A sidecar started from inside a Paseo agent inherits PASEO_AGENT_ID/PASEO_WORKSPACE_ID; the CLI would then act as that agent.
+    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('PASEO_')));
+    const child=Bun.spawn([cli,...args],{cwd:'/',env,stdin:'ignore',stdout:'pipe',stderr:'ignore',signal:AbortSignal.timeout(timeoutMs)});
+    const stdout=(await new Response(child.stdout).text()).slice(0,1_000_000);
+    return {code:await child.exited,stdout};
+  },
+  async open(args){
+    const child=Bun.spawn(['/usr/bin/open',...args],{stdout:'ignore',stderr:'ignore',signal:AbortSignal.timeout(5000)});
+    return await child.exited;
+  },
+  sleep:ms=>Bun.sleep(ms),
+};
+const openPaseoProjectHere=(cwd:string)=>openPaseoProject(cwd,paseoOpenDeps);
+const launchRemotePaseo=createPaseoRemoteLauncher({home:paseoHome,journal:()=>workroomConversationService.submissionJournal()});
+const readLiveAgentInventory=createMobileAgentInventoryReader(agentRuntimeRegistrationAuthoritySignature,async authority=>{
+  const {snapshot,inventory}=await readMobileAgentInventory(authority);
+  const linkedPaseo=process.platform==='darwin'
+    ?readLinkedPaseoLiveSessions(paseoHome,new Set(inventory.targets.map(target=>target.targetId)))
+    :Promise.resolve([]);
+  const hermes=process.platform==='darwin'?readHermesLiveSessions(hermesLiveDatabase):[];
+  const now=Date.now(),claudeDesktopSettings=new Map<string,{model:string;effort:string}>();
+  const claude:ContextSession[]=process.platform==='darwin'?readClaudeDesktopLiveSessions(claudeDesktopLiveRoot).flatMap(row=>{
+    const ageMs=now-row.lastActivityAt;if(ageMs<0||ageMs>=86400_000)return [];
+    if(row.model&&row.effort)claudeDesktopSettings.set(row.sessionId,{model:row.model,effort:row.effort});
+    return [{sourceAgent:'claude',sessionId:row.sessionId,cwd:row.cwd,threadTitle:row.title,modelId:row.model,modelName:null,
+      windowSize:null,usedPercent:null,remainingPercent:null,usedTokens:null,costUsd:null,ageMs,state:ageMs<5*60_000?'active':'idle',
+      clientLabel:'Claude Desktop',surfaceKind:'desktop-app',surfaceLabel:'Claude Desktop',surfaceDetail:null,
+      navigation:{available:true,kind:'claude-desktop-thread',exact:true,actionLabel:null,detail:''}}];
+  }):[];
+  const paseo=process.platform==='darwin'?readPaseoLiveSessions(paseoHome,now):[];
+  return {targets:inventory.targets,complete:inventory.complete,claudeDesktopSettings,sessions:[...snapshot.sessions as ContextSession[],...hermes,...claude,...paseo,...(await linkedPaseo)],canonical:(path:string)=>{try{return realpathSync(path);}catch{return null;}}};
+});
+function managedWorkroomCandidate(room:AiTerminalSummary):ManagedSessionCandidate|null {
+  if(room.state!=='running'||effortHelperPool.owns(room.id))return null;
+  const conversation=workroomConversationService.managedConversation(room.id,room.targetId);
+  return conversation?{targetId:room.targetId,identity:conversation.id,title:managedSessionTitle(conversation.title,120),agent:room.agent,
+    route:{surface:'workroom',sessionId:room.id}}:null;
+}
+/**
+ * 「세션 카드 복사」 (src/workroomSessionCard.ts): one of this Mac's Workroom sessions as the card an AI's own
+ * agentstoz_use_session_card prints. The AI's conversation ID only once the host has it (a verified binding, or the ID
+ * this Workroom gave Claude at launch); the 세션 번호 is the same number managed_sessions lists for this session.
+ */
+async function localWorkroomSessionCard(sessionId:string){
+  const folder=aiTerminalService.localSessionFolder(sessionId);
+  const room=aiTerminalService.runningSession(sessionId)??aiTerminalService.retiredSession(sessionId);
+  if(!folder||!room)throw new Error('이 Mac에서 그 워크룸 세션을 찾지 못했습니다.');
+  let projectId:string|undefined,label:string|undefined;
+  await resolveAgentRuntimeRegisteredTarget(room.targetId,resolved=>{projectId=resolved.projectTargetId;label=resolved.label;}).catch(()=>null);
+  const candidate=projectId?managedWorkroomCandidate(room):null;
+  const launched=room.agent==='claude'?aiTerminalService.historySessions().find(context=>context.summary.id===sessionId)?.providerConversationId??null:null;
+  const [device,branch]=await Promise.all([thisDeviceSeat().catch(()=>null),gitBranch(folder.cwd)]);
+  return workroomSessionCard({sessionId,agent:room.agent,cwd:folder.cwd,home:homedir(),
+    conversationId:workroomConversationService.verifiedProviderId(sessionId,room.targetId)??launched,
+    sessionNumber:candidate&&projectId?managedSessionNumber(workroomConversationService.storeId(),projectId,candidate):null,
+    device,project:projectId?{id:projectId,name:label||projectId}:null,branch});
+}
+const managedMcpSessions = new ManagedMcpSessions();
+/** This Mac's Orca, one call at a time, for reaching AIs open in its terminals. */
+function contactOrcaRun(): import('./src/orcaTerminalContact').OrcaRun | null {
+  const cli = process.platform === 'darwin' ? resolveOrcaCli() : null;
+  return cli ? (args, timeoutMs) => withOrcaLock(() => nodeOrcaRunJson(cli, args, timeoutMs)) : null;
+}
+/** The folder each Orca terminal's tool connection was started in (a floating terminal has no worktree). Bounded, memory only. */
+const managedTerminalFolders = new Map<string, string>();
+function rememberTerminalFolder(contact: import('./src/managedMcpSession').ManagedMcpContact | null | undefined, cwd: string | null) {
+  if (contact?.kind !== 'orca-terminal' || !cwd) return;
+  managedTerminalFolders.delete(contact.terminal);
+  if (managedTerminalFolders.size >= 256) managedTerminalFolders.delete(managedTerminalFolders.keys().next().value!);
+  managedTerminalFolders.set(contact.terminal, cwd);
+}
+/** The rendered screen of an AI open in an Orca terminal (a team member's read), or null when Orca cannot show it. */
+async function readOrcaTerminalScreen(terminal: string): Promise<string | null> {
+  const run = contactOrcaRun();
+  const read = run && await run(['terminal', 'read', '--terminal', terminal, '--screen', '--limit', '200', '--environment', 'local'], 8_000).catch(() => null);
+  const shown = read?.ok && read.result && typeof read.result === 'object' ? (read.result as {terminal?: {tail?: unknown}}).terminal : null;
+  return Array.isArray(shown?.tail) ? shown.tail.filter((line): line is string => typeof line === 'string').join('\n') : null;
+}
+/** Session numbers of 세션 목록 last listed here that name a Workroom or an Orca terminal, so a team can take one as a member. */
+const managedRouteByNumber = new Map<string, import('./src/managedMcpSession').ManagedMcpContact>();
+function rememberManagedRoutes(rows: ReadonlyArray<{sessionNumber: string; title: string | null; agent: string; route: import('./src/managedSessionDirectory').ManagedSessionRoute}>) {
+  for (const row of rows) {
+    const contact = row.route.surface === 'workroom' ? {kind: 'workroom' as const, sessionId: row.route.sessionId}
+      : row.route.surface === 'orca-terminal' ? {kind: 'orca-terminal' as const, terminal: row.route.terminal, agent: row.agent, title: row.title} : null;
+    if (!contact) continue;
+    managedRouteByNumber.delete(row.sessionNumber);
+    if (managedRouteByNumber.size >= 512) managedRouteByNumber.delete(managedRouteByNumber.keys().next().value!);
+    managedRouteByNumber.set(row.sessionNumber, contact);
+  }
+}
+/** What a session number (atzs_…) stands for now: a live MCP connection's own place first, then a listed conversation. */
+function managedContactForNumber(number: string): import('./src/managedMcpSession').ManagedMcpContact | null {
+  const storeId = workroomConversationService.storeId();
+  for (const {project, candidate} of managedMcpSessions.entries()) {
+    if (managedSessionNumber(storeId, project.projectId, candidate) !== number) continue;
+    const contact = managedMcpSessions.contact(project, other => managedSessionNumber(storeId, project.projectId, other) === number);
+    if (contact) return contact;
+  }
+  return managedRouteByNumber.get(number) ?? null;
+}
+const agentContacts = new AgentContacts({
+  orca: contactOrcaRun,
+  environments: processes => new Promise(resolve => {
+    // `ps` exits 1 when one of the processes already ended, and still prints the others.
+    nodeExecFile('/bin/ps', ['eww', '-o', 'pid=,command=', '-p', processes.join(',')], {maxBuffer: 8 * 1024 * 1024, timeout: 3000}, (_error: unknown, stdout: string) => resolve(stdout));
+  }),
+  async instructWorkroom({sessionId, prompt, requestId}) {
+    if (!aiTerminalService.runningSession(sessionId)) return {state: 'not-sent', reason: 'gone'};
+    // Asked before anything is prepared: a refused receipt spends its request ID, and the same message must be able to try again.
+    const ready = () => aiTerminalService.managedSessionReadyForInstruction(sessionId);
+    if (!await ready()) return {state: 'not-sent', reason: 'draft'};
+    const changed = new Error('not ready');
+    try {
+      const result = await aiTerminalService.submitHostInstruction({id: orcaRetryId(`workroom:${sessionId}`, requestId), sessionId, data: prompt + '\r', receiptOwner: 'agent-message',
+        skipCorrections: true, beforeInput: async () => { if (!await ready()) throw changed; }});
+      return result.state === 'written' ? {state: 'written'} : result.state === 'rejected' ? {state: 'not-sent', reason: 'refused'} : {state: 'unknown'};
+    } catch (error) { return error === changed ? {state: 'not-sent', reason: 'refused'} : {state: 'unknown'}; }
+  },
+});
+let managedSessionMailbox: ManagedSessionMailbox | undefined;
+type ManagedSessionInventory = Awaited<ReturnType<typeof readLiveAgentInventory>>;
+type ManagedSessionTarget = ManagedSessionInventory['targets'][number];
+function mcpManagedProject(input: ManagedSessionInventory, target: ManagedSessionTarget): ManagedMcpProject | null {
+  const project = input.targets.find(row => row.targetId === target.projectTargetId);
+  const root = project ? input.canonical(project.cwd) : null;
+  return project && root ? { targetId: project.targetId, projectId: project.projectTargetId, root, title: project.label } : null;
+}
+function observeManagedMcpConnection(input: ManagedSessionInventory, connection: ManagedMcpConnection | null) {
+  if (!connection?.cwd) return null;
+  const owner = managedMcpOwner(connection.cwd, input.targets, input.canonical, input.complete);
+  const project = owner.kind === 'registered' && mcpManagedProject(input, owner.target);
+  if (project) managedMcpSessions.bind(connection.instanceId, { ...project, title: connection.clientName ?? project.title }, connection.contact);
+  return owner;
+}
+type OrcaManagedInventory = Awaited<ReturnType<typeof nodeOrcaRunJson>>;
+let managedOrcaRead: Promise<{ agents: OrcaManagedInventory; worktrees: OrcaManagedInventory; canFollowUp: boolean } | null> | null = null;
+async function readManagedOrcaCandidates(input: ManagedSessionInventory) {
+  const cli = resolveOrcaCli();
+  if (!cli) return { candidates: [], complete: true };
+  if (!managedOrcaRead) {
+    const pending = withOrcaLock(async () => {
+      const agents = await nodeOrcaRunJson(cli, ['agent', 'list', '--environment', 'local'], 4000);
+      if (!agents.ok) return null;
+      const [worktrees, status] = await Promise.all([
+        nodeOrcaRunJson(cli, ['worktree', 'list', '--environment', 'local'], 4000),
+        process.platform === 'darwin' ? nodeOrcaRunJson(cli, ['status', '--environment', 'local'], 4000) : null,
+      ]);
+      const runtime = status?.ok && status.runtimeId === agents.runtimeId ? status.result?.runtime : null;
+      const canFollowUp = runtime?.reachable === true && runtime.runtimeId === agents.runtimeId
+        && Array.isArray(runtime.capabilities) && runtime.capabilities.includes(MANAGED_ORCA_SEND_CAPABILITY);
+      return { agents, worktrees, canFollowUp };
+    }).catch(() => null);
+    managedOrcaRead = pending;
+    void pending.then(() => { if (managedOrcaRead === pending) managedOrcaRead = null; });
+  }
+  const observed = await managedOrcaRead;
+  return observed ? managedOrcaChats({
+    ...observed,
+    targetForRoot: path => {
+      const owner = managedMcpOwner(path, input.targets, input.canonical, input.complete);
+      return owner.kind === 'registered' ? owner.target.targetId : null;
+    },
+    title: value => managedSessionTitle(value, 120),
+  }) : { candidates: [], complete: false };
+}
+async function readManagedSessionState(project: RegisteredUseProject, connection: ManagedMcpConnection | null, listNative: boolean, discoverExternal = false, control = false, terminals = false) {
+  const authority = agentRuntimeRegistrationAuthoritySignature();
+  const [input, listed] = await Promise.all([
+    readLiveAgentInventory(authority),
+    listNative ? aiTerminalService.perform({ operation: 'list', requestId: crypto.randomUUID() }) : Promise.resolve(null),
+  ]);
+  const target = input.targets.find(row => row.targetId === project.projectId);
+  const binding = target && mcpManagedProject(input, target);
+  if (!target || !binding || control && input.canonical(project.canonicalPath)!==binding.root)
+    throw new AgentsToZUseControlError('이 기기의 런타임에서 등록 프로젝트 ID를 확인할 수 없습니다.', 'AGENTSTOZ_MANAGED_PROJECT_UNAVAILABLE', 409);
+  const targets = input.targets.filter(row => row.targetId === project.projectId || row.projectTargetId === project.projectId);
+  const grant = new Map(targets.map(row => [row.targetId, { controlId: row.targetId, name: row.label }]));
+  // Discovery selects the expanded directory. Only a persistent MCP
+  // connection can receive a self number or use a mailbox. Session control reads the same expanded rows.
+  const mailbox = !!connection || discoverExternal;
+  const expanded = mailbox || control;
+  const orcaTargetForRoot = (path: string) => {
+    const owner = managedMcpOwner(path, input.targets, input.canonical, input.complete);
+    return owner.kind === 'registered' ? owner.target.targetId : null;
+  };
+  const orcaRun = (listNative || terminals) && expanded ? contactOrcaRun() : null;
+  // AIs open in Orca terminals of this project, whether or not they ever called an AgentsToZ tool (src/orcaTerminalDirectory.ts).
+  const [orca, orcaTerminals] = await Promise.all([
+    listNative && expanded ? readManagedOrcaCandidates(input) : Promise.resolve({ candidates: [], complete: true }),
+    orcaRun ? readOrcaTerminalCandidates(orcaRun, orcaTargetForRoot).catch(() => ({ candidates: [], complete: false })) : Promise.resolve({ candidates: [], complete: true }),
+  ]);
+  const externalRows = listNative ? ownedSessions(input, grant) : [];
+  const revalidate = () => {
+    if (authority !== agentRuntimeRegistrationAuthoritySignature())
+      throw new AgentsToZUseControlError('프로젝트 등록이 변경됐습니다. 다시 조회하세요.', 'AGENTSTOZ_MANAGED_PROJECT_CHANGED', 409);
+  };
+  revalidate();
+  const owner = observeManagedMcpConnection(input, connection);
+  const canBind = grant.has(binding.targetId) && owner?.kind !== 'uncertain'
+    && (owner?.kind !== 'registered' || owner.target.projectTargetId === binding.projectId);
+  const select = (sessionNumber?: string) => { const selected = selectManagedSessions({
+    storeId: workroomConversationService.storeId(), projectId: binding.projectId,
+    targetIds: new Set(grant.keys()), sessionNumber,
+    // Each row names the one tool that sends to it; the other tool refuses it.
+    candidates: [
+      ...(mailbox ? managedMcpSessions.list(binding).map(row => ({...row,sendTool:MANAGED_SESSION_MESSAGE_TOOL})) : []),
+      ...(listed?.sessions ?? []).filter(room => grant.has(room.targetId)).map(room => {
+        const candidate=managedWorkroomCandidate(room);
+        return candidate&&{...candidate,sendTool:MANAGED_SESSION_ACTION_TOOL};
+      }),
+      ...externalRows.map(row => {
+        const candidate=managedExternalSession(row,expanded);
+        if(!candidate||!expanded)return candidate;
+        if(mobileAgents.supportsManagedFollowup(row,input))return {...candidate,canFollowUp:true as const,sendTool:MANAGED_SESSION_FOLLOWUP_TOOL};
+        return mobileAgents.canFollowExact(input,row)?{...candidate,sendTool:MANAGED_SESSION_ACTION_TOOL}:candidate;
+      }),
+      ...orca.candidates.map(row => row.canFollowUp ? {...row,sendTool:MANAGED_SESSION_FOLLOWUP_TOOL} : row),
+      // Same identity and tool as that terminal's own MCP connection row, so the two fold into one number.
+      ...orcaTerminals.candidates.map(row => ({...row,sendTool:MANAGED_SESSION_MESSAGE_TOOL})),
+    ].filter((row): row is ManagedSessionCandidate => row !== null),
+  }); rememberManagedRoutes(selected.sessions); return selected; };
+  const selfNumber = () => {
+    const own = connection && canBind && managedMcpSessions.owned(connection.instanceId, binding);
+    return own ? managedSessionNumber(workroomConversationService.storeId(), binding.projectId, own) : null;
+  };
+  const orcaBindings:ReadonlyMap<string,ManagedOrcaChatBinding>|undefined='bindings' in orca?orca.bindings:undefined;
+  return { binding, revalidate, select, selfNumber, canBind, externalRows, input, orcaBindings, incomplete: !input.complete || !orca.complete || !orcaTerminals.complete };
+}
+
+const managedSessionControlFile = join(APP_DATA_DIR,'managed-session-control.sqlite');
+const managedSessionControl = createManagedSessionControl(managedSessionControlFile);
+// One request-ID ledger for agentstoz_use_managed_session_followup and agentstoz_use_managed_session_action.
+const managedSessionRequests = createManagedSessionRequestLedger(managedSessionControlFile);
+function performManagedSessionAction(project:RegisteredUseProject, request:ManagedSessionAction, scope:string,
+  active:()=>boolean, options:{connection?:ManagedMcpConnection|null; caller?:AiTerminalSummary|null; remote?:boolean;
+    origin:ComputerCallerOrigin|null; foreign?:(claim:ManagedSessionRequestClaim)=>Promise<SessionEffect>}) {
+  const {connection=null,caller=null,remote=false,origin,foreign}=options;
+  const unavailable = () => new ManagedSessionControlError('An exact eligible session could not be verified for this operation.');
+  const storeId=workroomConversationService.storeId();
+  // Writes into another app take the follow-up tool's caller gates; the app's host is read once per request.
+  let callerHost:Promise<ComputerCallerHost>|undefined;
+  const callerApp=()=>callerHost??=resolveManagedFollowupCaller(origin);
+  const inventory = async (number?:string) => {
+    const state=await readManagedSessionState(project,connection,true,false,true);
+    const result=state.select(number);
+    const byNumber=new Map<string,typeof state.externalRows>();
+    for(const row of state.externalRows){
+      const candidate=managedExternalSession(row,true);
+      if(!candidate)continue;
+      const key=managedSessionNumber(storeId,project.projectId,candidate);
+      const matches=byNumber.get(key)??[];
+      matches.push(row);byNumber.set(key,matches);
+    }
+    const activity=new Map(aiTerminalService.activitySnapshot().map(row=>[row.sessionId,row]));
+    const sessions=result.sessions.flatMap(row=>{
+      const route=row.route;
+      const matches=byNumber.get(row.sessionNumber);
+      if(matches&&matches.length!==1)return [];
+      const external=matches?.[0];
+      const orcaChat=route.surface==='orca'&&state.orcaBindings?.get(route.orcaSessionId);
+      const shell=route.surface==='workroom'?aiTerminalService.runningSession(route.sessionId):null;
+      if(route.surface==='workroom'&&(!shell||remote&&!aiTerminalCoreAgent(shell.agent)))return [];
+      const workroom=route.surface==='workroom'?activity.get(route.sessionId):undefined;
+      const isCaller=shell&&shell.id===caller?.id||state.selfNumber()===row.sessionNumber;
+      const orca=external?.session.sourceAgent==='claude'&&external.surface==='orca';
+      const nativeState=workroom?.state;
+      const sessionState:ManagedSessionPublicRow['state']=nativeState==='working'?'working':nativeState==='needs-answer'?'needs-attention'
+        : nativeState==='idle'||nativeState==='turn-finished'?'idle':'unknown';
+      // Locally a row with a follow-up route sends only through agentstoz_use_managed_session_followup.
+      // An external connection has this tool alone.
+      // An Orca chat takes a send only from a runtime that records it (the follow-up row's canFollowUp).
+      const instruct=!isCaller&&(remote||row.sendTool===MANAGED_SESSION_ACTION_TOOL)
+        &&(!!shell||!!orcaChat&&!!row.canFollowUp||!!external&&mobileAgents.canFollowExact(state.input,external));
+      const item:ManagedSessionPublicRow={sessionNumber:row.sessionNumber,title:row.title,agent:row.agent,
+        surface:route.surface==='observed'?route.application:route.surface,state:orcaChat?orcaChat.state:sessionState,
+        instruct,
+        interrupt:!isCaller&&(!!shell&&aiTerminalCoreAgent(shell.agent)||orca
+          ||external?.session.sourceAgent==='paseo'||!!external&&!!mobileAgents.desktopTarget(state.input,external)),
+        sendTool:instruct?(remote?EXTERNAL_PROJECT_SESSIONS_TOOL:MANAGED_SESSION_ACTION_TOOL)
+          :remote||isCaller||row.sendTool===MANAGED_SESSION_ACTION_TOOL?null:row.sendTool??null};
+      if(external?.session.sourceAgent==='paseo'&&external.session.paseo.linked)
+        item.location=managedSessionTitle(external.session.surfaceDetail,80)??'Linked Paseo';
+      return [{item,shell,external,workroom,orcaChat:orcaChat&&route.surface==='orca'?{...orcaChat,id:route.orcaSessionId}:undefined}];
+    });
+    return {sessions,state,truncated:result.truncated||state.incomplete};
+  };
+  return managedSessionControl(request,{scope,projectId:project.projectId,projectName:project.projectName,active,foreign,
+    async inspect(number){
+      const {sessions,state,truncated}=await inventory(number);
+      const selected=number?sessions[0]:undefined;
+      if(selected?.external?.session.sourceAgent==='paseo'){
+        const {session,targetId}=selected.external;
+        const reply=await readPaseoLiveReply(paseoHome,session,targetId,active,undefined,true);
+        if(reply?.state==='working'||reply?.state==='needs-attention')selected.item.state=reply.state;
+        if(reply?.state==='idle')selected.item.state='idle';
+      }
+      state.revalidate();
+      return {sessions:sessions.map(row=>row.item),truncated};
+    },
+    async apply(mutation){
+      const {state,sessions}=await inventory(mutation.sessionNumber);
+      const target=sessions.length===1?sessions[0]:undefined;
+      if(!target||!active()||!(mutation.operation==='instruct'?target.item.instruct:target.item.interrupt))throw unavailable();
+      const live=()=>{
+        try{state.revalidate();return active();}catch{return false;}
+      };
+      const effectId='msc_'+createHash('sha256').update(JSON.stringify([scope,project.projectId,mutation.requestId])).digest('hex').slice(0,40);
+      const {shell,external,workroom,orcaChat}=target;
+      const owner='managed-session:'+scope;
+      const gated=(write:ManagedExternalWrite)=>performManagedExternalWrite({caller:callerApp,live,
+        authorizeOrca:allowed=>currentComputerUseRuntime().authorizeLiveOrcaChat(owner,allowed)},write);
+      if(orcaChat&&mutation.operation==='instruct')return gated({bundleId:MANAGED_ORCA_BUNDLE,orca:true,async write(_options,verify){
+        const cli=resolveOrcaCli();
+        if(!cli||!verify||!live())return 'not-sent';
+        // Orca's documented address and a new send: `--retry-request` only replays a receipt Orca already printed.
+        const fresh=(await inventory(mutation.sessionNumber)).sessions[0]?.orcaChat;
+        if(!fresh||fresh.id!==orcaChat.id||fresh.runtimeId!==orcaChat.runtimeId||fresh.worktreeId!==orcaChat.worktreeId)return 'not-sent';
+        const turn=await sendManagedOrcaChat({orcaSessionId:orcaChat.id,worktreeId:orcaChat.worktreeId,runtimeId:orcaChat.runtimeId},
+          mutation.instruction,(args,timeout)=>nodeOrcaRunJson(cli,args,timeout),live,live,verify);
+        turn?.dispose?.();
+        return turn?'written':'unknown';
+      }});
+      if(shell){
+        let ownerId:string|undefined;
+        const registered=await resolveAiTerminalRegisteredTarget(shell.targetId,id=>{ownerId=id;});
+        if(ownerId!==project.projectId||!registered.revalidate||!live())throw unavailable();
+        const verify=()=>{
+          const session=aiTerminalService.runningSession(shell.id);
+          const candidate=session&&managedWorkroomCandidate(session);
+          if(!live()||!candidate||session?.targetId!==shell.targetId||session.createdAt!==shell.createdAt
+            ||managedSessionNumber(storeId,project.projectId,candidate)!==mutation.sessionNumber)throw unavailable();
+          if(mutation.operation==='interrupt'){
+            const latest=aiTerminalService.activitySnapshot().find(row=>row.sessionId===shell.id);
+            if(!latest?.exact||workroom?.state!=='working'||latest.state!=='working'||latest.turn!==workroom.turn)throw unavailable();
+          }
+        };
+        let wrote=false;
+        const writeEffectGate=<T,>(effect:()=>T):T=>{
+          verify();
+          const result=effect();
+          wrote=true;
+          return result;
+        };
+        const beforeInput=async()=>{
+          await registered.revalidate!();
+          if(mutation.operation==='instruct'&&!await aiTerminalService.managedSessionReadyForInstruction(shell.id))throw unavailable();
+          verify();
+        };
+        if(mutation.operation==='interrupt'){
+          let bytes:number|undefined;
+          await aiTerminalService.perform({operation:'input',requestId:effectId,sessionId:shell.id,data:'\x1b'},undefined,{
+            beforeInput,writeEffectGate:effect=>writeEffectGate(()=>{const result=effect();if(typeof result==='number')bytes=result;return result;}),
+          });
+          return bytes===1?'interrupt-requested':wrote?'unknown':'not-sent';
+        }
+        const result=await aiTerminalService.submitHostInstruction({id:effectId,sessionId:shell.id,data:mutation.instruction+'\r',
+          receiptOwner:'managed-session:'+scope,...(aiTerminalCoreAgent(shell.agent)?{active:live}:{skipCorrections:true}),beforeInput,writeEffectGate});
+        return result.state==='written'?'written':wrote||result.state==='unknown'?'unknown':'not-sent';
+      }
+      if(!external||!live())throw unavailable();
+      const inOrca=external.session.sourceAgent==='claude'&&external.surface==='orca';
+      if(mutation.operation==='interrupt'){
+        if(external.session.sourceAgent==='paseo'){
+          const session=external.session;
+          return gated({bundleId:PASEO_DESKTOP_BUNDLE,orca:false,write:async()=>interruptPaseoLiveTurn(paseoHome,session,external.targetId,live)});
+        }
+        const desktop=mobileAgents.desktopTarget(state.input,external);
+        if(desktop){
+          if(desktop.agent==='hermes')return gated({bundleId:HERMES_DESKTOP_BUNDLE,orca:false,
+            write:async()=>liveHermesComposer.interrupt(owner,{...desktop,bundleId:HERMES_DESKTOP_BUNDLE},mutation.requestId,live)});
+          if(desktop.agent==='claude')return gated({bundleId:claudeDesktopBundle,orca:false,
+            write:async()=>liveClaudeDesktopComposer.interrupt(owner,{...desktop,bundleId:claudeDesktopBundle,
+              nativeConversationKey:createHash('sha256').update('claude:'+desktop.sessionId).digest('hex')},mutation.requestId,live)});
+          return gated({bundleId:'com.openai.codex',orca:false,
+            write:async()=>liveDesktopComposer.interrupt(owner,{...desktop,bundleId:'com.openai.codex'},mutation.requestId,live)});
+        }
+        if(!inOrca)throw unavailable();
+        return gated({bundleId:MANAGED_ORCA_BUNDLE,orca:true,async write(){
+          const outcome=await interruptContextOrcaTurn(contextOrcaHost,external.session.sessionId,live);
+          return outcome==='written'?'interrupt-requested':outcome==='rejected'?'not-sent':'unknown';
+        }});
+      }
+      const bundleId=inOrca?MANAGED_ORCA_BUNDLE:mobileAgents.scopedFollowup(external,state.input)?.bundleId;
+      if(!bundleId)throw unavailable();
+      return gated({bundleId,orca:inOrca,async write(options){
+        const turn=await mobileAgents.followExact(owner,state.input,external,mutation.requestId,mutation.instruction,live,options);
+        if(!turn)return 'unknown';
+        try{
+          const deadline=performance.now()+4000;
+          while(live()){
+            const receipt=turn.read();
+            if(receipt.accepted)return 'written';
+            if(receipt.unavailable||performance.now()>=deadline)break;
+            await Bun.sleep(150);
+          }
+          return 'unknown';
+        }finally{turn.abandonConfirmation?.();turn.dispose?.();}
+      }});
+    },
+  });
+}
+// One AI conversation has two numbers: its app conversation's row and its AgentsToZ tool connection's message inbox
+// (selfSessionNumber). An MCP that predates connection identification sends neither the instance nor the discovery
+// header, so it sees no inbox rows. Both notes are for the managed_sessions listing only (MCP JSON, no phone DTO).
+const MANAGED_SESSION_LEGACY_CONNECTION = { identified: false as const, note: "This AI session's AgentsToZ tool "
+  + "connection predates connection identification, so it cannot see AI tool message inboxes or use "
+  + "agentstoz_use_managed_session_message. Ask the person to open a new conversation or restart this AI session; "
+  + "this conversation keeps the old tools until then." };
+const MANAGED_SELF_SESSION_NUMBER_NOTE = "selfSessionNumber is this AgentsToZ tool connection's message inbox, not "
+  + "your app conversation: other AIs reach it only with agentstoz_use_managed_session_message. A message is put in "
+  + "front of an AI in a Workroom or an Orca terminal at once; any other app keeps it until its AI reads the inbox. "
+  + "Your app conversation, when listed, is a separate row whose route names "
+  + "its app; if you give people a row's number as yours, say that you could not verify it.";
+const MANAGED_SESSION_LEGACY_RESTART = '이 AI 대화의 AgentsToZ 도구 연결은 연결 식별 이전 버전이라 AI 메시지함을 볼 수 없습니다. '
+  + '새 대화를 열거나 AI 세션을 다시 시작하세요.';
+/** Names an MCP inbox number a caller could not find: the client title and its project only — never the launcher's
+ * UUID, its folder or the home path. A number grants nothing; mutations still refuse it. */
+function managedInboxForNumber(sessionNumber: string, input: ManagedSessionInventory) {
+  const storeId = workroomConversationService.storeId();
+  const hit = managedMcpSessions.entries().find(({ project, candidate }) =>
+    managedSessionNumber(storeId, project.projectId, candidate) === sessionNumber);
+  return hit ? { title: hit.candidate.title, projectId: hit.project.projectId,
+    projectName: input.targets.find(row => row.targetId === hit.project.projectId)?.label ?? hit.project.projectId } : null;
+}
+async function readManagedSessions(project: RegisteredUseProject, sessionNumber?: string, connection: ManagedMcpConnection | null = null,
+  discoverExternal = false, identified = true) {
+  const state = await readManagedSessionState(project, connection, true, discoverExternal);
+  const result = state.select(sessionNumber);
+  const legacy = identified ? {} : { connection: MANAGED_SESSION_LEGACY_CONNECTION };
+  if (sessionNumber && !result.sessions.length) {
+    const restart = identified ? '' : MANAGED_SESSION_LEGACY_RESTART + ' ';
+    const inbox = managedInboxForNumber(sessionNumber, state.input);
+    if (!inbox) throw new AgentsToZUseControlError(restart + '이 기기의 이 프로젝트에서 현재 세션 번호를 확인할 수 없습니다.',
+      'AGENTSTOZ_MANAGED_SESSION_NOT_FOUND', 404, legacy);
+    const other = inbox.projectId !== state.binding.projectId;
+    throw new AgentsToZUseControlError(restart + (other
+      ? `이 번호는 다른 프로젝트 「${inbox.projectName}」에 연결된 AI 도구 「${inbox.title}」의 메시지함 번호이고, 대화 번호가 아닙니다.`
+      : `이 번호는 AI 도구 「${inbox.title}」의 메시지함 번호이고, 대화 번호가 아닙니다.`),
+    'AGENTSTOZ_MANAGED_SESSION_NOT_FOUND', 404, { ...legacy, numberKind: 'ai-tool-inbox', inboxTitle: inbox.title,
+      ...(other ? { inboxProjectId: inbox.projectId, inboxProjectName: inbox.projectName } : {}) });
+  }
+  const device = whatISaidDeviceIdentity();
+  const selfSessionNumber = state.selfNumber();
+  return { deviceId: device.deviceId, deviceName: device.deviceName, projectId: project.projectId,
+    projectName: project.projectName, memoryId: project.memoryId, ...result,
+    ...(selfSessionNumber ? { selfSessionNumber, selfSessionNumberNote: MANAGED_SELF_SESSION_NUMBER_NOTE } : {}), ...legacy,
+    truncated: result.truncated || state.incomplete };
+}
+/** A queued message is also put in front of the AI it is for, when this host knows where that AI is. */
+async function showManagedSessionMessage(project: ManagedMcpProject, connection: ManagedMcpConnection, self: string,
+  input: Extract<import('./src/managedSessionMessageProtocol').ManagedSessionMessageRequest, {operation: 'send'}>, messageId: string, waiting: boolean,
+  destination?: {title: string | null; agent: string; route: import('./src/managedSessionDirectory').ManagedSessionRoute}) {
+  if (waiting) return { state: 'shown', note: 'The receiving AI was waiting on its inbox and has the message.' };
+  const storeId = workroomConversationService.storeId();
+  const to = managedMcpSessions.contact(project, candidate => managedSessionNumber(storeId, project.projectId, candidate) === input.sessionNumber)
+    // An AI in an Orca terminal that never called a tool has no connection, only its terminal.
+    ?? (destination?.route.surface === 'orca-terminal' ? {kind: 'orca-terminal' as const, terminal: destination.route.terminal, agent: destination.agent, title: destination.title} : null);
+  if (!to) return { state: 'inbox-only', note: 'This host cannot reach that app. The message waits until that AI checks its inbox; ask the person to tell it to.' };
+  const key = to.kind === 'workroom' ? to.sessionId : to.terminal;
+  const requestId = JSON.stringify([self, input.requestId]);
+  if (!agentContacts.mayWake(key)) return { state: 'inbox-only', note: 'That AI was woken too often within the hour, so this one only waits in its inbox.' };
+  const name = managedMcpSessions.owned(connection.instanceId, project);
+  const text = contactText(`${managedSessionTitle(name?.title ?? '', 60) ?? connection.clientName ?? 'AI'} · ${self}`, input.text,
+    `읽었으면 agentstoz_use_managed_session_message operation ack, portId ${project.projectId}, messageId ${messageId}. 답장은 같은 도구의 operation send, sessionNumber ${self}, 새 requestId.`);
+  const delivery = await agentContacts.deliver(requestId, () => !remoteControlApiShutdown && managedSessionMailbox!.unread(project.projectId, messageId),
+    () => agentContacts.send(to, connection.contact ?? null, `AgentsToZ 메시지 · ${name?.title ?? 'AI'}`, text, requestId));
+  if (delivery.state === 'written') return { state: 'shown', note: 'Put in front of the receiving AI. Not yet acknowledged.' };
+  if (delivery.retrying) return { state: 'waiting-for-person', note: 'A person is typing there, or that AI cannot take input yet. It is tried again for 10 minutes and stays in the inbox.' };
+  return delivery.state === 'unknown' ? { state: 'unknown', note: 'It may have arrived. Do not send it again; it also stays in the inbox.' }
+    : { state: 'inbox-only', note: delivery.reason === 'gone' ? 'That conversation is no longer open in its terminal. The message stays in the inbox.' : 'That app refused the input. The message stays in the inbox.' };
+}
+async function performManagedSessionMessage(
+  project: RegisteredUseProject, connection: ManagedMcpConnection,
+  input: import('./src/managedSessionMessageProtocol').ManagedSessionMessageRequest,
+  authorized: () => boolean, signal: AbortSignal,
+) {
+  // A send may name an AI open in an Orca terminal that has no tool connection of its own: those terminals are listed for it.
+  const state = await readManagedSessionState(project, connection, false, false, false, input.operation === 'send');
+  state.revalidate();
+  if (!authorized()) throw new ManagedSessionMessageError('CONTROL_PROFILE_UNAUTHORIZED', '로컬 프로필 연결이 만료됐습니다.', 403);
+  const conflict = () => new ManagedSessionMessageError('MANAGED_SESSION_PROJECT_CONFLICT', '이 MCP 연결의 프로젝트와 요청한 프로젝트가 일치하지 않습니다.', 409);
+  if (!state.canBind) throw conflict();
+  if (input.operation === 'bind') {
+    if (!managedMcpSessions.bind(connection.instanceId, { ...state.binding, title: connection.clientName ?? state.binding.title }, connection.contact)) throw conflict();
+    return { effect: 'registered-mcp-session', selfSessionNumber: state.selfNumber() };
+  }
+  const self = state.selfNumber();
+  if (!self) throw new ManagedSessionMessageError('MANAGED_SESSION_BIND_REQUIRED', '이 연결의 프로젝트를 먼저 확인하고 세션 번호를 받으세요.', 409);
+  if (input.operation === 'send') {
+    if (input.sessionNumber === self)
+      throw new ManagedSessionMessageError('MANAGED_SESSION_SELF_SEND', '같은 연결이 아닌 상대 세션 번호를 선택하세요.');
+    const destination = state.select(input.sessionNumber).sessions[0];
+    managedSessionMailbox ??= new ManagedSessionMailbox(APP_DATA_DIR);
+    const waiting = managedSessionMailbox.waiting(state.binding.projectId, input.sessionNumber);
+    const receipt = managedSessionMailbox.send(state.binding.projectId, self, input, destination?.route.surface === 'mcp' || destination?.route.surface === 'orca-terminal');
+    if (receipt.state === 'acknowledged') return { effect: 'acknowledged-session-message', receipt };
+    return { effect: 'queued-session-message', receipt, delivery: await showManagedSessionMessage(state.binding, connection, self, input, receipt.id, waiting, destination) };
+  }
+  managedSessionMailbox ??= new ManagedSessionMailbox(APP_DATA_DIR);
+  if (input.operation === 'ack') {
+    return { effect: 'acknowledged-session-message', receipt: managedSessionMailbox.acknowledge(state.binding.projectId, self, input.messageId) };
+  }
+  if (input.operation === 'wait') {
+    const result = await managedSessionMailbox.wait(state.binding.projectId, self, input.waitMs, signal);
+    state.revalidate();
+    if (!authorized()) throw new ManagedSessionMessageError('CONTROL_PROFILE_UNAUTHORIZED', '로컬 프로필 연결이 만료됐습니다.', 403);
+    const latest = await readManagedSessionState(project, connection, false);
+    if (!authorized() || latest.selfNumber() !== self)
+      throw new ManagedSessionMessageError('CONTROL_PROFILE_UNAUTHORIZED', '로컬 프로필이나 세션 연결이 만료됐습니다.', 403);
+    return { effect: 'read-only', selfSessionNumber: self, ...result };
+  }
+  return { effect: 'read-only', selfSessionNumber: self, ...managedSessionMailbox.inbox(state.binding.projectId, self) };
+}
+const revealPaseoLiveConversation=async(session:Parameters<typeof paseoLiveOpenUrl>[1],allowed:()=>boolean)=>{
+  const link=paseoLiveOpenUrl(paseoHome,session);
+  if(!link||!allowed())return false;
+  const child=Bun.spawn(['/usr/bin/open','-b',PASEO_DESKTOP_BUNDLE,link],{stdout:'ignore',stderr:'ignore',signal:AbortSignal.timeout(3000)});
+  return await child.exited===0&&allowed();
+};
+const livePaseoComposer=new LiveDesktopComposer({
+  control:(owner,bundleId,allowed)=>currentComputerUseRuntime().liveApplicationInput(owner,bundleId,allowed),
+  reveal:({paseo},allowed)=>paseo?revealPaseoLiveConversation(paseo,allowed):Promise.resolve(false),
+  turn:async(_sessionId,text,_cwd,_title,{paseo,title})=>
+    paseo&&paseoLiveOpenUrl(paseoHome,paseo)?bindLivePaseoTurn(paseoHome,paseo,text,{
+      automatic:()=>currentComputerUseRuntime().canAutomaticallyConfigureDesktop(PASEO_DESKTOP_BUNDLE,title.replace(/^Paseo · /,'')),
+    }):null,
+  journal:()=>workroomConversationService.submissionJournal(),
+  wait:ms=>Bun.sleep(ms),
+});
+const mobileAgents=createMobileAgentsHost({
+  hermesDesktopConfiguration:(sessionId,cwd)=>readHermesLiveConfiguration(hermesLiveDatabase,sessionId,cwd),
+  paseoDesktopConfiguration:session=>readPaseoLiveConfiguration(paseoHome,session),
+  inventory:readLiveAgentInventory,
+  workrooms:async()=>{
+    const listed=await aiTerminalService.perform({operation:'list',requestId:crypto.randomUUID()});
+    return {sessions:(listed.sessions??[]).filter(s=>s.state==='running'),activity:aiTerminalService.activitySnapshot()};
+  },
+  branch:cwd=>{
+    const cached=mobileAgentBranches.get(cwd);
+    if(cached&&Date.now()-cached.at<15_000)return cached.branch;
+    const branch=readGitBranch(cwd,path=>{try{const info=lstatSync(path);return info.isFile()&&info.size<=4096?readFileSync(path,'utf8'):null;}catch{return null;}});
+    if(mobileAgentBranches.size>=256)mobileAgentBranches.delete(mobileAgentBranches.keys().next().value!);
+    mobileAgentBranches.set(cwd,{at:Date.now(),branch});
+    return branch;
+  },
+  // The same switch as the Mac panel and `external-sessions.focus` (tests/context-session-navigation-api.test.ts).
+  navigate:navigateContextSessionById,
+  navigateClaudeDesktop:revealLiveClaudeDesktop,
+  navigatePaseoDesktop:revealPaseoLiveConversation,
+  revealOrcaFloating:()=>revealOrcaFloatingContextSession(),
+  activateApp:async bundleId=>{
+    if(process.platform!=='darwin'||!/^[A-Za-z0-9.-]{3,120}$/.test(bundleId))return false;
+    const child=Bun.spawn(['/usr/bin/open','-b',bundleId],{stdout:'ignore',stderr:'ignore'});
+    const timer=setTimeout(()=>child.kill(),5_000);
+    try{return (await child.exited)===0;}finally{clearTimeout(timer);}
+  },
+  screenFingerprint:readWorkroomViewerScreenFingerprint,
+  // 「에이전트 화면」 (P1): text only, from what this Mac already reads without a new permission — the Orca terminal found
+  // from the row's own capture (src/contextOrcaCommand.ts), or the cmux surface `identify` confirms. A Codex row carries no
+  // launch context here and is answered `unreadable`; other apps never reach this (`no-preview`).
+  readScreen:async(session,surface,allowed)=>{
+    if(session.sourceAgent!=='claude'||IS_WIN)return null;
+    const context=readClaudeContextSnapshot(session.sessionId)?.launchContext;
+    if(!context||typeof context!=='object')return null;
+    if(surface==='orca')return readContextOrcaScreen(contextOrcaHost,session.sessionId,allowed);
+    const workspaceId=context.cmuxWorkspaceId,surfaceId=context.cmuxSurfaceId;
+    if(!isRuntimeUuid(workspaceId)||!isRuntimeUuid(surfaceId))return null;
+    const cli=resolveCmuxCli();if(!cli)return null;
+    if(await confirmCmuxContextSurface(cli,workspaceId,surfaceId)!=='live'||!allowed())return null;
+    const read=await nodeCmuxRunAsync(cli,['read-screen','--workspace',workspaceId,'--surface',surfaceId,'--lines','80'],5_000,'/');
+    return read.ok?read.stdout.split('\n'):null;
+  },
+  followupOrca:async(providerSessionId,requestId,text,allowed,cwd)=>{
+    const path=refreshClaudeSessionMetadataPathIndex().get(providerSessionId);
+    const turn=path?bindLiveClaudeTurn(path,providerSessionId,cwd,text):null;
+    let dispatched=false;
+    const receipt=await performContextOrcaFollowup(contextOrcaHost,{providerSessionId,requestId},text,allowed,()=>{
+      turn?.beginSubmission();
+      dispatched=true;
+    });
+    if(receipt.state!=='written')throw Error(receipt.error);
+    if(!turn||!dispatched)return undefined;
+    return turn.read().accepted?turn:waitForLiveDesktopAcceptance(turn);
+  },
+  readOrcaQuestion:(sessionId,allowed)=>observeContextOrcaQuestion(contextOrcaHost,sessionId,allowed),
+  answerOrcaQuestion:(sessionId,question,option,allowed)=>answerContextOrcaQuestion(contextOrcaHost,sessionId,question,option,allowed),
+  ...(process.platform==='darwin'?{
+    readPaseoReply:(session,targetId,allowed)=>readPaseoLiveReply(paseoHome,session,targetId,allowed),
+    paseoQuestion:(session,targetId,input,allowed)=>livePaseoQuestion({
+      home:paseoHome,journal:()=>workroomConversationService.submissionJournal(),
+    },session,targetId,input,allowed),
+    followupPaseo:(owner,{session,targetId},requestId,text,allowed,options)=>livePaseoComposer.send(owner,{
+      paseo:session,sessionId:session.sessionId,cwd:session.cwd,title:session.threadTitle??'Paseo',targetId,bundleId:PASEO_DESKTOP_BUNDLE,
+    },requestId,text,()=>allowed()&&!!paseoLiveOpenUrl(paseoHome,session),options),
+    followupDesktop:(owner,row,requestId,text,allowed,options)=>{
+    if(row.agent==='hermes')return liveHermesComposer.send(owner,{...row,bundleId:HERMES_DESKTOP_BUNDLE},requestId,text,allowed,options);
+    if(row.agent==='claude')return liveClaudeDesktopComposer.send(owner,{...row,bundleId:claudeDesktopBundle,nativeConversationKey:createHash('sha256').update('claude:'+row.sessionId).digest('hex')},requestId,text,allowed,options);
+    return liveDesktopComposer.send(owner,{...row,bundleId:'com.openai.codex'},requestId,text,allowed,options);
+  }}:{}),
+  workroomScreen:async(sessionId,targetId)=>(await aiTerminalService.screenText(sessionId,targetId))?.rows??null,
+});
+// The follow-up owner is sha256(profile token); the action tool's local scope is 'local:' plus the same digest.
+const managedFollowupClaim=<T,>(claim:()=>T)=>{
+  try{return claim();}
+  catch(error){
+    if(error instanceof ManagedSessionControlError)throw new ManagedSessionFollowupError('MANAGED_SESSION_FOLLOWUP_BUSY',error.message,409);
+    throw error;
+  }
+};
+const managedExternalFollowup=new ManagedSessionFollowup(()=>workroomConversationService.submissionJournal(),Date.now,{
+  read:(owner,requestId)=>managedFollowupClaim(()=>managedSessionRequests.read('local:'+owner,requestId)),
+  claim:(owner,claim)=>managedFollowupClaim(()=>managedSessionRequests.claim('local:'+owner,claim)),
+});
+const resolveManagedFollowupCaller=createComputerCallerHostResolver();
+async function performManagedSessionFollowup(project:RegisteredUseProject,token:string,origin:ComputerCallerOrigin|null,input:ManagedSessionFollowupRequest,signal:AbortSignal) {
+  const authority=agentRuntimeRegistrationAuthoritySignature();
+  const root=projectLaunchDirectoryIdentity(project.canonicalPath);
+  const binding=createHash('sha256').update(JSON.stringify([project.projectId,project.canonicalPath,root,project.memoryId])).digest('hex');
+  const owner=createHash('sha256').update(token).digest('hex');
+  const authorized=()=>{
+    if(remoteControlApiShutdown||!controlProfileHost.store.authorize(token)||authority!==agentRuntimeRegistrationAuthoritySignature())return false;
+    try{return projectLaunchDirectoryIdentity(project.canonicalPath)===root;}catch{return false;}
+  };
+  // Result reads need only the original project and the durable request, even if
+  // the provider window has since closed. Send checks the caller and exact target afresh.
+  if(input.operation==='result')return managedExternalFollowup.result(owner,project.projectId,binding,input,authorized,signal);
+  const caller=await resolveManagedFollowupCaller(origin);
+  signal.throwIfAborted();
+  if(caller.state!=='known')
+    throw new ManagedSessionFollowupError('MANAGED_SESSION_FOLLOWUP_CALLER_UNKNOWN','이 요청을 실행하는 로컬 앱 연결을 확인하지 못했습니다.',403);
+  return managedExternalFollowup.perform(owner,project.projectId,binding,input,authorized,async active=>{
+    const inventory=await readLiveAgentInventory(authority);
+    const linked=inventory.targets.filter(row=>row.projectTargetId===project.projectId);
+    const grant=new Map(linked.map(row=>[row.targetId,{controlId:row.targetId,name:row.label}]));
+    const storeId=workroomConversationService.storeId();
+    const route=mobileAgents.resolveManagedFollowup(inventory,grant,storeId,project.projectId,input.sessionNumber);
+    const resolveOrca = async () => (await readManagedOrcaCandidates(inventory)).candidates.find(candidate =>
+      candidate.canFollowUp && grant.has(candidate.targetId)
+      && managedSessionNumber(storeId,project.projectId,candidate)===input.sessionNumber);
+    const orca=route ? undefined : await resolveOrca();
+    const targetId=route?.targetId ?? orca?.targetId;
+    const bundleId=route?.bundleId ?? MANAGED_ORCA_BUNDLE;
+    if(!targetId)throw new LiveExternalInputBlocked('이 프로젝트의 세션 번호로 제어할 수 있는 원래 앱 대화를 확인하지 못했습니다.');
+    if(callerHostOwns(caller,bundleId))throw new LiveExternalInputBlocked('요청을 실행하는 앱의 자체 작성창에는 입력할 수 없습니다.');
+    const target=await resolveAiTerminalRegisteredTarget(targetId);
+    if(!target.revalidate)throw new LiveExternalInputBlocked('등록 작업 폴더를 확인할 수 없습니다.');
+    await target.revalidate();
+    const targetRoot=projectLaunchDirectoryIdentity(target.cwd);
+    const canRead=()=>{
+      if(!authorized())return false;
+      try{return projectLaunchDirectoryIdentity(target.cwd)===targetRoot;}catch{return false;}
+    };
+    const stillExact=()=>active()&&canRead();
+    if(!stillExact())throw new LiveExternalInputBlocked('대화 또는 프로젝트 연결이 변경되었습니다.');
+    const callerOwner='mcp-followup:'+owner;
+    if(route)return route.send(callerOwner,input.requestId,input.text,stillExact,{configure:false});
+
+    const cli=resolveOrcaCli();
+    if(!cli||!orca)throw new LiveExternalInputBlocked('Orca의 원래 대화를 확인하지 못했습니다.');
+    const control=await currentComputerUseRuntime().authorizeLiveOrcaChat(callerOwner,stillExact);
+    try{
+      const fresh=await resolveOrca();
+      if(!fresh||fresh.orca.runtimeId!==orca.orca.runtimeId||fresh.orca.worktreeId!==orca.orca.worktreeId)
+        throw new LiveExternalInputBlocked('Orca의 등록 작업공간 또는 실행 연결이 변경되었습니다.');
+      return await sendManagedOrcaChat(fresh.orca,input.text,(args,timeout)=>nodeOrcaRunJson(cli,args,timeout),
+        stillExact,canRead,control.verify);
+    }finally{control.release();}
+  });
+}
+// The Mac's half of 「등록된 Mac에서 설정 받기」 off its Wi‑Fi: the Screen check cached a minute, one signature at a time, six a minute.
+const screenAppWorkspaceHost=new ScreenAppWorkspaceHost({workspace:()=>screenWorkroomAppWorkspaceConfig(),
+  screenAllowed:process.platform==='darwin'&&(IS_BUNDLED_API_SIDECAR||process.env.AGENTSTOZ_SCREEN_WORKROOM==='1')});
+const enrollmentChannel=createCommunityEnrollmentChannel(inheritedComputerUseMainLink,
+  ()=>readCommunityEnrollmentTrust(()=>readCommunityAnchorStatus(inheritedComputerUseMainLink),()=>readWorkroomViewerScreenFingerprint()),
+  project=>{try{return IS_BUNDLED_API_SIDECAR&&process.platform==='darwin'&&loadDesktopSupabaseProxyTarget().url===project;}catch{return false;}});
 const remoteControlTerminalGateway=createMobileWorkspaceGateway({testerSupported:true,terminal:remoteControlBaseTerminalGateway,
   history:(request,targetId,owner,access)=>remoteWorkroomHistory({action:request.workspace.action,history:request.workspace.history},targetId,owner,access),active:owner=>remoteTerminalBinding(owner)!==null,resolve:resolveRemoteControlTaskTargetAuthorities,consent:resolveMobileDeviceConsent,perform:performMobileWorkspace,
   // 휴대폰 홈의 「주간 잔여」 — 릴레이 폴링을 붙잡지 않도록 마지막 status() 스냅샷으로 답하고 새로 읽기는 최대 2초만 기다린다.
+  weeklyAccounts:accountUsageReader.weekly,
+  usageLimits:accountUsageReader.limits,usageLimitsV2:accountUsageReader.extended,automations:phoneAutomations,pauseAutomation:phonePauseAutomation,manageAutomation:managePhoneWorkroomSchedule,workroomStats:async()=>workroomConversationService.weekStats(),
+  pushIdentity:()=>workroomPushIdentity.read(),
+  // 「등록된 Mac에서 설정 받기」 off the Mac's Wi‑Fi (2026-12-17): the public app workspace, signed by this Mac's Screen identity.
+  appWorkspace:nonce=>screenAppWorkspaceHost.answer(nonce),
+  ...(requestAlertsHost?{requestAlerts:async(request,owner,botChatAllowed,controlIds)=>{
+    const watch=request.watch;
+    if(watch?.kind==='bot'){
+      // The same reach as the phone's bot chat (src/mobileBotChatHost.ts): the bot's project must be granted to this phone.
+      const bot=agentsToZBotHost().bot(watch.botId);
+      const target=bot?bot.scope.kind==='project'?bot.scope.projectId:boundOpsProjectId():null;
+      if(!botChatAllowed||!target||!controlIds.has(target))throw Error(MOBILE_BOT_CHAT_PERMISSION);
+      await agentsToZBotConversations().read(watch.botId,watch.conversationId);
+    }else if(watch){
+      const [row]=await opsSentLedger.phoneRoomRequests([watch.id],phoneRoomTaskScope(owner),Date.now());
+      if(!row)throw Error('이 휴대폰이 맡긴 작업을 이 Mac에서 찾지 못했습니다.');
+    }
+    return requestAlertsHost.handle(request,owner);
+  }}:{}),
+  communityEnrollmentTrust:enrollmentChannel.request,
   weeklyUsage:createWeeklyUsageRemoteReader({status:()=>weeklyUsageHost.status()}),
+  externalSessions:readMobileExternalSessions,
+  externalSessionFocus:mobileExternalSessionFocus,
+  agents:mobileAgents,
+  managedIdentity:async(targetId,{sessionId,external},allowed)=>{
+    let projectId:string|undefined;
+    const binding=await resolveAiTerminalRegisteredTarget(targetId,id=>{projectId=id;});
+    if(!binding.revalidate)return null;
+    await binding.revalidate();
+    if(!projectId||!allowed())return null;
+    if(!sessionId&&!external)return {kind:'project',value:projectId};
+    const room=sessionId?aiTerminalService.runningSession(sessionId):null;
+    const candidate=external??(room?managedWorkroomCandidate(room):null);
+    if(!candidate||candidate.targetId!==targetId)return null;
+    return {kind:'session',value:managedSessionNumber(workroomConversationService.storeId(),projectId,candidate)};
+  },
+  botChat:(request,requestId,targets,allowed)=>createMobileBotChatHost({
+    bot:id=>agentsToZBotHost().bot(id),list:async()=>(await agentsToZBotHost().list()).bots,
+    opsTarget:boundOpsProjectId,conversations:agentsToZBotConversations(),
+  })(request,requestId,targets,allowed),
+  files:createMobileWorkroomFilesReader(resolveAiTerminalRegisteredTarget),
   deviceMemory:(request,owner,active,canImport)=>metaCommonMemoryRemoteHost.perform(owner,request,active,'device',canImport),
   metaMemory:(request,owner,active)=>metaCommonMemoryRemoteHost.perform(owner,request,active),
   commonMemory:(request,owner,active,canAdd)=>metaCommonMemoryRemoteHost.perform(owner,request,active,'cloud',canAdd),
@@ -10461,7 +13990,7 @@ async function readToolBatchAccess<T>(owner:string,input:{targetId:string;thread
   return run();
 }
 
-async function performMobileWorkspace(request:MobileWorkspaceRequest,targetId:string,owner:string,active:()=>boolean,testerAccess?:{canRun:boolean;executionAllowed:()=>boolean},authorizedTargetIds?:ReadonlySet<string>,threadAccess?:{readAll:boolean}):Promise<MobileWorkspaceResult> {
+async function performMobileWorkspace(request:MobileWorkspaceRequest,targetId:string,owner:string,active:()=>boolean,testerAccess?:{canRun:boolean;executionAllowed:()=>boolean},authorizedTargetIds?:ReadonlySet<string>,access?:{readAll:boolean;reports?:boolean;voiceRemoteOps?:boolean;localMemorySources?:boolean}):Promise<MobileWorkspaceResult> {
   if(request.workspace.action.startsWith('tester.')){if(!testerAccess)throw new Error('테스터 권한을 확인하세요.');return performMobileTester(getTesterAgentHost(),request,targetId,owner,active,testerAccess);}
   const action=request.workspace.action;
   if(isWorkroomThreadAction(action)){
@@ -10475,7 +14004,7 @@ async function performMobileWorkspace(request:MobileWorkspaceRequest,targetId:st
         return operation();
       },undefined,context);}catch(error){if(error instanceof ProjectStateError)throw new WorkroomThreadAdmissionError(error.message);throw error;}
     }:undefined;
-    try{return {kind:'workspace',action,threads:await workroomThreadService.perform(action,input,targetId,request.requestId,{owner,active,readAll:owner==='local'||threadAccess?.readAll===true,targets:authorizedTargetIds,...(withInputContext?{withInputContext}:{})})};}
+    try{return {kind:'workspace',action,threads:await workroomThreadService.perform(action,input,targetId,request.requestId,{owner,active,readAll:owner==='local'||access?.readAll===true,targets:authorizedTargetIds,reports:access?.reports,...(withInputContext?{withInputContext}:{})})};}
     catch(error){
       // Before admission, both create and reply must return an explicit rejection:
       // the composer must not poll for a receipt that was never durably recorded.
@@ -10489,7 +14018,8 @@ async function performMobileWorkspace(request:MobileWorkspaceRequest,targetId:st
     if(voice.action==='configure')throw new Error('음성 설정은 Mac에서 변경하세요.');
     const mapped=voice.target?.kind==='workroom'?{...voice,target:{...voice.target,targetId}}:voice;
     const allowedTargets=remoteVoiceAllowedTargets(voice,targetId,authorizedTargetIds);
-    const result=await getVoiceSessionHost().perform(mapped,{owner,active,allowedTargets});
+    const remoteOpsAllowed=access?.voiceRemoteOps&&(voice.action!=='prepare'||voice.target?.kind==='ops');
+    const result=await getVoiceSessionHost().perform(mapped,{owner,active,allowedTargets,remoteOpsAllowed});
     return {kind:'workspace',action,voice:result};
   }
   if(action==='voc.submit'){
@@ -10534,6 +14064,106 @@ async function performMobileWorkspace(request:MobileWorkspaceRequest,targetId:st
     if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
     return {kind:'workspace',action,communityProjects:remoteCommunityProjects(answer.body,request.workspace.page??0)};
   }
+  if(action===REMOTE_ROOM_POST_ACTION||action===REMOTE_ROOM_TASKS_ACTION){
+    // 전체방 from the phone (src/remoteRoomPost.ts): this Mac routes the post with its own 전체방 router — the named devices, or
+    // every OPS that can answer — under the post's ID, written ahead on this Mac's sent ledger like its window's sends.
+    const ops=boundOpsProjectId();
+    if(!ops||targetId!==ops)throw new Error('아젠투지 총괄(OPS) 프로젝트를 대상으로 해야 커뮤니티를 쓸 수 있습니다.');
+    if(action===REMOTE_ROOM_TASKS_ACTION){
+      const roomTasks=await readPhoneRoomTasks(request.workspace.taskIds!,owner,active);
+      if(!active())throw Error('모바일 작업 권한이 변경되었습니다.');
+      return {kind:'workspace',action,roomTasks};
+    }
+    const postId=request.workspace.postId!,mode=request.workspace.postMode!,postText=request.workspace.text!;
+    const {deviceRef}=request.workspace;
+    const scope=phoneRoomTaskScope(owner);
+    const intent=createHash('sha256').update(JSON.stringify(deviceRef?[mode,postText,deviceRef]:[mode,postText])).digest('hex');
+    const [prior]=await opsSentLedger.phoneRoomRequests([postId],scope,Date.now());
+    if(prior){
+      if(prior.intent!==intent)throw Error('같은 요청 ID에 다른 작업을 보낼 수 없습니다.');
+      if(!active())throw Error('모바일 작업 권한이 변경되었습니다.');
+      return {kind:'workspace',action,roomPost:{mode:'task',device:phoneRoomTaskText(prior.request.displayName,80)||'OPS',requestId:postId}};
+    }
+    const listed=(await agentDialogueHost.controlDevices().catch(()=>{throw new Error('커뮤니티 기기 목록을 읽지 못했습니다. 보내지 않았습니다.');})).devices;
+    const devices=withSeats(routerDevicesFromControlList(listed,Date.now()),communitySeniorLease.snapshot()?.seats);
+    const exact=deviceRef?phoneRoomTaskTarget(deviceRef,devices):null;
+    if(deviceRef&&!exact)throw Error('이 방의 기기가 지금 작업을 받을 수 없습니다. 보내지 않았습니다.');
+    const route:RoomRoute=exact
+      ?{ok:true,mode:'task',text:postText,all:false,targets:[exact],implicit:false}
+      :routeRoomPost({text:postText,devices,mode,senior:roomSenior(listed)});
+    if(!route.ok)throw new Error(`${route.message} 보내지 않았습니다.`);
+    let failure:unknown=null;
+    if(route.senior?.kind==='self'){
+      // This Mac leads: its own OPS takes the post. A refusal here is definite; nothing left this Mac.
+      try{await seniorSelfPost(postId,route.mode,route.text,{scope,intent},active);}
+      catch(error){
+        const [saved]=await opsSentLedger.phoneRoomRequests([postId],scope,Date.now());
+        if(!saved)throw new Error(`${error instanceof Error?error.message:'선임에게 보내지 못했습니다.'} 보내지 않았습니다.`);
+      }
+      if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
+      return {kind:'workspace',action,roomPost:{mode:'task',device:`선임(${route.senior.label} · 이 Mac)`,requestId:postId}};
+    }
+    if(route.mode==='task'||route.senior){
+      const target=route.targets[0]!;
+      const text=route.senior?seniorPostText(route.mode,route.text):route.text;
+      const recipient=listed.find(device=>device.endpointId===target.endpointId&&`device:${device.deviceId}`===target.key);
+      if(!recipient?.deviceId)throw new Error('이 방의 기기가 지금 작업을 받을 수 없습니다. 보내지 않았습니다.');
+      try{await dispatchOpsRequest.submitToDevice({operation:'submit',endpointId:recipient.endpointId,requestId:postId,text},recipient.deviceId,active,{scope,intent});}catch(error){failure=error;}
+      const [recorded]=await opsSentLedger.phoneRoomRequests([postId],scope,Date.now());
+      if(!recorded&&failure){
+        const said=failure instanceof Error?failure.message:'작업을 맡기지 못했습니다.';
+        throw new Error(opsRequestFailureOutcome(failure)==='not-sent'?`${said} 보내지 않았습니다.`
+          :`${said} 맡겼는지 확인하지 못했습니다. 그대로 다시 보내면 같은 요청 ID로 보내므로 두 번 실행되지 않습니다.`);
+      }
+      if(!recorded)throw new Error('맡겼는지 확인하지 못했습니다. 그대로 다시 보내면 같은 요청 ID로 보내므로 두 번 실행되지 않습니다.');
+      if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
+      return {kind:'workspace',action,roomPost:{mode:'task',device:route.senior?`선임(${route.senior.label})`:target.short,requestId:postId}};
+    }
+    try{await dispatchOpsRequest({operation:'ask',fanoutId:postId,question:route.text,...(route.all?{}:{endpointIds:route.targets.map(t=>t.endpointId!)})},active,undefined,{scope,intent});}catch(error){failure=error;}
+    const page=await opsSentLedger.page({kind:'fanout',limit:REMOTE_COMMUNITY_ASKS_LIMIT});
+    const fanouts='fanouts' in page?page.fanouts:[];
+    if(failure&&!fanouts.some(f=>f.fanoutId===postId)){
+      const said=failure instanceof Error?failure.message:'묻지 못했습니다.';
+      throw new Error(opsRequestFailureOutcome(failure)==='not-sent'?`${said} 질문은 보내지 않았습니다.`
+        :`${said} 보냈는지 확인하지 못했습니다. 그대로 다시 보내면 기기마다 같은 요청 ID로 묻습니다.`);
+    }
+    if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
+    followPhoneHall(fanouts);
+    return {kind:'workspace',action,communityAsks:remoteCommunityAsks(fanouts,Date.now())};
+  }
+  if(action==='community.ask'||action==='community.asks'){
+    // 「모든 OPS에 묻기」 from the phone's 전체방 (src/remoteCommunityAsks.ts): this Mac's own fan-out — the same `ask` its
+    // 「아젠투지 대화」 window sends, written ahead on this Mac's sent ledger — and its newest fan-outs as the phone's cards. The
+    // same OPS gate as the room itself: a phone allowed one project cannot ask every OPS.
+    const ops=boundOpsProjectId();
+    if(!ops||targetId!==ops)throw new Error('아젠투지 총괄(OPS) 프로젝트를 대상으로 해야 커뮤니티를 쓸 수 있습니다.');
+    let failure:unknown=null;
+    const fanoutId=request.workspace.fanoutId;
+    if(action==='community.asks'&&fanoutId){
+      const original=await opsSentLedger.phoneRoomFanout(fanoutId,phoneRoomTaskScope(owner),Date.now());
+      if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
+      const fanouts=original?[original]:[];
+      followPhoneHall(fanouts);
+      return {kind:'workspace',action,communityAsks:remoteCommunityAsks(fanouts,Date.now())};
+    }
+    if(action==='community.ask'){
+      const question=request.workspace.question!;
+      const scope=phoneRoomTaskScope(owner);
+      const intent=createHash('sha256').update(JSON.stringify(['ask',question])).digest('hex');
+      try{await dispatchOpsRequest({operation:'ask',fanoutId,question},active,undefined,{scope,intent});}catch(error){failure=error;}
+    }
+    const page=await opsSentLedger.page({kind:'fanout',limit:REMOTE_COMMUNITY_ASKS_LIMIT});
+    const fanouts='fanouts' in page?page.fanouts:[];
+    // As the window does: a fan-out on the ledger is the answer, whatever the call said. With none, say whether anything left.
+    if(failure&&!fanouts.some(f=>f.fanoutId===fanoutId)){
+      const said=failure instanceof Error?failure.message:'모든 OPS에 묻지 못했습니다.';
+      throw new Error(opsRequestFailureOutcome(failure)==='not-sent'?`${said} 질문은 보내지 않았습니다.`
+        :`${said} 보냈는지 확인하지 못했습니다. 그대로 다시 보내면 기기마다 같은 요청 ID로 묻습니다.`);
+    }
+    if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
+    followPhoneHall(fanouts);
+    return {kind:'workspace',action,communityAsks:remoteCommunityAsks(fanouts,Date.now())};
+  }
   if(action==='community.status'||action==='community.read'||action==='community.send'){
     // 커뮤니티는 프로젝트가 아니라 이 Mac의 운영(OPS) 권한이다. 그래서 요청 대상이 OPS 프로젝트일
     // 때만 받는다 — 프로젝트 하나만 허락받은 휴대폰이 다른 아젠투지를 부를 수는 없다. 방 id와
@@ -10541,10 +14171,10 @@ async function performMobileWorkspace(request:MobileWorkspaceRequest,targetId:st
     const ops=boundOpsProjectId();
     if(!ops||targetId!==ops)throw new Error('아젠투지 총괄(OPS) 프로젝트를 대상으로 해야 커뮤니티를 쓸 수 있습니다.');
     const raw=await agentDialogueHost.communityMobile(action==='community.status'?'status':action==='community.read'?'read':'send',
-      {afterSeq:request.workspace.afterSeq,text:request.workspace.text,requestId:request.requestId})
+      {afterSeq:request.workspace.afterSeq,text:request.workspace.text,requestId:request.requestId,opsReceiverStatus:request.workspace.opsReceiverStatus,messageDeviceRefs:request.workspace.messageDeviceRefs})
       .catch((error:unknown)=>{throw new Error(error instanceof Error?error.message:'커뮤니티 요청을 처리하지 못했습니다.');});
     if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
-    return {kind:'workspace',action,community:remoteCommunityState(raw)};
+    return {kind:'workspace',action,community:remoteCommunityState(raw,{devicePlatforms:request.workspace.devicePlatforms,opsReceiverStatus:request.workspace.opsReceiverStatus,messageDeviceRefs:request.workspace.messageDeviceRefs})};
   }
   if(action==='voc.inbox'){
     // Read-only summaries of what has piled up (no absolute paths, no photo bytes). The Workroom
@@ -10563,10 +14193,30 @@ async function performMobileWorkspace(request:MobileWorkspaceRequest,targetId:st
     if((requireConnection&&!active())||realpathSync(current.cwd)!==path||currentDirectory.status!=='found'||!sameRegisteredDirectory(directory,currentDirectory))throw new Error('프로젝트 또는 모바일 권한이 변경되었습니다.');
   };
   await validate();
+  if(action===WORKROOM_REPLY_ACTION){
+    // r9, the phone's 「마지막 답만」: the latest turn's final text from the CLI's own transcript, never terminal rows.
+    if(aiTerminalService.inspectSession(request.workspace.sessionId!,targetId).cwd!==path)throw new Error('워크룸 프로젝트 경로가 변경되었습니다.');
+    const reply=workroomStructuredReplyWire(aiTerminalService.workroomLastTurnReply(request.workspace.sessionId!,targetId));
+    if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
+    return {kind:'workspace',action,reply};
+  }
+  if(isWorkroomTurnsAction(action)){
+    // r11, the phone's 「대화」: the host's own record of this session's turns (memory only), each with the answer the CLI
+    // recorded and the files it changed — never terminal rows, never a path.
+    if(aiTerminalService.inspectSession(request.workspace.sessionId!,targetId).cwd!==path)throw new Error('워크룸 프로젝트 경로가 변경되었습니다.');
+    // M3 v5: plus this Mac's time and the session's live progress (`latestOnly`: the newest turn alone, for the progress strip).
+    const sessionId=request.workspace.sessionId!,withRuntime=action!==WORKROOM_TURNS_ACTION,withActive=workroomTurnsIncludeActive(action),withPending=workroomTurnsIncludePending(action);
+    const conversation=workroomTurnsIncludeLive(action)
+      ?await aiTerminalService.workroomConversation(sessionId,targetId,withRuntime,withActive,withPending,{latestOnly:request.workspace.latestOnly===true})
+      :await aiTerminalService.workroomConversation(sessionId,targetId,withRuntime,withActive,withPending);
+    if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
+    return {kind:'workspace',action,conversation};
+  }
   if(action==='workroom.effort'){
     // 「에포트 자동」 (w16): this Mac's setting and, with a session of this project, its record. A phone holding the project
     // may change it; another community Mac's request never carries `set` (its executor refuses it before this point).
-    const effort=aiTerminalService.workspaceEffort({targetId,...(request.workspace.sessionId!==undefined?{sessionId:request.workspace.sessionId}:{}),...(request.workspace.set!==undefined?{set:request.workspace.set}:{}),...(request.workspace.mode!==undefined?{mode:request.workspace.mode}:{}),...(request.workspace.effortModes?{effortModes:true as const}:{}),...(request.workspace.effortExtended?{effortExtended:true as const}:{})});
+    // 「더 올리기」 rides the same action behind its own opt-in flag (`effortRaise`): it is part of the same setting.
+    const effort=aiTerminalService.workspaceEffort({targetId,...(request.workspace.sessionId!==undefined?{sessionId:request.workspace.sessionId}:{}),...(request.workspace.set!==undefined?{set:request.workspace.set}:{}),...(request.workspace.mode!==undefined?{mode:request.workspace.mode}:{}),...(request.workspace.effortModes?{effortModes:true as const}:{}),...(request.workspace.effortExtended?{effortExtended:true as const}:{}),...(request.workspace.effortTransition?{effortTransition:true as const}:{}),...(request.workspace.effortRaise?{effortRaise:true as const}:{}),...(request.workspace.raise!==undefined?{raise:request.workspace.raise}:{})});
     if(!active())throw new Error('모바일 작업 권한이 변경되었습니다.');
     return {kind:'workspace',action,effort};
   }
@@ -10575,7 +14225,10 @@ async function performMobileWorkspace(request:MobileWorkspaceRequest,targetId:st
     return withManagedWorkspaceLease(path,'mobile worktree cleanup',async()=>{await validate();return {kind:'workspace',action,cleanup:action==='worktree.review'?await mobileWorktreeCleanup.review(owner,targetId,path):await mobileWorktreeCleanup.remove(owner,targetId,path,request.workspace.reviewToken!)};});
   }
   if(action==='said.list'||action==='said.read'){
-    const page=await listRegisteredWhatISaid({folderPath:path,query:request.workspace.query,beforeSeq:request.workspace.beforeSeq,limit:3});
+    // A short cloud page (hidden host envelopes) reads on, bounded, so the phone never says 「찾은 발언이 없습니다」 above
+    // words that wait on the next page (src/whatISaidMobilePage.ts). said.read assembles the same page to find its row.
+    const assembled=await readMobileWhatISaidPage(input=>listRegisteredWhatISaid({folderPath:path,query:request.workspace.query,...input}),request.workspace.beforeSeq);
+    const page={...assembled.first,items:assembled.items,hasMore:assembled.hasMore,nextBeforeSeq:assembled.nextBeforeSeq,scan:{complete:assembled.scanComplete}};
     await validate();
     const entries=action==='said.read'?page.items.filter(item=>item.id===request.workspace.recordId):page.items;
     if(action==='said.read'&&entries.length!==1)throw new Error('발언이 변경되었거나 삭제되었습니다. 목록을 새로고침하세요.');
@@ -10612,9 +14265,20 @@ async function performMobileWorkspace(request:MobileWorkspaceRequest,targetId:st
         }
       }
     }catch{/* No proven exact binding or receipt: never infer a save from context usage. */}
+    let compaction:ReturnType<AiTerminalService['automaticCompactionOutcome']>;
+    if(action==='workroom.status'){
+      await validate();
+      const currentProviderId=workroomConversationService.verifiedProviderId(workroomSession!.id,targetId);
+      try{compaction=aiTerminalService.workroomAutomaticCompactionOutcome(workroomSession!.id,targetId,currentProviderId);}
+      catch{/* An unreadable receipt cannot confirm an outcome. */}
+    }
+    const memoryReads=access?.localMemorySources?aiTerminalService.memoryReads(workroomSession!.id,targetId):[];
     return {kind:'workspace' as const,action,workroom:{sessionId:workroomSession!.id,initialized:current.exists&&!!current.config,lastSavedAt:savedAt,
       context:claudeWorkroomContext(workroomSession!,snapshot),
-      save:withWorkroomAutomaticSaveMessage({requestId:receipt?saveId!:null,...(receipt?.result??{state:saveId?'not-admitted':'idle',localSaved:false,backupSaved:false,message:saveId?'이 요청 ID의 저장 접수 기록이 없습니다. 같은 요청 ID로 다시 시도할 수 있습니다.':''})},automaticSaves)}};
+      ...(memoryReads.length?{memoryReads}:{}),
+      ...(access?.localMemorySources&&workroomSession?.deliveredProjectMemory&&workroomSession.deliveredProjectMemory.memoryId===current.config?.memoryId
+        ?{projectMemorySources:workroomSession.deliveredProjectMemory.titles}:{}),
+      save:withWorkroomAutomaticSaveMessage({requestId:receipt?saveId!:null,...(receipt?.result??{state:saveId?'not-admitted':'idle',localSaved:false,backupSaved:false,message:saveId?'이 요청 ID의 저장 접수 기록이 없습니다. 같은 요청 ID로 다시 시도할 수 있습니다.':''})},automaticSaves,compaction)}};
   };
   if(action==='workroom.status')return workroomStatus();
   if(action==='memory.status')return {kind:'workspace',action,memory:mobileWorkspaceJobs.status(owner,targetId)};
@@ -11153,6 +14817,10 @@ function isRemoteControlManagementOrigin(origin: string | null): boolean {
 function isRemoteControlManagementRequest(req: Request, origin: string | null): boolean {
   if (!isRemoteControlManagementOrigin(origin)) return false;
   if (!IS_BUNDLED_API_SIDECAR) return true;
+  return hasRemoteControlManagementCapability(req);
+}
+
+function hasRemoteControlManagementCapability(req: Request): boolean {
   const received = req.headers.get('x-agentstoz-remote-control-capability');
   if (!REMOTE_CONTROL_MANAGEMENT_CAPABILITY || !received || !/^[0-9a-f]{64}$/.test(received)) return false;
   const expectedBytes = Buffer.from(REMOTE_CONTROL_MANAGEMENT_CAPABILITY, 'hex');
@@ -11176,22 +14844,36 @@ process.once('exit',()=>{void browserContextHost.dispose();});
 const AGENT_RUNTIME_TASK_ID_PATH_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
 function isAllowedAgentRuntimeManagementRoute(method: string, url: URL): boolean {
+  if(url.pathname===AUTOMATIC_ERROR_REPORT_PATH)return method==='POST'&&!url.href.includes('?');
+  if(url.pathname===MAIL_ACCOUNTS_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
+  if(url.pathname===ACCOUNT_VAULT_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
   if(url.pathname===REMOTE_TEAMS_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
   if(url.pathname===DESKTOP_EFFORT_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
+  if(url.pathname===COMMUNITY_ANCHOR_ROUTE)return method==='POST'&&url.search===''&&!url.href.includes('?');
+  if(url.pathname===AGENT_INSTRUCTIONS_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
+  if(url.pathname===MODEL_AUTO_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
+  if(url.pathname===EXTERNAL_AI_PATH||url.pathname===EXTERNAL_AI_OWNER_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
   if(url.pathname===WORKROOM_SCHEDULE_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
+  if(url.pathname===DESKTOP_AUTOMATIONS_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
+  if(url.pathname===PROGRAM_PROFILE_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
   if(url.pathname===WEEKLY_USAGE_PATH)return method==='POST'&&url.search==='';
   if(url.pathname===COMPUTER_USE_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
   if(url.pathname===WORKROOM_BROWSER_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
   if(url.pathname===BROWSER_CONTEXT_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
   if(url.pathname===PROJECT_STATE_PATH)return method==='POST'&&url.search===''&&!url.href.includes('?');
-  if(url.pathname===PLATFORM_CLI_PATH)return method==='POST'&&url.search==='';
+  if(url.pathname===PLATFORM_CLI_PATH||url.pathname===TOOL_SETUP_PATH)return method==='POST'&&url.search==='';
+  if(url.pathname===USER_MCP_PATH)return method==='POST'&&!url.href.includes('?');
   if(url.pathname===VOICE_ENDPOINT)return method==='POST'&&url.search==='';
+  if(url.pathname===PHONE_PILOT_PATH)return method==='POST'&&!url.href.includes('?');
+  if(url.pathname===BEEPER_ENDPOINT)return method==='POST'&&url.search==='';
   if(url.pathname===TESTER_ENDPOINT)return method==='POST'&&url.search==='';
   if(url.pathname===WORKROOM_APP_DISPATCH_PATH)return method==='POST'&&url.search==='';
+  if(url.pathname===EXTERNAL_PROVIDER_APPS_PATH)return method==='POST'&&!url.href.includes('?');
+  if(url.pathname===WORKROOM_START_FROM_PATH)return method==='POST'&&url.search==='';
   if(url.pathname===WORKROOM_HISTORY_PATH)return method==='POST'&&url.search==='';
   if(url.pathname===CORRECTION_OUTCOMES_PATH)return method==='POST'&&url.search==='';
   if(url.pathname===MEMORY_SAVE_NOTICE_RECOVERY_PATH)return method==='POST'&&url.search==='';
-  if (url.pathname === CONTEXT_SESSION_COMMAND_PATH || url.pathname === GEMINI_VOICE_SETTINGS_PATH || url.pathname === AI_TERMINAL_PREFIX || url.pathname === AI_TERMINAL_PREFIX+'/access' || url.pathname === AI_TERMINAL_PREFIX+'/accounts' || url.pathname === AI_TERMINAL_PREFIX+'/memory' || url.pathname === AI_TERMINAL_PREFIX+WORKROOM_IMAGE_ENDPOINT_SUFFIX || url.pathname === '/api/agent-runtime/helpdesk' || url.pathname === HELPDESK_ASSIST_PATH || url.pathname === '/api/agent-runtime/quick-labels' || url.pathname === WORKROOM_TEAM_PANEL_PATH || url.pathname === HERMES_VARIANTS_PATH || url.pathname === '/api/agent-runtime/cs-duty') return method === 'POST' && url.search === '';
+  if (url.pathname === CONTEXT_SESSION_COMMAND_PATH || url.pathname === GEMINI_VOICE_SETTINGS_PATH || url.pathname === AI_TERMINAL_PREFIX || url.pathname === AI_TERMINAL_PREFIX+'/access' || url.pathname === AI_TERMINAL_PREFIX+'/accounts' || url.pathname === AI_TERMINAL_PREFIX+'/memory' || url.pathname === AI_TERMINAL_PREFIX+WORKROOM_IMAGE_ENDPOINT_SUFFIX || url.pathname === '/api/agent-runtime/helpdesk' || url.pathname === HELPDESK_ASSIST_PATH || url.pathname === '/api/agent-runtime/quick-labels' || url.pathname === WORKROOM_TEAM_PANEL_PATH || url.pathname === HERMES_VARIANTS_PATH || url.pathname === HERMES_SIGN_IN_PATH || url.pathname === GENERIC_AGENT_CLI_CHOICES_PATH || url.pathname === '/api/agent-runtime/cs-duty') return method === 'POST' && url.search === '';
   if (url.pathname === `${AGENT_RUNTIME_HTTP_PREFIX}/targets`) {
     return method === 'GET' && (url.search === '' || url.search === '?productUses=1');
   }
@@ -11303,6 +14985,19 @@ function desktopPairingSupabaseConfig(): { url: string; anonKey: string } | null
   } catch {
     return null;
   }
+}
+
+/**
+ * The app workspace a Screen-registered phone may fetch over the Screen Workroom channel (`workspace.query`, 2026-12-17):
+ * the same public values as the phone-connection QR — the portal origin its QRs name (the internet host's, else this Mac's
+ * own web portal, else the public default) and `desktopPairingSupabaseConfig`. Null when there is no public project.
+ */
+function screenWorkroomAppWorkspaceConfig(): { portalOrigin: string; supabaseUrl: string; anonKey: string } | null {
+  const supabase = desktopPairingSupabaseConfig();
+  if (!supabase) return null;
+  let portalOrigin: string | null = null;
+  try { portalOrigin = normalizeHttpsExactOrigin(readRemoteControlHostRecord(APP_DATA_DIR)?.controllerOrigin); } catch { portalOrigin = null; }
+  return { portalOrigin: portalOrigin ?? suggestedInternetControllerOrigin() ?? DEFAULT_REMOTE_CONTROLLER_ORIGIN, supabaseUrl: supabase.url, anonKey: supabase.anonKey };
 }
 
 async function readOnboardingSyncEvidence(portal: Record<string, unknown>): Promise<{
@@ -11641,6 +15336,7 @@ function registeredDiscoveryGitMetadataStamp(folderPath: string, stableDirectory
 async function discoverRegisteredGitWorktrees(
   requestedCursor: number,
   registeredRowsOverride?: readonly RegisteredAgentRuntimeTargetCandidate[],
+  projectFamilyId?: string,
 ): Promise<RegisteredWorktreeDiscoveryResult> {
   const cursor = Number.isInteger(requestedCursor) && requestedCursor >= 0 ? requestedCursor : 0;
   const ports = registeredRowsOverride
@@ -11695,9 +15391,10 @@ async function discoverRegisteredGitWorktrees(
   }
   const candidates = [...byFolder.values()].sort((left, right) => left.index - right.index);
   const registeredProjectIds = candidates.map(candidate => candidate.id);
-  const start = cursor < candidates.length ? cursor : 0;
-  const page = candidates.slice(start, start + REGISTERED_WORKTREE_DISCOVERY_PAGE_SIZE);
-  const nextCursor = start + page.length < candidates.length ? start + page.length : null;
+  const inScope = projectFamilyId ? candidates.filter(candidate => candidate.id === projectFamilyId) : candidates;
+  const start = cursor < inScope.length ? cursor : 0;
+  const page = inScope.slice(start, start + REGISTERED_WORKTREE_DISCOVERY_PAGE_SIZE);
+  const nextCursor = start + page.length < inScope.length ? start + page.length : null;
   const repositorySignature = createHash('sha256');
   const unavailableMetadata=new Set<string>();
   repositorySignature.update(registeredDiscoveryStatStamp(GIT_PATH)).update('\0');
@@ -11715,7 +15412,7 @@ async function discoverRegisteredGitWorktrees(
   const registrySignature = registeredRowsOverride
     ? `agent-runtime:${agentRuntimeRegistrationAuthoritySignature()}`
     : registeredDiscoveryPortsSignature();
-  const cacheKey = `${registrySignature}:${start}`;
+  const cacheKey = projectFamilyId ? `${registrySignature}:project:${projectFamilyId}:${start}` : `${registrySignature}:${start}`;
   const metadataSignature = repositorySignature.digest('hex');
   const cached = registeredWorktreeDiscoveryCache.get(cacheKey, metadataSignature);
   if (cached) {
@@ -11848,7 +15545,7 @@ async function discoverRegisteredGitWorktrees(
       registeredProjectIds,
       failedProjectIds: [...failedProjectIds],
       nextCursor,
-      truncated: candidates.length > REGISTERED_WORKTREE_DISCOVERY_PAGE_SIZE,
+      truncated: inScope.length > REGISTERED_WORKTREE_DISCOVERY_PAGE_SIZE,
     };
     registeredWorktreeDiscoveryCache.set(cacheKey, metadataSignature, result, Date.now(), Boolean(partial));
     return result;
@@ -12958,6 +16655,7 @@ async function captureRegisteredWhatISaid(
       promptOrigin: (text, recordedAt, delivery) => whatISaidPromptOrigins.classify(text, recordedAt, delivery),
       additionalClaudeProjectsDirs:cliAccountManager.transcriptDirectories('claude'),
       additionalCodexSessionsDirs:cliAccountManager.transcriptDirectories('codex'),
+      includeAntigravity: await whatISaidAntigravityCaptureAllowed(),
       ...(options.backfill === true ? { backfill: true } : {}),
       ...(options.backfill === true && options.backfillContinuation === true ? { backfillContinuation: true } : {}),
       ...(options.scanDeadlineAt !== undefined ? { scanDeadlineAt: options.scanDeadlineAt } : {}),
@@ -13136,7 +16834,7 @@ async function syncRegisteredWhatISaid(input: {
         // A started push confirmed the upload applies. One that never started
         // says "unfinished" only when that is known without the network.
         const uploadIncomplete = !remoteError && (remote
-          ? remote.attempted && remote.complete === false
+          ? remote.attempted && remote.complete === false && remote.heldBack !== true
           : whatISaidUnstartedUploadPending({
             remoteConfigured: !whatISaidLocalOnlyConfiguration() && whatISaidDeviceIdentity().deviceId !== null,
             excludedMemoryIds: whatISaidRemoteExclusionsCache.peek() ?? null,
@@ -13151,10 +16849,14 @@ async function syncRegisteredWhatISaid(input: {
           incomplete: !outcome.complete,
           budgetInsufficient: captured.minimumBudgetInsufficient === true,
           verificationUncertain: captured.verificationUncertain === true,
-          ...(!outcome.complete ? { code: outcome.code } : remoteError ? { code: 'WHAT_I_SAID_REMOTE_PUSH_FAILED' } : {}),
+          ...(!outcome.complete ? { code: outcome.code } : remoteError ? { code: 'WHAT_I_SAID_REMOTE_PUSH_FAILED' }
+            : remote?.heldBack ? { code: 'WHAT_I_SAID_REMOTE_AGENT_UNSUPPORTED' } : {}),
           ...(remoteError ? { remoteError } : {}),
           ...(uploadIncomplete ? { uploadIncomplete: true } : {}),
-          error: [remoteError, outcome.complete ? null : outcome.error].filter(Boolean).join(' ') || null,
+          error: [remoteError, outcome.complete ? null : outcome.error,
+            outcome.complete && !remoteError && remote?.heldBack
+              ? 'Supabase가 아직 Antigravity 기록을 받지 않아 그 앞까지만 올렸습니다. 데이터베이스 업데이트 SQL을 적용하면 이어서 올립니다.'
+              : null].filter(Boolean).join(' ') || null,
         };
       } catch (error: any) {
         return {
@@ -13271,7 +16973,7 @@ function consumeWhatISaidFeedChallenge(
   return expiresAt !== undefined && expiresAt > now ? challenge : null;
 }
 
-type WhatISaidListAgent = 'claude' | 'codex' | null;
+type WhatISaidListAgent = WhatISaidAgent | null;
 type WhatISaidListOrigin = 'human' | 'agentstoz' | 'unknown' | null;
 
 interface WhatISaidListFilter {
@@ -13284,7 +16986,7 @@ interface WhatISaidLocalListItem {
   id: string;
   seq: string;
   recordedAt: string;
-  agent: 'claude' | 'codex';
+  agent: WhatISaidAgent;
   projectId: string;
   projectName: string;
   memoryId: string;
@@ -13327,12 +17029,25 @@ function whatISaidListLimit(value: unknown): number {
   return Number(value);
 }
 
+/**
+ * How many shared-library rows one cloud read may look at to fill a page of `limit` rows. Omitted, it is `limit` (the
+ * desktop panel and the MCP history walk read exactly as before). The phone asks for more than it shows, so a hidden
+ * host envelope no longer costs it a second round trip to the cloud (src/whatISaidMobilePage.ts).
+ */
+function whatISaidListScanRows(value: unknown, limit: number): number {
+  if (value === undefined || value === null) return limit;
+  if (!Number.isInteger(value) || Number(value) < limit || Number(value) > WHAT_I_SAID_LOCAL_LIST_LIMIT) {
+    throw whatISaidRequestError('WHAT_I_SAID_LIMIT_INVALID', '한 번에 살펴볼 개수는 목록 개수 이상 100개 이하여야 합니다.');
+  }
+  return Number(value);
+}
+
 function whatISaidListFilter(query: unknown, agent: unknown, origin: unknown): WhatISaidListFilter {
   const normalizedQuery = typeof query === 'string' ? query.trim().normalize('NFKC') : '';
   if (Buffer.byteLength(normalizedQuery, 'utf8') > 1_024) {
     throw whatISaidRequestError('WHAT_I_SAID_QUERY_INVALID', '검색어가 너무 깁니다.');
   }
-  if (agent !== undefined && agent !== null && agent !== '' && agent !== 'claude' && agent !== 'codex') {
+  if (agent !== undefined && agent !== null && agent !== '' && !(WHAT_I_SAID_AGENTS as readonly unknown[]).includes(agent)) {
     throw whatISaidRequestError('WHAT_I_SAID_AGENT_INVALID', '에이전트 필터가 올바르지 않습니다.');
   }
   if (origin !== undefined && origin !== null && origin !== ''
@@ -13341,7 +17056,7 @@ function whatISaidListFilter(query: unknown, agent: unknown, origin: unknown): W
   }
   return {
     query: normalizedQuery.toLocaleLowerCase(),
-    agent: agent === 'claude' || agent === 'codex' ? agent : null,
+    agent: (WHAT_I_SAID_AGENTS as readonly unknown[]).includes(agent) ? agent as WhatISaidAgent : null,
     origin: origin === 'human' || origin === 'agentstoz' || origin === 'unknown' ? origin : null,
   };
 }
@@ -13456,11 +17171,14 @@ function isMissingWhatISaidPromptOriginColumn(error: any): boolean {
 async function listRemoteWhatISaid(input: {
   projects: Array<{ id: string; name: string; location: { memoryId: string } }>;
   query: string;
-  agent: 'claude' | 'codex' | null;
+  agent: WhatISaidAgent | null;
   origin: WhatISaidListOrigin;
   beforeSeq: unknown;
   limit: number;
+  /** Rows one read may look at to fill `limit` listable rows (whatISaidListScanRows); `limit` when omitted. */
+  scanRows?: number;
 }) {
+  const scanRows = Math.max(input.limit, input.scanRows ?? input.limit);
   const sb = await whatISaidRemoteClient();
   if (!sb) throw whatISaidRequestError('WHAT_I_SAID_REMOTE_UNAVAILABLE', 'Supabase 프롬프트 저장소에 연결하지 못했습니다.', 503);
   const excluded = await readWhatISaidRemoteExclusions();
@@ -13472,6 +17190,18 @@ async function listRemoteWhatISaid(input: {
   const byMemoryId = new Map(projects.map(project => [project.location.memoryId, project]));
   const beforeFeedSeq = parseWhatISaidRemoteCursor(input.beforeSeq);
 
+  // A cloud that predates Antigravity refuses that filter outright, and it cannot hold such rows either:
+  // the answer is an empty page, not a failed library.
+  if (input.agent === 'antigravity') {
+    let agents: ReadonlySet<string>;
+    try { agents = await readWhatISaidRemoteAgents(sb); } catch (error: any) {
+      throw whatISaidRequestError('WHAT_I_SAID_REMOTE_LIST_FAILED', error?.message ?? 'Supabase 프롬프트를 조회하지 못했습니다.', 503);
+    }
+    if (!agents.has('antigravity')) {
+      return { items: [], nextBeforeSeq: null, hasMore: false, scan: null, source: 'supabase' as const };
+    }
+  }
+
   let rows: unknown[] | null = null;
   let hasMore = false;
   let scannedBeforeSeq = beforeFeedSeq;
@@ -13482,11 +17212,11 @@ async function listRemoteWhatISaid(input: {
     p_agent: input.agent,
     p_prompt_origin: input.origin,
     p_before_feed_seq: beforeFeedSeq,
-    p_limit: input.limit,
+    p_limit: scanRows,
   });
   if (!rpc.error && Array.isArray(rpc.data)) {
     rows = rpc.data;
-    hasMore = rpc.data.length > input.limit;
+    hasMore = rpc.data.length > scanRows;
   } else if (!isMissingWhatISaidRemoteListRpc(rpc.error)) {
     throw whatISaidRequestError(
       'WHAT_I_SAID_REMOTE_LIST_FAILED',
@@ -13504,7 +17234,7 @@ async function listRemoteWhatISaid(input: {
     let cursor = beforeFeedSeq;
     let scanned = 0;
     const matches: NonNullable<ReturnType<typeof normalizeWhatISaidRemotePromptRow>>[] = [];
-    while (matches.length < input.limit + 1 && scanned < WHAT_I_SAID_REMOTE_SCAN_LIMIT) {
+    while (matches.length < scanRows + 1 && scanned < WHAT_I_SAID_REMOTE_SCAN_LIMIT) {
       const cursorBeforePage = cursor;
       const pageLimit = Math.min(500, WHAT_I_SAID_REMOTE_SCAN_LIMIT - scanned);
       const readPage = async (includeOrigin: boolean) => {
@@ -13558,17 +17288,17 @@ async function listRemoteWhatISaid(input: {
           continue;
         }
         if (row.body !== null && whatISaidTextMatches(row.body, input.query)) matches.push(row);
-        if (matches.length >= input.limit + 1) break;
+        if (matches.length >= scanRows + 1) break;
       }
       if (cursor === cursorBeforePage) {
         hasMore = false;
         break;
       }
       hasMore = page.data.length === pageLimit;
-      if (!hasMore || matches.length >= input.limit + 1) break;
+      if (!hasMore || matches.length >= scanRows + 1) break;
     }
     rows = matches;
-    hasMore = matches.length > input.limit || hasMore;
+    hasMore = matches.length > scanRows || hasMore;
   }
 
   for (const value of rows ?? []) {
@@ -13576,31 +17306,46 @@ async function listRemoteWhatISaid(input: {
     if (row) normalizedRows.push(row);
     else unreadable += 1;
   }
-  const visible = normalizedRows.slice(0, input.limit);
-  const last = visible.at(-1);
-  const nextFeedSeq = hasMore
-    ? (last ? String(last.feed_seq) : scannedBeforeSeq)
-    : null;
+  const listed = (row: (typeof normalizedRows)[number]) => {
+    // A host envelope uploaded before the collector skipped it stays in the cloud and is never listed
+    // (src/whatISaidHostEnvelope.ts); the cursor below still moves past it.
+    if (row.body === null || isWhatISaidHostEnvelope(row.body)) return null;
+    const project = byMemoryId.get(row.memory_id);
+    if (!project) return null;
+    return {
+      id: row.id,
+      seq: String(row.feed_seq),
+      recordedAt: row.recorded_at,
+      agent: row.agent,
+      projectId: project.id,
+      memoryId: row.memory_id,
+      projectName: row.project_name ?? project.name,
+      text: row.body,
+      deviceId: row.device_id,
+      deviceName: row.device_name,
+      promptOrigin: row.prompt_origin,
+      storage: 'supabase' as const,
+    };
+  };
+  // Hidden rows are dropped before the page is cut, so a page of `limit` stays full while the read looked at enough
+  // rows (`scanRows`). The page ends at the last row it took: a row left after the cut is read again from that cursor,
+  // never skipped. With `scanRows === limit` this is the old page exactly (every scanned row is taken).
+  const scanned = normalizedRows.slice(0, scanRows);
+  const items: NonNullable<ReturnType<typeof listed>>[] = [];
+  let taken = 0;
+  while (taken < scanned.length && items.length < input.limit) {
+    const item = listed(scanned[taken]!);
+    taken += 1;
+    if (item) items.push(item);
+  }
+  const rest = scanned.slice(taken);
+  const nextFeedSeq = rest.some(row => listed(row) !== null)
+    ? String(scanned[taken - 1]!.feed_seq)
+    : hasMore
+      ? (scanned.at(-1) ? String(scanned.at(-1)!.feed_seq) : scannedBeforeSeq)
+      : null;
   return {
-    items: visible.flatMap(row => {
-      if (row.body === null) return [];
-      const project = byMemoryId.get(row.memory_id);
-      if (!project) return [];
-      return [{
-        id: row.id,
-        seq: String(row.feed_seq),
-        recordedAt: row.recorded_at,
-        agent: row.agent,
-        projectId: project.id,
-        memoryId: row.memory_id,
-        projectName: row.project_name ?? project.name,
-        text: row.body,
-        deviceId: row.device_id,
-        deviceName: row.device_name,
-        promptOrigin: row.prompt_origin,
-        storage: 'supabase' as const,
-      }];
-    }),
+    items,
     nextBeforeSeq: encodeWhatISaidRemoteCursor(nextFeedSeq),
     hasMore: nextFeedSeq !== null,
     scan: { complete: unreadable === 0, unreadable, withheld: 0 },
@@ -13634,6 +17379,8 @@ function whatISaidScanSummary(projects: readonly ResolvedWhatISaidProject[]) {
       projectRoot: project.location.projectRoot,
       additionalClaudeProjectsDirs: cliAccountManager.transcriptDirectories('claude'),
       additionalCodexSessionsDirs: cliAccountManager.transcriptDirectories('codex'),
+      // The same decision the last collection made, from cache: a receipt names the sources it read.
+      includeAntigravity: whatISaidAntigravityCaptureAllowedCached(),
     }) });
     if (!scan) { unknown = true; continue; }
     found = true;
@@ -13733,7 +17480,9 @@ function listWhatISaidProjectMatches(input: {
       scanned += page.items.length;
       scannedBeforeSeq = page.items.at(-1)?.seq ?? scannedBeforeSeq;
       for (const entry of page.items) {
-        if (!whatISaidEntryMatches(entry, input.filter)) continue;
+        // A host envelope stored before the collector skipped it (a task notification, injected context) is not
+        // something the person said: it is left in the store and never listed.
+        if (isWhatISaidHostEnvelope(entry.text) || !whatISaidEntryMatches(entry, input.filter)) continue;
         items.push({
           id: entry.id,
           seq: entry.seq,
@@ -13769,9 +17518,12 @@ async function listRegisteredWhatISaid(input: {
   origin?: unknown;
   beforeSeq?: unknown;
   limit?: unknown;
+  /** Shared-library rows one cloud read may look at to fill `limit` (whatISaidListScanRows). */
+  scanRows?: unknown;
   source?: unknown;
 }) {
   const limit = whatISaidListLimit(input.limit);
+  const scanRows = whatISaidListScanRows(input.scanRows, limit);
   const filter = whatISaidListFilter(input.query, input.agent, input.origin);
   const mode = whatISaidListSourceMode(input.source);
   if (input.memoryIds !== undefined && input.folderPath !== undefined) {
@@ -13868,6 +17620,7 @@ async function listRegisteredWhatISaid(input: {
       origin: filter.origin,
       beforeSeq: input.beforeSeq,
       limit,
+      scanRows,
     });
     whatISaidRemoteBreaker.recordSuccess();
     return { ...page, capture, remoteDegraded: false, remoteRetryAt: null };
@@ -14031,7 +17784,9 @@ function scheduleWhatISaidCaptureFollowUp(folderPath: string): void {
   (timer as any).unref?.();
 }
 
+const EXTERNAL_OPS_MANAGEMENT_PATH = '/api/remote-control/external-ops-mcp';
 const REMOTE_CONTROL_MANAGEMENT_PATHS = new Set([
+  EXTERNAL_OPS_MANAGEMENT_PATH,
   '/api/remote-control/codex-new/review',
   '/api/remote-control/codex-new/resolve',
   '/api/remote-control/status',
@@ -14047,6 +17802,17 @@ const REMOTE_CONTROL_MANAGEMENT_PATHS = new Set([
   '/api/remote-control/internet/sessions/scopes',
   '/api/remote-control/internet/sessions/revoke',
   '/api/remote-control/internet/disable',
+  '/api/remote-control/internet/workroom-peer-approval',
+  // 화면 등록으로 여는 워크룸: the dialog's read (C6), 「끊기」 and scope save (C7), the SAS default mirror. Mirrored in lib.rs.
+  SCREEN_WORKROOM_PATHS.status,
+  SCREEN_WORKROOM_PATHS.disconnect,
+  SCREEN_WORKROOM_PATHS.scope,
+  SCREEN_WORKROOM_PATHS.defaultScope,
+  // 결재할 휴대폰 (2026-12-11): read/remove, and the add only the app's Touch ID command reaches with its proof. Mirrored in lib.rs.
+  CROSS_DEVICE_APPROVER_PATHS.review,
+  CROSS_DEVICE_APPROVER_PATHS.add,
+  // 다른 Mac의 AI가 이 iPhone 조작 (2026-12-17): the person's switch, its indicator and 「멈추기」. Mirrored in lib.rs.
+  IOS_REMOTE_MANAGEMENT_PATH,
 ]);
 const REMOTE_CONTROL_MANAGEMENT_BODY_MAX_BYTES = 4 * 1024;
 const REMOTE_CONTROL_SESSION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
@@ -14055,6 +17821,236 @@ const REMOTE_CONTROL_INTERNET_SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-
 let remoteControlLanServer: RemoteControlLanServer | null = null;
 let remoteControlInternetAgent: RemoteControlInternetAgent | null = null;
 let remoteControlInternetTransitioning = false;
+let internetWorkroomPeerSettings: WorkroomPeerApprovalSettings | null = null;
+
+function internetApprovalRegistration(sessionId: string) {
+  const row = remoteControlInternetAgent?.status().sessions.find(session =>
+    session.sessionId === sessionId && session.approvalState === 'approved' && Date.parse(session.expiresAt) > Date.now());
+  if (!row) return null;
+  const name = row.controllerName.replace(/[\p{Cc}\p{Cf}]/gu, '').trim() || '승인 기기';
+  return { name: Array.from(name).slice(0, 50).join(''), actor: {
+    controllerSessionId: row.sessionId, requesterDeviceId: row.controllerId,
+    requesterKeyFingerprint: Buffer.from(row.controllerKeyFingerprint, 'base64url').toString('hex'),
+  } };
+}
+
+const macWorkroomApproval = new WorkroomMacPeerApproval(APP_DATA_DIR, () => internetWorkroomPeerForward);
+const internetWorkroomPeerForward: WorkroomPeerApprovalForward | undefined = appOwnerKey && communityControlTransport && communityComponentIdentity ? new WorkroomPeerApprovalForward({
+  ticketKey: () => remoteControlInternetTransitioning ? null : remoteControlInternetAgent?.workroomApprovalTicketKey() ?? null,
+  local: () => agentDialogueHost.controlSource(),
+  directory: async () => {
+    const { inside, deviceId, devices } = await agentDialogueHost.controlDevices();
+    if (!inside || !devices.length) return [];
+    const context = await communityComponentIdentity.context();
+    const macs = devices.filter(device => device.platform !== 'win32');
+    const authorized = await communityControlTransport.authorizedOpsPeers(context.profileId, deviceId, macs.map(device => device.deviceId));
+    return macs.filter(device => authorized.has(device.deviceId)).map(device => ({
+      deviceId: device.deviceId, endpointId: device.endpointId, name: device.displayName, ref: communityDeviceRef(device.endpointId),
+    }));
+  },
+  call: (device, payload, timeout) => agentDialogueHost.controlCall(device.endpointId, payload, timeout, { expectedTargetDeviceId: device.deviceId }),
+  mac: VIEWER_WORKROOM_CAPABILITY ? {
+    keyRegistered: (deviceId, fingerprint) => macWorkroomApproval.keyRegistered(deviceId, fingerprint),
+    ticketKey: () => macWorkroomApproval.ticketKey(),
+  } : undefined,
+  ownRegistration: actor => {
+    const current = internetApprovalRegistration(actor.controllerSessionId);
+    return current?.actor.requesterDeviceId === actor.requesterDeviceId &&
+      current.actor.requesterKeyFingerprint === actor.requesterKeyFingerprint ? current.name : null;
+  },
+  settings: () => internetWorkroomPeerSettings && !remoteControlInternetTransitioning &&
+    remoteControlInternetAgent?.record()?.hostId === internetWorkroomPeerSettings.hostId ? internetWorkroomPeerSettings : null,
+}) : undefined;
+
+const workroomPeerApprovalRoutes = internetWorkroomPeerForward?.routes.bind(internetWorkroomPeerForward);
+const forwardWorkroomPeerApproval: CreateRemoteControlInternetAgentOptions['forwardWorkroomPeerApproval'] =
+  internetWorkroomPeerForward?.forward.bind(internetWorkroomPeerForward);
+
+// Cross-device approval for the Screen-registered Workroom (2026-12-17, src/screenWorkroomPeer.ts): the opens waiting on a
+// live Screen connection, and the approver list that lives with the internet remote control settings below.
+const screenWorkroomPeerRegistry = new ScreenWorkroomPeerRegistry();
+const currentInternetWorkroomPeerSettings = () => internetWorkroomPeerSettings && !remoteControlInternetTransitioning &&
+  remoteControlInternetAgent?.record()?.hostId === internetWorkroomPeerSettings.hostId ? internetWorkroomPeerSettings : null;
+
+const createInternetWorkroomPeerApproval: NonNullable<CreateRemoteControlInternetAgentOptions['createWorkroomPeerApproval']> = (hostId, active) => {
+  internetWorkroomPeerSettings = null;
+  if (process.platform !== 'darwin') return null;
+  try {
+    const settings = new WorkroomPeerApprovalSettings(APP_DATA_DIR, hostId, {
+      active,
+      registration: internetApprovalRegistration,
+      guestAvailable: internetWorkroomPeerForward?.available.bind(internetWorkroomPeerForward),
+      screenRequest: open => screenWorkroomPeerRegistry.label(open),
+      room: (actor, sessionId) => {
+        const binding = remoteTerminalBinding('internet:' + actor.controllerSessionId);
+        const room = aiTerminalService.runningSession(sessionId);
+        if (!binding || !room || room.state !== 'running' || binding.controllerId !== 'internet:' + actor.requesterDeviceId) return null;
+        const grant = remoteTerminalGrantStore.current(binding.hostId, binding.controllerId);
+        if (!remoteTerminalGrantValid(grant, binding) || !remoteTerminalGrantAllowsTarget(grant, room.targetId)) return null;
+        return `${room.agent} 워크룸 · ${room.id.slice(0, 8)}`;
+      },
+    });
+    internetWorkroomPeerSettings = settings;
+    return settings.relay;
+  } catch {
+    console.warn('[RemoteControl] 워크룸 재인증 승인 설정을 열지 못했습니다.');
+    return null;
+  }
+};
+
+// 화면 등록으로 여는 워크룸 (C6, docs/claude/screen-workroom.md). A second, memory-only agent over the in-memory relay, reached
+// only through the WS listener on private addresses; it runs while the Screen capability exists and a phone row is switched
+// on, independent of the LAN QR switch. Pause and hold are Mac-wide facts, so the owner-less gateways check `macGate()`.
+const screenWorkroomOpenedBanner = new ScreenWorkroomOpenedBanner();
+function screenWorkroomCheck(readAllowed: boolean): () => void {
+  return () => {
+    const gate = screenWorkroomHost?.macGate() ?? 'paused';
+    if (gate === 'paused') throw new Error(SCREEN_WORKROOM_PAUSED_TEXT);
+    if (gate === 'read-only' && !readAllowed) throw new Error(SCREEN_WORKROOM_READ_ONLY_TEXT);
+  };
+}
+const screenWorkroomTerminalGateway = async (...args: Parameters<typeof remoteControlTerminalGateway>) => {
+  const [request, , owner, , device] = args;
+  // Never to another Mac (owner decision 9), and only under this session's own gate.
+  if (device !== undefined) throw new Error(SCREEN_BOUND_FORWARD_REFUSED);
+  // An execution is decided on a verdict at most 5 s old (design: per request); reads on the last poll.
+  const readOnly = screenWorkroomReadOnlyRequest(request);
+  if (!readOnly) await screenWorkroomHost?.freshen();
+  const gate = screenWorkroomHost?.gate(owner) ?? null;
+  if (!gate || gate === 'paused') throw new Error(SCREEN_WORKROOM_PAUSED_TEXT);
+  if (gate === 'read-only' && !readOnly) throw new Error(SCREEN_WORKROOM_READ_ONLY_TEXT);
+  if(request.operation==='workspace'&&request.workspace.action===MOBILE_BOT_CHAT_ACTION&&!readOnly){
+    const originalActive=args[3];
+    args[3]=()=>screenWorkroomHost?.gate(owner)==='open'&&(originalActive?.()??true);
+  }
+  return remoteControlTerminalGateway(...args);
+};
+/**
+ * The Screen-registered agent (C6): screen-bound, memory-only. Its project gateway lists only what the calling device's grant
+ * holds (the core pairs each session under `screen:<deviceFp>` and acts only on what it listed), behind the Mac-wide gate.
+ */
+function createScreenWorkroomAgent(transport: ScreenDirectRelayTransport, hostId: string,
+  screenRecord?: CreateRemoteControlInternetAgentOptions['screenRecord']): RemoteControlInternetAgent {
+  // No task or conversation gateway: a Screen-registered device never gets those scopes (never wider than Screen).
+  const options: CreateRemoteControlInternetAgentOptions = {
+    gateway: createScreenWorkroomProjectGateway({
+      base: {
+        listRegisteredProjects: listRemoteControlRegisteredProjects,
+        executeRegisteredProjectAction: executeRemoteControlRegisteredProjectAction,
+        readOpsStatus: readRemoteControlOpsStatus,
+        executeOpsAction: executeRemoteControlOpsOpen,
+        listOpsMemoryCandidates: listRemoteControlOpsMemoryCandidates,
+      },
+      // An action is decided on a verdict at most 5 s old (design: per request); listings on the last poll.
+      check: async readOnly => {
+        if (!readOnly) await screenWorkroomHost?.freshen();
+        screenWorkroomCheck(readOnly)();
+      },
+      grant: authority => {
+        const grant = screenWorkroomGrantStore.current(hostId, authority.controllerId);
+        return remoteTerminalGrantValid(grant, { hostId, controllerId: authority.controllerId, expiresAt: authority.expiresAt }) ? grant : null;
+      },
+      runtimeTargetIds: async targets => new Map((await resolveRemoteControlTaskTargetAuthorities(
+        targets.map(target => ({ controlId: target.internalId, target })), true,
+      )).map(authority => [authority.controlId, authority.runtimeTargetId] as const)),
+      opsTargetId: boundOpsProjectId,
+    }),
+    transport,
+    terminalGateway: screenWorkroomTerminalGateway,
+    workspaceSupported: true, botChatSupported:true, deviceMemorySupported: true, metaMemorySupported: true, commonMemorySupported: true, testerSupported: true,
+    voiceSupported: true, historySupported: true, attachmentsSupported: true, threadsSupported: true,
+    controllerOrigin: DEFAULT_REMOTE_CONTROLLER_ORIGIN,
+    hostName: remoteControlDeviceHostName(),
+    hostId, ownerPrefix: 'screen', approval: 'screen-bound', persist: false,
+    // Restart-kept sessions (2026-12-17): the host record goes only to the resume store's private file, never the internet vault.
+    ...(screenRecord ? { screenRecord } : {}),
+  };
+  return new RemoteControlInternetAgent(options);
+}
+// Packaged Mac only (a source server opts in with AGENTSTOZ_SCREEN_WORKROOM=1): no Screen CLI spawns from dev or test servers.
+if (process.platform === 'darwin' && (IS_BUNDLED_API_SIDECAR || process.env.AGENTSTOZ_SCREEN_WORKROOM === '1')) {
+  const screenWorkroomOracle = new ScreenWorkroomOracle();
+  // Contract (f): AgentsToZ Screen's fallback holder for a remote stop while no Screen session is open.
+  const screenWorkroomNotes = new ScreenWorkroomNoteMailbox(join(APP_DATA_DIR, 'workroom-push', 'push-outbox'), {
+    write: screenWorkroomDurableWrite, ownedDirectory: path => screenWorkroomOwnedDirectory(path, '워크룸 알림 폴더의 안전성을 확인하지 못했습니다.'),
+  });
+  screenWorkroomHost = new ScreenWorkroomHost({
+    oracle: screenWorkroomOracle,
+    grants: screenWorkroomGrantStore,
+    createAgent: createScreenWorkroomAgent,
+    peer: createScreenWorkroomPeerPort({
+      store: new ScreenWorkroomPossessionStore(APP_DATA_DIR),
+      registry: screenWorkroomPeerRegistry,
+      settings: currentInternetWorkroomPeerSettings,
+    }),
+    // 「등록된 Mac에서 설정 받기」 (2026-12-17): a Screen-registered phone with only the web portal fetches the public values
+    // this Mac's phone-connection QR carries, over the Screen-authenticated channel. No secret: the QR's own guard.
+    appWorkspace: screenWorkroomAppWorkspaceConfig,
+    // A sidecar restart (app update) keeps live sessions: the phone resumes without Face ID while the session's limits hold.
+    resume: new ScreenWorkroomResumeStore(screenWorkroomResumeFileIo(APP_DATA_DIR), message => console.warn(message)),
+    closeStartedBy: owner => aiTerminalService.closeStartedBy(owner),
+    sessionOpened: event => {
+      // The person at the Mac sees every Screen-registered session that opens (design §4.4 「보이기」).
+      void screenWorkroomOpenedBanner.show(event.name);
+    },
+    note: event => {
+      try {
+        screenWorkroomNotes.write(event.sessionId, event.note);
+      } catch (error) {
+        console.warn('[screen-workroom] session note not handed over:', error instanceof Error ? error.name : 'error');
+      }
+    },
+    // The same session on a new connection: shown after the phone re-authenticated, or from another network (review finding).
+    sessionContinued: event => { void screenWorkroomOpenedBanner.show(event.name, event.mode); },
+    // Owner decisions 2 and 3: a device Screen switched on starts with the SAS approval screen's default, with no Mac step.
+    ensureDefaultGrant: ({ hostId, deviceFp }) => materializeScreenWorkroomDefaultGrant({
+      grants: screenWorkroomGrantStore, hostId, deviceFp,
+      def: screenWorkroomDefaultScopeStore.read(),
+      registeredTargetIds: async () => (await listAgentRuntimeTargets()).targets.map(target => target.targetId),
+      now: Date.now(),
+    }),
+    log: message => console.warn(message),
+  });
+  screenWorkroomListener = new ScreenWorkroomListener({
+    host: screenWorkroomHost,
+    oracle: screenWorkroomOracle,
+    bonjour: new ScreenWorkroomBonjour(join(APP_DATA_DIR, 'screen-workroom-bonjour.pid')),
+    log: message => console.warn(message),
+  });
+  const superviseScreenWorkroom = () => {
+    if (remoteControlApiShutdown) return;
+    void screenWorkroomListener?.refresh().catch(error => console.warn('[screen-workroom] supervisor:', error instanceof Error ? error.name : 'error'));
+  };
+  setTimeout(superviseScreenWorkroom, 5_000).unref?.();
+  setInterval(superviseScreenWorkroom, SCREEN_WORKROOM_SUPERVISOR_MS).unref?.();
+}
+
+/** The Mac's own dialog: whether the listener runs, and each live Screen-registered session (name from the verdict, no key). */
+function screenWorkroomStatusView() {
+  const hostId = screenWorkroomHost?.hostId ?? null;
+  let rows: ReturnType<ScreenWorkroomGrantStore['list']> = [];
+  try { rows = hostId ? screenWorkroomGrantStore.list(hostId) : []; } catch { rows = []; }
+  return {
+    supported: screenWorkroomHost !== null,
+    running: screenWorkroomListener?.status().running ?? false,
+    sessions: (screenWorkroomHost?.sessions() ?? []).map(session => {
+      const grant = rows.find(row => row.deviceFp === session.deviceFp)?.grant ?? null;
+      const live = grant && grant.revokedAt === null ? grant : null;
+      return {
+        sessionId: session.sessionId,
+        name: session.name || SCREEN_WORKROOM_UNNAMED_DEVICE,
+        startedAt: new Date(session.authorizedAt).toISOString(),
+        gate: session.gate,
+        grantRevision: grant ? grant.revision : null,
+        scope: live ? {
+          targetIds: live.scope.kind === 'targets' ? [...live.scope.targetIds] : [],
+          workspaceScopes: [...(live.workspaceScopes ?? [])],
+          revision: live.revision,
+        } : null,
+      };
+    }),
+  };
+}
 
 let remoteControlInternetRestoreAttempts = 0;
 let remoteControlInternetRestoreTimer: ReturnType<typeof setTimeout> | null = null;
@@ -14121,13 +18117,41 @@ function rememberInternetControllerOrigin(controllerOrigin: string): void {
 }
 
 /** One construction site, so the resumed listener and the button-started one cannot drift. */
+/**
+ * This Mac's LAN identity key, read once per process. Phones pin its public half when they pair, so it has to be the
+ * same key after every restart: a key that could not be stored is a reason not to start, not something to paper over
+ * with a temporary one that would make every paired phone see another device tomorrow.
+ */
+let remoteControlLanHostIdentity: RemoteControlLanHostIdentity | null = null;
+function currentRemoteControlLanHostIdentity(): RemoteControlLanHostIdentity {
+  if (remoteControlLanHostIdentity) return remoteControlLanHostIdentity;
+  try {
+    remoteControlLanHostIdentity = loadOrCreateRemoteControlLanHostIdentity(APP_DATA_DIR, (_reason, keptAs) => {
+      console.error(`[RemoteControl] LAN 신원 키 파일의 내용이 올바르지 않아 ${keptAs}(으)로 옮겨 두고 새로 만들었습니다. 이 Mac에 연결했던 휴대폰은 QR을 한 번 다시 스캔해야 합니다.`);
+    });
+  } catch (error) {
+    // A file that is there but could not be read is never replaced: a new key would orphan every paired phone for good.
+    const unreadable = error instanceof RemoteControlLanIdentityUnavailableError;
+    console.error(`[RemoteControl] LAN 신원 키를 ${unreadable ? `읽지 못했습니다(${error.reason}). 파일은 그대로 두었습니다` : '만들지 못했습니다'}:`, error instanceof Error ? error.message : 'unknown');
+    throw new RemoteControlError('REMOTE_CONTROL_ENABLE_FAILED', unreadable
+      ? '이 Mac의 연결 확인 키 파일을 읽지 못해 같은 Wi-Fi 원격 제어를 시작하지 않았습니다. 파일은 그대로 두었으니 잠시 뒤 다시 켜 보세요.'
+      : '이 Mac의 연결 확인 키를 저장하지 못해 원격 제어를 시작하지 못했습니다.', 503);
+  }
+  return remoteControlLanHostIdentity;
+}
+
 function buildRemoteControlLanServer(
   interfaceAddress: string,
   options: { port?: number; restore?: RemoteControlLanRestore } = {},
 ): RemoteControlLanServer {
   return new RemoteControlLanServer({
+    hostIdentity: currentRemoteControlLanHostIdentity(),
+    onSecurityEvent: event => {
+      // The only trace on the Mac for now; the phones involved are told on their own screens.
+      console.error(`[RemoteControl] 같은 LAN 페어링의 저장 정보를 가진 기기가 둘 감지되어 그 연결을 끊었습니다(${event.controllerId.slice(0, 12)}). 그 휴대폰은 QR을 다시 스캔해야 합니다.`);
+    },
     terminalGateway: remoteControlTerminalGateway,
-      workspaceSupported: true, deviceMemorySupported:true, metaMemorySupported: true,commonMemorySupported:true, testerSupported: true, voiceSupported: true,
+      workspaceSupported: true, botChatSupported:true, deviceMemorySupported:true, metaMemorySupported: true,commonMemorySupported:true, testerSupported: true, voiceSupported: true,
     bindAddress: interfaceAddress,
     hostName: remoteControlDeviceHostName(),
     gateway: {
@@ -14182,12 +18206,19 @@ function restoreRemoteControlLanServer(): void {
   // counts: a taken port usually means another AgentsToZ process already owns this record, and
   // restoring the same tokens on a second listener means neither can revoke for the other; and a
   // new port is a new browser origin, which strands the token every paired phone already holds.
-  const candidate = buildRemoteControlLanServer(plan.address, {
-    port: plan.port,
-    // A rebind is a new origin, so no stored token could follow it; the plan only chooses that
-    // action when there are none to carry. start() rewrites the record with the address it bound.
-    restore: { sessions: plan.action === 'resume' ? record.sessions : [] },
-  });
+  let candidate: RemoteControlLanServer;
+  try {
+    candidate = buildRemoteControlLanServer(plan.address, {
+      port: plan.port,
+      // A rebind is a new origin, so no stored token could follow it; the plan only chooses that
+      // action when there are none to carry. start() rewrites the record with the address it bound.
+      restore: { sessions: plan.action === 'resume' ? record.sessions : [] },
+    });
+  } catch (error) {
+    // Building reads this Mac's identity key. Startup must survive that failing; the record stays for the next try.
+    console.error('[RemoteControl] LAN 원격제어를 복구하지 못했습니다 — 저장된 상태는 유지합니다:', error);
+    return;
+  }
   try {
     candidate.start();
     remoteControlLanServer = candidate;
@@ -14202,9 +18233,16 @@ function restoreRemoteControlLanServer(): void {
   }
 }
 
+/**
+ * The cause an agent's empty record is filed under while a route is switching the relay off on purpose (2026-12-12): the
+ * agent's own `disable()` reports an empty record first, and without this the sidecar log would say 「no-active-pairing」 for
+ * a person's 「전체 끄기」. Outside such a route an empty record means the agent had nothing left to keep.
+ */
+let remoteControlHostDisableCauseInFlight: RemoteControlHostDisableCause | null = null;
+
 function persistRemoteControlHostRecord(record: RemoteControlHostRecord | null): void {
   if (record) writeRemoteControlHostRecord(APP_DATA_DIR, record);
-  else disableRemoteControlHostRecord(APP_DATA_DIR);
+  else disableRemoteControlHostRecord(APP_DATA_DIR, remoteControlHostDisableCauseInFlight ?? 'no-active-pairing');
 }
 
 /**
@@ -14242,8 +18280,11 @@ async function restoreRemoteControlInternetHost(): Promise<void> {
       transport,
       taskGateway: remoteControlTaskGateway,
       conversationGateway: remoteControlConversationGateway,
-      terminalGateway: remoteControlTerminalGateway,
-      workspaceSupported: true, deviceMemorySupported:true, metaMemorySupported: true,commonMemorySupported:true, testerSupported: true, voiceSupported: true, historySupported: true, attachmentsSupported: true, threadsSupported:true,
+      terminalGateway: (r,b,o,a,d,receipt)=>remoteControlTerminalGateway(r,b,o,a,d,receipt,supabaseUrl),
+      createWorkroomPeerApproval: createInternetWorkroomPeerApproval,
+      workroomPeerApprovalRoutes,
+      forwardWorkroomPeerApproval,
+      workspaceSupported: true, botChatSupported:true, deviceMemorySupported:true, metaMemorySupported: true,commonMemorySupported:true, testerSupported: true, voiceSupported: true, historySupported: true, attachmentsSupported: true, threadsSupported:true,
       controllerOrigin: record.controllerOrigin,
       pairingSupabase: desktopPairingSupabaseConfig,
       hostName: record.hostName,
@@ -14260,7 +18301,7 @@ async function restoreRemoteControlInternetHost(): Promise<void> {
     // the exact failure this whole mechanism exists to remove.
     if (remoteControlHostRejected(error)) {
       try {
-        disableRemoteControlHostRecord(APP_DATA_DIR);
+        disableRemoteControlHostRecord(APP_DATA_DIR, 'relay-rejected');
       } catch (deleteError) {
         console.error('[RemoteControl] 거부된 호스트의 로컬 보안정보 삭제를 완료하지 못했습니다. 로컬 차단 표식을 유지하고 다음 실행에서 다시 거부합니다.', deleteError);
       }
@@ -14387,6 +18428,50 @@ const WHAT_I_SAID_REMOTE_PUSH_PAGE = 200;
 const whatISaidRemoteBreaker = new WhatISaidRemoteBreaker({ baseMs: 15_000, maxMs: 600_000 });
 const WHAT_I_SAID_REMOTE_META_TTL_MS = 60_000;
 const whatISaidRemoteExclusionsCache = new WhatISaidTtlCache<ReadonlySet<string>>(WHAT_I_SAID_REMOTE_META_TTL_MS);
+/**
+ * The agents the cloud table accepts (`portmgr_what_i_said_agents`, 2026-11-06). The upload cursor is the highest
+ * local_seq the cloud holds, so a row it refuses must never be skipped past: Antigravity prompts are collected and
+ * uploaded only once the cloud says it takes them. A database without the function predates Antigravity. A failed
+ * read is not kept (and counts as a remote failure); answers are kept ten minutes.
+ */
+const whatISaidRemoteAgentsCache = new WhatISaidTtlCache<ReadonlySet<string>>(10 * 60_000);
+const WHAT_I_SAID_AGENTS_BEFORE_ANTIGRAVITY: ReadonlySet<string> = new Set(['claude', 'codex']);
+async function readWhatISaidRemoteAgents(sb: any): Promise<ReadonlySet<string>> {
+  return whatISaidRemoteAgentsCache.get(async () => {
+    const { data, error } = await sb.rpc('portmgr_what_i_said_agents');
+    if (error) {
+      if (error?.code === 'PGRST202' || (typeof error?.message === 'string' && error.message.includes('portmgr_what_i_said_agents'))) {
+        return WHAT_I_SAID_AGENTS_BEFORE_ANTIGRAVITY;
+      }
+      throw new Error(error.message ?? String(error));
+    }
+    if (!Array.isArray(data) || !data.every(value => typeof value === 'string')) throw new Error('WHAT_I_SAID_REMOTE_AGENTS_INVALID');
+    return new Set(data as string[]);
+  });
+}
+function whatISaidAntigravityHistoryPresent(): boolean {
+  try { return lstatSync(defaultAntigravityHistoryFile()).isFile(); } catch { return false; }
+}
+/** Whether this pass reads agy's history: no cloud copy at all, or one that accepts `antigravity`. Fails closed. */
+async function whatISaidAntigravityCaptureAllowed(): Promise<boolean> {
+  if (!whatISaidAntigravityHistoryPresent()) return false;
+  if (whatISaidLocalOnlyConfiguration()) return true;
+  if (whatISaidRemoteBreaker.isOpen()) return whatISaidRemoteAgentsCache.peek()?.has('antigravity') === true;
+  try {
+    const sb = await whatISaidRemoteClient();
+    if (!sb) return false;
+    return (await readWhatISaidRemoteAgents(sb)).has('antigravity');
+  } catch {
+    whatISaidRemoteBreaker.recordFailure();
+    return false;
+  }
+}
+/** The same decision without touching the network, for read-only receipt probes. */
+function whatISaidAntigravityCaptureAllowedCached(): boolean {
+  if (!whatISaidAntigravityHistoryPresent()) return false;
+  if (whatISaidLocalOnlyConfiguration()) return true;
+  return whatISaidRemoteAgentsCache.peek()?.has('antigravity') === true;
+}
 const whatISaidCloudScopesCache = new WhatISaidTtlCache<readonly WhatISaidCloudScope[]>(WHAT_I_SAID_REMOTE_META_TTL_MS);
 const whatISaidRemotePushGate = new WhatISaidRemotePushGate({ verifyIntervalMs: 3_600_000 });
 const whatISaidRemoteCleanupGate = new WhatISaidIntervalGate(3_600_000);
@@ -14407,6 +18492,7 @@ function noteWhatISaidRemoteTarget(supabaseUrl: string, serviceRoleKey: string):
   whatISaidRemoteBreaker.recordSuccess();
   whatISaidRemoteExclusionsCache.invalidate();
   whatISaidCloudScopesCache.invalidate();
+  whatISaidRemoteAgentsCache.invalidate();
   whatISaidRemotePushGate.invalidate();
 }
 
@@ -14748,6 +18834,11 @@ interface WhatISaidRemotePushResult {
   complete?: boolean;
   /** 올릴 대상이지만 요청 기한이 지나 원격 커서를 읽기 전에 멈췄다. 아무것도 올리지 않았다. */
   notStarted?: boolean;
+  /**
+   * 원격 표가 아직 'antigravity'를 받지 않아 첫 agy 행 앞에서 멈췄다(그 앞까지는 올렸다). 원격 장애가 아니고,
+   * 그 행을 건너뛰고 뒤를 올리면 원격 커서가 그 행을 영영 지나친다. SQL이 적용되면 다음 적재가 이어 올린다.
+   */
+  heldBack?: boolean;
 }
 
 class WhatISaidLocalPushError extends Error {}
@@ -14796,6 +18887,7 @@ async function pushWhatISaidRemote(
     let afterSeq = await whatISaidRemoteCursor(sb, identity.deviceId, memoryId);
     let pushed = 0;
     let complete = false;
+    let heldBack = false;
     for (let guard = 0; guard < 200; guard += 1) {
       if (guard > 0 && options.deadlineAt !== undefined && Date.now() >= options.deadlineAt) break;
       let page: ReturnType<typeof listWhatISaidEntries>;
@@ -14817,6 +18909,16 @@ async function pushWhatISaidRemote(
         throw new WhatISaidLocalPushError(error?.message ?? String(error));
       }
       if (!page.items.length) { complete = true; break; }
+      const agyAt = rows.findIndex(row => row.agent === 'antigravity');
+      if (agyAt >= 0 && !(await readWhatISaidRemoteAgents(sb)).has('antigravity')) {
+        if (agyAt > 0) {
+          const { error } = await sb.from('portmgr_what_i_said_prompts').upsert(rows.slice(0, agyAt), { onConflict: 'id' });
+          if (error) throw new Error(error.message ?? String(error));
+          pushed += agyAt;
+        }
+        heldBack = true;
+        break;
+      }
       const { error } = await sb
         .from('portmgr_what_i_said_prompts')
         .upsert(rows, { onConflict: 'id' });
@@ -14832,7 +18934,7 @@ async function pushWhatISaidRemote(
     if ((options.deadlineAt === undefined || Date.now() < options.deadlineAt) && whatISaidRemoteCleanupGate.tryEnter()) {
       try { await sb.rpc('portmgr_what_i_said_cleanup', { p_limit: 500 }); } catch { /* 정리 실패는 무시 */ }
     }
-    return { attempted: true, pushed, skipped: null, error: null, complete };
+    return { attempted: true, pushed, skipped: null, error: null, complete, ...(heldBack ? { heldBack: true } : {}) };
   } catch (error: any) {
     // 원격 실패가 로컬 수집을 되돌리지 않는다 — 다음 수집 때 커서가 다시 맞춰진다.
     return {
@@ -15406,6 +19508,10 @@ function remoteControlActionFailure(
   if (code === 'WORKSPACE_LEASE_IO') {
     return new RemoteControlError('WORKSPACE_LEASE_IO', '이 Mac의 작업공간 잠금 상태를 확인하지 못했습니다.', 503);
   }
+  if (code === 'WORKSPACE_LEASE_GIT_UNAVAILABLE') {
+    // The phone keeps its known code set (docs: 휴대폰 정규화기); only the sentence is new.
+    return new RemoteControlError('WORKSPACE_LEASE_IO', '이 Mac에 Apple 개발자 도구(Git)가 없어 작업을 시작하지 않았습니다. Mac의 헬프데스크 › 프로그램에서 Git을 설치하세요.', 503);
+  }
   if (code === 'WORKTREE_SOURCE_DIRTY') {
     // Carry the blocking paths through. Without them the phone was told to
     // "commit first" with no way to know what was uncommitted, so a refused
@@ -15594,7 +19700,7 @@ const spawnContainedClaudeRemoteControl: SpawnClaudeRemoteControl = (command, op
 const remoteClaudeConversationManager = new ClaudeRemoteConversationManager({
   acquireWorkspaceLease: async ({ projectKey, folderPath }) => {
     try {
-      const lease = await acquireManagedWorkspaceLease(folderPath);
+      const lease = await acquireManagedWorkspaceLease(folderPath, 'manual', { purpose: 'Claude remote conversation' });
       return {
         release: () => releaseManagedWorkspaceLease(lease, `Claude remote conversation ${projectKey}`),
       };
@@ -15634,12 +19740,25 @@ process.once('exit', () => {
 // Own those two shutdown paths so a Claude Remote Control child cannot survive
 // an app/sidecar stop and keep the project remotely reachable as an orphan.
 let csDuty:CsDuty|null=null;
+let externalOpsServer: ReturnType<typeof startExternalOpsMcp> | null = null;
+let externalOpsGrantEpoch = 0;
+let externalOpsProbeBusy = false;
 let remoteControlApiShutdown: Promise<void> | null = null;
-function shutdownRemoteControlApi(exitCode: number): Promise<void> {
+function shutdownRemoteControlApi(exitCode: number, reason: string): Promise<void> {
   if (remoteControlApiShutdown) return remoteControlApiShutdown;
   remoteControlApiShutdown = (async () => {
+    // A start line without its finish line in api-sidecar.log means the process died mid-shutdown.
+    console.log(`[Sidecar] shutdown started (${reason})`);
+    closeWindowsMainControlPipe();
+    closeWindowsWorkroomLink();
+    externalOpsServer?.stop(true);
+    externalOpsServer = null;
     metaCommonMemoryRemoteHost.dispose();
+    managedExternalFollowup.dispose();
+    // Hand the 선임 lease on now; the next candidate need not wait a minute for it to run out.
+    await Promise.race([communitySeniorLease.release(), new Promise(resolve => setTimeout(resolve, 2_000))]);
     const shutdownStartedAt = Date.now();
+    let supervisorLease = agentRuntimeSupervisorRelease ? 'kept' : 'not held';
     closeManagedWorkspaceLeaseAdmission();
     remoteTeamHost?.close();communityControlTransport?.close();communityMobileRuntime?.close();
     const outcome = await settleLocalApiShutdown([
@@ -15648,15 +19767,22 @@ function shutdownRemoteControlApi(exitCode: number): Promise<void> {
         // Before the mailbox goes: inputs another Mac queued here are answered as not run (receiver-off).
         computerUseRemote.dispose(),
         browserContextHost.dispose(),
+        // Screen-registered sessions end with the process (memory-only host key): phones hear 1012.
+        screenWorkroomListener?.stop() ?? Promise.resolve(),
         testerAgentHost?.shutdown() ?? Promise.resolve(),
         csDuty?.shutdown() ?? Promise.resolve(),
         (async()=>{sdkManagementAbort.abort();await sdkManagementTick;})(),
+        // Kills a backup's git so its project lease is released inside this budget (src/deviceBackupRoutes.ts).
+        deviceBackupHost.shutdown(),
+        // Same for a transplant's clone or fetch (src/deviceTransplantRoutes.ts).
+        deviceTransplantHost.shutdown(),
         onboardingGithubHost?.close() ?? Promise.resolve(),
         onboardingCodexLoginHost?.close() ?? Promise.resolve(),
         onboardingCodexHost?.close() ?? Promise.resolve(),
         memorySaveDispatcher.shutdown(),
         agentRuntimeService?.shutdown() ?? Promise.resolve(),
         voiceSessionHost?.shutdown() ?? Promise.resolve(),
+        delegatedPhonePilot.shutdown(),
         aiTerminalService.shutdown().then(()=>workroomConversationService.shutdown()),
         Promise.resolve(workroomRemoteAttachments.close()),
         cliAccountManager.shutdown(),
@@ -15699,6 +19825,9 @@ function shutdownRemoteControlApi(exitCode: number): Promise<void> {
         agentRuntimeJournal = null;
         if (agentRuntimeSupervisorRelease?.()) {
           agentRuntimeSupervisorRelease = null;
+          supervisorLease = 'released';
+        } else if (agentRuntimeSupervisorRelease) {
+          supervisorLease = 'not owned at release';
         }
       } catch (error) {
         // Keep the ownership marker when journal close/release is uncertain.
@@ -15725,15 +19854,17 @@ function shutdownRemoteControlApi(exitCode: number): Promise<void> {
     if (!await waitForHeldWorkspaceLeases(drainBudgetMs)) {
       console.error(`[WorkspaceLease] ${heldWorkspaceLeaseLockCount()} workspace lock(s) still held at exit; recover them from 도구 및 설정 → 작업공간 잠금 복구 once related work has ended.`);
     }
+    console.log(`[Sidecar] shutdown finished in ${Date.now() - shutdownStartedAt}ms · agent runtime supervisor lease ${supervisorLease}`);
     process.exit(exitCode);
   })();
   return remoteControlApiShutdown;
 }
-process.once('SIGINT', () => {
-  void shutdownRemoteControlApi(130);
-});
-process.once('SIGTERM', () => {
-  void shutdownRemoteControlApi(143);
+// Persistent, not `once`: Bun's default action returns after a once-listener runs, and a repeated
+// signal then killed the sidecar mid-shutdown and left the supervisor lock behind (src/localApiShutdownSignals.ts).
+installLocalApiShutdownSignals({
+  shutdown: (exitCode, reason) => { void shutdownRemoteControlApi(exitCode, reason); },
+  isShuttingDown: () => remoteControlApiShutdown !== null,
+  log: line => console.log(line),
 });
 
 async function withRemoteControlWorkspaceLease<T>(
@@ -16054,6 +20185,15 @@ async function executeRemoteControlRegisteredProjectAction(input: RemoteControlG
   }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw remoteControlActionFailure(response.status, payload);
+  const port = target.port;
+  if (action !== 'stop' && port !== null) {
+    const signal = AbortSignal.timeout(5_000);
+    await waitForRemoteProjectListener({
+      signal,
+      listening: async () => (await getPidsByPort(port, signal)).length > 0,
+      sleep: ms => sleep(ms, undefined, {signal}),
+    });
+  }
 }
 
 async function readRemoteControlManagementBody(req: Request): Promise<Record<string, unknown>> {
@@ -16087,6 +20227,38 @@ function requireRemoteControlBodyKeys(
     || Object.keys(body).some(key => !allowed.has(key))) {
     throw new RemoteControlError('INVALID_REQUEST', '원격 제어 관리 요청에 허용되지 않은 값이 있습니다.');
   }
+}
+
+/**
+ * 결재할 휴대폰 (2026-12-11). Read and remove are ordinary management requests; an addition needs the owner proof over exactly
+ * its arguments and the phone must still be in this Mac's issuer-signed directory with the same key the owner saw.
+ */
+async function crossDeviceApproverManagement(pathname:string,body:Record<string,unknown>){
+  const view=async()=>{
+    let candidates:CrossDeviceApproverCandidate[]=[],available=true;
+    try{candidates=await crossDeviceApproverCandidates();available=!!activeCommunityMobileIdentity&&!activeCommunityMobileIdentity.ended;}catch{available=false;}
+    let review;
+    try{review=crossDeviceApprovers.review(candidates);}catch{throw new RemoteControlError('CROSS_DEVICE_APPROVER_STORE','결재할 휴대폰 목록을 읽지 못했습니다. 작업은 시작하지 않고 기다립니다.',500);}
+    return {success:true,available,ownerProof:crossDeviceApproverProofs.available,...review};
+  };
+  if(pathname===CROSS_DEVICE_APPROVER_PATHS.review){
+    requireRemoteControlBodyKeys(body,[],['revision','remove']);
+    if(Object.hasOwn(body,'remove')){
+      if(typeof body.remove!=='string'||typeof body.revision!=='number')throw new RemoteControlError('INVALID_REQUEST','지울 휴대폰을 다시 고르세요.');
+      if(!crossDeviceApprovers.remove(body.remove,body.revision))throw new RemoteControlError('CROSS_DEVICE_APPROVER_CHANGED','목록이 그사이 바뀌었습니다. 다시 확인하세요.',409);
+    }else if(Object.hasOwn(body,'revision'))throw new RemoteControlError('INVALID_REQUEST','원격 제어 관리 요청에 허용되지 않은 값이 있습니다.');
+    return view();
+  }
+  requireRemoteControlBodyKeys(body,['argsJson','issuedAt','nonce','proof']);
+  let args;
+  try{args=crossDeviceApproverProofs.verify(body);}catch(error){
+    if(error instanceof CrossDeviceApproverProofError)throw new RemoteControlError(error.code,error.message,403);
+    throw error;
+  }
+  let candidates:CrossDeviceApproverCandidate[];
+  try{candidates=await crossDeviceApproverCandidates();}catch{throw new RemoteControlError('CROSS_DEVICE_APPROVER_UNAVAILABLE','이 Mac의 커뮤니티 연결을 확인하지 못해 등록하지 않았습니다.',409);}
+  if(!crossDeviceApprovers.add(args,candidates))throw new RemoteControlError('CROSS_DEVICE_APPROVER_CHANGED','휴대폰 목록이 그사이 바뀌어 등록하지 않았습니다. 다시 확인하세요.',409);
+  return view();
 }
 
 async function handleRemoteControlManagementRequest(req: Request, pathname: string, search: string): Promise<Response> {
@@ -16154,6 +20326,110 @@ async function handleRemoteControlManagementRequest(req: Request, pathname: stri
       }
     }
 
+    if (pathname === SCREEN_WORKROOM_PATHS.status) {
+      requireRemoteControlBodyKeys(body, []);
+      // Reading the dialog also asks the supervisor now: a phone switched on in Screen need not wait for the next round.
+      await Promise.race([screenWorkroomListener?.refresh().catch(() => false) ?? Promise.resolve(false), new Promise(resolve => setTimeout(resolve, 2_000))]);
+      return json({ success: true, screenWorkroom: screenWorkroomStatusView() });
+    }
+
+    if (pathname === SCREEN_WORKROOM_PATHS.disconnect) {
+      requireRemoteControlBodyKeys(body, ['sessionId']);
+      if (typeof body.sessionId !== 'string' || !REMOTE_CONTROL_INTERNET_SESSION_ID_RE.test(body.sessionId)) {
+        throw new RemoteControlError('INVALID_SESSION_ID', '연결 ID가 올바르지 않습니다.');
+      }
+      // That session ends (1008, ended at the Mac); the device's Screen registration and its scope stay.
+      if (!screenWorkroomHost?.disconnect(body.sessionId)) {
+        throw new RemoteControlError('SCREEN_WORKROOM_SESSION_NOT_FOUND', '이미 끊긴 연결입니다.', 404);
+      }
+      return json({ success: true, screenWorkroom: screenWorkroomStatusView() });
+    }
+
+    if (pathname === IOS_REMOTE_MANAGEMENT_PATH) {
+      let command;
+      try { command = parseIosRemoteManagement(body); } catch { throw new RemoteControlError('INVALID_REQUEST', '원격 제어 관리 요청에 허용되지 않은 값이 있습니다.'); }
+      const receives = OPS_REQUESTS_ENABLED && process.platform === 'darwin';
+      // Widening needs the app's capability in every build (a dev server's Origin check alone is not enough).
+      if (iosRemoteManagementWidens(command) && (!receives || !hasRemoteControlManagementCapability(req))) {
+        throw new RemoteControlError('IOS_REMOTE_APP_ONLY', '설치된 AgentsToZ 앱에서만 켜거나 Mac을 허용할 수 있습니다.', 403);
+      }
+      let indicator;
+      try {
+        indicator = command.operation === 'set' ? await iosRemoteHost.setEnabled(command.enabled)
+          : command.operation === 'stop' ? await iosRemoteHost.ownerStop()
+            : command.operation === 'allow' ? await iosRemoteHost.allow({ deviceId: command.deviceId, name: command.name }, command.allowed)
+              : await iosRemoteHost.indicator();
+      } catch (error) {
+        if (error instanceof IosRemoteError) throw new RemoteControlError(error.code, error.message, 409);
+        throw error;
+      }
+      return json({ success: true, receives, iosRemote: indicator });
+    }
+
+    if (pathname === CROSS_DEVICE_APPROVER_PATHS.review || pathname === CROSS_DEVICE_APPROVER_PATHS.add) {
+      return json(await crossDeviceApproverManagement(pathname, body));
+    }
+
+    if (pathname === SCREEN_WORKROOM_PATHS.scope) {
+      requireRemoteControlBodyKeys(body, ['argsJson'], ['issuedAt', 'nonce', 'proof']);
+      // Owner decision 12: narrowing saves here; widening only with the app's Touch ID proof over exactly these args.
+      const proved = Object.hasOwn(body, 'proof') || Object.hasOwn(body, 'nonce') || Object.hasOwn(body, 'issuedAt');
+      if (proved) {
+        try { screenScopeProofs.verify(body); } catch (error) {
+          if (error instanceof ScreenScopeProofError) throw new RemoteControlError(error.code, error.message, 403);
+          throw error;
+        }
+      }
+      let args: ReturnType<typeof parseScreenWorkroomScopeArgs>;
+      try { args = parseScreenWorkroomScopeArgs(body.argsJson as string); } catch (error) {
+        throw new RemoteControlError('INVALID_REQUEST', error instanceof Error ? error.message : '요청 형식이 올바르지 않습니다.');
+      }
+      if (!screenWorkroomHost?.hostId) throw new RemoteControlError('SCREEN_WORKROOM_UNAVAILABLE', '화면 등록 워크룸이 지금 열려 있지 않습니다.', 409);
+      const session = screenWorkroomHost.sessions().find(session => session.sessionId === args.sessionId);
+      if (!session) throw new RemoteControlError('SCREEN_WORKROOM_SESSION_NOT_FOUND', '이미 끊긴 연결입니다. 기기가 다시 연결하면 범위를 바꿀 수 있습니다.', 404);
+      const hostId = screenWorkroomHost.hostId, controllerId = screenWorkroomControllerId(session.deviceFp);
+      const conflict = () => new RemoteControlError('SCREEN_WORKROOM_SCOPE_CHANGED', '이 기기의 워크룸 범위가 그사이 바뀌었습니다. 다시 확인하세요.', 409);
+      const prior = screenWorkroomGrantStore.current(hostId, controllerId);
+      if ((prior?.revision ?? null) !== args.expectedRevision) throw conflict();
+      const current = prior && prior.revokedAt === null && prior.scope.kind === 'targets'
+        ? { targetIds: prior.scope.targetIds, workspaceScopes: prior.workspaceScopes ?? [] } : null;
+      let registered: Promise<string[]> | null = null;
+      const registeredTargetIds = () => registered ??= listAgentRuntimeTargets().then(listing => listing.targets.map(target => target.targetId));
+      const baseline = screenWorkroomWideningBaseline(prior ? { revision: prior.revision, live: current } : null, prior || !args.enabled ? null : await screenWorkroomDefaultView(registeredTargetIds));
+      if (screenWorkroomScopeWidens(baseline, args) && !proved) {
+        throw new RemoteControlError('SCREEN_WORKROOM_OWNER_REQUIRED', SCREEN_WORKROOM_OWNER_REQUIRED_TEXT, 403);
+      }
+      const now = Date.now(), revision = (prior?.revision ?? 0) + 1;
+      let next: import('./src/remoteTerminalGrant').RemoteTerminalGrant | null = null;
+      if (!args.enabled) {
+        if (prior && prior.revokedAt === null) next = { ...prior, revision, revokedAt: new Date(now).toISOString() };
+      } else {
+        // An addition must be registered now; a project already granted may be away for a moment (as /access keeps it).
+        const registeredNow = new Set(await registeredTargetIds());
+        if (args.targetIds.some(id => !registeredNow.has(id) && !current?.targetIds.includes(id))) {
+          throw new RemoteControlError('INVALID_REQUEST', '등록된 프로젝트만 허용할 수 있습니다.');
+        }
+        next = {
+          hostId, controllerId, scope: { kind: 'targets', targetIds: [...args.targetIds] }, workspaceScopes: [...args.workspaceScopes],
+          grantedAt: new Date(now).toISOString(), expiresAt: new Date(now + REMOTE_TERMINAL_GRANT_TTL_MS).toISOString(), revision, revokedAt: null,
+        };
+      }
+      if (next && !await screenWorkroomGrantStore.update(next, prior?.revision ?? null)) throw conflict();
+      return json({ success: true, screenWorkroom: screenWorkroomStatusView() });
+    }
+
+    if (pathname === SCREEN_WORKROOM_PATHS.defaultScope) {
+      requireRemoteControlBodyKeys(body, ['scope', 'workspaceScopes']);
+      // The app's mirror of the SAS approval screen's default (a browser preference). It touches no device's row: it is only
+      // what a device with no row at all starts with (decisions 2, 3). Widening an existing scope still needs Touch ID.
+      let def: ReturnType<typeof parseScreenWorkroomDefaultScopeBody>;
+      try { def = parseScreenWorkroomDefaultScopeBody(body); } catch (error) {
+        throw new RemoteControlError('INVALID_REQUEST', error instanceof Error ? error.message : '요청 형식이 올바르지 않습니다.');
+      }
+      screenWorkroomDefaultScopeStore.write(def);
+      return json({ success: true });
+    }
+
     if (pathname === '/api/remote-control/internet/status') {
       requireRemoteControlBodyKeys(body, []);
       // Also heals a long-sleep or suspended-timer gap when the settings panel
@@ -16218,8 +20494,11 @@ async function handleRemoteControlManagementRequest(req: Request, pathname: stri
           transport,
           taskGateway: remoteControlTaskGateway,
           conversationGateway: remoteControlConversationGateway,
-      terminalGateway: remoteControlTerminalGateway,
-      workspaceSupported: true, deviceMemorySupported:true, metaMemorySupported: true,commonMemorySupported:true, testerSupported: true, voiceSupported: true, historySupported: true, attachmentsSupported: true, threadsSupported:true,
+          terminalGateway: (r,b,o,a,d,receipt)=>remoteControlTerminalGateway(r,b,o,a,d,receipt,supabaseUrl),
+          createWorkroomPeerApproval: createInternetWorkroomPeerApproval,
+          workroomPeerApprovalRoutes,
+          forwardWorkroomPeerApproval,
+          workspaceSupported: true, botChatSupported:true, deviceMemorySupported:true, metaMemorySupported: true,commonMemorySupported:true, testerSupported: true, voiceSupported: true, historySupported: true, attachmentsSupported: true, threadsSupported:true,
           controllerOrigin,
           pairingSupabase: desktopPairingSupabaseConfig,
           hostName: remoteControlDeviceHostName(),
@@ -16233,8 +20512,14 @@ async function handleRemoteControlManagementRequest(req: Request, pathname: stri
           writeRemoteControlHostRecord(APP_DATA_DIR, durableRecord);
           clearRemoteControlHostDisabledTombstone(APP_DATA_DIR);
         } catch {
-          await created.agent.disable().catch(() => undefined);
-          try { disableRemoteControlHostRecord(APP_DATA_DIR); } catch { /* keep the original error */ }
+          // The agent's own empty record is filed under this failure, not 「no-active-pairing」 (2026-12-12).
+          remoteControlHostDisableCauseInFlight = 'enable-failed';
+          try {
+            await created.agent.disable().catch(() => undefined);
+          } finally {
+            remoteControlHostDisableCauseInFlight = null;
+          }
+          try { disableRemoteControlHostRecord(APP_DATA_DIR, 'enable-failed'); } catch { /* keep the original error */ }
           throw new RemoteControlError(
             'INTERNET_REMOTE_LOCAL_STATE_FAILED',
             '외부 원격제어 보안정보를 이 Mac에 안전하게 저장하지 못했습니다. 앱 데이터 폴더 권한을 확인한 뒤 다시 시도하세요.',
@@ -16381,6 +20666,50 @@ async function handleRemoteControlManagementRequest(req: Request, pathname: stri
       );
       return json({ status: publicRemoteControlInternetStatus(status) });
     }
+    if (pathname === '/api/remote-control/internet/workroom-peer-approval') {
+      const settings = internetWorkroomPeerSettings;
+      if (!settings || remoteControlInternetAgent?.record()?.hostId !== settings.hostId || remoteControlInternetTransitioning) {
+        throw new RemoteControlError('WORKROOM_PEER_SETTINGS_UNAVAILABLE', '인터넷 워크룸 재인증 승인 설정을 열 수 없습니다.', 409);
+      }
+      if (Object.keys(body).length === 0) return json(settings.review());
+      if (Object.hasOwn(body, 'agentApprovers')) {
+        requireRemoteControlBodyKeys(body, ['revision', 'agentApprovers']);
+        const selections = body.agentApprovers;
+        if (!Number.isSafeInteger(body.revision) || !Array.isArray(selections) || selections.length > 8 ||
+            selections.some(selection => !selection || typeof selection !== 'object' || Object.keys(selection).length !== 2 ||
+              !workroomPeerApprovalUuid(selection.sessionId) || !workroomPeerApprovalFingerprint(selection.fingerprint))) {
+          throw new RemoteControlError('INVALID_REQUEST', '에이전트 요청을 승인할 모바일을 확인하세요.');
+        }
+        const updated = settings.updateAgentApprovers(body.revision as number, selections);
+        if (!updated) throw new RemoteControlError('WORKROOM_PEER_SETTINGS_CHANGED', '승인 기기 또는 권한이 바뀌었습니다. 새로고침한 뒤 확인하세요.', 409);
+        return json(updated);
+      }
+      // Screen-registered Workroom opens on another device's approval (2026-12-17). Local app only, like every key here.
+      if (Object.hasOwn(body, 'screenApprovers')) {
+        requireRemoteControlBodyKeys(body, ['revision', 'screenApprovers']);
+        const selections = body.screenApprovers;
+        if (!Number.isSafeInteger(body.revision) || !Array.isArray(selections) || selections.length > 8 ||
+            selections.some(selection => !selection || typeof selection !== 'object' || Array.isArray(selection) || Object.keys(selection).length !== 2 ||
+              !workroomPeerApprovalUuid(selection.sessionId) || !workroomPeerApprovalFingerprint(selection.fingerprint))) {
+          throw new RemoteControlError('INVALID_REQUEST', '화면 등록 워크룸 열기를 승인할 기기를 확인하세요.');
+        }
+        const updated = settings.updateScreenApprovers(body.revision as number, selections);
+        if (!updated) throw new RemoteControlError('WORKROOM_PEER_SETTINGS_CHANGED', '승인 기기 또는 권한이 바뀌었습니다. 새로고침한 뒤 확인하세요.', 409);
+        return json(updated);
+      }
+      const multiple = Object.hasOwn(body, 'approvers');
+      requireRemoteControlBodyKeys(body, ['revision', 'requesterSessionId', multiple ? 'approvers' : 'approver']);
+      const selections = multiple ? body.approvers : body.approver === null ? [] : [body.approver];
+      if (!Number.isSafeInteger(body.revision) || !workroomPeerApprovalUuid(body.requesterSessionId) ||
+          !Array.isArray(selections) || selections.length > 8 || selections.some(selection =>
+            !selection || typeof selection !== 'object' || Array.isArray(selection) || Object.keys(selection).length !== 2 ||
+            !workroomPeerApprovalUuid(selection.sessionId) || !workroomPeerApprovalFingerprint(selection.fingerprint))) {
+        throw new RemoteControlError('INVALID_REQUEST', '재인증을 요청할 기기와 승인할 기기를 확인하세요.');
+      }
+      const updated = settings.updateMany(body.revision as number, body.requesterSessionId, selections);
+      if (!updated) throw new RemoteControlError('WORKROOM_PEER_SETTINGS_CHANGED', '승인 기기 또는 권한이 바뀌었습니다. 새로고침한 뒤 확인하세요.', 409);
+      return json(updated);
+    }
     if (pathname === '/api/remote-control/internet/disable') {
       requireRemoteControlBodyKeys(body, []);
       if (remoteControlInternetTransitioning) {
@@ -16395,12 +20724,17 @@ async function handleRemoteControlManagementRequest(req: Request, pathname: stri
       try {
         const active = remoteControlInternetAgent;
         remoteControlInternetAgent = null;
-        if (active) await active.disable().catch(() => undefined);
+        remoteControlHostDisableCauseInFlight = 'person-disabled';
+        try {
+          if (active) await active.disable().catch(() => undefined);
+        } finally {
+          remoteControlHostDisableCauseInFlight = null;
+        }
         try {
           // Tombstone first, then remove the vault. Even if unlink fails, the
           // next process refuses the stale identity; the error remains visible
           // so the user can retry until the file is actually gone.
-          disableRemoteControlHostRecord(APP_DATA_DIR);
+          disableRemoteControlHostRecord(APP_DATA_DIR, 'person-disabled');
         } catch {
           throw new RemoteControlError(
             'INTERNET_REMOTE_LOCAL_DISABLE_FAILED',
@@ -16548,7 +20882,9 @@ function readClaudeAutoRememberObservations(): CodexAutoRememberObservation[] {
   for (const {name,stamp} of files) {
     if (stamp.size > 64*1024 || Date.now()-stamp.mtimeMs > 6*60*60*1000) continue;
     try {
-      const snapshot=JSON.parse(readFileSync(join(directory,name),'utf8'));
+      const text=readLocalMetadataFile(join(directory,name),64*1024);
+      if(text===null)continue;
+      const snapshot=JSON.parse(text);
       if (name !== `${snapshot.sessionId}.json`) continue;
       const path=paths.get(snapshot.sessionId);
       if (!path || /[/\\]subagents[/\\]/.test(path)) continue;
@@ -16564,6 +20900,16 @@ const prepareCodexAutoRememberProjectResolver = () => prepareAutoRememberProject
   readRegistered: readPortsFileStrict,
   detectIdentity: detectProjectMemoryIdentity,
 });
+/**
+ * The same resolver for the automatic writers (legacy auto checkpoint, Workroom session-end queue): the shared
+ * OPS Control folder is never one of their targets — it changes only through a reviewed candidate (memory audit
+ * 2026-11-06). Read-only uses (pre-compaction recovery, explicit recovery) keep the plain resolver.
+ */
+const prepareAutomaticMemoryWriterResolver = () => prepareAutoRememberProjectResolver({
+  readRegistered: readPortsFileStrict,
+  detectIdentity: detectProjectMemoryIdentity,
+  excluded: root => controlProfileHost.store.protectsSharedRoot(root),
+});
 let threadCheckpointObservations:Promise<CodexAutoRememberObservation[]>|null=null;
 async function readThreadCheckpointObservations(){
   return threadCheckpointObservations??=Promise.resolve().then(async()=>[...await readCodexAutoRememberObservations(),...readClaudeAutoRememberObservations()]);
@@ -16571,8 +20917,8 @@ async function readThreadCheckpointObservations(){
 const codexAutoRememberCoordinator:CodexAutoRememberCoordinator = new CodexAutoRememberCoordinator({
   stateFile: CODEX_AUTO_REMEMBER_STATE_FILE,
   listObservations: readThreadCheckpointObservations,
-  prepareProjectResolver: prepareCodexAutoRememberProjectResolver,
-  resolveProject: async observation => (await prepareCodexAutoRememberProjectResolver())(observation),
+  prepareProjectResolver: prepareAutomaticMemoryWriterResolver,
+  resolveProject: async observation => (await prepareAutomaticMemoryWriterResolver())(observation),
   inspectMemory: project => {
     const status = detectProjectMemory(project.projectRoot);
     return {
@@ -16584,7 +20930,7 @@ const codexAutoRememberCoordinator:CodexAutoRememberCoordinator = new CodexAutoR
     };
   },
   retryBackup: async backup => {
-    const resolver = await prepareCodexAutoRememberProjectResolver();
+    const resolver = await prepareAutomaticMemoryWriterResolver();
     const project = await resolver({ sessionId: 'backup-revalidation', cwd: backup.projectRoot,
       usedPercent: 0, capturedAt: new Date().toISOString(), turnState: 'unknown', turnId: null, turnCompletedAt: null });
     if (!project || project.projectId !== backup.projectId || project.memoryId !== backup.memoryId
@@ -16710,6 +21056,20 @@ const locateAntigravityApp = createAntigravityAppLocator({
 });
 
 /**
+ * 「앱이 오래 켜져 있어 새 버전이 아직 반영되지 않았다」 (src/desktopAppFreshness.ts) — read-only ps/lsappinfo/plist facts,
+ * reused for 3 s so switching projects does not re-run them. A restart drops the remembered answer.
+ */
+const desktopAppFreshnessCache = new Map<DesktopAppAgent, {at: number; value: Promise<DesktopAppFreshness | null>}>();
+const desktopAppRestartsInFlight = new Set<DesktopAppAgent>();
+function readDesktopAppFreshness(agent: DesktopAppAgent): Promise<DesktopAppFreshness | null> {
+  const cached = desktopAppFreshnessCache.get(agent);
+  if (cached && Date.now() - cached.at < 3_000) return cached.value;
+  const value = readDesktopAppFacts(agent).then(facts => decideDesktopAppFreshness(agent, facts), () => null);
+  desktopAppFreshnessCache.set(agent, {at: Date.now(), value});
+  return value;
+}
+
+/**
  * `/api/open-code-app` 의 본체. 데스크톱 버튼(HTTP)과 워크룸 `@` 앱 전달(`/api/agent-runtime/app-dispatch`)이
  * 같은 판정을 쓰도록 함수로 뺐다 — 두 번째 경로가 HTTP로 자기 자신을 다시 부르지 않게.
  */
@@ -16728,6 +21088,18 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
       return Response.json({ success: false, ...(checked.code ? { code: checked.code } : {}), error: checked.error }, { status: checked.status, headers });
     }
     const { agent, mode, task } = checked;
+    // 「Hermes 앱」 takes no model or provider at launch (src/hermesExternalVariants.ts, measured on Hermes.app): only 「기본」
+    // passes; a pinned variant is refused with that reason instead of opening the app on its current model as if pinned.
+    const hermesVariant = (input as { hermesVariant?: unknown }).hermesVariant;
+    if (hermesVariant !== undefined) {
+      if (agent !== 'hermes') return Response.json({ success: false, code: 'HERMES_VARIANT_UNSUPPORTED', error: 'Hermes 실행 종류는 Hermes를 열 때만 씁니다.' }, { status: 400, headers });
+      try { await hermesExternalLaunchPlan('app', hermesVariant); }
+      catch (error) { const refused = hermesVariantRefusal(error, headers); if (refused) return refused; throw error; }
+    }
+    if (isDesktopAppAgent(agent) && desktopAppRestartsInFlight.has(agent)) {
+      return Response.json({ success: false, projectApplied: false, code: 'DESKTOP_APP_RESTART_IN_PROGRESS',
+        error: '이 앱을 다시 시작하는 중입니다. 다시 시작이 끝난 뒤 열어 주세요.' }, { status: 409, headers });
+    }
     if (!folderPath || !isAbsolute(folderPath)) {
       return new Response(JSON.stringify({ error: '절대 폴더 경로가 필요합니다.' }), { status: 400, headers });
     }
@@ -16740,6 +21112,10 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
     const taskFields = taskPlan
       ? { taskApplied: taskPlan.taskApplied, ...(taskPlan.taskReason ? { taskReason: taskPlan.taskReason, taskNote: taskPlan.taskNote } : {}) }
       : {};
+    // Read before the link is handed over: the notice is about the process that receives it. A fresh or
+    // not-running app adds nothing; a stale one adds `appFreshness` + `staleAppNotice`.
+    const freshnessRead = isDesktopAppAgent(agent) ? readDesktopAppFreshness(agent) : Promise.resolve(null);
+    const staleFields = async () => desktopAppStaleFields(await freshnessRead);
 
     if (agent === 'agy') {
       // Antigravity.app 2.0 is an agent hub: it handles no folder argument and no prompt, so this is
@@ -16795,6 +21171,7 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
         projectNote: ANTIGRAVITY_APP_PROJECT_NOTE,
         confirmationRequired: false,
         ...taskFields,
+        ...await staleFields(),
       }, { headers });
     }
 
@@ -16812,7 +21189,7 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
     if (mode === 'prepare') {
       try {
         const result = await prepareProjectCodexApp(resolvedFolderPath);
-        return Response.json({success: true, agent, ...result}, {headers});
+        return Response.json({success: true, agent, ...result, ...await staleFields()}, {headers});
       } catch (error) {
         const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'CODEX_PROJECT_PREPARE_FAILED';
         const message = error instanceof CodexFirstConversationError ? error.publicMessage
@@ -16838,6 +21215,7 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
           reusedActiveSession: opened.reusedActiveSession,
           projectApplied: true,
           ...taskFields,
+          ...await staleFields(),
         }), { headers });
       } catch (error) {
         if (error instanceof ClaudeRemoteConversationError) {
@@ -16908,7 +21286,7 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
       // routing project-scoped. The exact local session id then selects the
       // conversation inside that project window instead of trusting its
       // previously frontmost tab.
-      const projectUserData = join(homedir(), '.hermes', 'desktop-projects', Buffer.from(resolvedFolderPath).toString('base64url'));
+      const projectUserData = hermesDesktopProjectDataDirectory(resolvedFolderPath);
       mkdirSync(projectUserData, { recursive: true, mode: 0o700 });
       try { chmodSync(projectUserData, 0o700); } catch { /* Windows ACLs own access control */ }
       const projectDirFile = join(projectUserData, 'project-dir.json');
@@ -16937,6 +21315,7 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
       });
       child.unref();
       let verified = false;
+      let runningUnconfirmed = false;
       if (existingProjectInstance) {
         // The second Electron process only delivers the deep link and then
         // exits. Require its clean handoff and verify the already
@@ -16950,9 +21329,30 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
           verified = deliveryExitCode === 0;
         } catch { /* receiver disappeared during routing */ }
       } else {
-        verified = await verifyHermesDesktopRunning(readyFile, projectUserData, child.pid);
+        const verdict = await verifyHermesDesktopRunning(readyFile, projectUserData, child.pid);
+        verified = verdict === 'verified';
+        runningUnconfirmed = verdict === 'running-unconfirmed';
       }
       try { unlinkSync(readyFile); } catch { /* receipt may not have been created */ }
+      if (!verified && runningUnconfirmed) {
+        // The project-scoped Desktop is up, but this Hermes build attaches to
+        // the running gateway and writes no backend receipt. Not an error, not verified.
+        console.info('[CodeApp] launch agent=hermes target=desktop-app:project-app launchVerified=false receiverRunning=true');
+        return new Response(JSON.stringify({
+          success: true,
+          agent,
+          folderPath: resolvedFolderPath,
+          mode: recentSession ? 'reopened' : 'opened',
+          target: recentSession ? 'latest-project-session' : 'project-app',
+          launchVerified: false,
+          warning: '이 프로젝트 전용 Hermes Desktop은 실행 중이지만 백엔드 준비 신호를 받지 못했습니다(실행 중인 Hermes 게이트웨이에 붙는 Hermes 버전은 이 신호를 쓰지 않습니다). 앱 화면에서 확인하세요.',
+          deliveryRequested: recentSession !== null,
+          ...(recentSession ? { selectionVerified: false } : {}),
+          confirmationRequired: recentSession !== null,
+          projectApplied: true,
+          ...taskFields,
+        }), { headers });
+      }
       if (!verified) {
         return new Response(JSON.stringify({
           success: false,
@@ -17015,6 +21415,7 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
         projectApplied: ready.readiness === 'new-task',
         ...(ready.readiness === 'selected-project' ? { projectNote: '등록된 프로젝트 선택은 확인했지만, 새 채팅의 프로젝트 소속과 작업 폴더는 아직 확인되지 않았습니다.' } : {}),
         ...taskFields,
+        ...await staleFields(),
       }), { headers });
     }
 
@@ -17050,10 +21451,123 @@ async function openCodeAppResponse(input: unknown, headers: Record<string, strin
       selectionVerified: false,
       confirmationRequired: false,
       projectApplied: true,
+      ...await staleFields(),
     }), { headers });
   } catch (error: any) {
     return new Response(JSON.stringify({ success: false, projectApplied: false, error: error.message || String(error) }), { status: 500, headers });
   }
+}
+
+const automaticReportEffects: ConstructorParameters<typeof AutomaticErrorReports>[0] = {
+  directory: APP_DATA_DIR,
+  platform: process.platform === 'win32' ? 'windows' : 'mac',
+  configured: () => vocLogEndpoint(configuredVocEndpoint()) !== null,
+  send: (bundle, signal) => sendDiagnosticBundle({
+    bundle, signal, note: '',
+    endpoint: vocLogEndpoint(configuredVocEndpoint()),
+    installationId: readOrCreateVocInstallationId(APP_DATA_DIR),
+  }),
+  save: (bundle, delivery) => { saveLocalDiagnosticCopy(APP_DATA_DIR, bundle, '', delivery); },
+};
+const automaticErrorReports=IS_BUNDLED_API_SIDECAR?new AutomaticErrorReports(automaticReportEffects):null;
+const automaticLiveActivityReports=IS_BUNDLED_API_SIDECAR?new AutomaticErrorReports({...automaticReportEffects,liveActivity:true}):null;
+const automaticErrorBuild = Number(process.env.PORTMGR_APP_BUILD) || 0;
+
+const externalOpsActions = createExternalOpsActions(APP_DATA_DIR, {
+  async directory() {
+    const listed = await agentDialogueHost.controlDevices();
+    const source = listed.inside ? await agentDialogueHost.controlSource() : null;
+    const seats = communitySeniorLease.snapshot()?.seats;
+    const label = (deviceId: string, fallback: string) => {
+      const seat = seats?.find(row => row.deviceId === deviceId);
+      return seat ? seatLabel(seat) : communityDeviceShortName(fallback);
+    };
+    return {
+      ...listed, senior: roomSenior(listed.devices),
+      devices: listed.devices.map(device => ({
+        ...device, displayName: label(device.deviceId, device.displayName),
+        connection: source ? agentDialogueHost.recentOpsRoute(source, device) : undefined,
+      })),
+      self: source ? {...source, label: label(source.deviceId, '이 기기의 OPS'), local: true} : null,
+    };
+  },
+  async submit(target, requestId, text, scope, intent, active) {
+    if (!target.local) {
+      const {receipt} = await dispatchOpsRequest.submitToDevice(
+        {operation: 'submit', endpointId: target.endpointId, requestId, text}, target.deviceId, active, {scope, intent}, OPS_EXTERNAL_QUESTION_ACCESS);
+      return {receipt: receipt as OpsRequestReceipt};
+    }
+    const source = await agentDialogueHost.controlSource();
+    if (source?.deviceId !== target.deviceId || source.endpointId !== target.endpointId || !(await active()))
+      return {outcome: 'not-sent'};
+    const receipt = await opsRequestHost.receive({kind: 'ops-request', operation: 'submit', requestId, text, access: OPS_EXTERNAL_QUESTION_ACCESS},
+      {...source, name: '외부 MCP'});
+    return {receipt};
+  },
+  async result(target, requestId, scope, active) {
+    if (!(await active())) return {};
+    if (target.local) {
+      const source = await agentDialogueHost.controlSource();
+      if (source?.deviceId !== target.deviceId || !(await active())) return {};
+      return {receipt: await opsRequestHost.readReceivedReceipt(requestId, source.deviceId)};
+    }
+    const [saved] = await opsSentLedger.phoneRoomRequests([requestId], scope, Date.now());
+    const row = saved?.request;
+    if (!row || row.deviceId !== target.deviceId) return {};
+    if (row.receipt && (row.receipt.state === 'completed' || row.receipt.state === 'failed')) return {receipt: row.receipt};
+    if (!row.receipt && row.failure?.code === 'OPS_HOST_OUTDATED') return {updateRequired: true};
+    if (!row.receipt && row.failure?.outcome === 'not-sent') return {outcome: 'not-sent'};
+    try {
+      const {receipt} = await dispatchOpsRequest.readOriginal({requestId, endpointId: row.endpointId, deviceId: row.deviceId}, active);
+      return {receipt: receipt as OpsRequestReceipt};
+    } catch {
+      return {receipt: row.receipt, outcome: 'unknown'};
+    }
+  },
+  failureOutcome: opsRequestFailureOutcome,
+});
+const externalOpsAvailable = OPS_REQUESTS_ENABLED && !!communityControlTransport;
+const externalSessionProjectIdentity = (project:RegisteredUseProject) => {
+  const folder=statSync(project.canonicalPath);
+  return createHash('sha256').update(JSON.stringify([project.projectId,project.canonicalPath,project.memoryId,folder.dev,folder.ino])).digest('hex');
+};
+function externalOpsGrantIsCurrent(grant: ExternalOpsGrant) {
+  if (!externalOpsAvailable || remoteControlApiShutdown) return false;
+  try { return grant.profileScope === opsRequestHost.mobileBinding().scope; }
+  catch { return false; }
+}
+/** ChatGPT's and Claude's OAuth sign-in on the same listener (src/externalOpsOAuth.ts); the scope is read when the owner approves. */
+const externalOpsOAuth = createExternalOpsOAuth({appDataDir: APP_DATA_DIR, profileScope: () => {
+  if (!externalOpsAvailable || remoteControlApiShutdown) return null;
+  try { return opsRequestHost.mobileBinding().scope; } catch { return null; }
+}});
+async function readCurrentExternalOpsGrant() {
+  // A read that opened the previous file cannot authenticate after rotation or revocation.
+  const epoch = externalOpsGrantEpoch;
+  const grant = await readExternalOpsGrant(APP_DATA_DIR);
+  return epoch === externalOpsGrantEpoch ? grant : null;
+}
+function refreshExternalOpsListener() {
+  if (!externalOpsAvailable || !IS_BUNDLED_API_SIDECAR || remoteControlApiShutdown || externalOpsServer) return;
+  externalOpsServer = startExternalOpsMcp(readCurrentExternalOpsGrant, {...externalOpsActions,async session(scope,binding,input,authorized,current,peer){
+    // authorized() reads the grant file asynchronously. Await it once, then fence every later
+    // synchronous check with the grant epoch, which revoke and reissue advance before anything else.
+    const epoch=externalOpsGrantEpoch;
+    const unauthorized=()=>new ExternalOpsError('The project session connection has ended.');
+    if(!await authorized()||epoch!==externalOpsGrantEpoch)throw unauthorized();
+    let project:RegisteredUseProject;
+    try{project=await resolveRegisteredUseProject(binding.projectId);}
+    catch{throw new ExternalOpsError('The selected project registration is unavailable.');}
+    const active=()=>{
+      try{
+        return epoch===externalOpsGrantEpoch&&!remoteControlApiShutdown&&current()
+          &&externalSessionProjectIdentity(project)===binding.identity;
+      }catch{return false;}
+    };
+    if(!active())throw unauthorized();
+    try{return await performManagedSessionAction(project,input,'external:'+scope,active,{remote:true,origin:computerCallerOrigin(peer)});}
+    catch(error){if(error instanceof ManagedSessionControlError)throw new ExternalOpsError(error.message);throw error;}
+  }}, externalOpsGrantIsCurrent, thisDeviceSeat, externalOpsOAuth);
 }
 
 const server = Bun.serve({
@@ -17062,10 +21576,53 @@ const server = Bun.serve({
   // 기본 10s — Orca 재시도 체인(repo add → terminal create → send → switch, 각 단계
   // 블로킹 spawnSync + 최대 3회 재시도)이 데몬 부하 시 이를 넘겨 연결이 끊길 수 있어 상향.
   idleTimeout: 90,
+  error(error) {
+    try {
+      automaticErrorReports?.report({source: 'sidecar-error', errorClass: automaticErrorClass(error), build: automaticErrorBuild, line: 0, column: 0});
+    } catch { /* Leave the original server error response intact. */ }
+  },
   async fetch(req, bunServer) {
     const url = new URL(req.url);
 
+    if (liveHandsPreview) {
+      const response = await liveHandsPreview.route(req,url,bunServer.requestIP(req)?.address);
+      if (response) return response;
+    }
     const requestOrigin = req.headers.get('origin');
+    if (url.pathname === '/api/native/phone-invite-current') {
+      const denied = () => Response.json({current:false}, {status:403,headers:{'Cache-Control':'no-store'}});
+      if (process.platform !== 'darwin' || !IS_BUNDLED_API_SIDECAR || remoteControlApiShutdown || requestOrigin !== null
+          || req.headers.get('host') !== '127.0.0.1:3001' || bunServer.requestIP(req)?.address !== '127.0.0.1'
+          || req.method !== 'POST' || url.search || !hasRemoteControlManagementCapability(req)) return denied();
+      try {
+        if (await enrollmentChannel.verifies(await localManagedJson(req, 512))) {
+          return Response.json({current:true},{headers:{'Cache-Control':'no-store'}});
+        }
+      } catch { /* A stale, unknown or unreadable transaction never authorizes a signature. */ }
+      return denied();
+    }
+    if (url.pathname === WORKROOM_MAC_PEER_APPROVAL_PATH) {
+      const headers = { 'Cache-Control': 'no-store' };
+      const active = () => !remoteControlApiShutdown;
+      const received = req.headers.get('x-agentstoz-viewer-workroom-capability');
+      const count = req.headers.get('content-length');
+      if (!VIEWER_WORKROOM_CAPABILITY || !active() || req.method !== 'POST' || url.search ||
+          requestOrigin !== null || req.headers.get('host') !== '127.0.0.1:3001' ||
+          bunServer.requestIP(req)?.address !== '127.0.0.1' ||
+          req.headers.get('content-type') !== 'application/json' || !count || !/^\d{1,3}$/.test(count) ||
+          Number(count) < 2 || Number(count) > 512 ||
+          !received || !/^[0-9a-f]{64}$/.test(received) ||
+          !timingSafeEqual(VIEWER_WORKROOM_CAPABILITY, Buffer.from(received, 'hex'))) {
+        return Response.json({ available: false }, { status: 403, headers });
+      }
+      try {
+        const body = await readRemoteControlManagementBody(req);
+        const result = await macWorkroomApproval.handle(body, active);
+        if (active() && result !== null) return Response.json(result, { headers });
+      } catch { /* The signed Viewer receives no server or file details. */ }
+      return Response.json({ available: false }, { status: 409, headers });
+    }
+
     const portalLocalIntegration = isAllowedPortalLocalIntegration(req, url);
     if (!isAllowedApiHost(req.headers.get('host'))
       || (!isAllowedApiOrigin(requestOrigin) && !portalLocalIntegration)) {
@@ -17151,6 +21708,52 @@ const server = Bun.serve({
       });
     }
 
+    if (url.pathname === TAVILY_MCP_PATH) {
+      const response = (body: Record<string, unknown>, status = 200) =>
+        Response.json(body, {status, headers: {'Cache-Control': 'no-store'}});
+      const token = req.headers.get(CONTROL_PROFILE_HEADER);
+      const authorized = () => requestOrigin === null && process.platform === 'darwin' &&
+        !remoteControlApiShutdown && !req.headers.has(BOT_HEADER) &&
+        ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(bunServer.requestIP(req)?.address ?? '') &&
+        !!token && controlProfileHost.store.authorize(token);
+      if (!authorized()) return response({success: false, error: '이 Mac의 AgentsToZ MCP에서 검색하세요.'}, 403);
+      if (req.method !== 'POST' || url.search) return response({success: false}, 405);
+      const hint = parseWorkroomCallerHint(req.headers);
+      const caller = agentsToZUseCallerSession(hint);
+      const permitted = () => authorized() && (caller ? aiTerminalService.allowsLocalExternalAi(caller.id) : !hint.sessionId);
+      if (!permitted()) return response({success: false, error: '자동·원격 워크룸에서는 Tavily 검색을 사용할 수 없습니다.'}, 403);
+      try {
+        const input = parseTavilyRequest(await localManagedJson(req, 2048));
+        return response({success: true, ...await tavilySearch.handle(input, permitted)});
+      } catch (error) {
+        if (error instanceof ExternalAiRequestError) return response({success: false, code: error.code, error: error.message}, error.status);
+        return response({success: false, error: '이 Mac에서 Tavily 검색 요청을 확인하지 못했습니다.'}, 400);
+      }
+    }
+
+    if (url.pathname === AGENT_MOBILE_CONFIRMATION_PATH) {
+      const response = (body: Record<string, unknown>, status = 200) =>
+        Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+      const token = req.headers.get(CONTROL_PROFILE_HEADER);
+      if (requestOrigin !== null || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(bunServer.requestIP(req)?.address ?? '') ||
+          !token || !controlProfileHost.store.authorize(token)) {
+        return response({ success: false, error: 'AgentsToZ MCP 연결을 확인하세요.' }, 403);
+      }
+      if (req.method !== 'POST' || url.search) return response({ success: false }, 405);
+      const request = parseAgentMobileConfirmationRequest(await readRemoteControlManagementBody(req).catch(() => null));
+      if (!request) return response({ success: false, error: '확인 요청 ID와 동작을 확인하세요.' }, 400);
+      const settings = internetWorkroomPeerSettings;
+      const active = () => !!settings && settings === internetWorkroomPeerSettings && !remoteControlInternetTransitioning &&
+        remoteControlInternetAgent?.record()?.hostId === settings.hostId && controlProfileHost.store.authorize(token);
+      if (!settings || !active()) return response({ success: true, requestId: request.requestId, state: 'unavailable' });
+      const caller = agentMobileConfirmationCaller(settings.hostId, req.headers.get(AGENT_MOBILE_CONFIRMATION_INSTANCE_HEADER), token);
+      if (!caller) return response({ success: false, error: '이 MCP 연결을 확인하세요.' }, 403);
+      try {
+        return response({ success: true, ...await settings.agentConfirmation(caller, request, active) });
+      } catch {
+        return response({ success: true, requestId: request.requestId, state: 'unavailable' });
+      }
+    }
     if(url.pathname===COMPUTER_USE_AGENT_PATH)return handleComputerUse(req,currentComputerUseRuntime,{agent:true,authorized:requestOrigin===null&&controlProfileHost.store.authorize(req.headers.get(CONTROL_PROFILE_HEADER)),
       origin:computerCallerOrigin(bunServer.requestIP(req))});
     // Another community Mac (DESIGN remote-computer-use §6): the same gate as the agent route above. The Workroom caller
@@ -17233,7 +21836,35 @@ const server = Bun.serve({
     }
 
     if(url.pathname===DESKTOP_EFFORT_PATH)return handleDesktopEffort(req,desktopEffortHost,isAgentRuntimeManagementRequest(req,url,requestOrigin));
+    if(url.pathname===DEVICE_BACKUP_PATH)return handleDeviceBackupRequest(req,deviceBackupHost,isRemoteControlManagementRequest(req,requestOrigin));
+    if(url.pathname===DEVICE_KEY_BACKUP_PATH)return handleDeviceKeyBackupRequest(req,deviceKeyBackupHost,isRemoteControlManagementRequest(req,requestOrigin));
+    if(url.pathname===DEVICE_TRANSPLANT_PATH)return handleDeviceTransplantRequest(req,deviceTransplantHost,isRemoteControlManagementRequest(req,requestOrigin));
+    // Phase 1 C6: read Control's runtime community anchor, or propose one that waits for the person in Control's own window.
+    if(url.pathname===COMMUNITY_ANCHOR_ROUTE)return handleCommunityAnchorRequest(req,inheritedComputerUseMainLink,isAgentRuntimeManagementRequest(req,url,requestOrigin));
     if(url.pathname===WORKROOM_SCHEDULE_PATH)return handleWorkroomSchedules(req,workroomScheduleHost,isAgentRuntimeManagementRequest(req,url,requestOrigin));
+    // 「자동화 · 이 Mac」: the desktop's whole list (src/desktopAutomations.ts). Not on the voice window, the phone or the community.
+    if(url.pathname===DESKTOP_AUTOMATIONS_PATH)return handleDesktopAutomations(req,isAgentRuntimeManagementRequest(req,url,requestOrigin));
+    if(url.pathname===PROGRAM_PROFILE_PATH){
+      const noStore={...headers,'Cache-Control':'no-store'};
+      if(!IS_BUNDLED_API_SIDECAR||!isAgentRuntimeManagementRequest(req,url,requestOrigin)) {
+        return Response.json({error:'설치된 아젠투지 메인 화면에서 프로그램 프로필을 관리하세요.'},{status:403,headers:noStore});
+      }
+      try {
+        const body=JSON.parse(await boundedVoiceResponse(new Response(req.body),PROFILE_REQUEST_BYTES));
+        return Response.json(await programProfiles.handle(body),{headers:noStore});
+      }catch(error){
+        return Response.json(error instanceof ProfileFault?{error:error.message,code:error.code}
+          :{error:'Tailscale 연결과 이 기기의 프로필 설정을 확인하세요.',code:'UNAVAILABLE'},
+        {status:error instanceof ProfileFault?error.status:503,headers:noStore});
+      }
+    }
+    if(url.pathname===MAIL_ACCOUNTS_PATH)return handleMailAccounts(req,isAgentRuntimeManagementRequest(req,url,requestOrigin),{store:mailAccountStore,accountExists:(agent,id)=>cliAccountManager.list(agent).some(item=>item.id===id)});
+    if(url.pathname===ACCOUNT_VAULT_PATH)return handleAccountVault(req,accountVaultHost,isAgentRuntimeManagementRequest(req,url,requestOrigin),(sessionId,targetId)=>aiTerminalService.runningSession(sessionId)?.targetId===targetId,accountVaultLoginHost,async request=>{
+      const current=cliAccountManager.list(request.agent).find(item=>item.id===request.accountId);
+      if(!current||current.label!==request.accountLabel)throw Error('Account needs a human login.');
+      await cliAccountManager.manageVaultLogin(request.agent,request.accountId,request.requestId,url=>{accountVaultLoginHost.setLoginUrl(request.requestId,url);},success=>{accountVaultLoginHost.finishLogin(request.requestId,success);});
+      if(request.agent==='agy')accountVaultLoginHost.failStart(request.requestId);
+    });
     if(url.pathname===COMPUTER_USE_PATH)return handleComputerUse(req,currentComputerUseRuntime,{agent:false,authorized:isAgentRuntimeManagementRequest(req,url,requestOrigin)});
     if(url.pathname===WORKROOM_BROWSER_PATH)return handleWorkroomBrowser(req,workroomBrowserHost);
 
@@ -17255,15 +21886,17 @@ const server = Bun.serve({
         if(reader){try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>CORRECTION_OUTCOMES_MAX_REQUEST_BYTES){await reader.cancel();throw new CorrectionOutcomeManagementError('CORRECTION_OUTCOME_REQUEST_TOO_LARGE','교정 결과 요청이 너무 큽니다.',413);}chunks.push(part.value);}}finally{reader.releaseLock();}}
         let body:unknown;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new CorrectionOutcomeManagementError('CORRECTION_OUTCOME_REQUEST_INVALID','교정 결과 요청 형식이 올바르지 않습니다.',400);}
         // Only the local management gate above reaches here; remote, phone and MCP paths never call this route.
+        // `memory-` operations are the delivered-memory attestation (feedback v2), on the same exact route and gate.
+        if(isTaskMemoryOutcomeOperation(body))return Response.json(await taskMemoryOutcomeManagement.perform(body,'local-management'),{headers:noStore});
         return Response.json(await correctionOutcomeManagement.perform(body,'local-management'),{headers:noStore});
       }catch(error){
-        const known=error instanceof CorrectionOutcomeManagementError?error:null;
+        const known=error instanceof CorrectionOutcomeManagementError||error instanceof TaskMemoryOutcomeManagementError?error:null;
         return Response.json({ok:false,code:known?.code??'CORRECTION_OUTCOME_FAILED',error:known?.message??'교정 결과 요청을 처리하지 못했습니다.'},{status:known?.status??500,headers:noStore});
       }
     }
 
     if(url.pathname===TESTER_ENDPOINT&&req.method==='POST'){
-      try{return Response.json({success:true,...await getTesterAgentHost().perform(await readTesterRequest(req))},{headers:{...headers,'Cache-Control':'no-store'}});}
+      try{return Response.json({success:true,...await getTesterAgentHost().perform(await readTesterRequest(req),undefined,'desktop')},{headers:{...headers,'Cache-Control':'no-store'}});}
       catch(error:any){return Response.json({success:false,code:error.code??'TESTER_FAILED',error:error instanceof TesterError?error.message:'테스터 작업을 완료하지 못했습니다. 현재 상태를 다시 확인하세요.'},{status:error.status??409,headers});}
     }
 
@@ -17313,6 +21946,53 @@ const server = Bun.serve({
       }catch(error){return Response.json({error:error instanceof Error?error.message:'대직 요청 실패'},{status:409,headers});}
     }
 
+    if(url.pathname===USER_MCP_PATH){
+      const noStore={...headers,'Cache-Control':'private, no-store'};
+      try{return Response.json(await userMcpConnections.perform(await readHelpdeskRequest(req)),{headers:noStore});}
+      catch(error){return Response.json({error:error instanceof Error&&/^[^\n/]{1,180}$/.test(error.message)?error.message:'MCP 연결을 확인하지 못했습니다.'},{status:400,headers:noStore});}
+    }
+
+    if(url.pathname===TOOL_SETUP_PATH){
+      const noStore={...headers,'Cache-Control':'private, no-store'};
+      try {
+        const body=await readHelpdeskRequest(req) as Record<string,unknown>;
+        const setup=body?.operation==='pending'&&Object.keys(body).length===1?helpdeskToolSetup.pending()
+          :body?.operation==='start'?helpdeskToolSetup.request(parseToolSetupRequest(body),'helpdesk','helpdesk')
+          :body?.operation==='mail-connected'||body?.operation==='mail-cancel'||body?.operation==='mail-status'?helpdeskToolSetup.mail(body)
+          :typeof body?.operation==='string'&&body.operation.startsWith('github-')?helpdeskToolSetup.githubBrowser(body)
+          :await helpdeskToolSetup.window(body);
+        return Response.json({setup},{headers:noStore});
+      } catch {
+        return Response.json({error:'도구 연결 요청을 처리하지 못했습니다. 입력창과 저장 상태를 확인하세요.'},{status:409,headers:noStore});
+      }
+    }
+
+    if(url.pathname===AUTOMATIC_ERROR_REPORT_PATH){
+      const noStore={...headers,'Cache-Control':'private, no-store'};
+      if(!automaticErrorReports)return Response.json({error:'설치된 앱에서 사용할 수 있습니다.'},{status:403,headers:noStore});
+      try {
+        const body = await readHelpdeskRequest(req) as Record<string,unknown> | null;
+        if(body && typeof body === 'object' && !Array.isArray(body)){
+          const size = Object.keys(body).length;
+          if(body.operation==='status' && size===1)return Response.json(automaticErrorReports.status(),{headers:noStore});
+          if(body.operation==='consent' && size===3 && body.version===AUTOMATIC_ERROR_CONSENT_VERSION && typeof body.enabled==='boolean')
+            return Response.json(automaticErrorReports.setConsent(body.enabled),{headers:noStore});
+          if(body.operation==='activity-status'&&size===1&&automaticLiveActivityReports)
+            return Response.json(automaticLiveActivityReports.status(),{headers:noStore});
+          if(body.operation==='activity-consent'&&size===3&&body.version===LIVE_ACTIVITY_CONSENT_VERSION
+            &&typeof body.enabled==='boolean'&&automaticLiveActivityReports)
+            return Response.json(automaticLiveActivityReports.setConsent(body.enabled),{headers:noStore});
+          if(body.operation==='report' && size===2){
+            const event=parseAutomaticErrorEvent(body.event);
+            if(event && event.source!=='sidecar-error')return Response.json({accepted:automaticErrorReports.report(event)},{headers:noStore});
+          }
+        }
+        return Response.json({error:'오류 보고 요청 형식을 확인해 주세요.'},{status:400,headers:noStore});
+      } catch {
+        return Response.json({error:'오류 보고 설정을 확인하지 못했습니다.'},{status:409,headers:noStore});
+      }
+    }
+
     if(url.pathname===HELPDESK_ASSIST_PATH){
       try{
         if(!helpdeskAssist)throw Error('도움받기 기록을 열지 못했습니다. 앱을 다시 시작해 주세요.');
@@ -17321,11 +22001,43 @@ const server = Bun.serve({
       }catch(error){return Response.json({error:error instanceof SyntaxError?'도움받기 요청 형식을 확인하지 못했습니다.':error instanceof Error?error.message:'도움받기 요청을 확인하지 못했습니다.'},{status:409,headers:{...headers,'Cache-Control':'no-store'}});}
     }
 
+    // Whether AgentsToZ may write into this person's own global AI config: this device's app only (runtime capability).
+    if(url.pathname===AGENT_INSTRUCTIONS_PATH){
+      const noStore={...headers,'Cache-Control':'no-store'};
+      if(!isAgentRuntimeManagementRequest(req,url,requestOrigin))return Response.json({error:'이 연결에서는 AI 공통 지침을 바꿀 수 없습니다.'},{status:403,headers:noStore});
+      try{return Response.json(await handleAgentInstructionsRequestAsync(await localManagedJson(req,2000),{appDataDir:APP_DATA_DIR,homes:agentInstructionHomes,
+        checkModelDocs:()=>runModelDocsCheck({appDataDir:APP_DATA_DIR,fetch:(url,init)=>fetch(url,init)})},controlProfileConnections),{headers:noStore});}
+      catch(error){return Response.json({error:error instanceof AgentInstructionsError?error.message:'AI 공통 지침 요청을 확인하지 못했습니다. 설정 파일 상태를 다시 확인해 주세요.',code:error instanceof AgentInstructionsError?error.code:'AGENT_INSTRUCTIONS_FAILED'},{status:409,headers:noStore});}
+    }
+
+    // 「모델 자동」 (default OFF): whether effort auto may also change a running session's model. This device's app only.
+    if(url.pathname===MODEL_AUTO_PATH){
+      const noStore={...headers,'Cache-Control':'no-store'};
+      if(!isAgentRuntimeManagementRequest(req,url,requestOrigin))return Response.json({error:'이 연결에서는 모델 자동 설정을 바꿀 수 없습니다.'},{status:403,headers:noStore});
+      try{return Response.json(handleModelAutoRequest(await localManagedJson(req,512),createWorkroomModelAutoSetting(APP_DATA_DIR)),{headers:noStore});}
+      catch(error){return Response.json({error:error instanceof Error?error.message:'모델 자동 요청을 확인하지 못했습니다.'},{status:409,headers:noStore});}
+    }
+
+    // 외부 AI 서비스 스위치: view/OFF (plain) and Main-signed owner operations. This device's app only; fixed messages only.
+    if(url.pathname===EXTERNAL_AI_PATH||url.pathname===EXTERNAL_AI_OWNER_PATH){
+      const noStore={...headers,'Cache-Control':'no-store'};
+      if(!isAgentRuntimeManagementRequest(req,url,requestOrigin))return Response.json({error:'이 연결에서는 외부 AI 서비스 설정을 바꿀 수 없습니다.'},{status:403,headers:noStore});
+      const owner=url.pathname===EXTERNAL_AI_OWNER_PATH;
+      try{
+        const body=await localManagedJson(req,owner?8000:4096);
+        return Response.json(owner?await handleExternalAiOwnerRequest(body,externalAiRuntime):await handleExternalAiRequest(body,externalAiRuntime),{headers:noStore});
+      }catch(error){
+        if(error instanceof ExternalAiRequestError)return Response.json({error:error.message,code:error.code},{status:error.status,headers:noStore});
+        return Response.json({error:'외부 AI 요청이 올바르지 않습니다.',code:'EXT_AI_REQUEST_INVALID'},{status:409,headers:noStore});
+      }
+    }
+
     if(url.pathname==='/api/agent-runtime/helpdesk'){
       try{
         const body=await readHelpdeskRequest(req);
         if(body&&typeof body==='object'&&typeof (body as any).operation==='string'&&(body as any).operation.startsWith('google-login-'))return Response.json({googleLogin:await mobileGoogleSetup.handle(body)},{headers:{...headers,'Cache-Control':'no-store'}});
         if(body&&typeof body==='object'&&typeof (body as any).operation==='string'&&(body as any).operation.startsWith('cloud-'))return Response.json({setup:await onboardingCloudHost.handle(body)},{headers:{...headers,'Cache-Control':'no-store'}});
+        if(body&&typeof body==='object'&&typeof (body as any).operation==='string'&&(body as any).operation.startsWith('devices-'))return Response.json({devices:await helpdeskDevicesHost.handle(body)},{headers:{...headers,'Cache-Control':'no-store'}});
         await helpdeskHost.recoverInterrupted();
         return Response.json(await helpdeskHost.handle(body),{headers:{...headers,'Cache-Control':'no-store'}});
       }catch(error){return Response.json({error:error instanceof SyntaxError?'지원 기록 형식을 확인하지 못했습니다. 기존 기록을 보존했습니다.':error instanceof Error?error.message:'지원 요청을 확인하지 못했습니다.'},{status:409,headers:{...headers,'Cache-Control':'no-store'}});}
@@ -17333,7 +22045,7 @@ const server = Bun.serve({
 
     if(url.pathname===REMOTE_TEAMS_PATH){
       const noStore={...headers,'Cache-Control':'no-store'};
-      try{return Response.json(await remoteTeams().manage(await req.json()),{headers:noStore});}
+      try{return Response.json(await (await remoteTeams()).manage(await req.json()),{headers:noStore});}
       catch(error){return Response.json({error:error instanceof Error?error.message:'원격 Teams 설정을 확인하지 못했습니다.',code:error instanceof RemoteTeamError?error.code:'REMOTE_TEAMS_INVALID'},{status:409,headers:noStore});}
     }
     // This Mac's capability-protected team strip: path-free reads and explicit human confirmations/reports.
@@ -17366,12 +22078,120 @@ const server = Bun.serve({
       catch(error){return Response.json({error:error instanceof Error?error.message:'팀 현황을 읽지 못했습니다.'},{status:500,headers:noStore});}
     }
 
-    // 「Hermes · Claude」/「Hermes · Codex」 (src/hermesVariants.ts): this Mac's own launch items. A separate local path,
-    // so the Workroom DTO and AiTerminalSummary stay exactly as a phone normalizer knows them.
+    // 「시작 위치」 in the 「+ 새 세션」 card (src/workroomStartFrom.ts): an existing worktree, a branch or a GitHub PR. Opaque
+    // targetIds in and out; the new worktree's directory never leaves this process. Management-gated above.
+    if (url.pathname === WORKROOM_START_FROM_PATH) {
+      const noStore={...headers,'Cache-Control':'no-store'};
+      try{
+        const raw=await req.text();
+        if(Buffer.byteLength(raw)>4_096)throw new WorkroomStartFromError('시작 위치 요청이 너무 큽니다.','WORKROOM_START_FROM_INVALID',400);
+        return Response.json(await workroomStartFrom().handle(JSON.parse(raw)),{headers:noStore});
+      }catch(error){
+        if(error instanceof WorkroomStartFromError)return Response.json({error:error.message,code:error.code},{status:error.status,headers:noStore});
+        if(error instanceof AgentRuntimeHttpError)return Response.json({error:error.publicMessage,code:error.code},{status:error.status,headers:noStore});
+        if(error instanceof WorkspaceLeaseError)return Response.json({error:error.code==='WORKSPACE_LEASE_BUSY'?workspaceLeaseMessage(error.code,workspaceLeaseHolders.holderOf(error)):'이 프로젝트의 작업공간 잠금 상태를 확인하지 못해 워크트리를 만들지 않았습니다.',code:error.code},{status:409,headers:noStore});
+        if(error instanceof SyntaxError)return Response.json({error:'시작 위치 요청 형식이 올바르지 않습니다.',code:'WORKROOM_START_FROM_INVALID'},{status:400,headers:noStore});
+        console.warn('[WorkroomStartFrom] failed:',error instanceof Error?error.message:'unknown');
+        return Response.json({error:'시작 위치를 준비하지 못했습니다. 워크트리 목록을 확인한 뒤 다시 하세요.',code:'WORKROOM_START_FROM_FAILED'},{status:500,headers:noStore});
+      }
+    }
+
+    // 「다른 에이전트 CLI」 (src/genericAgentCli.ts): which of the catalog's CLIs this Mac has. A separate local path like the
+    // Hermes variants below, so neither the terminal DTO nor a phone ever sees it. Looks up files only; spawns nothing.
+    if (url.pathname === GENERIC_AGENT_CLI_CHOICES_PATH) {
+      const found = new Map(GENERIC_AGENT_CLI_IDS.map(id => [id, !!resolveGenericAgentCli(id)] as const));
+      return Response.json({choices: genericAgentCliChoices(id => found.get(id) === true)}, {headers: {...headers, 'Cache-Control': 'no-store'}});
+    }
+
+    // 「Hermes · Claude」/「Hermes · Codex」 (src/hermesVariants.ts): this Mac's own launch items, and which live sessions run
+    // a variant or plain 「Hermes」 (what a project's Hermes button may reuse). A separate local path, so the Workroom DTO and
+    // AiTerminalSummary stay exactly as a phone normalizer knows them.
     if (url.pathname === HERMES_VARIANTS_PATH) {
       const noStore={...headers,'Cache-Control':'no-store'};
-      const providers=await hermesProviderCredentials.providers();
-      return Response.json({items:hermesVariantItems(providers),sessions:aiTerminalService.hermesVariantSessions(),checked:providers!==null},{headers:noStore});
+      const sessions={sessions:aiTerminalService.hermesVariantSessions(),plainSessions:aiTerminalService.hermesPlainSessions()};
+      // A launcher asking only which live sessions run what (src/projectLaunchWorkroom.ts) never waits on the provider
+      // CLI: the session lists do not depend on it, and a cold `hermes auth list` takes 0.8–2.2 s (killed at 8 s).
+      const body=await req.json().catch(()=>null) as {sessionsOnly?:unknown}|null;
+      if(body&&typeof body==='object'&&body.sessionsOnly===true)return Response.json(sessions,{headers:noStore});
+      const states=await hermesProviderCredentials.states();
+      return Response.json({items:hermesVariantItems(states?hermesUsableProviders(states):null,states),...sessions,checked:states!==null},{headers:noStore});
+    }
+
+    if (url.pathname === EXTERNAL_PROVIDER_APPS_PATH) {
+      const noStore = { ...headers, 'Cache-Control': 'no-store' };
+      if (process.platform !== 'darwin') return Response.json({ error: '이 앱 연결은 Mac에서 사용할 수 있습니다.' }, { status: 501, headers: noStore });
+      try {
+        const body = await req.json() as Record<string, unknown> | null;
+        const app = parseExternalProviderApp(body?.app);
+        if (body && app === 'omher' && body.operation !== undefined) {
+          const { operation, targetId, profile } = body;
+          if (typeof targetId !== 'string' || !AGENT_RUNTIME_TARGET_ID_RE.test(targetId)
+            || !['bots', 'register-bot', 'bot-command'].some(value => value === operation)
+            || Object.keys(body).some(key => !['app', 'operation', 'targetId'].includes(key)
+              && !(key === 'profile' && (operation === 'register-bot' || operation === 'bot-command')))
+            || (operation === 'register-bot' && profile !== null && typeof profile !== 'string')
+            || (operation === 'bot-command' && profile !== undefined && typeof profile !== 'string')) {
+            return Response.json({ error: '등록 프로젝트와 Hermes 프로필을 확인하세요.' }, { status: 400, headers: noStore });
+          }
+          const target = await resolveAgentRuntimeRegisteredTarget(targetId);
+          const home = homedir();
+          if (operation === 'bot-command') {
+            const launchProfile = profile ?? projectOmherProfile(APP_DATA_DIR, targetId);
+            const omh = resolveLocalExecutable('omh', [join(home, '.local/bin/omh'), '/opt/homebrew/bin/omh', '/usr/local/bin/omh']);
+            return Response.json({ command: omherProfileCommand(home, target.cwd, launchProfile, omh) }, { headers: noStore });
+          }
+          const profiles = localOmherProfiles(home);
+          if (operation === 'register-bot') {
+            if (profile !== null && (typeof profile !== 'string' || !profiles.includes(profile))) {
+              return Response.json({ error: '이 Mac에서 선택한 Hermes 프로필을 찾지 못했습니다.' }, { status: 409, headers: noStore });
+            }
+            projectOmherProfile(APP_DATA_DIR, targetId, { profile });
+          }
+          const selected = projectOmherProfile(APP_DATA_DIR, targetId);
+          return Response.json({ profiles, selected }, { headers: noStore });
+        }
+        if (!body || !app || Object.keys(body).some(key => key !== 'app' && key !== 'targetId' && key !== 'agent')
+          || (body.targetId !== undefined && (typeof body.targetId !== 'string' || !AGENT_RUNTIME_TARGET_ID_RE.test(body.targetId)))
+          || (body.agent !== undefined && (app !== 'omher' || typeof body.targetId !== 'string' || !parseOmherAgent(body.agent)))) {
+          return Response.json({ error: '외부 공급자 앱과 등록 프로젝트를 확인하세요.' }, { status: 400, headers: noStore });
+        }
+        const agent = body.agent === undefined ? undefined : parseOmherAgent(body.agent)!;
+        const target = typeof body.targetId === 'string' ? await resolveAgentRuntimeRegisteredTarget(body.targetId) : null;
+        const { launch, reason } = await launchExternalProviderApp(app, homedir(), target?.cwd, agent ? { agent } : {});
+        return Response.json({ launch, ...(agent ? { agent } : {}), ...(reason ? { reason } : {}) }, { headers: noStore });
+      } catch (error) {
+        return Response.json({ error: error instanceof SyntaxError ? '외부 공급자 앱 요청 형식을 확인하세요.'
+          : error instanceof Error ? error.message : '외부 공급자 앱을 열지 못했습니다.' }, { status: 409, headers: noStore });
+      }
+    }
+
+    // Provider names and status words only. Hermes owns the visible OAuth flow in Terminal and the browser.
+    if (url.pathname === HERMES_SIGN_IN_PATH) {
+      const noStore={...headers,'Cache-Control':'no-store'};
+      try{
+        const body=await req.json().catch(()=>null) as Record<string,unknown>|null;
+        if (body && typeof body === 'object' && !Array.isArray(body)
+          && typeof body.operation === 'string' && body.operation.startsWith('registered-')) {
+          if (process.platform !== 'darwin') throw new Error('등록 계정의 Hermes 연결은 Mac에서 사용할 수 있습니다.');
+          return Response.json(await hermesRegisteredAccounts.handle(body),{headers:noStore});
+        }
+        if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['operation','variant','fresh'].includes(key)))throw new Error('Hermes 로그인 요청 형식이 올바르지 않습니다.');
+        const terminal=process.platform==='darwin';
+        if(body.operation==='status'&&body.variant===undefined&&(body.fresh===undefined||typeof body.fresh==='boolean')){
+          if(body.fresh===true)hermesProviderCredentials.invalidate();
+          return Response.json({hermesSignIn:hermesSignInItems(await hermesProviderCredentials.states(),{terminal})},{headers:noStore});
+        }
+        if(body.operation!=='sign-in'||body.fresh!==undefined)throw new Error('Hermes 로그인 요청 형식이 올바르지 않습니다.');
+        const variant=parseHermesSignInVariant(body.variant);
+        if(!variant)throw new Error('로그인할 Hermes 종류를 다시 고르세요.');
+        if(!terminal)throw new Error('이 기기에서는 터미널을 대신 열지 않습니다. 화면의 명령을 직접 실행해 로그인하세요.');
+        const executable=hermesCliExecutable();
+        if(!executable)throw new Error('이 Mac에서 Hermes CLI를 찾지 못했습니다. 먼저 Hermes를 설치하세요.');
+        const command=hermesSignInShellCommand(variant,executable,process.env.HERMES_HOME||undefined);
+        await openTerminalWithCmd(command,homedir(),`Hermes 로그인 · ${variant==='claude'?'Claude':'Codex'}`,'terminal');
+        hermesProviderCredentials.invalidate();
+        return Response.json({opened:true,variant},{headers:noStore});
+      }catch(error){return Response.json({error:error instanceof Error?error.message:'Hermes 로그인을 시작하지 못했습니다.'},{status:400,headers:noStore});}
     }
 
     if (url.pathname === '/api/agent-runtime/quick-labels') {
@@ -17437,7 +22257,57 @@ const server = Bun.serve({
     if(url.pathname===WEEKLY_USAGE_PATH){
       const noStore={...headers,'Cache-Control':'no-store'};
       if(req.method!=='POST'||url.search!=='')return Response.json({error:'지원하지 않는 사용량 요청입니다.'},{status:405,headers:noStore});
-      try{return Response.json(await weeklyUsageHost.perform(await readWeeklyUsageRequest(req)),{headers:noStore});}
+      try{
+        const reader=req.body?.getReader(),parts:Uint8Array[]=[];let size=0;let timer:ReturnType<typeof setTimeout>|undefined;
+        const deadline=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{void reader?.cancel().catch(()=>{});reject(Error('사용량 요청 수신 시간이 초과됐습니다.'));},2000);});
+        try{if(reader)while(true){const part=await Promise.race([reader.read(),deadline]);if(part.done)break;size+=part.value.byteLength;if(size>1024){void reader.cancel();throw Error('사용량 요청이 너무 큽니다.');}parts.push(part.value);}}
+        finally{if(timer)clearTimeout(timer);reader?.releaseLock();}
+        const text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(parts)),body=JSON.parse(text);
+        // The dock's own window (「아젠투지 호출」, label voice-dock) may call this route but not the account route
+        // (src-tauri/src/voice_popout.rs), so the names its account lines need are read here: a read, nothing else.
+        if(body?.operation==='account-choices'){
+          if(typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==2||!cliAccountAgent(body.agent))throw Error('계정 사용량 요청을 확인하세요.');
+          const accounts=cliAccountManager.list(body.agent);
+          return Response.json({accounts,aliases:cliAccountManager.aliases(body.agent,accounts),defaults:cliAccountManager.defaults(body.agent,[])},{headers:noStore});
+        }
+        if(body?.operation==='managed-accounts'){
+          if(Object.keys(body).length!==1)throw Error('계정 사용량 요청을 확인하세요.');
+          const items=usageAccountGroups('claude').map(group=>claudeGroupObservation(group,claudeAccountWeekly));
+          return Response.json({items},{headers:noStore});
+        }
+        if(body?.operation==='agy-accounts'){
+          if(Object.keys(body).length!==1)throw Error('계정 사용량 요청을 확인하세요.');
+          const items=cliAccountManager.list('agy').map(({id})=>({accountId:id,usage:agyAccountWeekly(id)}));
+          return Response.json({items},{headers:noStore});
+        }
+        if(body?.operation==='agy-account-connection'){
+          if(Object.keys(body).length!==3||!cliAccountId(body.accountId)||body.accountId===HOST_CLI_ACCOUNT_ID||typeof body.enabled!=='boolean')throw Error('계정 사용량 요청을 확인하세요.');
+          const accountId=body.accountId,home=cliAccountManager.agyUsageHome(accountId);
+          if(!home)throw Error('등록된 Antigravity 계정을 선택하세요.');
+          return Response.json(await weeklyUsageHost.configureAgyAccount(home,body.enabled,()=>cliAccountManager.agyUsageHome(accountId)===home),{headers:noStore});
+        }
+        if(body?.operation==='managed-account'){
+          if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==4||body.action!=='status'||!['claude','agy'].includes(body.provider)||!cliAccountId(body.accountId))throw Error('계정 사용량 요청을 확인하세요.');
+          if(body.provider==='claude')return Response.json(claudeAccountWeekly(body.accountId),{headers:noStore});
+          const usage=agyAccountWeekly(body.accountId);
+          if(!usage)return Response.json(workroomWeeklyUsage.status('agy',body.accountId),{headers:noStore});
+          const state=weeklyUsageState(usage);
+          return Response.json({provider:'agy',accountId:body.accountId,state:state==='unavailable'?'waiting':state,
+            reason:usage.connected?'이 Antigravity 프로필에서 관측한 값입니다.':'이 계정의 사용량 연결을 확인하세요.',buckets:usage.buckets,checkedAt:usage.checkedAt},{headers:noStore});
+        }
+        if(body?.operation==='codex-account'){
+          const {accountId}=normalizeCodexAccountUsageRequest(body);
+          return Response.json(await codexAccountUsage(accountId),{headers:noStore});
+        }
+        const request=await readWeeklyUsageRequest(new Request('http://localhost/',{method:'POST',body:text})),result=await weeklyUsageHost.perform(request);
+        if(request.operation==='set-stop')await aiTerminalService.pollWeeklyStops(true).catch(()=>{});
+        // The usage dock reads interruption receipts only with the stop rule or summary.
+        // Push switches have exact response shapes shared by the dock and App Settings.
+        if ((request.operation === 'status' || request.operation === 'set-stop') && result && typeof result === 'object') {
+          return Response.json({...result, interruptions: aiTerminalService.weeklyStopAttempts()}, {headers: noStore});
+        }
+        return Response.json(result, {headers: noStore});
+      }
       catch(error){return Response.json({error:error instanceof Error?error.message:'주간 사용량을 확인하지 못했습니다.'},{status:400,headers:noStore});}
     }
     // Fixed local context actions for the dock; never opens the voice window's general terminal gateway.
@@ -17469,7 +22339,18 @@ const server = Bun.serve({
     if (url.pathname === AI_TERMINAL_PREFIX || url.pathname === AI_TERMINAL_PREFIX+'/access' || url.pathname === AI_TERMINAL_PREFIX+'/accounts' || url.pathname === AI_TERMINAL_PREFIX+'/memory') {
       try {
         const body=await req.json();
-        if(url.pathname.endsWith('/accounts')) return Response.json({accounts:await cliAccountManager.manage(body)},{headers:{...headers,'Cache-Control':'no-store'}});
+        if(url.pathname.endsWith('/accounts')){
+          // 계정 세트 (2026-11-14): names and account IDs only; applying a set uses the selection operations below.
+          if(body&&typeof body==='object'&&isAccountSetOperation(body.operation))return Response.json({sets:accountSetStore.handle(body)},{headers:{...headers,'Cache-Control':'no-store'}});
+          // 앱 설정 (2026-11-13): a project's own choice is stored only for a registered project.
+          if(body&&typeof body==='object'&&body.operation==='project'&&typeof body.targetId==='string')await resolveAiTerminalRegisteredTarget(body.targetId);
+          const accounts=await cliAccountManager.manage(body);
+          // Local management only: the summaries stay the closed DTO the phone also reads; setup and defaults travel beside them.
+          const defaults=body.operation==='defaults'?cliAccountManager.defaults(body.agent,body.targetIds):undefined;
+          const aiTerminal=defaults&&cliAccountAgent(body.agent)?await platformCliEverywhere(platformCliHost)?.status(body.agent).then(result=>result.aiTerminal).catch(()=>undefined):undefined;
+          // `identities` is the masked login each profile holds (「nh***@naver.com · Pro」), made on this Mac: never a full address or a token.
+          return Response.json({accounts,aliases:accounts[0]?cliAccountManager.aliases(accounts[0].agent,accounts):{},identities:accounts[0]?cliAccountManager.identities(accounts[0].agent,accounts):{},setup:accounts[0]?cliAccountManager.setupStates(accounts[0].agent):{},...(defaults?{defaults}:{}),...(aiTerminal?{aiTerminal}:{})},{headers:{...headers,'Cache-Control':'no-store'}});
+        }
         if(url.pathname.endsWith('/memory')) {
           if(body&&typeof body==='object'&&Object.hasOwn(body,'checkpointOperation')) {
             if(Array.isArray(body)||Object.keys(body).some(k=>!['checkpointOperation','observationTargetId','expectedRevision','consentVersion','checkpointId'].includes(k))
@@ -17484,6 +22365,10 @@ const server = Bun.serve({
           if(body&&typeof body==='object'&&Object.hasOwn(body,'automaticOperation')) {
             try {
               const result=await memoryAutomaticHost.manage(body);
+              if(body.automaticOperation==='disable'||body.enabled===false&&['set-agy','set-compaction'].includes(body.automaticOperation))
+                aiTerminalService.revokeAgyContexts();
+              else if(body.automaticOperation==='exclude'&&body.excluded===true)
+                aiTerminalService.revokeAgyContexts(new Set(memoryAutomaticHost.policy().excludedMemoryIds));
               return Response.json(result,{headers:{...headers,'Cache-Control':'no-store'}});
             }catch(error:any){
               const message=error?.code==='KEY_LOST'||error?.code==='KEY_CHANGED'?'기존 암호화 키의 복원이 필요합니다. 새 키로 교체하지 않았습니다.':
@@ -17540,11 +22425,28 @@ const server = Bun.serve({
           return Response.json({...page,observationSupported:true,automaticMemorySupported:IS_BUNDLED_API_SIDECAR&&process.platform==='darwin',keyManagementSupported:IS_BUNDLED_API_SIDECAR&&process.platform==='darwin',...(observation?{observation}:{})},{headers:{...headers,'Cache-Control':'no-store'}});
         }
         if(url.pathname.endsWith('/access')) {
-          if(!body || typeof body!=='object' || Array.isArray(body) || Object.keys(body).some(k=>!['owner','enabled','rememberDevice','targetIds','workspaceRootIds','workspaceScopes','historyScopes'].includes(k)) || (body.enabled!==undefined && body.owner===undefined)) throw new Error('터미널 접근 설정 형식이 올바르지 않습니다.');
+          if(!body || typeof body!=='object' || Array.isArray(body) || Object.keys(body).some(k=>!['owner','enabled','rememberDevice','targetIds','workspaceRootIds','workspaceScopes','historyScopes','externalSessionsRead','externalSessionsFocus','expectedGrantRevision','expectedTargetId'].includes(k)) || (body.enabled!==undefined && body.owner===undefined)) throw new Error('터미널 접근 설정 형식이 올바르지 않습니다.');
+          if(Object.hasOwn(body,'externalSessionsRead')||Object.hasOwn(body,'externalSessionsFocus')){
+            if(Object.keys(body).some(k=>!['owner','externalSessionsRead','externalSessionsFocus','expectedGrantRevision','expectedTargetId'].includes(k))||typeof body.externalSessionsRead!=='boolean'||Object.hasOwn(body,'externalSessionsFocus')&&typeof body.externalSessionsFocus!=='boolean'||!Number.isSafeInteger(body.expectedGrantRevision)||typeof body.expectedTargetId!=='string')throw new Error('외부 AI 세션 권한 설정 형식이 올바르지 않습니다.');
+            const binding=remoteTerminalBinding(body.owner);if(!binding)throw new Error('활성 원격 연결을 선택하세요.');
+            if(binding.controllerId.startsWith('screen:')&&(body.externalSessionsRead||body.externalSessionsFocus))throw new Error(SCREEN_WORKROOM_WIDEN_TEXT);
+            const prior=await remoteTerminalGrantStoreFor(binding.controllerId).find(binding.hostId,binding.controllerId);
+            if(!remoteTerminalGrantValid(prior,binding))throw new Error('현재 워크룸 연결 권한을 확인하세요.');
+            const updated=remoteTerminalExternalSessionsUpdate(prior,body.expectedGrantRevision,body.expectedTargetId,body.externalSessionsRead,body.externalSessionsFocus);
+            if(body.externalSessionsRead){const target=await resolveAiTerminalRegisteredTarget(body.expectedTargetId);if(!target.revalidate)throw new Error('프로젝트 결속을 확인하지 못했습니다.');await target.revalidate();}
+            const currentBinding=remoteTerminalBinding(body.owner);
+            if(!currentBinding||currentBinding.hostId!==binding.hostId||currentBinding.controllerId!==binding.controllerId||!remoteTerminalGrantValid(prior,currentBinding)||!await remoteTerminalGrantStoreFor(binding.controllerId).update(updated,prior.revision))throw new Error('워크룸 권한이 변경되었습니다. 다시 확인하세요.');
+            const accessRoots=await agentsToZUseWorkspaceRoots();
+            return Response.json({connections:aiTerminalConnections(accessRoots),workspaceRoots:accessRoots.map(agentsToZUseWorkspaceRootResponse)},{headers});
+          }
+          if(body.expectedTargetId!==undefined||body.expectedGrantRevision!==undefined&&(!Number.isSafeInteger(body.expectedGrantRevision)||body.expectedGrantRevision<0||body.enabled!==true||body.rememberDevice!==true))throw new Error('터미널 접근 설정 형식이 올바르지 않습니다.');
           if(body.owner !== undefined) {
             const binding=remoteTerminalBinding(body.owner);
             if(typeof body.enabled !== 'boolean'||!binding) throw new Error('활성 원격 연결을 선택하세요.');
-            const prior=await remoteTerminalGrantStore.find(binding.hostId,binding.controllerId);
+            // Narrowing (off) is allowed here; widening a Screen-registered device needs Touch ID in its own dialog section.
+            if(binding.controllerId.startsWith('screen:')&&body.enabled)throw new Error(SCREEN_WORKROOM_WIDEN_TEXT);
+            const prior=await remoteTerminalGrantStoreFor(binding.controllerId).find(binding.hostId,binding.controllerId);
+            remoteTerminalAssertSaveRevision(prior,body.expectedGrantRevision,body.workspaceScopes);
             if(body.enabled&&body.rememberDevice===true){
               let scope:import('./src/remoteTerminalGrant').RemoteTerminalGrantScope;
               if(body.workspaceRootIds!==undefined){
@@ -17562,37 +22464,109 @@ const server = Bun.serve({
               const now=Date.now();
               // History is a separate grant field and is written only when a person ticked it in the Mac dialog.
               const historyScopes=normalizeHistoryScopes(body.historyScopes??[]);
-              if(!await remoteTerminalGrantStore.update({...binding,scope,workspaceScopes:normalizeWorkspaceScopes(body.workspaceScopes??[]),...(historyScopes.length?{historyScopes}:{}),grantedAt:new Date(now).toISOString(),expiresAt:new Date(Math.min(now+REMOTE_TERMINAL_GRANT_TTL_MS,Date.parse(binding.expiresAt))).toISOString(),revision:(prior?.revision??0)+1,revokedAt:null},prior?.revision??null))throw new Error('권한이 변경되었습니다. 다시 확인하세요.');
+              const revision=(prior?.revision??0)+1;
+              const features=remoteTerminalFeaturesForSave(normalizeWorkspaceScopes(body.workspaceScopes??[]),scope,revision,boundOpsProjectId());
+              const focus=body.expectedGrantRevision===prior?.revision
+                ?preserveRemoteTerminalExternalFocus(prior,features,revision):{};
+              if(!await remoteTerminalGrantStoreFor(binding.controllerId).update({...binding,scope,...features,...focus,...(historyScopes.length?{historyScopes}:{}),grantedAt:new Date(now).toISOString(),expiresAt:new Date(Math.min(now+REMOTE_TERMINAL_GRANT_TTL_MS,Date.parse(binding.expiresAt))).toISOString(),revision,revokedAt:null},prior?.revision??null))throw new Error('권한이 변경되었습니다. 다시 확인하세요.');
               aiTerminalService.setRemoteAccess(body.owner,false);
             }else if(!body.enabled){
-              if(prior&&!await remoteTerminalGrantStore.update({...prior,revision:prior.revision+1,revokedAt:new Date().toISOString()},prior.revision))throw new Error('권한이 변경되었습니다. 다시 확인하세요.');
+              if(prior&&!await remoteTerminalGrantStoreFor(binding.controllerId).update({...prior,revision:prior.revision+1,revokedAt:new Date().toISOString()},prior.revision))throw new Error('권한이 변경되었습니다. 다시 확인하세요.');
               aiTerminalService.setRemoteAccess(body.owner,false);
             }else aiTerminalService.setRemoteAccess(body.owner,true);
           }
           const accessRoots=await agentsToZUseWorkspaceRoots();
-          return Response.json({connections:aiTerminalConnections(accessRoots),workspaceRoots:accessRoots.map(agentsToZUseWorkspaceRootResponse)},{headers});
+          return Response.json({connections:aiTerminalConnections(accessRoots),workspaceRoots:accessRoots.map(agentsToZUseWorkspaceRootResponse),opsTargetId:boundOpsProjectId()},{headers});
         }
-        if(body?.operation==='workspace'){const request=normalizeMobileWorkspaceRequest(body);if(!request.workspace.action.startsWith('workroom.'))throw new Error('지원하지 않는 로컬 워크룸 요청입니다.');return Response.json(await performMobileWorkspace(request,request.targetId,'local',()=>!remoteControlApiShutdown),{headers:{...headers,'Cache-Control':'no-store'}});}
+        if(body?.operation==='workspace'){const request=normalizeMobileWorkspaceRequest(body);if(!request.workspace.action.startsWith('workroom.'))throw new Error('지원하지 않는 로컬 워크룸 요청입니다.');return Response.json(await performMobileWorkspace(request,request.targetId,'local',()=>!remoteControlApiShutdown,undefined,undefined,{readAll:false,localMemorySources:true}),{headers:{...headers,'Cache-Control':'no-store'}});}
         // Workroom activity (who needs me): this Mac's own screens only. Remote paths never reach this branch, and the
         // service refuses any authority or community owner as well.
         if(isWorkroomActivityOperation(body))return Response.json(await aiTerminalService.performActivity(body),{headers:{...headers,'Cache-Control':'no-store'}});
+        // Files changed per turn: counted on this Mac at the turn boundaries; local only, like activity.
+        if(isWorkroomTurnChangesOperation(body))return Response.json(await aiTerminalService.performTurnChanges(body),{headers:{...headers,'Cache-Control':'no-store'}});
+        // Diff review and git actions (mission 9): this Mac's own screens only — the session names the folder, a person's click
+        // names each action (src/workroomGitReviewHost.ts). Remote paths never reach this branch.
+        if(isWorkroomGitReviewOperation(body))return Response.json(await workroomGitReview.perform(body),{headers:{...headers,'Cache-Control':'no-store'}});
         // 「에포트 자동」 (w16): this Mac's setting and the host-only effort records. Local only, like activity.
-        if(isWorkroomEffortOperation(body))return Response.json(await aiTerminalService.performEffort(body),{headers:{...headers,'Cache-Control':'no-store'}});
+        if(isWorkroomEffortOperation(body)){
+          const effort=await aiTerminalService.performEffort(body);
+          // An effort-only terminal shim follows the CLI mode now, not at the next app start (src/platformCliEverywhere.ts).
+          if(body?.mode!==undefined||body?.set!==undefined)void platformCliEverywhere(platformCliHost)?.effortModeChanged()
+            .then(s=>{if(s.message)console.warn('[CLI 계정] 에포트 모드에 맞춤:',s.message);})
+            .catch(error=>console.warn('[CLI 계정] 에포트 모드에 맞추지 못함:',error instanceof Error?error.message:error));
+          return Response.json(effort,{headers:{...headers,'Cache-Control':'no-store'}});
+        }
+        if(body?.operation==='continuity-setting')return Response.json(workroomContinuitySettingResponse(body,workroomContinuitySetting),{headers:{...headers,'Cache-Control':'no-store'}});
+        // 「세션 카드 복사」 · 「세션 번호 복사」 · 「AI 대화 ID 복사」: this Mac's own Workroom menu only (no remote path reaches here).
+        if(isWorkroomSessionCardOperation(body)){const r=normalizeWorkroomSessionCardRequest(body);
+          return Response.json({sessionCard:await localWorkroomSessionCard(r.sessionId)},{headers:{...headers,'Cache-Control':'no-store'}});}
+        // 「AI가 여는 워크룸에도 적용」: this Mac's saved choice, read or changed only from this Mac's own app screens.
+        if(isWorkroomAiBypassOperation(body)){const r=normalizeWorkroomAiBypassRequest(body);
+          return Response.json({aiBypass:{on:r.set===undefined?workroomAiBypassSetting.get():workroomAiBypassSetting.set(r.set)}},{headers:{...headers,'Cache-Control':'no-store'}});}
         if(typeof body?.operation==='string'&&body.operation.startsWith('shell.')){
           if(process.platform!=='darwin'||remoteControlApiShutdown)throw new Error('공용 터미널은 이 Mac의 워크룸에서만 사용할 수 있습니다.');
           return Response.json(await workroomSharedShell.perform(body),{headers:{...headers,'Cache-Control':'no-store'}});
         }
         // This Mac's panels may name a Hermes variant; the host turns that enum into the host-only model and provider
-        // (src/hermesVariants.ts). The key never reaches normalizeAiTerminalRequest, and no remote path can send it.
-        const {request:terminalRequest,variant:hermesVariant}=splitHermesVariantStart(body);
-        return Response.json(await aiTerminalService.perform(terminalRequest,undefined,hermesVariant?{launchModel:hermesVariantModel(hermesVariant)}:{}),{headers:{...headers,'Cache-Control':'no-store'}});
+        // (src/hermesVariants.ts). Split off here: on the wire the same enum is a phone's only (wr-start-choice).
+        const {request,variant:hermesVariant}=splitHermesVariantStart(body);
+        const terminalRequest=normalizeAiTerminalRequest(request);
+        const submission=terminalRequest.operation==='submission'&&!terminalRequest.sessionId?terminalRequest.submission:undefined;
+        const launch=submission&&(submission.phase==='begin'||submission.phase==='single')?submission.launch:undefined;
+        const scope=!IS_BUNDLED_API_SIDECAR?undefined
+          :terminalRequest.operation==='start'&&terminalRequest.targetId&&!terminalRequest.resumeFrom
+            ?programProfiles.launchScope(terminalRequest.targetId,terminalRequest.agent,terminalRequest.references)
+            :submission&&submission.phase!=='recent'?programProfiles.submissionScope(submission.id,launch,terminalRequest.references):undefined;
+        const missingScope=IS_BUNDLED_API_SIDECAR&&submission&&
+          (submission.phase==='commit'||submission.phase==='chunk'&&submission.commit===true)&&programProfiles.missingSubmissionScope(submission.id);
+        if(scope?.accountId&&terminalRequest.operation==='start'){
+          if(terminalRequest.accountId&&terminalRequest.accountId!==scope.accountId)throw new Error('선택한 AI 계정과 프로그램 프로필의 계정 세트가 다릅니다.');
+          terminalRequest.accountId=scope.accountId;
+        }
+        const outcome=await aiTerminalService.perform(terminalRequest,undefined,{
+          ...(hermesVariant?{launchModel:hermesVariantModel(hermesVariant)}:{}),
+          ...(scope?{startGuard:scope.verify,launchAccountId:scope.accountId,profileServices:scope.services}:{}),
+          ...(missingScope?{startGuard:()=>{throw new ProfileFault(409,'CONFLICT','처음 선택한 프로그램 프로필을 다시 확인하세요. 작성 내용은 유지했습니다.');}}:{}),
+        });
+        if (IS_BUNDLED_API_SIDECAR&&outcome.session) {
+          const running = (id:string) => !!aiTerminalService.runningSession(id);
+          if (scope) programProfiles.bindSession(outcome.session.id,scope,running);
+          else if (terminalRequest.resumeFrom) programProfiles.inheritSession(outcome.session.id,terminalRequest.resumeFrom,running);
+        }
+        if(submission&&submission.phase!=='recent'&&outcome.submission&&
+          ['written','unknown','rejected'].includes(outcome.submission.state))programProfiles.finishSubmission(submission.id);
+        const withLaunchMode=(session:AiTerminalSummary):AiTerminalSummary=>{
+          const launchBypass=aiTerminalService.runsWithoutApproval(session.id);
+          return launchBypass===null?session:{...session,launchBypass};
+        };
+        return Response.json({...outcome,
+          ...(outcome.session?{session:withLaunchMode(outcome.session)}:{}),
+          ...(outcome.sessions?{sessions:outcome.sessions.map(withLaunchMode)}:{})
+        },{headers:{...headers,'Cache-Control':'no-store'}});
       } catch(error) { return Response.json({error:error instanceof Error?error.message:'터미널 요청 실패'},{status:400,headers}); }
     }
 
+    if (url.pathname === BEEPER_ENDPOINT) {
+      try {
+        const body=JSON.parse(await boundedVoiceResponse(new Response(req.body),8_192));
+        return Response.json(await getLocalBeeper().perform(body),{headers:{...headers,'Cache-Control':'no-store'}});
+      }catch(error){return Response.json({code:error instanceof BeeperError?error.code:'BEEPER_UNAVAILABLE',error:'삐삐 상태를 확인하지 못했습니다. 원래 워크룸과 질문 상태를 확인하세요.'},{status:400,headers:{...headers,'Cache-Control':'no-store'}});}
+    }
+    if (url.pathname === PHONE_PILOT_PATH) {
+      const noStore={...headers,'Cache-Control':'no-store'};
+      if(!phonePilotSupported||remoteControlApiShutdown)return Response.json({error:'대신 전화를 지원하는 Mac 설치본의 아젠투지 호출 창에서 사용하세요.'},{status:403,headers:noStore});
+      try {
+        const body=JSON.parse(await boundedVoiceResponse(new Response(req.body),PHONE_PILOT_BODY_BYTES));
+        return Response.json(await delegatedPhonePilot.perform(body),{headers:noStore});
+      }catch(error){return Response.json({error:error instanceof PhonePilotError?error.message:'대신 전화 요청을 완료하지 못했습니다. 전화 앱 또는 음성 설정을 확인하세요.'},{status:400,headers:noStore});}
+    }
     if (url.pathname === VOICE_ENDPOINT) {
       try {
         const body=JSON.parse(await boundedVoiceResponse(new Response(req.body),32_000));
-        const result=await getVoiceSessionHost().perform(body,{owner:'local',active:()=>!remoteControlApiShutdown});
+        if(delegatedPhonePilot.busy&&body?.action==='prepare')throw Error('대신 전화 또는 내 목소리 등록을 먼저 마무리하세요.');
+        const nativeHandsSend=IS_BUNDLED_API_SIDECAR&&isAgentRuntimeManagementRequest(req,url,requestOrigin);
+        const result=await getVoiceSessionHost().perform(body,{owner:'local',active:()=>!remoteControlApiShutdown,
+          ...(nativeHandsSend?{nativeHandsSend:true as const}:{})});
         return Response.json(result,{headers:{...headers,'Cache-Control':'no-store'}});
       } catch(error) {return Response.json({error:error instanceof Error?error.message:'음성 요청 실패'},{status:400,headers:{...headers,'Cache-Control':'no-store'}});}
     }
@@ -17607,6 +22581,95 @@ const server = Bun.serve({
       if (runtimeResponse) return runtimeResponse;
     }
 
+    if (url.pathname === EXTERNAL_OPS_MANAGEMENT_PATH) {
+      const noStore = {...headers, 'Cache-Control': 'no-store'};
+      if (!IS_BUNDLED_API_SIDECAR || req.method !== 'POST' || url.search || !isRemoteControlManagementRequest(req, requestOrigin))
+        return Response.json({success: false}, {status: 403, headers: noStore});
+      try {
+        const input = await localManagedJson(req, 1024) as {operation?: unknown; host?: unknown; projectId?:unknown; requestId?: unknown; userCode?: unknown; approve?: unknown; provider?: unknown};
+        const keys = Object.keys(input);
+        if (input.operation === 'revoke' && keys.length === 1) {
+          revokeExternalOpsGrant(APP_DATA_DIR);
+          externalOpsGrantEpoch++;
+          externalOpsServer?.stop(true);
+          externalOpsServer = null;
+          // The listener also serves ChatGPT's and Claude's sign-in; start it again when one of those still exists.
+          if (await externalOpsOAuth.read()) { try { refreshExternalOpsListener(); } catch {} }
+          return Response.json({success: true, available: externalOpsAvailable}, {headers: noStore});
+        }
+        // ChatGPT and Claude (OAuth, one grant each). Arming one opens its registration and sign-in for ten minutes; the owner
+        // approves here, comparing the code. Every operation names its provider, and answers with that provider's line only.
+        const provider = isOAuthProvider(input.provider) ? input.provider : null;
+        if (provider && input.operation === 'oauth-status' && keys.length === 2) {
+          const status = await externalOpsOAuth.status(provider);
+          const grant = await readCurrentExternalOpsGrant();
+          return Response.json({success: true, available: externalOpsAvailable, oauth: status,
+            suggestedHost: status.host ?? (grant && externalOpsGrantIsCurrent(grant) ? grant.host : null),
+            listening: !!externalOpsServer}, {headers: noStore});
+        }
+        if (provider && input.operation === 'oauth-arm' && keys.length === 3 && validExternalOpsHost(input.host) && externalOpsAvailable) {
+          if (!(await agentDialogueHost.controlSource()))
+            return Response.json({success: false, error: '먼저 커뮤니티에 연결하세요.'}, {status: 409, headers: noStore});
+          await externalOpsOAuth.arm(input.host, provider);
+          refreshExternalOpsListener();
+          return Response.json({success: true, available: true, oauth: await externalOpsOAuth.status(provider), url: 'https://' + input.host + EXTERNAL_OPS_MCP_PATH}, {headers: noStore});
+        }
+        if (provider && input.operation === 'oauth-decide' && keys.length === 5 && typeof input.requestId === 'string'
+          && typeof input.userCode === 'string' && typeof input.approve === 'boolean') {
+          externalOpsOAuth.decide(input.requestId, input.userCode, input.approve);
+          return Response.json({success: true, available: externalOpsAvailable, oauth: await externalOpsOAuth.status(provider)}, {headers: noStore});
+        }
+        if (provider && input.operation === 'oauth-revoke' && keys.length === 2) {
+          await externalOpsOAuth.revoke(provider);
+          return Response.json({success: true, available: externalOpsAvailable, oauth: await externalOpsOAuth.status(provider)}, {headers: noStore});
+        }
+        if (input.operation === 'status' && keys.length === 1) {
+          const grant = await readCurrentExternalOpsGrant();
+          const opsProjectId=boundOpsProjectId();
+          const projects=workroomProjectsFromPorts(await loadPortsData() as Parameters<typeof workroomProjectsFromPorts>[0])
+            .filter(row=>row.scope==='main'&&row.targetId!==opsProjectId).map(row=>({id:row.targetId,name:row.label}));
+          // deviceLabel: the seat this connection answers as (「1호」), also in the name Vooy lists. No expiresAt means none.
+          const deviceLabel = await thisDeviceSeat();
+          return Response.json({success: true, available: externalOpsAvailable,projects, ...(deviceLabel ? {deviceLabel} : {}),
+            ...(grant && externalOpsGrantIsCurrent(grant) && externalOpsServer
+              ? {url: 'https://' + grant.host + EXTERNAL_OPS_MCP_PATH, expiresAt: grant.expiresAt,projectId:grant.sessionProject?.projectId} : {})}, {headers: noStore});
+        }
+        if (input.operation === 'probe' && keys.length === 1) {
+          const respond = (probe: Awaited<ReturnType<typeof checkExternalOpsMcpRoute>>) =>
+            Response.json({success: true, available: externalOpsAvailable, probe}, {headers: noStore});
+          if (externalOpsProbeBusy) return respond('busy');
+          externalOpsProbeBusy = true;
+          try {
+            const epoch = externalOpsGrantEpoch;
+            const grant = await readCurrentExternalOpsGrant();
+            if (!grant || !externalOpsGrantIsCurrent(grant)) return respond('unconfigured');
+            if (!externalOpsServer) return respond('local-unavailable');
+            const probe = await checkExternalOpsMcpRoute(grant.host, {signal: req.signal});
+            if (epoch !== externalOpsGrantEpoch || !externalOpsGrantIsCurrent(grant) || !externalOpsGrantLive(grant))
+              return respond('changed');
+            return respond(probe);
+          } finally {
+            externalOpsProbeBusy = false;
+          }
+        }
+        if (input.operation !== 'issue' || keys.some(key=>!['operation','host','projectId'].includes(key)) || !validExternalOpsHost(input.host) || !externalOpsAvailable)
+          return Response.json({success: false, error: '외부 MCP 주소와 이 기기의 OPS 설정을 확인하세요.'}, {status: 400, headers: noStore});
+        if (!(await agentDialogueHost.controlSource()))
+          return Response.json({success: false, error: '먼저 커뮤니티에 연결하세요.'}, {status: 409, headers: noStore});
+        const {scope} = opsRequestHost.mobileBinding();
+        const project=input.projectId===undefined?undefined:await resolveRegisteredUseProject(input.projectId);
+        if(project&&project.projectId===boundOpsProjectId())throw new ExternalOpsError('제어할 개발 프로젝트를 선택하세요.');
+        if (remoteControlApiShutdown) throw Error('shutting down');
+        const result = issueExternalOpsGrant(APP_DATA_DIR, input.host, scope,project&&{projectId:project.projectId,identity:externalSessionProjectIdentity(project)});
+        externalOpsGrantEpoch++;
+        try { refreshExternalOpsListener(); }
+        catch (error) { revokeExternalOpsGrant(APP_DATA_DIR); externalOpsGrantEpoch++; throw error; }
+        return Response.json({success: true, available: true, ...result, projectId:project?.projectId}, {headers: noStore});
+      } catch (error) {
+        return Response.json({success: false, error: error instanceof ExternalOpsError || error instanceof ExternalOpsOAuthError && /[가-힣]/.test(error.message) ? error.message
+          : '외부 MCP 설정을 완료하지 못했습니다. 커뮤니티 연결과 전용 포트를 확인하세요.'}, {status: 409, headers: noStore});
+      }
+    }
     if (url.pathname.startsWith('/api/remote-control/')) {
       return handleRemoteControlManagementRequest(req, url.pathname, url.search);
     }
@@ -17615,7 +22678,7 @@ const server = Bun.serve({
     try {
       const workspacePath = await workspaceMutationPathForRequest(req, url);
       const scheduledSave = req.method === 'POST' && ['/api/project-memory/update', '/api/project-memory/session-end'].includes(url.pathname);
-      if (workspacePath && !scheduledSave) requestWorkspaceLease = await acquireManagedWorkspaceLease(workspacePath);
+      if (workspacePath && !scheduledSave) requestWorkspaceLease = await acquireManagedWorkspaceLease(workspacePath, 'manual', { purpose: `${req.method} ${url.pathname}` });
     } catch (error) {
       return workspaceLeaseHttpResponse(error, headers);
     }
@@ -17749,6 +22812,31 @@ const server = Bun.serve({
       });
     }
 
+    // Tailscale design C3: this Mac's own health as enums and numbers (src/deviceHealth.ts) — no address, host, name or id.
+    // Read-only: the Main link is read through `available`/`closeCode`, never `verifiedMain` (a failed check closes it).
+    // The remote install script reads it over SSH on that Mac (C4), so it needs no capability, like /api/health.
+    if (url.pathname === "/api/device-health" && req.method === "GET") {
+      const identityLink = inheritedCommunityIdentityMainLink;
+      return Response.json(deviceHealthSnapshot({
+        platform: process.platform,
+        bundled: IS_BUNDLED_API_SIDECAR,
+        uptimeSeconds: process.uptime(),
+        shuttingDown: remoteControlApiShutdown !== null,
+        mainLink: inheritedComputerUseMainLink,
+        reserve: identityLink && 'reserveState' in identityLink ? identityLink.reserveState : 'none',
+        inbox: agentDialogueHost.controlInboxState,
+        loopDelay: deviceLoopDelay.current(),
+      }), { headers: { ...headers, 'Cache-Control': 'no-store' } });
+    }
+
+    // 「다시 열어야 함」 for desktop effort (effort coverage audit slice 1, 2026-12-12): whether this Mac's desktop effort auto is
+    // on, so the voice dock's reopen banner also shows on a Mac outside a community that loses effort automation. One boolean,
+    // read like /api/device-health (no capability, nothing about apps or conversations); /api/device-health itself is unchanged.
+    if (url.pathname === "/api/desktop-effort-health" && req.method === "GET") {
+      return Response.json({ desktopEffortAuto: process.platform === 'darwin' && currentComputerUseRuntime().desktopEffortAutoOn() },
+        { headers: { ...headers, 'Cache-Control': 'no-store' } });
+    }
+
     if (url.pathname === "/api/health" && req.method === "GET") {
       const sidecarProof = createLocalApiHealthProof({
         bundled: IS_BUNDLED_API_SIDECAR,
@@ -17759,6 +22847,11 @@ const server = Bun.serve({
         bundled: IS_BUNDLED_API_SIDECAR,
         capability: REMOTE_CONTROL_MANAGEMENT_CAPABILITY,
         nonce: url.searchParams.get(REMOTE_CONTROL_HEALTH_PROOF_CONTRACT.queryParameter),
+      });
+      const viewerWorkroomSidecarProof = createViewerWorkroomHealthProof({
+        bundled: IS_BUNDLED_API_SIDECAR,
+        capability: VIEWER_WORKROOM_CAPABILITY?.toString('hex'),
+        nonce: url.searchParams.get(VIEWER_WORKROOM_HEALTH_PROOF_CONTRACT.queryParameter),
       });
       const agentRuntimeSidecarProof = createAgentRuntimeHealthProof({
         bundled: IS_BUNDLED_API_SIDECAR,
@@ -17776,12 +22869,12 @@ const server = Bun.serve({
         // and says so instead of looking broken.
         schemaVersion: CONTEXT_API_SCHEMA_VERSION,
         capabilities: contextApiCapabilities(
-          PROJECT_MEMORY_FEEDBACK_PROMOTION_ENABLED,
+          PROJECT_MEMORY_AGENT_POSITIVE_FEEDBACK_ACCEPTED,
           process.platform,
           windowsProcessSupervisorAvailable(),
         ),
         disabledCapabilities: disabledContextApiCapabilities(
-          PROJECT_MEMORY_FEEDBACK_PROMOTION_ENABLED,
+          PROJECT_MEMORY_AGENT_POSITIVE_FEEDBACK_ACCEPTED,
           process.platform,
           windowsProcessSupervisorAvailable(),
         ),
@@ -17790,6 +22883,9 @@ const server = Bun.serve({
         } : {}),
         ...(remoteControlSidecarProof ? {
           [REMOTE_CONTROL_HEALTH_PROOF_CONTRACT.responseField]: remoteControlSidecarProof,
+        } : {}),
+        ...(viewerWorkroomSidecarProof ? {
+          [VIEWER_WORKROOM_HEALTH_PROOF_CONTRACT.responseField]: viewerWorkroomSidecarProof,
         } : {}),
         ...(agentRuntimeSidecarProof ? {
           [AGENT_RUNTIME_HEALTH_PROOF_CONTRACT.responseField]: agentRuntimeSidecarProof,
@@ -19010,7 +24106,7 @@ const server = Bun.serve({
             let childDirectoryLease: WorkspaceDirectoryLease | null = null;
             try {
               if (mode === 'clone') {
-                childWorkspaceLease = await acquireManagedWorkspaceLease(target.folderPath);
+                childWorkspaceLease = await acquireManagedWorkspaceLease(target.folderPath, 'manual', { purpose: 'thread project creation' });
               } else {
                 childDirectoryLease = await acquireManagedWorkspaceDirectoryLease(target.folderPath);
                 childWorkspaceLease = childDirectoryLease;
@@ -19480,7 +24576,7 @@ const server = Bun.serve({
     if (url.pathname.startsWith('/api/common-memory/')) {
       const operation=url.pathname.slice('/api/common-memory/'.length);
       try{
-        if(req.method==='GET'&&operation==='list')return Response.json({success:true,...await dispatchCommonMemory('list')},{headers:{...headers,'Cache-Control':'no-store'}});
+        if(req.method==='GET'&&(operation==='list'||operation==='roots'))return Response.json({success:true,...await dispatchCommonMemory(operation)},{headers:{...headers,'Cache-Control':'no-store'}});
         if(req.method!=='POST')return Response.json({success:false,error:'지원하는 공통기억 동작을 선택하세요.'},{status:405,headers});
         const raw=await req.text();if(Buffer.byteLength(raw)>128_000)throw new CommonMemoryError('COMMON_MEMORY_INPUT_INVALID','공통기억 요청 크기 한도를 넘습니다.',413);
         const body=JSON.parse(raw) as Record<string,any>;
@@ -19489,9 +24585,50 @@ const server = Bun.serve({
         return Response.json({success:true,...data},{headers:{...headers,'Cache-Control':'no-store'}});
       }catch(error){return Response.json({success:false,code:error instanceof CommonMemoryError?error.code:'COMMON_MEMORY_FAILED',error:error instanceof CommonMemoryError?error.message:'공통기억 작업을 완료하지 못했습니다.'},{status:error instanceof CommonMemoryError?error.status:409,headers});}
     }
+    if (url.pathname === COMMUNITY_LOCAL_CONSENT_PATH) {
+      const noStore = {...headers, 'Cache-Control': 'no-store'};
+      if (process.platform !== 'darwin' || !IS_BUNDLED_API_SIDECAR || req.method !== 'POST' || !isRemoteControlManagementRequest(req,requestOrigin)) {
+        return Response.json({success: false, code: 'forbidden'}, {status: 403, headers: noStore});
+      }
+      let input: ReturnType<typeof parseCommunityLocalConsentSetup>;
+      try { input = parseCommunityLocalConsentSetup(await localManagedJson(req, COMMUNITY_LOCAL_CONSENT_REQUEST_LIMIT)); }
+      catch { return Response.json({success: false, code: 'invalid-request'}, {status: 400, headers: noStore}); }
+      try { return Response.json(await localConsentSetup().handle(input), {headers: noStore}); }
+      catch { return Response.json({success: false, code: 'consent-unavailable'}, {status: 409, headers: noStore}); }
+    }
+    if (url.pathname === COMMUNITY_JOIN_TICKET_PATH) {
+      // Revision 6 auto-join: only the main app's Rust side (remote-control capability) reaches this, on behalf of the signed
+      // Viewer over main.sock. The backend key writes one ticket; only its id is answered.
+      if(req.method!=='POST'||url.search||!isRemoteControlManagementRequest(req,requestOrigin))
+        return Response.json({success:false,code:'forbidden'},{status:403,headers:{...headers,'Cache-Control':'no-store'}});
+      const raw=await req.text();let parsed:unknown=null;
+      if(Buffer.byteLength(raw)<=1024){try{parsed=JSON.parse(raw);}catch{parsed=null;}}
+      const issue=parseCommunityJoinTicketIssue(parsed);
+      if(!issue)return Response.json({success:false,code:'invalid-request'},{status:400,headers:{...headers,'Cache-Control':'no-store'}});
+      let target:{url:string;serviceRoleKey:string}|null=null;try{target=loadDesktopSupabaseProxyTarget();}catch{target=null;}
+      const answer=await issueCommunityJoinTicket(target,issue);
+      return Response.json(answer,{status:answer.success?200:answer.code==='invalid-request'?400:answer.code==='rate-limited'?429:503,headers:{...headers,'Cache-Control':'no-store'}});
+    }
     if (url.pathname.startsWith('/api/control-profile/')) {
       const action = url.pathname.slice('/api/control-profile/'.length);
       try {
+        if (action === 'dot-local') {
+          const noStore = {...headers, 'Cache-Control': 'no-store'};
+          if (req.method !== 'POST' || url.search || !isRemoteControlManagementRequest(req, requestOrigin))
+            return Response.json({success: false, error: '이 기기의 아젠투지 앱에서 연결을 관리하세요.'}, {status: 403, headers: noStore});
+          try {
+            const raw = await req.text();
+            if (Buffer.byteLength(raw) > 1024) throw Error();
+            const input: unknown = JSON.parse(raw);
+            const profile = controlProfileHost.store.status();
+            const dot = manageDotLocal({dir: APP_DATA_DIR, platform: process.platform,
+              profileId: profile.state === 'ready' ? profile.profileId : null,
+              launcherReady: existsSync(agentsToZUseMcpLauncherPath(homedir()))}, input);
+            return Response.json({success: true, dot}, {headers: noStore});
+          } catch {
+            return Response.json({success: false, error: 'Dot 연결 상태가 바뀌었거나 기록을 읽고 쓸 수 없습니다. 상태를 다시 확인하세요.'}, {status: 409, headers: noStore});
+          }
+        }
         if(action==='memory-conflict'){
           if(req.method!=='POST'||url.search||!isRemoteControlManagementRequest(req,requestOrigin))
             return Response.json({success:false,code:'CONTROL_MEMORY_REVIEW_UI_REQUIRED',error:'운영 기억 비교와 적용은 AgentsToZ 앱 화면에서 진행하세요.'},{status:403,headers:{...headers,'Cache-Control':'no-store'}});
@@ -19511,6 +24648,44 @@ const server = Bun.serve({
         }
         if (req.method === 'GET' && action === 'controls') return Response.json({success:true,controls:await controlProfileHost.store.availableControls()},{headers});
         if (req.method === 'GET' && action === 'connections') return Response.json({success:true,connections:await controlProfileConnections().list()},{headers});
+        if (req.method === 'GET' && (action === 'grok-bot' || action === 'grok-bot-ceo'))
+          return Response.json({success:true,grokBot:await grokBotConnection(false).status(action==='grok-bot-ceo'?'ceo':'device')},{headers:{...headers,'Cache-Control':'no-store'}});
+        if (req.method === 'GET' && action === 'hermes-bots') return Response.json({success:true,hermesBots:await hermesBotConnection(false).status()},{headers:{...headers,'Cache-Control':'no-store'}});
+        if (action === 'bots') {
+          // 아젠투지봇 (src/agentstozBotHost.ts): list, create, change, open. Never a token or a path in an answer.
+          const botFailure = (error: unknown) => error instanceof AgentsToZBotError ? error
+            : new AgentsToZBotError('AGENTSTOZ_BOT_FAILED', error instanceof Error && /[가-힣]/.test(error.message) ? error.message : '봇 작업을 완료하지 못했습니다. 목록을 새로고침하세요.', 409);
+          try {
+            if (req.method === 'GET') return Response.json({success:true,...await agentsToZBotHost().list()},{headers:{...headers,'Cache-Control':'no-store'}});
+            if (req.method !== 'POST') return Response.json({success:false,error:'지원하지 않는 요청입니다.'},{status:405,headers});
+            const raw = await req.text();
+            if (Buffer.byteLength(raw) > 32_000) throw new AgentsToZBotError('AGENTSTOZ_BOT_INPUT_INVALID', '봇 요청 크기를 확인하세요.', 413);
+            let body: unknown; try { body = JSON.parse(raw); } catch { body = null; }
+            const {action: botAction, ...rest} = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {action: null};
+            const host = agentsToZBotHost();
+            const chat = (): Record<string, unknown> => rest.bot && typeof rest.bot === 'object' && !Array.isArray(rest.bot) ? rest.bot as Record<string, unknown> : {};
+            const result = botAction === 'create' ? {bot: await host.create(rest.bot)}
+              : botAction === 'update' ? {bot: await host.update(rest.bot)}
+              : botAction === 'open' ? {opened: await host.open(rest.bot)}
+              // 아젠투지봇 대화 창 (src/agentstozBotConversations.ts).
+              : botAction === 'conversations' && Object.keys(chat()).every(key => key === 'botId') ? {conversations: await agentsToZBotConversations().list(chat().botId as string)}
+              : botAction === 'conversation' && Object.keys(chat()).every(key => ['botId', 'conversationId', 'beforeSeq'].includes(key))
+                ? {page: await agentsToZBotConversations().read(chat().botId as string, chat().conversationId, chat().beforeSeq)}
+              : botAction === 'send' && Object.keys(rest).every(key=>key==='bot') ? {page: await agentsToZBotConversations().send(rest.bot,'person')}
+              // 아젠투지봇 기억 (src/agentstozBotMemory.ts): read, and the person's save. A bot has no route here.
+              : botAction === 'memory' && Object.keys(chat()).every(key => key === 'botId') && host.bot(chat().botId as string) ? {memory: agentsToZBotMemory().read(chat().botId as string)}
+              : botAction === 'memory-save' && host.bot(chat().botId as string) ? {memory: await agentsToZBotMemory().save(rest.bot)}
+              // 아젠투지봇 루틴 (src/agentstozBotRoutines.ts): the person's list, new routine and changes. A bot has no route here.
+              : botAction === 'routines' && Object.keys(chat()).every(key => key === 'botId') ? {routines: agentsToZBotRoutines().list(chat().botId)}
+              : botAction === 'routine-create' ? {routine: await agentsToZBotRoutines().create(rest.bot)}
+              : botAction === 'routine-change' ? {routine: await agentsToZBotRoutines().change(rest.bot)} : null;
+            if (!result || Object.keys(rest).some(key => key !== 'bot')) throw new AgentsToZBotError('AGENTSTOZ_BOT_INPUT_INVALID', '봇 요청을 확인하세요.');
+            return Response.json({success:true,...result},{headers:{...headers,'Cache-Control':'no-store'}});
+          } catch (error) {
+            const failure = botFailure(error);
+            return Response.json({success:false,code:failure.code,error:failure.message},{status:failure.status,headers:{...headers,'Cache-Control':'no-store'}});
+          }
+        }
         if (req.method === 'GET' && action === 'pending') return Response.json({success:true,proposals:controlProfileHost.store.pending()}, {headers:{...headers,'Cache-Control':'no-store'}});
         if (req.method === 'GET' && action === 'entries') {
           // 아젠투지 설정's read-only list of saved operating memory: titles, or one body by entryId. Mac panel only —
@@ -19534,6 +24709,14 @@ const server = Bun.serve({
         if (action === 'prepare') return Response.json({success:true,profile:await controlProfileHost.prepare(body.projectId)}, {headers});
         if (action === 'attach') return Response.json({success:true,profile:await controlProfileHost.store.attach(body.projectId,body.expectedProfileId)},{headers});
         if (action === 'connections') return Response.json({success:true,...await controlProfileConnections().install(body.agent)},{headers});
+        if (action === 'grok-bot' || action === 'grok-bot-ceo') {
+          if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||body.action!=='connect')throw new ControlProfileError('CONTROL_PROFILE_INPUT_INVALID','Grok Bot 연결 요청을 확인하세요.',400);
+          return Response.json({success:true,...await grokBotConnection(true).connect(action==='grok-bot-ceo'?'ceo':'device')},{headers:{...headers,'Cache-Control':'no-store'}});
+        }
+        if (action === 'hermes-bots') {
+          if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>key!=='action'&&key!=='profile')||body.action!=='connect')throw new ControlProfileError('CONTROL_PROFILE_INPUT_INVALID','Hermes 봇 연결 요청을 확인하세요.',400);
+          return Response.json({success:true,...await hermesBotConnection(true).connect(body.profile)},{headers:{...headers,'Cache-Control':'no-store'}});
+        }
         if (action === 'open') {
           // Local panel adapter only. Reuse the same bounded action dispatcher; the
           // profile credential never leaves this sidecar or enters the browser.
@@ -19622,6 +24805,22 @@ const server = Bun.serve({
         const body=JSON.parse(raw) as Record<string,unknown>;
         if(!body||typeof body!=='object'||Array.isArray(body))throw new AgentDialogueHostError('AGENT_DIALOGUE_INPUT_INVALID','대화 관리 요청을 확인하세요.',400);
         const operation=body.operation;
+        if(operation==='community-read'||operation==='community-send'){
+          const send=operation==='community-send';
+          const expectedSendBinding=body.sendBinding;
+          if(expectedSendBinding!==undefined&&!isWorkroomCommunitySendBinding(expectedSendBinding))
+            throw new AgentDialogueHostError('AGENT_DIALOGUE_INPUT_INVALID','대화 연결을 다시 확인하세요.',400);
+          const snapshot=await agentDialogueHost.communityMobile(send?'send':'read',{
+            workroom:true,expectedSendBinding,
+            ...(Number.isSafeInteger(body.afterSeq)?{afterSeq:Number(body.afterSeq)}:{}),
+            ...(!send&&Number.isSafeInteger(body.firstReadTail)?{firstReadTail:Number(body.firstReadTail)}:{}),
+            ...(send?{text:normalizeRemoteCommunityText(body.text),
+              ...(typeof body.requestId==='string'?{requestId:body.requestId}:{})}:{}),
+          });
+          // The desktop composer gets its own binding; the shared community payload stays compatible with phones.
+          return Response.json({success:true,community:remoteCommunityState(snapshot,LOCAL_COMMUNITY_LIMITS),
+            ...(snapshot.workroomSendBinding?{sendBinding:snapshot.workroomSendBinding}:{})},{headers:responseHeaders});
+        }
         const result=operation==='status'?agentDialogueHost.status()
           :operation==='enable'?await agentDialogueHost.enable(parseAgentDialogueTarget(body.source),body.consent===true)
           :operation==='disable'?await agentDialogueHost.disable(parseAgentDialogueTarget(body.source))
@@ -19632,14 +24831,8 @@ const server = Bun.serve({
           :operation==='community-status'||operation==='community-join'||operation==='community-leave'
             ?await agentDialogueHost.uiCommunity(parseAgentDialogueTarget(body.source),
               operation==='community-join'?'join':operation==='community-leave'?'leave':'status')
-          // 맥의 커뮤니티 대화창(2026-10-05). 휴대폰과 **같은 스냅샷 함수**(communityMobile)를 쓰고 같은
-          // 모양으로 내보낸다 — 화면도 휴대폰의 정규화기·합치기를 그대로 쓴다. 입장한 Mac만 통과한다.
-          :operation==='community-read'||operation==='community-send'
-            ?{community:remoteCommunityState(await agentDialogueHost.communityMobile(
-                operation==='community-send'?'send':'read',
-                {...(Number.isSafeInteger(body.afterSeq)?{afterSeq:Number(body.afterSeq)}:{}),
-                 ...(operation==='community-send'?{text:normalizeRemoteCommunityText(body.text),
-                   ...(typeof body.requestId==='string'?{requestId:body.requestId}:{})}:{})}),LOCAL_COMMUNITY_LIMITS)}
+          :operation==='announcement-list'||operation==='announcement-confirm'||operation==='announcement-send'
+            ?await agentDialogueHost.communityAnnouncements(operation,body)
           :operation==='refresh-labels'?await agentDialogueHost.refreshDisplayNames()
           :operation==='approve'||operation==='deny'
             ?await agentDialogueHost.approve(String(body.pendingId??''),operation==='approve')
@@ -19662,19 +24855,82 @@ const server = Bun.serve({
         const raw=await req.text();if(Buffer.byteLength(raw,'utf8')>65_536)throw new AgentDialogueHostError('AGENT_DIALOGUE_INPUT_TOO_LARGE','기기 제어 요청이 너무 큽니다.',400);
         const body=JSON.parse(raw) as Record<string,unknown>;
         if(!body||typeof body!=='object'||Array.isArray(body))throw new AgentDialogueHostError('AGENT_DIALOGUE_INPUT_INVALID','기기 제어 요청을 확인하세요.',400);
-        if(body.operation==='devices')return Response.json({success:true,...await agentDialogueHost.controlDevices()},{headers:responseHeaders});
+        // `route` per device and this Mac's own `mainLink` (src/deviceHealth.ts, read without asking Main) are for this window only.
+        if(body.operation==='devices')return Response.json({success:true,...await agentDialogueHost.controlDevicesWithRoutes(),
+          mainLink:mainLinkHealth(inheritedComputerUseMainLink,remoteControlApiShutdown!==null)},{headers:responseHeaders});
+        // Read-only, for this Mac's screens and helpdesk step checks: which route control used and how the inbox is read.
+        // No addresses, ports, tokens or Tailscale names (CommunityDirectRouteStatus); never part of a phone DTO.
+        if(body.operation==='transport-status')return Response.json({success:true,inbox:agentDialogueHost.controlInboxState,
+          transport:communityControlTransport?communityControlTransport.routeStatus():null},{headers:responseHeaders});
+        // This Windows install's own OPS receive state, for its own screens (null off Windows). A bounded reason, no IDs.
+        if(body.operation==='windows-ops-receiver')return Response.json({success:true,windowsOps:windowsOpsSelf()},{headers:responseHeaders});
         if(body.operation==='ops-windows')return Response.json({success:true,windows:await opsRequestHost.windows()},{headers:responseHeaders});
         if(body.operation==='ops-window-opened'){
           if(typeof body.claimId!=='string'||!RUNTIME_UUID_RE.test(body.claimId))throw Error('워크룸 창 요청을 확인하세요.');
           if(body.inline!==undefined&&body.inline!==true)throw Error('워크룸 표시 모드를 확인하세요.');
           await opsRequestHost.windowOpened(body.claimId,body.inline===true);return Response.json({success:true},{headers:responseHeaders});
         }
-        if(body.operation==='ops-action')return Response.json({success:true,...await dispatchOpsRequest(body.request)},{headers:responseHeaders});
+        if(body.operation==='ops-action'){
+          const {expectedDeviceId}=body;
+          if(expectedDeviceId!==undefined&&(typeof expectedDeviceId!=='string'||expectedDeviceId.length===0||expectedDeviceId.length>256))
+            throw new OpsRequestError('OPS_REQUEST_INVALID','방의 기기를 확인하세요.');
+          const result=expectedDeviceId===undefined?await dispatchOpsRequest(body.request)
+            :await dispatchOpsRequest.submitToDevice(body.request,expectedDeviceId);
+          return Response.json({success:true,...result},{headers:responseHeaders});
+        }
+        // Who leads 전체방 and the seats, from the last lease answer (src/communitySeniorLease.ts). A read; nothing is sent.
+        if(body.operation==='seats'){
+          // `fresh`: the seat screen reads the database now instead of the lease loop's last answer.
+          // The seat read and the device list go out together: one after the other kept the screen on 「읽고 있습니다」 for both.
+          // `freshRead` (src/communitySeniorLease.ts): not in a community is an answer (no seat), not an error; a reply that did
+          // not parse is said so — 반납 점검 must not read the last snapshot as 「no seat」.
+          const [freshRead,listed]=await Promise.all([body.fresh===true?freshCommunitySeatRead(()=>agentDialogueHost.communitySeat('read'),value=>communitySeniorLease.accept(value)):Promise.resolve(null),
+            agentDialogueHost.controlDevices().catch(()=>({devices:[]}))]);
+          return Response.json({success:true,seats:freshRead==='outside'?null:communitySeniorLease.snapshot(),...(freshRead?{freshRead}:{}),canWrite:communitySeatProofs.available,
+            senior:roomSenior(listed.devices)},{headers:responseHeaders});
+        }
+        if(body.operation==='hall-schedule'){
+          const result=await agentDialogueHost.communityHallReportSchedule('read');
+          return Response.json({success:true,schedule:result.schedule},{headers:responseHeaders});
+        }
+        // A seat change, signed by this Mac's app after the owner's Touch ID (src-tauri/src/community_seat_write.rs). Nothing
+        // else can produce the proof: an AI tool, MCP or the browser reaching this route is refused before the database.
+        if(body.operation==='seat-write'){
+          let write;
+          try{write=communitySeatProofs.verify(body);}
+          catch(error){throw error instanceof SeatProofError?new AgentDialogueHostError(error.code,error.message,403):error;}
+          if(write.operation==='hall-schedule-save'){
+            const {schedule}=await agentDialogueHost.communityHallReportSchedule('save',write.args);
+            hallScheduleRead=null;
+            return Response.json({success:true,seats:null,schedule},{headers:responseHeaders});
+          }
+          const reply=communitySeniorLease.accept(await agentDialogueHost.communitySeat(write.operation,write.args));
+          return Response.json({success:true,seats:reply},{headers:responseHeaders});
+        }
+        // A post that names nobody while this Mac leads: into its own OPS, under the post's ID (seniorSelfPost).
+        if(body.operation==='senior-self-post'){
+          if(typeof body.postId!=='string'||!RUNTIME_UUID_RE.test(body.postId)||(body.mode!=='ask'&&body.mode!=='task')||typeof body.text!=='string')
+            throw new AgentDialogueHostError('AGENT_DIALOGUE_INPUT_INVALID','선임에게 보낼 글을 확인하세요.',400);
+          return Response.json({success:true,receipt:await seniorSelfPost(body.postId,body.mode,opsRequestText(body.text))},{headers:responseHeaders});
+        }
+        // The 「아젠투지 대화」 window's timeline: this Mac's own record, read locally. Nothing is sent to another device.
+        // Kept within the app proxy's 1 MiB cap (src/opsSentLedger.ts `page`): summaries for the room list, budgeted full rows for a room.
+        if(body.operation==='ops-ledger')return Response.json({success:true,...await opsSentLedger.page(opsSentLedgerQuery(body)),finishing:OPS_REQUESTS_ENABLED},{headers:responseHeaders});
+        // Its own room: what other devices gave this Mac, from the receiving ledger. A read; its only input is the `rev`
+        // of the page the window shows, so an unchanged page is answered without decrypting it again.
+        if(body.operation==='ops-received'){
+          const rev=opsReceivedRev(body);
+          if(rev===null)throw new AgentDialogueHostError('AGENT_DIALOGUE_INPUT_INVALID','받은 작업 읽기 요청을 확인하세요.',400);
+          return Response.json({success:true,...await opsRequestHost.receivedPage(undefined,undefined,rev)},{headers:responseHeaders});
+        }
         if(body.operation!=='call'||!body.request||typeof body.request!=='object'||Array.isArray(body.request))
           throw new AgentDialogueHostError('AGENT_DIALOGUE_INPUT_INVALID','기기 제어 요청을 확인하세요.',400);
         // RC-14: computer use goes only through its own sealed route, never as a plain row from this screen.
         refuseCommunityControlComputerUse(body.request as Record<string,unknown>);
-        const response=await agentDialogueHost.controlCall(body.targetEndpointId,body.request as Record<string,unknown>);
+        const expectedTargetDeviceId=body.expectedTargetDeviceId;
+        if(expectedTargetDeviceId!==undefined&&(typeof expectedTargetDeviceId!=='string'||!RUNTIME_UUID_RE.test(expectedTargetDeviceId)))
+          throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_TARGET_INVALID','선택한 기기의 인증된 연결을 확인하지 못했습니다.',409,'not-sent');
+        const response=await agentDialogueHost.controlCall(body.targetEndpointId,body.request as Record<string,unknown>,undefined,{expectedTargetDeviceId});
         return Response.json({success:true,response},{headers:responseHeaders});
       }catch(error){
         const failure=communityControlRouteFailure(error);
@@ -19738,16 +24994,140 @@ const server = Bun.serve({
         }
         const request = parseAgentsToZUseActionRequest(body);
         const profileToken = req.headers.get(CONTROL_PROFILE_HEADER);
-        const profileAuthorized = controlProfileHost.store.authorize(profileToken);
-        if ((request.action === 'recall-user-memory' || request.action === 'list-user-memory-history' || request.action === 'recall-user-profile' || request.action === 'read-reference') && !profileAuthorized) throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED', 'AgentsToZ 프로필 연결을 확인하세요.', 403);
+        // 아젠투지봇: a bot MCP call is authorized by its own per-launch token, only for its own tools and scope, and only
+        // from the session the host opened for it (src/agentstozBots.ts authorizeBotCall) — checked again on every call.
+        const botToken = req.headers.get(BOT_HEADER);
+        if (request.action === 'ceo-profile' && (requestOrigin !== null || botToken !== null))
+          throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED', 'CEO 프로필 조회에는 이 기기의 AgentsToZ 연결이 필요합니다.', 403);
+        if (botToken !== null) {
+          if (requestOrigin !== null) throw new AgentsToZBotError('AGENTSTOZ_BOT_LOCAL_ONLY', '봇 연결은 이 Mac의 로컬 연결에서만 씁니다.', 403);
+          agentsToZBotHost().authorize({token: botToken, profileTokenPresent: profileToken !== null, action: request,
+            callerSessionId: aiTerminalService.sessionForProcesses(callerHint.processes)?.id ?? null});
+        }
+        const profileAuthorized = botToken !== null || controlProfileHost.store.authorize(profileToken);
+        const managedMcpConnection = requestOrigin === null && botToken === null && profileAuthorized
+          ? readManagedMcpHeaders(req.headers) : null;
+        if ((request.action === 'managed-sessions' || request.action === 'managed-session-message'
+          || request.action === 'managed-session-followup' || request.action === 'managed-session-action')
+          && (requestOrigin !== null || botToken !== null || !profileAuthorized)) {
+          throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED', '세션 관리에는 이 기기의 로컬 AgentsToZ 프로필 연결이 필요합니다.', 403);
+        }
+        if (managedMcpConnection) {
+          const alreadyBound = managedMcpSessions.touch(managedMcpConnection.instanceId);
+          const place = agentContacts.caller(managedMcpConnection.instanceId, callerHint.processes, agentsToZUseCallerSession(callerHint)).catch(() => null);
+          // Before anything binds this connection: its session number comes from the place it was first seen in.
+          // A team asks it too: an AI in an Orca terminal leads or joins a team as that terminal (src/teamConversations.ts).
+          if (request.action.startsWith('managed-session') || request.action === 'workroom-team') {
+            managedMcpConnection.contact = await place;
+            rememberTerminalFolder(managedMcpConnection.contact, managedMcpConnection.cwd);
+          }
+          if (!alreadyBound && request.action === 'get-control-profile' && managedMcpConnection.cwd) {
+            // This read does not start an app. Read-only project ownership is checked before registering.
+            void Promise.all([readLiveAgentInventory(), place]).then(([input, contact]) => {
+              managedMcpConnection.contact = contact;
+              if (!remoteControlApiShutdown && controlProfileHost.store.authorize(profileToken))
+                observeManagedMcpConnection(input, managedMcpConnection);
+            }).catch(() => {});
+          }
+        }
+        // 세션 카드 (src/sessionCardMcp.ts): Codex hides its environment from tool processes, so the MCP asks where its AI
+        // runs. Answered from the same process check as a team or a message (AgentContacts.caller): the Orca terminal handle
+        // or the Workroom ID only — the environments read for it are never logged or returned. A hint, never authority.
+        if(request.action==='session-card-caller'){
+          if(requestOrigin!==null||botToken!==null||!profileAuthorized)
+            throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','세션 카드에는 이 기기의 로컬 AgentsToZ 프로필 연결이 필요합니다.',403);
+          const contact=await agentContacts.caller(managedMcpConnection?.instanceId??null,callerHint.processes,agentsToZUseCallerSession(callerHint)).catch(()=>null);
+          return Response.json({success:true,performed:true,action:request.action,effect:'read-only',caller:sessionCardCallerPlace(contact)},{headers:{...headers,'Cache-Control':'no-store'}});
+        }
+        if(request.action==='paseo-launch'){
+          if(requestOrigin!==null||botToken!==null||!profileAuthorized||process.platform!=='darwin')
+            throw new AgentsToZUseControlError('이 Mac의 AgentsToZ 프로필 MCP에서 원격 Paseo에 연결하세요.','PASEO_LAUNCH_UNAUTHORIZED',403);
+          const portId=request.portId!;
+          try{
+            const result=await launchRemotePaseo(portId,request.paseoLaunch!,async()=>{
+              if(remoteControlApiShutdown||!controlProfileHost.store.authorize(profileToken))return null;
+              const project=await resolveRegisteredUseProject(portId);
+              return remoteControlApiShutdown||!controlProfileHost.store.authorize(profileToken)?null:
+                JSON.stringify([project.projectId,project.canonicalPath,project.memoryId]);
+            });
+            const operation=request.paseoLaunch!.operation;
+            const state='state'in result?result.state:undefined;
+            return Response.json({success:true,performed:operation==='launch'?state==='created':operation==='answer'?state==='answered':true,action:'paseo-launch',
+              effect:operation==='launch'?'launch-receipt':operation==='answer'?'answer-receipt':'read-only',...result},{headers:{...headers,'Cache-Control':'no-store'}});
+          }catch(error){
+            if(error instanceof PaseoLaunchError)throw new AgentsToZUseControlError(error.message,error.code,error.status);
+            throw error;
+          }
+        }
+        if ((request.action === 'recall-user-memory' || request.action === 'list-user-memory-history' || request.action === 'recall-user-profile' || request.action === 'update-user-profile' || request.action === 'read-reference' || request.action === 'ceo-profile') && !profileAuthorized) throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED', 'AgentsToZ 프로필 연결을 확인하세요.', 403);
         if (profileToken && !profileAuthorized) throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','이 사용자의 프로필 연결을 다시 확인하세요.',403);
         if (request.target === 'ops' && !profileAuthorized) throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','OPS 열기는 이 사용자의 프로필 연결이 필요합니다.',403);
         const controller = profileAuthorized
           ? {projectId:controlProfileHost.store.boundProjectId() ?? 'agentstoz-profile',projectName:'AgentsToZ'}
           : await verifyAgentsToZUseController(request.controllerPortId);
+        // Only the local Workroom's verified process can receive a memory-read indicator. Keep it
+        // off remote responses and out of persistent history. A read is evidence of delivery only.
+        const recordsMemoryRead=['read-reference','common-memory','meta-common-memory','ceo-profile',
+          'recall-user-profile','recall-control-context'].includes(request.action);
+        const memoryCaller=recordsMemoryRead&&requestOrigin===null&&botToken===null&&profileAuthorized
+          ?aiTerminalService.sessionForProcesses(callerHint.processes):null;
+        let memoryCallerRevision:number|undefined;
+        if(memoryCaller)try{memoryCallerRevision=aiTerminalService.inspectSession(memoryCaller.id,memoryCaller.targetId).inputRevision;}catch{/* The workroom closed. */}
+        const noteRead=(kind:import('./src/workroomSessionStatus').WorkroomMemoryReadKind,value:unknown)=>{
+          if(!memoryCaller||memoryCallerRevision===undefined||!Array.isArray(value)||req.signal.aborted)return;
+          const titles=value.slice(0,8).flatMap(entry=>typeof entry?.title==='string'
+            ?[[...referenceExcerpt(entry.title,120)].slice(0,120).join('')].filter(Boolean):[]);
+          aiTerminalService.noteMemoryRead(memoryCaller.id,memoryCaller.targetId,memoryCallerRevision,kind,titles);
+        };
+        if (request.action==='account-vault') {
+          // Caller process information only routes the request to a card; it grants no secret access or approval.
+          const caller=aiTerminalService.sessionForProcesses(callerHint.processes);
+          if (requestOrigin!==null || botToken!==null || !profileAuthorized || process.platform!=='darwin' || !caller)
+            throw new AgentsToZUseControlError('이 Mac의 워크룸에서만 금고 입력을 요청할 수 있습니다.','ACCOUNT_VAULT_DENIED',403);
+          const input=request.accountVault!;
+          if (input.operation==='status') {
+            const receipt=accountVaultHost.status(input.requestId,caller.id,caller.targetId);
+            if(receipt)return Response.json({success:true,performed:true,action:'account-vault',effect:'read-only',requestId:receipt.requestId,state:receipt.state,origin:receipt.entry.origin,...(receipt.exports?{exports:receipt.exports}:{})},{headers:{...headers,'Cache-Control':'no-store'}});
+            const login=accountVaultLoginHost.get(input.requestId,caller.id,caller.targetId);
+            if(login)return Response.json({success:true,performed:true,action:'account-vault',effect:'read-only',requestId:login.requestId,state:login.state,flow:login.flow,origin:login.origin,...(login.grantId?{grantId:login.grantId}:{})},{headers:{...headers,'Cache-Control':'no-store'}});
+            const use=accountVaultLoginHost.getUse(input.requestId,caller.id,caller.targetId);
+            if(use)return Response.json({success:true,performed:true,action:'account-vault',effect:'read-only',requestId:use.requestId,state:use.state},{headers:{...headers,'Cache-Control':'no-store'}});
+            throw new AgentsToZUseControlError('이 워크룸의 금고 요청을 찾지 못했습니다.','ACCOUNT_VAULT_NOT_FOUND',404);
+          }
+          if(input.operation==='request-login'){
+            const account=cliAccountManager.list(input.agent).find(item=>item.id===input.accountId);
+            if(!account)throw new AgentsToZUseControlError('등록된 AI 계정을 확인하세요.','ACCOUNT_VAULT_ACCOUNT_MISSING',404);
+            const mailAddress=input.mailAddress??mailAccountStore.lookup(input.agent,input.accountId);
+            let request;try{request=accountVaultLoginHost.create(caller.id,caller.targetId,{agent:input.agent,accountId:input.accountId,accountLabel:account.label,...(mailAddress?{mailAddress}:{})});}
+            catch{throw new AgentsToZUseControlError('진행 중인 로그인 요청을 확인하세요.','ACCOUNT_VAULT_PENDING',409);}
+            return Response.json({success:true,performed:true,action:'account-vault',effect:'request-pending',requestId:request.requestId,state:request.state},{headers:{...headers,'Cache-Control':'no-store'}});
+          }
+          if(input.operation==='credential-fill'||input.operation==='mail-code'){
+            let request;try{request=accountVaultLoginHost.requestUse(input.grantId,caller.id,caller.targetId,input.operation);}
+            catch{throw new AgentsToZUseControlError('사용 가능한 계정 승인을 확인하세요.','ACCOUNT_VAULT_GRANT_INVALID',403);}
+            return Response.json({success:true,performed:true,action:'account-vault',effect:'request-pending',requestId:request.requestId,state:request.state},{headers:{...headers,'Cache-Control':'no-store'}});
+          }
+          if(input.operation!=='request-entry')throw new AgentsToZUseControlError('금고 요청을 확인하세요.','ACCOUNT_VAULT_INVALID',400);
+          let accountLabel:string|undefined;
+          if (input.entry.kind==='agent') {
+            const {agent,accountId}=input.entry;
+            const account=cliAccountManager.list(agent).find(item=>item.id===accountId);
+            if (!account)
+              throw new AgentsToZUseControlError('등록된 AI 계정을 확인하세요.','ACCOUNT_VAULT_ACCOUNT_MISSING',404);
+            accountLabel=account.label;
+          }
+          let created;
+          try { created=accountVaultHost.createEntry(caller.id,caller.targetId,input.entry,accountLabel); }
+          catch { throw new AgentsToZUseControlError('진행 중인 금고 요청을 확인한 뒤 다시 시도하세요.','ACCOUNT_VAULT_PENDING',409); }
+          return Response.json({success:true,performed:true,action:'account-vault',effect:'request-pending',requestId:created.requestId,state:created.state},{headers:{...headers,'Cache-Control':'no-store'}});
+        }
         if (request.action === 'read-reference') {
           if (!profileAuthorized) throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED', '기억 참고에는 AgentsToZ 프로필 연결이 필요합니다.', 403);
           const input = request.reference!;
+          if(IS_BUNDLED_API_SIDECAR&&requestOrigin===null&&botToken===null){
+            const target=input.role==='ops'?boundOpsProjectId():input.portId;
+            if(target)await programProfiles.authorizeReference(target,memoryCaller?.id);
+          }
           let reference;
           if (input.role === 'ops') reference = {role: 'ops', ...controlProfileHost.recall(input.query, input.includeRelations)};
           else if (input.role === 'use') {
@@ -19769,31 +25149,127 @@ const server = Bun.serve({
                 reports: hit.reports.slice(0, 3).map(report => ({kind: report.kind, evidence: referenceExcerpt(report.evidence, 500), recordedAt: report.recordedAt}))})),
             };
           }
+          if(input.role==='ops'){
+            const hits=Array.isArray(reference.hits)?reference.hits:[];
+            noteRead('device-ops',hits.filter(hit=>'scope' in hit&&hit.scope==='device-operating'));
+            noteRead('shared-ops',hits.filter(hit=>!('scope' in hit)||hit.scope!=='device-operating'));
+          }else noteRead(input.role==='use'?'use':'project',reference.hits);
           return Response.json({success: true, performed: true, action: request.action, effect: 'read-only', reference}, {headers: {...headers, 'Cache-Control': 'no-store'}});
         }
         if (request.action === 'workroom-team') {
           // 팀 작전 (src/workroomTeam.ts). Local MCP only; the calling Workroom is a hint for leader/member identity, never authority.
           if (requestOrigin !== null) throw new AgentsToZUseControlError('팀 작전은 이 Mac의 로컬 AI 연결에서만 씁니다.', 'WORKROOM_TEAM_LOCAL_ONLY', 403);
           const callerSession = agentsToZUseCallerSession(callerHint);
-          const teamCaller = callerSession ? {sessionId: callerSession.id, agent: callerSession.agent, targetId: callerSession.targetId} : null;
+          // Outside a Workroom, the Orca terminal its MCP process runs in (a hint like the Workroom one, never authority).
+          const terminalCaller = managedMcpConnection?.contact?.kind === 'orca-terminal' && aiTerminalLocalAgent(managedMcpConnection.contact.agent)
+            ? {sessionId: managedMcpConnection.contact.terminal, agent: managedMcpConnection.contact.agent} : null;
+          const teamCaller: import('./src/workroomTeam').TeamCaller | null = callerSession ? {sessionId: callerSession.id, agent: callerSession.agent, targetId: callerSession.targetId} : terminalCaller;
           const team = request.team!;
+          if(team.op==='find-project-devices'){
+            const allowed=()=>botToken===null&&!remoteControlApiShutdown&&controlProfileHost.store.authorize(profileToken);
+            if(!allowed())throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','기기별 프로젝트 조회에는 로컬 AgentsToZ 프로필 연결이 필요합니다.',403);
+            const result=await findProjectDevices(team.projectName,{
+              localProjects:async()=> (await listAgentsToZUseProjects()).map(row=>({projectId:row.projectId,name:row.projectName})),
+              directory:remoteTeamsDevices,
+              projects:async device=>{
+                if(!allowed())throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','프로필 연결이 변경되었습니다.',403);
+                return (await remoteTeamsClient()).projects({deviceId:device.deviceId,endpointId:device.endpointId});
+              },
+            });
+            if(!allowed())throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','프로필 연결이 변경되었습니다.',403);
+            return Response.json({success:true,performed:true,action:request.action,op:team.op,effect:'read-only',...result},
+              {headers:{...headers,'Cache-Control':'no-store'}});
+          }
           try {
-            const result = team.op==='remote-devices'?{devices:await remoteTeamsDevices()}:team.op==='remote-projects'?{projects:await remoteTeamsClient().projects({deviceId:team.deviceId,endpointId:team.endpointId})}:team.op === 'create' ? await workroomTeams().create(team, teamCaller)
-              : team.op === 'read' ? await workroomTeams().read(team)
-              : team.op === 'wait' ? await workroomTeams().wait(team)
+            let reportThreadId:string|undefined;
+            // The person's own team-builder request behind this leader Workroom, when its work thread holds one: open
+            // conversations it picked carry a host-written provenance line in what the team sends them (never the AI's text).
+            let personRequest:{at:string;sessionIds:string[]}|undefined;
+            if(team.op==='create'&&teamCaller?.targetId&&aiTerminalService.sessionForProcesses(callerHint.processes)?.id===teamCaller.sessionId){
+              const targetId=teamCaller.targetId;
+              personRequest=await workroomThreadService.personTeamRequest(teamCaller.sessionId,targetId,team.goal).catch(()=>undefined);
+              reportThreadId=await workroomThreadService.teamCompletionRequest(teamCaller.sessionId,targetId,team.goal).then(async id=>{
+                if(!id)return;
+                let sameProject=false;
+                await resolveAgentRuntimeRegisteredTarget(targetId,resolved=>{sameProject=resolved.projectTargetId===team.portId;});
+                if(sameProject)return id;
+              }).catch(()=>undefined);
+            }
+            if(team.op==='remote-projects'){
+              const client=await remoteTeamsClient();
+              const target={deviceId:team.deviceId,endpointId:team.endpointId};
+              const data=team.compareSource ? {source:await client.checkSource(target,team.compareSource)} : {projects:await client.projects(target)};
+              return Response.json({success:true,performed:true,action:request.action,op:team.op,effect:'read-only',...data},
+                {headers:{...headers,'Cache-Control':'no-store'}});
+            }
+            // 「AI가 여는 워크룸에도 적용」 for the new Workroom members this create starts: the same answer
+            // agentstoz_use_start_workroom_session gives this caller (aiStartRunsWithoutApproval), read now, never inherited.
+            let teamApproval: import('./src/workroomTeam').TeamApprovalDefault | null = null;
+            if (team.op === 'create') {
+              const settingOn = workroomAiBypassSetting.get();
+              const callerFacts = teamCaller ? {bypass: aiTerminalService.runsWithoutApproval(teamCaller.sessionId) === true,
+                opsWorker: await opsRequestHost.workerSession(teamCaller.sessionId), effortHelper: effortHelperPool.owns(teamCaller.sessionId)} : null;
+              teamApproval = {settingOn, appBypass: agent => aiStartRunsWithoutApproval({settingOn, localConnection: requestOrigin === null, agent,
+                profileAuthorized: botToken === null && profileAuthorized, bot: botToken !== null, caller: callerFacts})};
+            }
+            const result = team.op==='remote-devices'?await remoteTeamsDevices():team.op === 'create' ? await workroomTeams().create(team, teamCaller,undefined,reportThreadId,
+                // A leader outside a Workroom: the folder its MCP process was started in is a base candidate (host-checked).
+                callerSession ? null : managedMcpConnection?.cwd ?? null, teamApproval, personRequest??null)
+              : team.op === 'read' ? await workroomTeams().read(team, teamCaller)
+              : team.op === 'wait' ? await workroomTeams().wait(team, teamCaller)
               : team.op === 'report' ? await workroomTeams().report(team, teamCaller)
-              : team.op === 'member' ? await runTeamMemberOperation({service:workroomTeams(),external:workroomTeamBridge!,readWorkroom:(sessionId,targetId,cursor)=>aiTerminalService.outputTail(sessionId,targetId,cursor)},team,teamCaller)
+              : team.op === 'message' ? await workroomTeams().message(team, teamCaller)
+              : team.op === 'member' ? await runTeamMemberOperation({service:workroomTeams(),external:workroomTeamBridge!,readWorkroom:(sessionId,targetId,cursor)=>aiTerminalService.outputTail(sessionId,targetId,cursor),
+                  // A leader's phase boundary goes through the same verified control as set_workroom_effort.
+                  readConversation:readOrcaTerminalScreen,effort:aiTerminalService},team,teamCaller)
               // The leader's manual confirmation for a surface the host cannot read, through the same core.
               : team.op === 'confirm' ? await workroomTeams().confirm(team, teamCaller)
               : await workroomTeams().close(team, teamCaller);
             const created = team.op === 'create' && !(result as {replayed?: boolean}).replayed;
             return Response.json({success: true, performed: true, action: request.action, op: team.op,
-              effect: team.op==='remote-devices'||team.op === 'remote-projects'||team.op === 'read' || team.op === 'wait' || team.op === 'member'&&team.operation==='read' ? 'read-only' : `team-${team.op}`, ...result},
+              effect: team.op==='remote-devices'||team.op === 'read' || team.op === 'wait' || (team.op === 'member' || team.op === 'message')&&team.operation==='read' ? 'read-only' : `team-${team.op}`, ...result},
               {status: created ? 201 : 200, headers: {...headers, 'Cache-Control': 'no-store'}});
           } catch (error) {
             if (error instanceof WorkroomTeamError) throw new AgentsToZUseControlError(error.message, error.code, error.status, error.details ?? {});
+            // Remote Teams refusals (consent, a community gate) keep their code and sentence instead of a generic failure.
+            if (error instanceof RemoteTeamError) throw new AgentsToZUseControlError(error.message, error.code, 409);
             throw error;
           }
+        }
+        if(request.action==='helpdesk-tool-setup'){
+          if(!profileAuthorized||requestOrigin!==null||botToken!==null)throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','로컬 AgentsToZ 프로필 연결을 확인하세요.',403);
+          try {
+            const setup=helpdeskToolSetup.request(request.toolSetup!,'mcp','mcp:'+controller.projectId);
+            return Response.json({success:true,performed:true,action:request.action,setup},{headers:{...headers,'Cache-Control':'no-store'}});
+          } catch (error) {
+            throw new AgentsToZUseControlError(error instanceof Error?error.message:'도구 연결을 시작하지 못했습니다.','TOOL_SETUP_REQUEST_FAILED',409);
+          }
+        }
+        if(request.action==='ios-automation'){
+          // status is read-only; start/stop act on the person's iPhone, so they need this Mac's own profile connection.
+          const iosRequest=request.iosAutomation!;
+          if(requestOrigin!==null||botToken!==null||(iosRequest.operation!=='status'&&!profileAuthorized))
+            throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','iPhone 자동화 시작·중지는 이 Mac의 AgentsToZ 프로필 연결에서만 합니다.',403);
+          if(process.platform!=='darwin')return Response.json({success:true,performed:true,action:request.action,supported:false},{headers:{...headers,'Cache-Control':'no-store'}});
+          try{
+            const automation=await runIosAutomation(iosAutomationHost(),iosRequest);
+            const personAction=iosRequest.operation==='start'||automation.phase==='awaiting-passcode'||automation.phase==='starting'
+              ?'On the unlocked iPhone, tap Enable UI Automation if shown, then enter the passcode on the device if prompted. The approval typically expires after about a minute. Poll for running before using wdaUrl as appium:webDriverAgentUrl.'
+              :undefined;
+            return Response.json({success:true,performed:true,action:request.action,automation,...(personAction?{personAction}:{})},{headers:{...headers,'Cache-Control':'no-store'}});
+          }catch(error){
+            if(error instanceof IosAutomationError)throw new AgentsToZUseControlError(error.message,error.code,409);
+            throw error;
+          }
+        }
+        if(request.action==='ios-automation-remote'){
+          // Another of the owner's Macs: this Mac's own profile connection only, for reads too (it shows that Mac's iPhone).
+          if(requestOrigin!==null||botToken!==null||!profileAuthorized)
+            throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','다른 Mac의 iPhone 자동화는 이 Mac의 AgentsToZ 프로필 연결에서만 합니다.',403);
+          const remote=await iosRemoteSender.request(request.iosRemote!);
+          // A refusal on this Mac sent nothing; everything else reached (or may have reached) the other Mac and is answered as data.
+          if(remote.delivery==='not-sent')throw new AgentsToZUseControlError(remote.message??'다른 Mac에 보내지 않았습니다.',remote.code??'IOS_REMOTE_TARGET',409);
+          return Response.json({success:true,performed:true,action:request.action,outcome:remote.outcome,remote},{headers:{...headers,'Cache-Control':'no-store'}});
         }
         if(request.action==='platform-cli'){
           try{
@@ -19805,7 +25281,9 @@ const server = Bun.serve({
         if(request.action==='common-memory'){
           // The AI surface's rules (no knowledge acceptance, paged list/inspect, recall by long-term memory) live in common-memory-dispatch.ts.
           const r=request.commonMemory!,data=await commonMemoryDispatch.mcp(r,request.portId??undefined);
-          return Response.json({success:true,performed:true,action:request.action,effect:commonMemoryOperationMutates(r.op,r)?'common-memory-updated':'read-only',...commonMemoryMcpView(r.op,data,r.offset)},{headers:{...headers,'Cache-Control':'no-store'}});
+          const view=commonMemoryMcpView(r.op,data,r.offset);
+          if(r.op==='recall')noteRead('common',(view as {hits?:unknown}).hits);
+          return Response.json({success:true,performed:true,action:request.action,effect:commonMemoryOperationMutates(r.op,r)?'common-memory-updated':'read-only',...view},{headers:{...headers,'Cache-Control':'no-store'}});
         }
         if(request.action==='read-ai-label-job'||request.action==='submit-ai-labels'){
           if(!profileAuthorized)throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','AgentsToZ 프로필 연결을 확인하세요.',403);
@@ -19825,6 +25303,7 @@ const server = Bun.serve({
           if (!['list', 'read', 'save', 'propose-entry', 'recall'].includes(request.metaMemory!.operation)) throw new AgentsToZUseControlError('공통 기억 검토·확정은 앱에서 실행하세요.', 'META_MEMORY_APP_ACTION_REQUIRED', 403);
           try {
             const result = await metaCommonMemoryService.execute(request.metaMemory);
+            if(request.metaMemory!.operation==='recall')noteRead('common',(result as {recall?:{hits?:unknown};hits?:unknown}).recall?.hits??(result as {hits?:unknown}).hits);
             return Response.json({ success: true, performed: true, action: request.action, ...result }, { headers: { ...headers, 'Cache-Control': 'no-store' } });
           } catch (error) {
             if (error instanceof MetaMemoryError) throw new AgentsToZUseControlError(error.message, error.code, error.status);
@@ -19848,12 +25327,42 @@ const server = Bun.serve({
         }
         if(request.action==='tester'){
           if(!profileAuthorized)throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','AgentsToZ 프로필 연결을 확인하세요.',403);
-          return Response.json({success:true,performed:true,action:'tester',tester:await getTesterAgentHost().perform(request.tester)},{headers:{...headers,'Cache-Control':'no-store'}});
+          return Response.json({success:true,performed:true,action:'tester',tester:testerResultForAgent(await getTesterAgentHost().perform(request.tester))},{headers:{...headers,'Cache-Control':'no-store'}});
+        }
+        if (request.action === 'ceo-profile') {
+          try {
+            const input = request.ceoProfile!;
+            const ceoProfile = input.operation === 'status'
+              ? await userProfileHost.requireCeoProfile(input.profileRef) : await userProfileHost.recallCeoProfile(input.query, input.portId, input.profileRef);
+            if (!controlProfileHost.store.authorize(profileToken) || req.signal.aborted)
+              throw new UserProfileError('USER_PROFILE_COMMUNITY_DENIED');
+            if(input.operation==='recall'&&'entries' in ceoProfile)noteRead('ceo-profile',ceoProfile.entries);
+            // Recall also carries the CEO's standing role, so a caller coordinates the devices even with no saved rules.
+            return Response.json({success:true,performed:true,action:request.action,effect:'read-only',ceoProfile,...(input.operation==='recall'?{ceoRole:CEO_ROLE}:{}),userProfilePolicy:USER_PROFILE_POLICY},
+              {headers:{...headers,'Cache-Control':'private, no-store'}});
+          } catch (error) {
+            const detail = userProfilePublicError(error);
+            throw new AgentsToZUseControlError(detail.error, detail.code, detail.status);
+          }
+        }
+        if (request.action === 'update-user-profile') {
+          if (requestOrigin !== null || botToken !== null) throw new AgentsToZUseControlError('인증된 로컬 MCP 대화에서만 프로필을 확인할 수 있습니다.','USER_PROFILE_CONNECTION_REQUIRED',403);
+          try {
+            const result=await userProfileHost.converse(req.headers.get('x-agentstoz-profile-instance')??'', request.portId, request.userProfileUpdate);
+            return Response.json({success:true,performed:true,action:request.action,effect:'profile-review',...result,storage:'sharing' in result&&result.sharing==='community'?'community':'local',userProfilePolicy:USER_PROFILE_POLICY},{headers:{...headers,'Cache-Control':'private, no-store'}});
+          } catch (error) { const detail=userProfilePublicError(error); throw new AgentsToZUseControlError(detail.error,detail.code,detail.status); }
         }
         if (request.action === 'recall-user-profile') {
           try {
-            const userProfile = await userProfileHost.recallForProject(request.portId!, request.controlQuery, request.includeExplanation);
-            return Response.json({ success: true, performed: true, action: request.action, effect: 'read-only', userProfile, userProfilePolicy: USER_PROFILE_POLICY }, { headers: { ...headers, 'Cache-Control': 'private, no-store' } });
+            if(IS_BUNDLED_API_SIDECAR&&requestOrigin===null&&botToken===null&&request.portId){
+              await programProfiles.authorizeReference(request.portId,memoryCaller?.id);
+            }
+            const userProfile = await userProfileHost.recallForProject(request.portId, request.controlQuery, request.includeExplanation, request.profileCursor);
+            noteRead('user-profile',userProfile.entries);
+            const programProfile=IS_BUNDLED_API_SIDECAR&&requestOrigin===null&&botToken===null
+              ?await programProfiles.rules(memoryCaller?.id):undefined;
+            return Response.json({ success: true, performed: true, action: request.action, effect: 'read-only', userProfile,
+              ...(programProfile?{programProfile}:{}),userProfilePolicy: USER_PROFILE_POLICY }, { headers: { ...headers, 'Cache-Control': 'private, no-store' } });
           } catch (error) {
             const detail = userProfilePublicError(error);
             throw new AgentsToZUseControlError(detail.error, detail.code, detail.status);
@@ -19880,10 +25389,14 @@ const server = Bun.serve({
         if (request.action === 'get-control-profile' || request.action === 'recall-control-context' || request.action === 'list-control-memory-candidates' || request.action === 'propose-control-memory') {
           if (!profileAuthorized) throw new ControlProfileError('CONTROL_PROFILE_UNAUTHORIZED','AgentsToZ 프로필을 준비한 뒤 MCP 연결을 새로고침하세요.',403);
           if(request.action==='get-control-profile')await controlProfileHost.store.synchronize();
-          const payload = request.action === 'get-control-profile' ? controlProfileHost.profile()
+          const payload = request.action === 'get-control-profile' ? {...controlProfileHost.profile(),thisDevice:controlProfileThisDevice({build:AGENTSTOZ_USE_MCP_BUILD_NUMBER,bundled:IS_BUNDLED_API_SIDECAR,platform:process.platform,contract:AGENTSTOZ_USE_MCP_CONTRACT_VERSION,seat:await thisDeviceSeat()})}
             : request.action === 'recall-control-context' ? controlProfileHost.recall(request.controlQuery!, request.includeRelations)
             : request.action === 'list-control-memory-candidates' ? {profile:controlProfileHost.store.status(),proposals:controlProfileHost.store.pending()}
             : {proposal:await controlProfileHost.store.propose(request.controlProposal!)};
+          if(request.action==='recall-control-context'&&'hits' in payload&&Array.isArray(payload.hits)){
+            noteRead('device-ops',payload.hits.filter(hit=>hit.scope==='device-operating'));
+            noteRead('shared-ops',payload.hits.filter(hit=>hit.scope==='operating'));
+          }
           const proposal = 'proposal' in payload ? payload.proposal : null;
           return Response.json({success:true,performed:true,action:request.action,effect:request.action==='propose-control-memory'?(proposal?.state==='saved'?'saved-local-memory':'proposed-memory'):'read-only',...(proposal?{saved:proposal.state==='saved'}:{}),...payload},{headers:{...headers,'Cache-Control':'no-store'}});
         }
@@ -19974,11 +25487,13 @@ const server = Bun.serve({
           }), { headers: { ...headers, "Cache-Control": "no-store" } });
         }
         if(request.action==='resolve-target'){
+          // A bot thread without a name (src/threadProjectTarget.ts): its /memory_link topic, else its work folder.
+          const threadTarget=!request.targetAlias&&request.thread?request.thread:null;
           // OPS aliases take precedence over every project name in the shared resolver and
           // never select a registered execution target. Avoid a whole Git worktree inventory
           // for this unconditional result; ordinary project/DEV aliases still use that proof.
-          const opsResolution=resolveConversationTarget(request.targetAlias!,[]);
-          if(opsResolution.resolved&&opsResolution.kind==='ops'){
+          const opsResolution=threadTarget?null:resolveConversationTarget(request.targetAlias!,[]);
+          if(opsResolution?.resolved&&opsResolution.kind==='ops'){
             const {resolved:_resolved,...resolution}=opsResolution;
             return Response.json({success:true,performed:true,action:request.action,effect:'resolved-target',resolution},{headers:{...headers,'Cache-Control':'no-store'}});
           }
@@ -19989,12 +25504,39 @@ const server = Bun.serve({
           // e.g. two registrations of one folder, which chat used to resolve while voice (and every workroom
           // start) could not (2026-09-29).
           const runtimeIds=new Set(runtime.targets.map(target=>target.targetId));
-          const outcome=resolveConversationTarget(request.targetAlias!,textConversationTargets(ports as unknown[],{
+          const entries=textConversationTargets(ports as unknown[],{
             available:new Set(projects.map(project=>project.projectId).filter(id=>runtimeIds.has(id))),opsProjectId:boundOpsProjectId(),sharedNames:await sharedDirectoryNames(projects),
-          }));
+          });
+          if(threadTarget){
+            const route=threadTarget.platform&&threadTarget.chatId?{platform:threadTarget.platform,chatId:threadTarget.chatId,threadId:threadTarget.threadId??null}:null;
+            const binding=route?await getProjectMemoryThreadBinding(PROJECT_MEMORY_THREAD_BINDINGS_FILE,route):null;
+            const found=resolveThreadTarget({thread:threadTarget,entries,ports:ports as unknown[],binding,realpath:path=>realpathSync(path)});
+            if(!found.resolved)throw new AgentsToZUseControlError(found.message,found.code,400,{candidates:found.candidates,total:found.total,truncated:found.truncated});
+            const {resolved:_found,...resolution}=found;
+            return Response.json({success:true,performed:true,action:request.action,effect:'resolved-target',resolution},{headers:{...headers,'Cache-Control':'no-store'}});
+          }
+          const outcome=resolveConversationTarget(request.targetAlias!,entries);
+          if(!outcome.resolved&&outcome.code==='TARGET_ALIAS_NOT_FOUND'){
+            // No OPS or project by that name: a community device (「3호」) answers with kind 'device' (PLAN P2 4(c)).
+            // Outside a community the list is empty and the original not-found stands.
+            let listed:Awaited<ReturnType<typeof agentDialogueHost.controlDevices>>['devices']=[];
+            try{listed=(await agentDialogueHost.controlDevices()).devices;}catch{/* not in a community: projects only */}
+            const device=resolveRoomDevice(request.targetAlias!,routerDevicesFromControlList(listed,Date.now()));
+            if(device&&!device.ok)throw new AgentsToZUseControlError(device.message,device.code,400,{candidates:device.candidates,total:device.candidates.length,truncated:false});
+            if(device)return Response.json({success:true,performed:true,action:request.action,effect:'resolved-target',resolution:device.resolution},{headers:{...headers,'Cache-Control':'no-store'}});
+          }
           if(!outcome.resolved)throw new AgentsToZUseControlError(outcome.message,outcome.code,400,{candidates:outcome.candidates,total:outcome.total,truncated:outcome.truncated});
           const {resolved:_resolved,...resolution}=outcome;
           return Response.json({success:true,performed:true,action:request.action,effect:'resolved-target',resolution},{headers:{...headers,'Cache-Control':'no-store'}});
+        }
+        if (request.action === "hermes-sign-in-status") {
+          // prepare_agent_launch's Hermes Claude/Codex rows (src/agentstozMcpAgentChoice.ts): provider names and status words only.
+          return Response.json({success:true,performed:true,action:request.action,effect:'read-only',
+            hermesSignIn:hermesSignInItems(await hermesProviderCredentials.states(),{terminal:process.platform==='darwin'})},{headers:{...headers,'Cache-Control':'no-store'}});
+        }
+        if (request.action === "device-backup-preview") {
+          // Read-only: counts and ignored secret file names. plan/run stay on the app screen (src/deviceBackupRoutes.ts).
+          return Response.json({success:true,performed:true,action:request.action,effect:'read-only',...await deviceBackupHost.agentSummary()},{headers:{...headers,'Cache-Control':'no-store'}});
         }
         if (request.action === "list-workspace-roots") {
           const roots = await agentsToZUseWorkspaceRoots();
@@ -20026,8 +25568,8 @@ const server = Bun.serve({
           const result=await registerExistingAgentsToZUseProject({workspaceRootId:request.workspaceRootId!,folderName:request.folderName!});
           return Response.json({success:true,performed:true,action:request.action,...result,
             message:result.effect==='already-registered'
-              ? `${result.project.projectName} 폴더는 이미 AgentsToZ에 등록되어 있습니다.`
-              : `${result.project.projectName} 기존 폴더를 AgentsToZ에 등록했습니다. 폴더 내용과 Git은 변경하지 않았습니다.`},
+              ? `${result.project.projectName} 폴더는 이미 AgentsToZ에 등록되어 있습니다. ${projectFileChangesSentence(result.changedFiles)}`
+              : `${result.project.projectName} 기존 폴더를 AgentsToZ에 등록했습니다. ${projectFileChangesSentence(result.changedFiles)}`},
           {status:result.effect==='already-registered'?200:201,headers:{...headers,'Cache-Control':'no-store'}});
         }
         if (request.action === "create-control-center") {
@@ -20189,6 +25731,57 @@ const server = Bun.serve({
             resolveProject, registered: loadPortsData})
           : await resolveProject(request.portId);
         const targetResult = request.target === 'ops' ? {target: 'ops' as const} : {};
+        if (request.action === 'managed-session-followup') {
+          try {
+            if(process.platform!=='darwin')
+              throw new ManagedSessionFollowupError('MANAGED_SESSION_FOLLOWUP_PLATFORM','이 기기에서는 기존 외부 앱 작성창에 연결할 수 없습니다.',409);
+            const input=request.managedSessionFollowup!;
+            const receipt=await performManagedSessionFollowup(project,profileToken!,computerCallerOrigin(bunServer.requestIP(req)),input,req.signal);
+            return Response.json({success:true,performed:true,action:request.action,...targetResult,
+              effect:input.operation==='send'?'followup-receipt':'read-only',receipt},{headers:{...headers,'Cache-Control':'no-store'}});
+          } catch(error) {
+            if(error instanceof ManagedSessionFollowupError)throw new AgentsToZUseControlError(error.message,error.code,error.status);
+            throw error;
+          }
+        }
+        if(request.action==='managed-session-action'){
+          try{
+            // A request ID first used by the follow-up tool answers with that tool's receipt and is never sent here.
+            const followupEffect=async(claim:ManagedSessionRequestClaim):Promise<SessionEffect>=>{
+              const receipt=await performManagedSessionFollowup(project,profileToken!,null,
+                {operation:'result',sessionNumber:claim.sessionNumber,requestId:claim.requestId},req.signal);
+              return receipt.state==='blocked'?'not-sent':receipt.state==='completed'||receipt.accepted?'written':'unknown';
+            };
+            const result=await performManagedSessionAction(project,request.managedSessionAction!,
+              'local:'+createHash('sha256').update(profileToken!).digest('hex'),
+              ()=>!req.signal.aborted&&!remoteControlApiShutdown&&controlProfileHost.store.authorize(profileToken),
+              {connection:managedMcpConnection,caller:agentsToZUseCallerSession(callerHint),
+                origin:computerCallerOrigin(bunServer.requestIP(req)),foreign:followupEffect});
+            return Response.json({success:true,performed:true,action:request.action,...result},{headers:{...headers,'Cache-Control':'no-store'}});
+          }catch(error){
+            if(error instanceof ManagedSessionControlError)throw new AgentsToZUseControlError(error.message,'AGENTSTOZ_MANAGED_SESSION_ACTION_REFUSED',409);
+            throw error;
+          }
+        }
+        if (request.action === 'managed-sessions' || request.action === 'managed-session-message') {
+          try {
+            if (request.action === 'managed-session-message' && !managedMcpConnection)
+              throw new ManagedSessionMessageError('MANAGED_SESSION_CONNECTION_REQUIRED', '세션 메시지에는 이 앱의 인증된 MCP 연결이 필요합니다.', 403);
+            const result = request.action === 'managed-sessions'
+              ? { effect: 'read-only', ...await readManagedSessions(project, request.managedSessionNumber, managedMcpConnection,
+                req.headers.get(MANAGED_SESSION_DISCOVERY_HEADER) === '1',
+                // A malformed instance header is not an old client; only a caller sending neither header is.
+                req.headers.has(MANAGED_MCP_INSTANCE_HEADER) || req.headers.get(MANAGED_SESSION_DISCOVERY_HEADER) === '1') }
+              : await performManagedSessionMessage(project, managedMcpConnection!, request.managedSessionMessage!,
+                () => !remoteControlApiShutdown && controlProfileHost.store.authorize(profileToken), req.signal);
+            return Response.json({ success: true, performed: true, action: request.action, ...targetResult, ...result },
+              { headers: { ...headers, 'Cache-Control': 'no-store' } });
+          } catch (error) {
+            if (error instanceof ManagedSessionMessageError)
+              throw new AgentsToZUseControlError(error.message, error.code, error.status);
+            throw error;
+          }
+        }
         const isWorkroomAction = request.action === "start-workroom-session" || request.action === "list-workroom-sessions"
           || request.action === 'list-workroom-accounts' || request.action === 'select-workroom-account'
           || request.action === "read-workroom-session" || request.action === "send-workroom-instruction"
@@ -20220,6 +25813,8 @@ const server = Bun.serve({
           const requestId = request.requestId!;
           let session: AiTerminalSummary | undefined;
           let instructionVia: 'launch-prompt' | 'input' | null = null;
+          // Held by the host until the session's running turn ends (src/workroomTurnHold.ts): accepted, not yet typed.
+          let instructionHeld: {state: 'waiting-for-turn'; position: number; heldAt: string; until: string} | null = null;
           const fingerprint = JSON.stringify([project.projectId, request.agent, request.instruction ?? null, request.accountId ?? null, request.hermesVariant??null]);
           // A requestId that sent an instruction to a running session never starts or continues another one.
           if (agentsToZUseSendLedger.get(requestId)) throw agentsToZUseRequestIdConflict();
@@ -20230,10 +25825,13 @@ const server = Bun.serve({
           if (!recorded && request.reuse && !aiTerminalService.hasLocalRequest(requestId)) {
             // Claimed before any await, so a duplicate arriving meanwhile follows the same choice.
             const choice = (async () => {
+              // An OPS worker (another device's task) never continues a session that runs without approvals; it starts one that asks.
+              const reuseCaller = caller ? {opsWorker: await opsRequestHost.workerSession(caller.id)} : null;
               const listed = await aiTerminalService.perform({ operation: 'list', requestId: crypto.randomUUID() });
               const variants=new Map(aiTerminalService.hermesVariantSessions().map(item=>[item.sessionId,item.variant]));
               const candidate = (listed.sessions ?? [])
-                .filter(item => item.targetId === project.projectId && item.agent === request.agent && item.state === 'running' && item.id !== caller?.id
+                .filter(item => item.targetId === project.projectId && item.agent === request.agent && item.state === 'running' && item.id !== caller?.id && !effortHelperPool.owns(item.id)
+                  && workroomInputAllowedFrom(reuseCaller, aiTerminalService.runsWithoutApproval(item.id))
                   && (request.agent!=='hermes'||(variants.get(item.id)??'default')===(request.hermesVariant??'default'))
                   && (item.accountId??HOST_CLI_ACCOUNT_ID)===(request.accountId??aiTerminalService.selectedAccount(project.projectId,request.agent!)))
                 .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
@@ -20273,9 +25871,26 @@ const server = Bun.serve({
             });
             session = typed.session ?? session;
             instructionVia = 'input';
+            if (!typed.delivered) instructionHeld = typed.held;
           }
           if (!session) {
             // The CLI submits the instruction itself as its launch prompt (aiTerminalPromptArgs).
+            // 「AI가 여는 워크룸에도 적용」: only the person's saved choice on this Mac, over this Mac's own profile
+            // connection, from a caller that is outside any Workroom or itself runs without approvals.
+            const callerBypass = caller ? aiTerminalService.runsWithoutApproval(caller.id) : null;
+            const callerOpsWorker = caller ? await opsRequestHost.workerSession(caller.id) : false;
+            const callerEffortHelper = caller ? effortHelperPool.owns(caller.id) : false;
+            const withoutApproval = aiStartRunsWithoutApproval({
+              settingOn: workroomAiBypassSetting.get(), localConnection: requestOrigin === null, agent: request.agent,
+              profileAuthorized: botToken === null && profileAuthorized, bot: botToken !== null,
+              caller: caller ? {bypass: callerBypass === true, opsWorker: callerOpsWorker, effortHelper: callerEffortHelper} : null,
+            });
+            // A Workroom this Mac's automation opens is that automation's: a bot's connection, or a caller that is itself
+            // not the person's session (an OPS worker, an effort helper, a team member, a bot, a work thread). It is never
+            // named a person's plain 「Hermes」, so a project's Hermes button never reopens it. A caller outside any
+            // Workroom, or the person's own Workroom AI, starts the person's session as before.
+            const automated = botToken !== null || (caller !== null
+              && (callerOpsWorker || callerEffortHelper || aiTerminalService.isForeignLaunch(caller.id)));
             const started = await aiTerminalService.perform({
               operation: 'start',
               requestId: request.requestId!,
@@ -20283,9 +25898,11 @@ const server = Bun.serve({
               agent: request.agent!,
               cols: 100,
               rows: 28,
+              ...(withoutApproval ? { bypassPermissions: true } : {}),
               ...(request.instruction ? { prompt: request.instruction } : {}),
               ...(request.accountId ? {accountId:request.accountId} : {}),
-            },undefined,request.hermesVariant&&request.hermesVariant!=='default'?{launchModel:hermesVariantModel(request.hermesVariant)}:{});
+            },undefined,{...(request.hermesVariant&&request.hermesVariant!=='default'?{launchModel:hermesVariantModel(request.hermesVariant)}:{}),
+              ...(automated?{automation:true as const}:{})});
             session = started.session!;
             if (request.instruction) instructionVia = 'launch-prompt';
           }
@@ -20329,7 +25946,9 @@ const server = Bun.serve({
             foreground: request.foreground !== false,
             openedWorkroom: request.foreground !== false && navigationWarning === null,
             navigationWarning,
-            instruction: instructionVia ? { delivered: true, via: instructionVia } : null,
+            instruction: instructionHeld ? { delivered: false, via: 'input', held: instructionHeld }
+              : instructionVia ? { delivered: true, via: instructionVia } : null,
+            approval: workroomApprovalReadback(aiTerminalService.runsWithoutApproval(session.id), workroomAiBypassSetting.get()),
             missionRecording,
           }), { status: reused ? 200 : 201, headers: { ...headers, "Cache-Control": "no-store" } });
         }
@@ -20373,6 +25992,20 @@ const server = Bun.serve({
               {sessionId: selected.id},
             );
           }
+          // An 에포트 도우미 takes jobs only from AgentsToZ itself: no other AI instructs or keys it.
+          if (selected && effortHelperPool.owns(selected.id) && (request.action === "send-workroom-instruction" || request.action === "send-workroom-keys")) {
+            throw new AgentsToZUseControlError(
+              "AgentsToZ 에포트 도우미 워크룸에는 지시·키 입력을 보낼 수 없습니다. 이 세션은 AgentsToZ가 보내는 에포트 작업만 받습니다.",
+              "AGENTSTOZ_USE_WORKROOM_EFFORT_HELPER",
+              409,
+              {sessionId: selected.id},
+            );
+          }
+          // A task another device handed over never types into a session that runs without approvals (workroomInputAllowedFrom).
+          if (selected && caller && (request.action === "send-workroom-instruction" || request.action === "send-workroom-keys")
+            && !workroomInputAllowedFrom({opsWorker: await opsRequestHost.workerSession(caller.id)}, aiTerminalService.runsWithoutApproval(selected.id))) {
+            throw new AgentsToZUseControlError(OPS_WORKER_BYPASS_TARGET_MESSAGE, "AGENTSTOZ_USE_WORKROOM_OPS_WORKER_BYPASS_TARGET", 403, {sessionId: selected.id});
+          }
           if (!selected) {
             if (!inventory.complete) {
               throw new AgentsToZUseControlError(
@@ -20414,11 +26047,14 @@ const server = Bun.serve({
               success: true,
               performed: true,
               action: request.action,
-              effect: "sent-workroom-instruction",
+              // Held: accepted and waiting for the session's running turn to end; the same requestId reads its outcome.
+              effect: result.delivered ? "sent-workroom-instruction" : "held-workroom-instruction",
+              ...(result.delivered ? {} : { held: result.held }),
               ...targetResult,
               projectId: project.projectId,
               projectName: project.projectName,
               session: result.session ?? selected,
+              approval: workroomApprovalReadback(aiTerminalService.runsWithoutApproval(selected.id), workroomAiBypassSetting.get()),
               missionRecording,
             }), { headers: { ...headers, "Cache-Control": "no-store" } });
           }
@@ -20427,9 +26063,11 @@ const server = Bun.serve({
             projectId: project.projectId, projectName: project.projectName, ...body,
           }), { headers: { ...headers, "Cache-Control": "no-store" } });
           if (request.action === 'set-workroom-effort') {
+            if(request.effortLevel&&effortHelperPool.owns(selected.id))throw new AgentsToZUseControlError(
+              '에포트 도우미의 설정은 에포트 도우미 관리 경로를 따릅니다.','AGENTSTOZ_USE_WORKROOM_EFFORT_HELPER',409);
             // A person's session-only effort choice (src/agentstozUseWorkroomEffort.ts): never the caller's own session.
             const {effect, body} = await agentsToZUseWorkroomEffort(aiTerminalService, {session: selected, callerSessionId: caller?.id ?? null,
-              ...(request.effortLevel ? {level: request.effortLevel, binding: request.effortBinding, requestId: request.requestId} : {})});
+              ...(request.effortLevel ? {level: request.effortLevel, binding: request.effortBinding, requestId: request.requestId, selection:request.effortModel} : {})});
             return reply(effect, body);
           }
           if (request.action === "send-workroom-keys") {
@@ -20559,6 +26197,24 @@ const server = Bun.serve({
             action: request.action,
             effect: "read-only",
             project: await agentsToZUseProjectStatus(project),
+            openSessions: await agentsToZUseProjectOpenSessions(project),
+          }), { headers: { ...headers, "Cache-Control": "no-store" } });
+        }
+        if (request.action === "project-git") {
+          // Read-only local git facts for the registered folder only; the path never leaves this Mac.
+          let git: Awaited<ReturnType<typeof readProjectGit>>;
+          try { git = await readProjectGit(project.canonicalPath, request.projectGit ?? { view: "summary", limit: 20 }); }
+          catch (error) {
+            if (error instanceof ProjectGitReadError) throw new AgentsToZUseControlError(error.message, error.code, error.code === "PROJECT_GIT_UNAVAILABLE" ? 503 : 422);
+            throw error;
+          }
+          return new Response(JSON.stringify({
+            success: true,
+            performed: true,
+            action: request.action,
+            effect: "read-only",
+            project: { projectId: project.projectId, projectName: project.projectName },
+            git,
           }), { headers: { ...headers, "Cache-Control": "no-store" } });
         }
         if (request.action === "open-buzz-dev") {
@@ -20585,7 +26241,29 @@ const server = Bun.serve({
             message: `Buzz 앱을 열었습니다. 현재 공식 deep link가 없어 반환된 ${request.target === 'ops' ? 'OPS 운영' : 'DEV'} 채널 이름을 앱에서 선택하세요.`,
           }), { headers });
         }
+        if (request.action === 'reopen-paseo-chat') {
+          const result = await reopenNativePaseoChat(project.canonicalPath, request.retryChat!, {
+            platform: process.platform, paseo: paseoOpenDeps,
+          });
+          return Response.json({action: request.action, ...targetResult, projectId: project.projectId,
+            projectName: project.projectName, surface: 'paseo-app', ...result.body}, {status: result.status, headers});
+        }
         if (request.action === "open-code-app") {
+          const {surface}=request;
+          if(isNativeProjectChatSurface(surface)){
+            const cli=surface==='orca-chat'?resolveOrcaCli():null;
+            const launchChat=()=>openNativeProjectChat(project.canonicalPath,{surface,agent:request.agent,task:request.task},{
+              platform:process.platform,paseo:paseoOpenDeps,orca:cli?(args,timeout)=>nodeOrcaRunJson(cli,args,timeout):null,
+              orcaFolderKind:async path=>{
+                const gitRoot=await runGitForStatus(path,['rev-parse','--show-toplevel']);
+                return gitRoot.ok&&normalizeWorktreePath(gitRoot.stdout.trim())===normalizeWorktreePath(path)?'git':'folder';
+              },
+              normalizePath:normalizeWorktreePath,
+            });
+            const result=surface==='orca-chat'?await withOrcaLock(launchChat):await launchChat();
+            return Response.json({action:request.action,...targetResult,projectId:project.projectId,projectName:project.projectName,
+              surface,...result.body},{status:result.status,headers});
+          }
           const orca = request.surface === 'orca-floating' || request.surface === 'orca-worktree';
           const internalResponse = await fetch(`http://127.0.0.1:${Number(process.env.API_PORT) || 3001}${orca ? '/api/open-orca-agent' : '/api/open-code-app'}`, {
             method: "POST",
@@ -20594,7 +26272,11 @@ const server = Bun.serve({
               agent: request.agent,
               folderPath: project.canonicalPath,
               ...(request.bypass !== undefined ? {bypass: request.bypass} : {}),
-              ...(orca ? {name: project.projectName, floating: shouldUseOrcaFloatingTerminal(project.canonicalPath, request.surface === 'orca-worktree' ? 'worktree' : 'floating')}
+              // 「Hermes · Claude/Codex」 on Orca, or 「기본」 confirmed for the app: the sidecar checks it again (credential names).
+              ...(request.agent === 'hermes' && request.hermesVariant !== undefined ? {hermesVariant: request.hermesVariant} : {}),
+              ...(orca ? {name: project.projectName, floating: shouldUseOrcaFloatingTerminal(project.canonicalPath, request.surface === 'orca-worktree' ? 'worktree' : 'floating'),
+                  // Orca starts the CLI with it as the first message in a new tab (claude/codex/agy; the parser refused Hermes).
+                  ...(request.task !== undefined ? { task: request.task } : {})}
                 : {
                   ...(request.agent === "hermes" ? { mode: "open" } : {}),
                   // Codex + task: a new conversation with the task prefilled (the sidecar opens `new` for it too).
@@ -20623,13 +26305,15 @@ const server = Bun.serve({
           const permissionWarning = request.bypass && (orca ? request.agent === 'hermes' : request.agent !== 'claude')
             ? `${agentDisplayName} ${orca ? 'Orca 실행기' : '앱'}은 외부 권한 우회를 적용하지 않습니다. 해당 AI의 승인 설정을 확인하세요.` : null;
           const taskPrefilled = request.task !== undefined && result.taskApplied === "prefilled";
-          const taskWarning = request.task !== undefined && !taskPrefilled
+          const taskStarted = request.task !== undefined && orca && result.taskApplied === "initial-prompt";
+          const taskWarning = request.task !== undefined && !taskPrefilled && !taskStarted
             ? `작업 요청은 앱에 전달되지 않았습니다: ${publicText(result.taskNote) ?? "앱이 받았는지 확인하지 못했습니다."}` : null;
           // projectNote (Antigravity: «pick the project in the app») is already in `message`; listing it again
           // would repeat it, and next to an unconfirmed launch it must not read as «opened».
           const projectWarning = !orca && request.agent === 'codex' && result.projectApplied !== true
             ? publicText(codexDesktopLaunchNotice(result).message) : null;
-          const warnings = [permissionWarning, taskWarning, projectWarning, ...['fallbackNotice', 'switchWarning', 'revealWarning', 'registryWarning', 'warning'].map(key => publicText(result[key]))].filter(Boolean);
+          // staleAppNotice: the app that received the link runs an older version than it has installed or downloaded.
+          const warnings = [permissionWarning, taskWarning, projectWarning, ...['fallbackNotice', 'switchWarning', 'revealWarning', 'registryWarning', 'warning', 'staleAppNotice'].map(key => publicText(result[key]))].filter(Boolean);
           return new Response(JSON.stringify({
             success: true,
             performed: true,
@@ -20640,6 +26324,11 @@ const server = Bun.serve({
             projectName: project.projectName,
             agent: request.agent,
             surface: request.surface ?? 'app',
+            // The launched Hermes configuration, read from the sidecar's own receipt (never echoed from the request).
+            ...(request.agent === 'hermes' && request.hermesVariant !== undefined ? {
+              hermesVariant: request.hermesVariant === 'default' ? 'default' : (typeof result.hermesVariant === 'string' ? result.hermesVariant : null),
+              ...(result.launchModel && typeof result.launchModel === 'object' ? {launchModel: result.launchModel} : {}),
+            } : {}),
             warnings,
             ...(request.bypass !== undefined ? {bypassRequested: request.bypass, permissionModeForwarded: request.bypass && !permissionWarning} : {}),
             confirmationRequired: result.confirmationRequired === true,
@@ -20662,8 +26351,8 @@ const server = Bun.serve({
             } : {}),
             // Echoed so the MCP server can tell an older AgentsToZ that dropped the task (AGENTSTOZ_USE_HOST_OUTDATED).
             ...(request.task !== undefined ? {
-              taskApplied: result.taskApplied === "prefilled" ? "prefilled" : false,
-              ...(result.taskApplied === "prefilled" ? {} : {
+              taskApplied: taskPrefilled ? "prefilled" : taskStarted ? "initial-prompt" : false,
+              ...(taskPrefilled || taskStarted ? {} : {
                 taskReason: typeof result.taskReason === "string" ? result.taskReason : "unconfirmed",
                 taskNote: publicText(result.taskNote) ?? "앱이 작업 요청을 받았는지 확인하지 못했습니다.",
               }),
@@ -20672,7 +26361,10 @@ const server = Bun.serve({
               ? `${result.launchVerified === true ? 'Antigravity 앱을 열었습니다' : 'Antigravity 앱 실행을 요청했지만 확인하지 못했습니다'} · ${project.projectName}은(는) 앱에서 선택하세요.`
               : taskPrefilled
                 ? `Codex 새 대화에 ${project.projectName} 작업 요청을 채우도록 요청했습니다 · 앱에서 확인한 뒤 보내기를 누르세요.`
-                : `${orca ? 'Orca · ' : ''}${request.agent}에서 ${project.projectName} 열기를 요청했습니다.`,
+                : taskStarted
+                  ? `Orca · ${request.agent}을(를) ${project.projectName}의 백그라운드 탭에서 시작했습니다 · 작업 요청을 첫 메시지로 전달했습니다.`
+                : (!orca && request.agent === "codex" ? codexOpenModeSummary(result.mode, project.projectName) : null)
+                  ?? `${orca ? 'Orca · ' : ''}${request.agent}에서 ${project.projectName} 열기를 요청했습니다.`,
           }), { headers });
         }
         throw new AgentsToZUseControlError(
@@ -21348,7 +27040,7 @@ const server = Bun.serve({
         }
         let workspaceLease: WorkspaceLease;
         try {
-          workspaceLease = await acquireManagedWorkspaceLease(binding.canonicalPath);
+          workspaceLease = await acquireManagedWorkspaceLease(binding.canonicalPath, 'manual', { purpose: 'project-memory worker' });
         } catch (error) {
           projectWorkerLocks.release(binding.canonicalPath, binding.memoryId, routed.requestId);
           return workspaceLeaseHttpResponse(error, headers);
@@ -21807,7 +27499,7 @@ const server = Bun.serve({
     // 프로젝트별 어댑터와 달리 folderPath를 받지 않는다.
     if (url.pathname === "/api/project-memory/hermes-adapter" && (req.method === "POST" || req.method === "GET")) {
       try {
-        return new Response(JSON.stringify(detectHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() })), { headers });
+        return new Response(JSON.stringify(detectHermesProjectMemoryAdapter(hermesAdapterOptions())), { headers });
       } catch (error: any) {
         return new Response(JSON.stringify({ error: error.message }), { status: 400, headers });
       }
@@ -21816,7 +27508,7 @@ const server = Bun.serve({
     if (url.pathname === "/api/project-memory/install-hermes-adapter" && req.method === "POST") {
       try {
         return new Response(
-          JSON.stringify({ ok: true, ...installHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() }) }),
+          JSON.stringify({ ok: true, ...installHermesProjectMemoryAdapter(hermesAdapterOptions()) }),
           { headers },
         );
       } catch (error: any) {
@@ -21909,7 +27601,7 @@ const server = Bun.serve({
         // 싣되, 같은 스윕에서 함께 보고해야 백로그 배지가 이 항목을 빠뜨리지 않는다.
         let hermes: { installedVersion: number; currentVersion: number } | null = null;
         try {
-          const status = detectHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() });
+          const status = detectHermesProjectMemoryAdapter(hermesAdapterOptions());
           if (status.hermesPresent && status.updateAvailable) {
             hermes = { installedVersion: status.installedVersion, currentVersion: status.currentVersion };
           }
@@ -21943,6 +27635,8 @@ const server = Bun.serve({
         return new Response(JSON.stringify({ error: error.message }), { status: 400, headers });
       }
     }
+
+    if (url.pathname === IOS_AUTOMATION_PATH) return handleIosAutomation(req, iosAutomationHost, headers);
 
     // A lease whose `manual` owner died is never reclaimed automatically. This is
     // the in-app path the recovery-required message points to; deleting still
@@ -22056,7 +27750,7 @@ const server = Bun.serve({
         // 기기당 하나뿐이라 folderPaths를 쓰지 않는다.
         if (target === "hermes") {
           try {
-            installHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() });
+            installHermesProjectMemoryAdapter(hermesAdapterOptions());
             return new Response(JSON.stringify({ target, upgraded: 1, failed: 0, results: [] }), { headers });
           } catch (error: any) {
             return new Response(JSON.stringify({
@@ -22267,6 +27961,7 @@ const server = Bun.serve({
           folderPath: body.folderPath,
           query: body.query,
           limit: recallLimit,
+          ...(body.includeCommon===false?{includeCommon:false}:{}),
           appDataDir: APP_DATA_DIR,
           ...(body.includeRelations === true ? {includeRelations:true} : {}),
         });
@@ -22299,9 +27994,9 @@ const server = Bun.serve({
     if (url.pathname === "/api/project-memory/feedback" && req.method === "POST") {
       try {
         const body=await readMemoryParams(req,url);
-        if (!PROJECT_MEMORY_FEEDBACK_PROMOTION_ENABLED && !isProjectMemoryCorrection(body.kind)) {
+        if (!PROJECT_MEMORY_AGENT_POSITIVE_FEEDBACK_ACCEPTED && !isProjectMemoryCorrection(body.kind)) {
           return new Response(JSON.stringify({
-            error: "프로젝트 기억 피드백 승격은 독립적인 작업·세션·결과 증거 계약이 완성될 때까지 비활성화되어 있습니다.",
+            error: "AI가 남기는 긍정 피드백(applied·confirmed)은 받지 않습니다. 기억 승격은 요청과 함께 전달된 기억을 이 Mac 화면에서 사람이 확인한 결과로만 이루어집니다.",
             code: "PROJECT_MEMORY_FEEDBACK_DISABLED",
           }), { status: 503, headers });
         }
@@ -22614,17 +28309,62 @@ const server = Bun.serve({
     }
 
     if(url.pathname==='/api/project-memory/pre-compaction'&&req.method==='POST'){
+      const reply=(result:unknown,status=200)=>Response.json(result,{status,headers:{...headers,'Cache-Control':'no-store'}});
       try{
-        // The common default is off: do not scan projects, transcripts or keys
-        // on every external model invocation while no recovery opt-in exists.
-        if(!preCompactionRecovery.hasEnabledPolicies())return Response.json({localCheckpointSaved:false,memorySaved:false,reason:'disabled'},{headers:{...headers,'Cache-Control':'no-store'}});
+        const recoveryEnabled=preCompactionRecovery.hasEnabledPolicies();
+        const automaticPolicy=IS_BUNDLED_API_SIDECAR&&process.platform==='darwin'&&!remoteControlApiShutdown?memoryAutomaticHost.policy():null;
+        const hermesEnabled=automaticPolicy?.hermesEnabledAt!==undefined,agyEnabled=automaticPolicy?.agyEnabledAt!==undefined;
+        if(!recoveryEnabled&&!hermesEnabled&&!agyEnabled)return reply({localCheckpointSaved:false,memorySaved:false,reason:'disabled'});
         const body=await readPreCompactionHookRequest(req);
+        let automaticTurnObserved=false;
+        const agyCapability=req.headers.get(AGY_OBSERVATION_HEADER);
+        // Prove the workroom while the hook process is alive, before scanning Git inventory or reading conversations.
+        const agyProof=body.agyWorkroom?await aiTerminalService.proveAgyWorkroomStop(body.agyWorkroom,agyCapability,realpathSync(body.cwd)):undefined;
+        if((body.agyWorkroom||agyCapability!==null&&!body.agyExternal)&&!agyProof)
+          return reply({localCheckpointSaved:false,memorySaved:false,reason:'workroom-unverified'},409);
+        if(hermesEnabled&&body.agent==='hermes'&&body.event==='turn-complete'){
+          const cwd=realpathSync(body.cwd);
+          const inventory=await loadAgentRuntimeTargetInventory();
+          const matches=inventory.targets.filter(target=>target.cwd===cwd);
+          if(inventory.complete&&matches.length===1){
+            const {targetId}=matches[0]!;
+            const bind=body.workroom&&memoryAutomaticHost.policy().compaction?.enabled
+              ?await aiTerminalService.bindHermesCompaction(body.workroom,req.headers.get('X-AgentsToZ-Hermes-Observation'),targetId,cwd):undefined;
+            const external=body.hermesExternal;
+            const capability=req.headers.get('X-AgentsToZ-Hermes-Observation');
+            const bindExternal=external&&capability&&external.promptTokens/external.contextLength>=0.8
+              &&memoryAutomaticHost.policy().compaction?.enabled
+              ?(source:MemorySaveSource)=>externalHermesCompactions.observe(source,cwd,{
+                pid:external.pid,capturedAt:external.capturedAt,capability,
+              }):undefined;
+            automaticTurnObserved=await memoryAutomaticHost.observeHermes(targetId,cwd,body.sessionId,bind??bindExternal);
+          }
+        }
+        if(agyEnabled&&body.agent==='agy'&&body.agyTranscriptDirDigest&&(body.agyPromptDigest||body.agyCompletedRange)){
+          try{
+            const cwd=realpathSync(body.cwd),inventory=await loadAgentRuntimeTargetInventory();
+            const matches=inventory.targets.filter(target=>target.cwd===cwd);
+            if(inventory.complete&&matches.length===1&&(!agyProof||agyProof.targetId===matches[0]!.targetId)){
+              const transcriptDirDigest=body.agyTranscriptDirDigest;
+              const witness=body.agyCompletedRange?{transcriptDirDigest,completedRange:body.agyCompletedRange}
+                :{transcriptDirDigest,promptDigest:body.agyPromptDigest!};
+              const external=body.agyExternal;
+              const bindExternal=external&&agyCapability&&memoryAutomaticHost.policy().compaction?.enabled
+                ?(source:MemorySaveSource)=>externalAgyCompactions.observe(source,cwd,{
+                  pid:external.pid,capturedAt:external.capturedAt,capability:agyCapability,transcriptDirDigest,
+                }):undefined;
+              automaticTurnObserved=await memoryAutomaticHost.observeAgy(matches[0]!.targetId,cwd,body.sessionId,witness,agyProof?.active,
+                agyProof?source=>agyProof.bind(source,transcriptDirDigest):bindExternal);
+            }
+          }catch{/* An incomplete V2 turn does not prevent a separately enabled recovery fragment. */}
+        }
+        if(!recoveryEnabled)return reply({localCheckpointSaved:false,memorySaved:false,automaticTurnObserved,reason:automaticTurnObserved?'observed':'disabled'});
         const project=await (await prepareCodexAutoRememberProjectResolver())({sessionId:body.sessionId,cwd:body.cwd,usedPercent:0,capturedAt:new Date().toISOString(),turnState:'unknown',turnId:null,turnCompletedAt:null});
         if(!project?.memoryId||!project.validateRegistration)throw Error('초기화된 등록 프로젝트와 연결되지 않았습니다.');
         const target:RecoveryTarget={id:project.projectId,name:project.projectName,root:project.projectRoot,memoryId:project.memoryId,validate:project.validateRegistration};
-        const result=await preCompactionRecovery.capture(target,()=>readPreCompactionSource(body),body.event==='periodic');
-        return Response.json(result,{headers:{...headers,'Cache-Control':'no-store'}});
-      }catch{return Response.json({localCheckpointSaved:false,memorySaved:false,reason:'source-key-or-registration-unavailable'},{status:409,headers:{...headers,'Cache-Control':'no-store'}});}
+        const result=await preCompactionRecovery.capture(target,()=>readPreCompactionSource(body),body.event!=='pre-compaction');
+        return reply({...result,...(body.event==='turn-complete'||body.agent==='agy'&&agyEnabled?{automaticTurnObserved}:{})});
+      }catch{return reply({localCheckpointSaved:false,memorySaved:false,reason:'source-key-or-registration-unavailable'},409);}
     }
     if (url.pathname === "/api/project-memory/auto-checkpoint/status" && req.method === "GET") {
       return new Response(JSON.stringify({ ...codexAutoRememberCoordinator.status(), recoveryCheckpoints:preCompactionRecovery.notices(), saveDispatcher: memorySaveDispatcher.status() }), {
@@ -22685,6 +28425,8 @@ const server = Bun.serve({
           }), { headers });
         }, req.signal);
       } catch (error: any) {
+        // The dock names the kind of failure; this line is what 「확인·해결」 reads to find its cause.
+        console.error(memorySaveFailureLogLine('manual session-end', error));
         if (error instanceof WorkspaceLeaseError) return workspaceLeaseHttpResponse(error, headers);
         if (error instanceof MemorySaveDispatchError) return Response.json({ error: error.message, code: error.code }, { status: 409, headers });
         return new Response(JSON.stringify({ error: error.message, code: error.code }), { status: error.code?.includes("RECOVERY_REQUIRED") ? 409 : 500, headers });
@@ -22807,6 +28549,29 @@ const server = Bun.serve({
         }
         const launchPort = registration.storedPort ?? port;
 
+        // 파일 경로 vs raw 커맨드 판별
+        const isFilePath = IS_WIN
+          ? /^([A-Za-z]:[\\\/]|\\\\|~)/.test(commandPath)
+          : commandPath.startsWith('/') || commandPath.startsWith('~');
+        // Preflight before killing the old server (the .html branch below is unchanged):
+        // a launcher or working folder that is gone must not cost the running server.
+        if (!commandPath.toLowerCase().endsWith('.html')) {
+          // 파일 경로인 경우 존재 여부 확인
+          if (isFilePath && !existsSync(commandPath)) {
+            return new Response(
+              JSON.stringify({ error: `파일을 찾을 수 없습니다: ${commandPath}` }),
+              { status: 400, headers }
+            );
+          }
+          const missingFolder = missingLaunchWorkingFolder(isFilePath, folderPath);
+          if (missingFolder) {
+            return new Response(
+              JSON.stringify({ code: 'FOLDER_NOT_FOUND', error: `작업 폴더를 찾을 수 없습니다: ${missingFolder}` }),
+              { status: 400, headers }
+            );
+          }
+        }
+
         // 기존 프로세스가 실행 중이면 종료
         const existingProc = executableProcesses.get(portId);
         if (existingProc) {
@@ -22832,17 +28597,6 @@ const server = Bun.serve({
           return new Response(JSON.stringify({ success: true, message: 'Opened HTML in browser' }), { headers });
         }
 
-        // 파일 경로 vs raw 커맨드 판별
-        const isFilePath = IS_WIN
-          ? /^([A-Za-z]:[\\\/]|\\\\|~)/.test(commandPath)
-          : commandPath.startsWith('/') || commandPath.startsWith('~');
-        // 파일 경로인 경우 존재 여부 확인
-        if (isFilePath && !existsSync(commandPath)) {
-          return new Response(
-            JSON.stringify({ error: `파일을 찾을 수 없습니다: ${commandPath}` }),
-            { status: 400, headers }
-          );
-        }
         const windowsLaunch = IS_WIN
           ? buildWindowsSupervisedLaunch(
               windowsProcessSupervisorScript(),
@@ -22869,7 +28623,8 @@ const server = Bun.serve({
         await rotateLogIfNeeded(portId);
         const logFd = openLogAppendFd(portId);
 
-        const proc = spawn({
+        // 자식이 fd를 상속받았으므로 parent 쪽 복사본은 spawn 직후 닫는다 — spawn이 던져도.
+        const proc = spawnClosingLogFd(logFd, () => spawn({
           cmd,
           cwd: (!IS_WIN && !isFilePath && folderPath) ? folderPath : undefined,
           stdout: logFd ?? "inherit",
@@ -22880,9 +28635,7 @@ const server = Bun.serve({
             ...processPortEnvironment(launchPort),
             ...windowsLaunch?.env,
           },
-        });
-        // 자식이 fd를 상속받았으므로 parent 쪽 복사본은 즉시 닫는다 (fd 누수 방지)
-        if (logFd !== null) { try { closeSync(logFd); } catch { /* already closed */ } }
+        }));
 
         executableProcesses.set(portId, proc);
 
@@ -23076,6 +28829,13 @@ const server = Bun.serve({
             { status: 400, headers }
           );
         }
+        const missingRestartFolder = missingLaunchWorkingFolder(isFilePath, folderPath);
+        if (missingRestartFolder) {
+          return new Response(
+            JSON.stringify({ code: 'FOLDER_NOT_FOUND', error: `작업 폴더를 찾을 수 없습니다: ${missingRestartFolder}` }),
+            { status: 400, headers }
+          );
+        }
         // Preflight, so a stuck repair costs nothing: the old server is still running below.
         try {
           await ensureDependenciesForLaunch(isFilePath, folderPath);
@@ -23140,7 +28900,7 @@ const server = Bun.serve({
         await rotateLogIfNeeded(portId);
         const restartLogFd = openLogAppendFd(portId);
 
-        const newProc = spawn({
+        const newProc = spawnClosingLogFd(restartLogFd, () => spawn({
           cmd: restartCmd,
           cwd: (!IS_WIN && !isFilePath && folderPath) ? folderPath : undefined,
           stdout: restartLogFd ?? "inherit",
@@ -23151,8 +28911,7 @@ const server = Bun.serve({
             ...processPortEnvironment(launchPort),
             ...windowsLaunch?.env,
           },
-        });
-        if (restartLogFd !== null) { try { closeSync(restartLogFd); } catch { /* already closed */ } }
+        }));
 
         executableProcesses.set(portId, newProc);
 
@@ -23279,7 +29038,8 @@ const server = Bun.serve({
         const port = await worktreePortDiscovery.findPort(folderPath, mainPort);
         return new Response(JSON.stringify({ success: true, port }), { headers });
       } catch (error: any) {
-        console.error('[FindWorktreePort] Error:', error);
+        // One line: the code says which bound was hit; a stack trace per card per refresh drowned the log.
+        console.error(`[FindWorktreePort] ${error?.code ?? error?.message ?? 'unknown error'}`);
         return new Response(JSON.stringify({ success: false, port: null, error: error.message }), { headers });
       }
     }
@@ -23816,16 +29576,80 @@ end try`);
           : readLatestHermesProjectSession(resolvedFolderPath);
         const appAvailable = agent === 'hermes'
           ? installedHermesDesktopExecutable() !== null
-          : codexDesktopAppAvailable();
+            : codexDesktopAppAvailable();
+        let windowsRegistration: 'found' | 'none' | 'unavailable' | null = null;
+        if (agent === 'codex' && IS_WIN) {
+          try {
+            await ensureProjectCodexDesktopRegistration(resolvedFolderPath);
+            windowsRegistration = 'found';
+          } catch (error) {
+            windowsRegistration = error instanceof CodexDesktopRegistrationError
+              && error.code === 'CODEX_PROJECT_REGISTRATION_UNSUPPORTED' ? 'none' : 'unavailable';
+          }
+        }
         return new Response(JSON.stringify({
           success: true,
           agent,
           folderPath: resolvedFolderPath,
-          recentState: snapshot.state,
+          recentState: windowsRegistration === 'unavailable' ? 'unavailable' : snapshot.state,
           appAvailable,
+          ...(windowsRegistration !== null ? {
+            manualProjectRegistrationRequired: windowsRegistration === 'none',
+          } : {}),
+          // Before the person picks 「이어 열기」/「새 대화」: is the running Codex app older than what is installed/downloaded?
+          ...(agent === 'codex' ? desktopAppStaleFields(await readDesktopAppFreshness('codex')) : {}),
         }), { headers });
       } catch (error: any) {
         return new Response(JSON.stringify({ error: error.message || String(error) }), { status: 500, headers });
+      }
+    }
+
+    // 「<앱> 다시 시작」 (src/desktopAppFreshness.ts): only with confirm:true and the pid the notice named; a graceful
+    // AppleEvent quit (never a signal), wait for the staged update, `open -b`, then a 3-state answer. Desktop screens only —
+    // no MCP tool, phone action or Workroom route reaches it.
+    if (url.pathname === "/api/desktop-app/restart" && req.method === "POST") {
+      const input = await req.json().catch(() => null) as { agent?: unknown; confirm?: unknown; pid?: unknown } | null;
+      const agent = input?.agent;
+      if (!isDesktopAppAgent(agent)) {
+        return Response.json({ success: false, code: 'DESKTOP_APP_RESTART_AGENT_INVALID', error: 'agent must be codex, claude, or agy' }, { status: 400, headers });
+      }
+      if (process.platform !== 'darwin') {
+        return Response.json({ success: false, code: 'DESKTOP_APP_RESTART_UNSUPPORTED_PLATFORM', error: '앱 다시 시작은 macOS에서만 지원합니다.' }, { status: 501, headers });
+      }
+      // Whether the quit AppleEvent went out decides how an exception below is reported (failed vs unknown).
+      let quitSent = false;
+      const deps = {
+        facts: () => readDesktopAppFacts(agent), quit: (bundleId: string) => { quitSent = true; return quitMacAppGracefully(bundleId); },
+        open: openMacAppByBundleId, now: () => Date.now(), sleep: (ms: number) => Bun.sleep(ms),
+      };
+      if (input?.confirm !== true) {
+        // Answered before any lock or read: nothing is quit without the person's confirmation.
+        const refused = desktopAppRestartHttpBody(agent, await restartDesktopApp({ agent, confirm: input?.confirm, pid: input?.pid }, deps));
+        return Response.json(refused.body, { status: refused.status, headers });
+      }
+      if (desktopAppRestartsInFlight.has(agent)) {
+        return Response.json({ success: false, agent, code: 'DESKTOP_APP_RESTART_IN_PROGRESS', error: '이미 이 앱을 다시 시작하는 중입니다. 끝난 뒤 상태를 다시 확인하세요.' }, { status: 409, headers });
+      }
+      desktopAppRestartsInFlight.add(agent);
+      try {
+        const pid = input?.pid;
+        const run = () => restartDesktopApp({ agent, confirm: true, pid }, deps);
+        // Codex: the same global lock as every desktop Codex automation — never quit it mid-way through one.
+        const result = agent === 'codex' ? await withCodexProjectLaunchLock(APP_DATA_DIR, 'codex-desktop-global-v2', run) : await run();
+        console.info(`[DesktopApp] restart agent=${agent} status=${result.status} code=${result.code} quit=${result.quit} reopen=${result.reopen}`);
+        const answer = desktopAppRestartHttpBody(agent, result);
+        return Response.json(answer.body, { status: answer.status, headers });
+      } catch (error) {
+        if (error instanceof CodexNewChatReceiptError && error.code === 'CODEX_NEW_CHAT_BUSY') {
+          return Response.json({ success: false, agent, code: 'DESKTOP_APP_RESTART_BUSY', quit: 'not-attempted', reopen: 'not-attempted',
+            error: 'Codex 앱에 보내는 다른 요청이 진행 중이라 다시 시작하지 않았습니다. 끝난 뒤 다시 누르세요.' }, { status: 409, headers });
+        }
+        console.warn(`[DesktopApp] restart agent=${agent} quitSent=${quitSent} failed: ${error instanceof Error ? error.message : String(error)}`);
+        const answer = desktopAppRestartExceptionBody(agent, quitSent);
+        return Response.json(answer.body, { status: answer.status, headers });
+      } finally {
+        desktopAppRestartsInFlight.delete(agent);
+        desktopAppFreshnessCache.delete(agent);
       }
     }
 
@@ -24230,10 +30054,11 @@ end try`);
     if (url.pathname === "/api/open-cmux-hermes" && req.method === "POST") {
       if (IS_WIN) return new Response(JSON.stringify({ error: 'cmux는 맥에서만 가능합니다' }), { status: 400, headers });
       try {
-        const { folderPath, worktreePath, name = '' } = await req.json();
+        const { folderPath, worktreePath, name = '', hermesVariant } = await req.json();
         const cdPath = (worktreePath ? worktreePath.split(',')[0].trim() : null) || folderPath;
         if (!cdPath) return new Response(JSON.stringify({ success: false, error: '프로젝트 경로가 없습니다.' }), { status: 400, headers });
-        const hermesCmd = agentCli('hermes', false);
+        const variant = await hermesExternalLaunchPlan('terminal', hermesVariant);
+        const hermesCmd = agentCli('hermes', false, undefined, undefined, variant.args);
         const title = buildCmuxTitle(name || 'hermes', worktreePath, false);
         const cli = resolveCmuxCli();
         if (!cli && !cmuxAppExists()) return new Response(JSON.stringify({ error: 'cmux가 설치되지 않았습니다.\n설치: brew tap manaflow-ai/cmux && brew install --cask cmux' }), { status: 400, headers });
@@ -24242,8 +30067,10 @@ end try`);
         if (!(await waitCmuxReadyNode(cliPath))) return new Response(JSON.stringify({ success: false, error: cmuxAccessHelp('cmux 소켓 준비 대기 시간 초과 (10초)') }), { status: 500, headers });
         const ws = nodeCmuxRun(cliPath, ['new-workspace', '--cwd', cdPath, '--command', hermesCmd, '--name', title]);
         if (!ws.ok) return new Response(JSON.stringify({ success: false, error: cmuxAccessHelp(`cmux new-workspace 실패: ${ws.stderr || 'unknown'}`) }), { status: 500, headers });
-        return new Response(JSON.stringify({ success: true, message: 'cmux Hermes 실행 중' }), { headers });
+        return new Response(JSON.stringify({ success: true, message: `cmux ${variant.launchModel ? hermesExternalVariantLabel(variant.variant) : 'Hermes'} 실행 중`,
+          ...(variant.launchModel ? hermesExternalReceipt(variant) : {}) }), { headers });
       } catch (error: any) {
+        const refused = hermesVariantRefusal(error, headers); if (refused) return refused;
         return new Response(JSON.stringify({ success: false, error: error.message }), { status: 500, headers });
       }
     }
@@ -24255,22 +30082,239 @@ end try`);
       return new Response(JSON.stringify(await orcaManagedWorktreePaths()), { headers });
     }
 
+    if (url.pathname === "/api/open-herdr-agent" && req.method === "POST") {
+      // Herdr launch surface — see src/herdrLaunch.ts for the measured CLI contract.
+      if (process.platform !== 'darwin') {
+        return new Response(JSON.stringify({ success: false, code: 'HERDR_UNSUPPORTED_PLATFORM', error: 'Herdr 실행은 지금 macOS에서만 지원합니다.' }), { status: 501, headers });
+      }
+      try {
+        const { agent = 'claude', folderPath, worktreePath, name = '', bypass = false, newWindow = false, task: rawTask, hermesVariant } = await req.json();
+        if (hermesVariant !== undefined && agent !== 'hermes') {
+          return new Response(JSON.stringify({ success: false, code: 'HERMES_VARIANT_UNSUPPORTED', error: 'Hermes 실행 종류는 Hermes를 열 때만 씁니다.' }), { status: 400, headers });
+        }
+        let tuiTask: string | undefined;
+        try { tuiTask = normalizeCodeAppTask(rawTask); } catch (error: any) {
+          return new Response(JSON.stringify({ success: false, code: error?.code ?? 'CODE_APP_TASK_INVALID', error: error?.message ?? '작업 요청을 확인하지 못했습니다.' }), { status: 400, headers });
+        }
+        const labels: Record<HerdrLaunchTarget, string> = {
+          claude: 'Claude', codex: 'Codex', agy: 'Antigravity', hermes: 'Hermes', terminal: '터미널', client: 'Herdr',
+        };
+        const target: HerdrLaunchTarget = typeof agent === 'string' && agent in labels ? agent as HerdrLaunchTarget : 'claude';
+        const expand = (p: string) => p.replace(/^~(?=\/|$)/, homedir());
+        const wtRaw = worktreePath ? (String(worktreePath).split(',')[0] ?? '').trim() : '';
+        const rawPath = wtRaw || (typeof folderPath === 'string' ? folderPath.trim() : '') || (target === 'client' ? '~' : '');
+        if (!rawPath) return new Response(JSON.stringify({ success: false, error: '프로젝트 경로가 없습니다.' }), { status: 400, headers });
+        let cwd = expand(rawPath);
+        try { cwd = realpathSync(cwd); } catch {
+          return new Response(JSON.stringify({ success: false, error: `폴더를 찾을 수 없습니다: ${cwd}` }), { status: 400, headers });
+        }
+        const bin = resolveHerdrCli(homedir(), process.env.PATH);
+        if (!bin) return new Response(JSON.stringify({ success: false, code: 'HERDR_NOT_INSTALLED', error: HERDR_INSTALL_HINT }), { status: 400, headers });
+        const agentKind = target === 'terminal' || target === 'client' ? null : target;
+        // The agent itself, not the effort wrapper: Herdr must see the agent as the pane's process (herdrAgentCommandLine).
+        // Hermes has no permission-bypass flag (cmux passes false too).
+        // 「Hermes · Claude/Codex」: the Workroom's own argv after the bare executable, still the pane's own process (no wrapper).
+        const variant = agentKind === 'hermes' ? await hermesExternalLaunchPlan('terminal', hermesVariant) : null;
+        const command = agentKind
+          ? withHermesExternalArgs(herdrAgentCommandLine(resolveAgentBin(agentKind), agentKind !== 'hermes' && Boolean(bypass) ? AGENT_BYPASS_FLAG[agentKind] : null), variant?.args ?? [])
+          : null;
+        const outcome = await withHerdrLock(() => launchInHerdr({
+          run: createHerdrCliRunner(bin, herdrCliEnv(bin, process.env)),
+          listProcesses: listProcessesWithPs,
+          openClientWindow: () => openHerdrClientWindow(bin, process.env),
+          activateApp: activateMacApp,
+          sleep: (ms) => Bun.sleep(ms),
+        }, {
+          target,
+          cwd,
+          agentLabel: labels[target],
+          workspaceLabel: herdrWorkspaceLabel(typeof name === 'string' ? name : '', target === 'terminal' ? '' : labels[target]),
+          command,
+          // A pinned variant never lands in a plain Hermes pane found again: it always opens its own.
+          forceNew: Boolean(newWindow) || !!variant?.launchModel,
+        }));
+        if (!outcome.ok) {
+          return new Response(JSON.stringify({ success: false, code: outcome.code, error: outcome.error }), { status: outcome.status, headers });
+        }
+        // The measured `herdr` 0.9.5 CLI has no way to put a first instruction into a pane (`pane run` sets the
+        // pane's command, and nothing types into a running agent), so this surface never claims one was delivered.
+        return new Response(JSON.stringify({ success: true, ...outcome, ...(variant?.launchModel ? hermesExternalReceipt(variant) : {}),
+          ...(tuiTask === undefined ? {} : { taskApplied: false, taskNote: 'Herdr TUI는 처음 보낼 지시를 받지 않습니다. 열린 판에 직접 붙여넣으세요.' }) }), { headers });
+      } catch (e: any) {
+        const refused = hermesVariantRefusal(e, headers); if (refused) return refused;
+        return new Response(JSON.stringify({ success: false, error: e?.message ?? String(e) }), { status: 500, headers });
+      }
+    }
+
+    if ((url.pathname === '/api/open-paseo-project' || url.pathname === '/api/paseo-project-options') && req.method === 'POST') {
+      const reply=(success:boolean,status:number,error?:string)=>Response.json({success,...(error?{error}:{})},{status,headers});
+      if(process.platform!=='darwin')return reply(false,501,'Paseo 앱 열기는 이 버전에서 macOS를 지원합니다.');
+      try{
+        const body=await req.json();
+        const allowed=url.pathname==='/api/paseo-project-options'?['portId']:['portId','choice','provider','task','retryChat'];
+        if(!body||typeof body!=='object'||Object.keys(body).some(key=>!allowed.includes(key))||typeof body.portId!=='string'||!AGENT_RUNTIME_TARGET_ID_RE.test(body.portId))
+          return reply(false,400,'열 프로젝트를 확인하세요.');
+        const choice=body.choice===undefined?null:body.choice;
+        if(choice!==null&&choice!=='recent'&&choice!=='new'&&choice!=='enable-hermes'&&choice!=='prepare-providers'&&choice!=='reopen-chat')return reply(false,400,'열기 방식을 확인하세요.');
+        if(choice==='new'&&(typeof body.provider!=='string'||typeof body.task!=='string'||!body.task.trim()||body.task.length>PASEO_TASK_MAX))
+          return reply(false,400,'새 Paseo 대화의 AI와 첫 메시지를 확인하세요.');
+        if(choice!=='new'&&(body.provider!==undefined||body.task!==undefined))return reply(false,400,'열기 방식을 확인하세요.');
+        if(choice==='reopen-chat'?body.retryChat===undefined:body.retryChat!==undefined)
+          return reply(false,400,'이전에 열린 Paseo 대화를 확인하세요.');
+        const rows=(await loadAgentRuntimeRegisteredTargets()).filter(row=>row.id===body.portId);
+        const row=rows.length===1?rows[0]:null;
+        const selected=resolveAgentLaunchContext(row?.folderPath??undefined,undefined,row?.worktreePath??undefined).workingPath;
+        if(!selected||!isAbsolute(selected))return reply(false,404,'등록된 프로젝트 폴더를 찾을 수 없습니다.');
+        let cwd:string;
+        try{
+          cwd=realpathSync(selected);
+          if(!statSync(cwd).isDirectory())return reply(false,404,'등록된 프로젝트 폴더를 찾을 수 없습니다.');
+        }catch{return reply(false,404,'등록된 프로젝트 폴더를 찾을 수 없습니다.');}
+        if(url.pathname==='/api/paseo-project-options')
+          return Response.json({success:true,...await paseoProjectOptions(cwd,paseoOpenDeps)},{status:200,headers});
+        if(choice==='enable-hermes'||choice==='prepare-providers'){
+          const setup=choice==='enable-hermes'?await enablePaseoHermes(cwd,paseoOpenDeps):await preparePaseoProjectOptions(cwd,paseoOpenDeps);
+          return 'ok' in setup
+            ? Response.json({success:false,error:setup.note,outcome:setup.failed,...(setup.hermesConfigured?{hermesConfigured:true}:{})},{status:setup.failed==='not-opened'?409:503,headers})
+            : Response.json({success:true,...setup},{status:200,headers});
+        }
+        const outcome=choice==='recent'?await openRecentPaseoConversation(cwd,paseoOpenDeps)
+          :choice==='new'?await startPaseoConversation(cwd,{provider:body.provider,task:body.task},paseoOpenDeps,{verifyProvider:true})
+          :choice==='reopen-chat'?await reopenPaseoChat(cwd,body.retryChat,paseoOpenDeps)
+          :await openPaseoProjectHere(cwd);
+        if(!outcome.ok)return Response.json({success:false,error:outcome.note,outcome:outcome.failed,
+          ...(outcome.retryChat?{retryChat:outcome.retryChat}:{})},{status:outcome.failed==='not-opened'?409:503,headers});
+        const note=outcome.kind==='workspace'?outcome.note:outcome.kind==='conversation'?outcome.taskNote:undefined;
+        return Response.json({success:true,kind:outcome.kind,...(note?{note}:{})},{status:200,headers});
+      }catch{return reply(false,503,'Paseo 앱 또는 등록된 프로젝트 폴더를 열 수 없습니다.');}
+    }
+
+    // The Herdr app (window, herdr-core client) — a different product from the `herdr` TUI above. src/herdrAppLaunch.ts.
+    if (url.pathname === "/api/open-herdr-app" && req.method === "POST") {
+      if (process.platform !== 'darwin') {
+        return new Response(JSON.stringify({ success: false, code: 'HERDR_UNSUPPORTED_PLATFORM', error: 'Herdr 앱 열기는 지금 macOS에서만 지원합니다.' }), { status: 501, headers });
+      }
+      try {
+        const { agent = 'claude', folderPath, worktreePath, name = '', bypass = false, newWindow = false, task: rawTask } = await req.json();
+        let task: string | undefined;
+        try { task = normalizeCodeAppTask(rawTask); } catch (error: any) {
+          return new Response(JSON.stringify({ success: false, code: error?.code ?? 'CODE_APP_TASK_INVALID', error: error?.message ?? '작업 요청을 확인하지 못했습니다.' }), { status: 400, headers });
+        }
+        const labels: Record<HerdrAppTarget, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', hermes: 'Hermes', terminal: '터미널' };
+        const target: HerdrAppTarget | null = typeof agent === 'string' && agent in labels ? agent as HerdrAppTarget : null;
+        if (!target) return new Response(JSON.stringify({ success: false, error: '열 대상을 확인하세요.' }), { status: 400, headers });
+        const expand = (p: string) => p.replace(/^~(?=\/|$)/, homedir());
+        const wtRaw = worktreePath ? (String(worktreePath).split(',')[0] ?? '').trim() : '';
+        const rawPath = wtRaw || (typeof folderPath === 'string' ? folderPath.trim() : '');
+        if (!rawPath) return new Response(JSON.stringify({ success: false, error: '프로젝트 경로가 없습니다.' }), { status: 400, headers });
+        let cwd = expand(rawPath);
+        try { cwd = realpathSync(cwd); } catch {
+          return new Response(JSON.stringify({ success: false, error: `폴더를 찾을 수 없습니다: ${cwd}` }), { status: 400, headers });
+        }
+        const app = resolveHerdrApp(herdrAppCandidates(homedir()));
+        if (!app) return new Response(JSON.stringify({ success: false, code: 'HERDR_APP_NOT_INSTALLED', error: HERDR_APP_NOT_INSTALLED_HINT }), { status: 400, headers });
+        const agentKind = target === 'terminal' ? null : target;
+        // The agent (absolute path, bypass flag) inside the 「에포트 자동」 host — the app finds agents by their own OSC 7501
+        // reports, which the host passes through (herdrAppAgentArgv). Not the TUI above. Hermes has no bypass flag.
+        const argv = agentKind
+          ? herdrAppAgentArgv({executable: resolveAgentBin(agentKind), bypassFlag: agentKind !== 'hermes' && Boolean(bypass) ? AGENT_BYPASS_FLAG[agentKind] : null,
+            wrap: command => herdrAppEffortLine(agentKind, command)})
+          : null;
+        const projectName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : basename(cwd);
+        const outcome = await withHerdrLock(() => openInHerdrApp({
+          cli: createHerdrCliRunner(app.binary, macosAppInstallHelperEnv(process.env)),
+          // `open` with nothing but PATH: the app (and the herdr-core it may start) never sees this sidecar's tokens.
+          launchApp: () => activateMacApp(app.appPath),
+          activateApp: () => activateMacApp(app.appPath),
+          realpath: (p) => { try { return realpathSync(p); } catch { return null; } },
+          appRunning: async () => {
+            const rows = await listProcessesWithPs();
+            // Any copy of the app counts: a false 「running」 only falls back to the existing readiness wait, while a
+            // false 「not started」 would claim macOS is holding a launch that already happened.
+            return rows === null ? null : rows.some(row => /\/Herdr\.app\/Contents\/MacOS\//.test(row.args));
+          },
+          sleep: (ms) => Bun.sleep(ms),
+        }, { cwd, spaceName: projectName, tabName: agentKind ? labels[agentKind] : null, argv, forceNew: Boolean(newWindow), ...(task === undefined ? {} : { task }) }));
+        if (!outcome.ok) return new Response(JSON.stringify({ success: false, code: outcome.code, error: outcome.error }), { status: outcome.status, headers });
+        return new Response(JSON.stringify({ success: true, launchVerified: outcome.verified, ...outcome }), { headers });
+      } catch (e: any) {
+        return new Response(JSON.stringify({ success: false, error: e?.message ?? String(e) }), { status: 500, headers });
+      }
+    }
+
+    // Installing the `herdr` TUI after the person confirms it in the app (src/herdrInstall.ts). GET reads what would be
+    // installed (no download of the binary); POST installs exactly the version the confirmation showed.
+    if (url.pathname === "/api/herdr/install" && (req.method === "GET" || req.method === "POST")) {
+      const target = herdrInstallTarget(process.platform, process.arch);
+      if (!target) return new Response(JSON.stringify({ success: false, code: 'HERDR_INSTALL_UNSUPPORTED', error: '이 기기에는 앱에서 Herdr를 설치할 수 없습니다. herdr.dev의 설치 안내를 따르세요.' }), { status: 501, headers });
+      const destination = join(homedir(), '.local', 'bin', 'herdr');
+      const existing = resolveHerdrCli(homedir(), process.env.PATH);
+      try {
+        if (req.method === "GET") {
+          if (existing) return new Response(JSON.stringify({ success: true, installed: true, path: existing }), { headers });
+          const release = await readHerdrRelease({ fetchBytes: fetchBytesBounded }, target);
+          return new Response(JSON.stringify({ success: true, installed: false, version: release.version, source: 'github.com/herdrdev/herdr', destination: '~/.local/bin/herdr' }), { headers });
+        }
+        if (existing) return new Response(JSON.stringify({ success: true, outcome: 'already-there', path: existing }), { headers });
+        const { expectedVersion } = await req.json().catch(() => ({}));
+        if (typeof expectedVersion !== 'string' || !expectedVersion) return new Response(JSON.stringify({ success: false, error: '설치할 버전을 다시 확인하세요.' }), { status: 400, headers });
+        const result = await withHerdrLock(() => installHerdr({
+          fetchBytes: fetchBytesBounded,
+          placeExecutable: placeExecutableNoClobber,
+          version: (binary) => herdrBinaryVersion(binary, process.env),
+        }, { target, destination, expectedVersion }));
+        return new Response(JSON.stringify({ success: true, ...result }), { headers });
+      } catch (e: any) {
+        const known = e instanceof HerdrInstallError;
+        return new Response(JSON.stringify({ success: false, code: known ? e.code : 'HERDR_INSTALL_FAILED', error: known ? e.message : `Herdr를 설치하지 못했습니다: ${e?.message ?? String(e)}` }),
+          { status: known && e.code === 'HERDR_INSTALL_VERSION_CHANGED' ? 409 : 502, headers });
+      }
+    }
+
     if (url.pathname === "/api/open-orca-agent" && req.method === "POST") {
       try {
-        const { agent = 'claude', folderPath, worktreePath, name = '', bypass = false, floating = true, newWindow = false } = await req.json();
+        const { agent = 'claude', folderPath, worktreePath, name = '', bypass = false, floating = true, newWindow = false, task, hermesVariant } = await req.json();
+        if (hermesVariant !== undefined && agent !== 'hermes') {
+          return new Response(JSON.stringify({ success: false, code: 'HERMES_VARIANT_UNSUPPORTED', error: 'Hermes 실행 종류는 Hermes를 열 때만 씁니다.' }), { status: 400, headers });
+        }
+        // 「Hermes · Claude/Codex」 (src/hermesExternalLaunch.ts): checked before Orca is touched. A pinned tab is never a reuse
+        // target and is never remembered as this project's Hermes tab, so a plain Hermes press cannot land in it (or it in one).
+        let hermesPlan: HermesExternalLaunchPlan | null = null;
+        try { hermesPlan = agent === 'hermes' ? await hermesExternalLaunchPlan('terminal', hermesVariant) : null; }
+        catch (error) { const refused = hermesVariantRefusal(error, headers); if (refused) return refused; throw error; }
+        const hermesPinned = !!hermesPlan?.launchModel;
+        // A request to hand over: it becomes the CLI's first message in a NEW tab (src/orcaAgentTask.ts).
+        let taskArgs: string[] | null = null;
+        try { taskArgs = orcaAgentTaskArgs(agent, task); }
+        catch (error) {
+          if (error instanceof CodeAppTaskError) return new Response(JSON.stringify({ success: false, code: error.code, error: error.message }), { status: 400, headers });
+          throw error;
+        }
+        if (taskArgs && IS_WIN) {
+          return new Response(JSON.stringify({ success: false, code: 'ORCA_TASK_UNSUPPORTED', error: 'Windows Orca에서는 아직 첫 요청을 함께 넘기지 못합니다. 워크룸을 쓰세요.' }), { status: 400, headers });
+        }
+        const delegatedTask = taskArgs !== null;
         const expand = (p: string) => p.replace(/^~(?=\/|$)/, homedir());
         const repoPath = resolveOrcaProjectPath(folderPath ? expand(String(folderPath).trim()) : null);
         const wtRaw = worktreePath ? (String(worktreePath).split(',')[0] ?? '').trim() : '';
         const wtFirst = resolveOrcaProjectPath(wtRaw ? expand(wtRaw) : null);
         const cdPath = wtFirst || repoPath;
         if (!cdPath) return new Response(JSON.stringify({ success: false, error: '프로젝트 경로가 없습니다.' }), { status: 400, headers });
+        // The first request is in argv, so the effort wrapper never sees its Enter: it starts at the level the Workroom
+        // would give it (externalLaunchEffortLevel), read once per launch like every Workroom start. Whether the flag may
+        // be given (CLAUDE_CODE_EFFORT_LEVEL, the Codex model) is decided by the wrapper in Orca's own shell.
+        const plannedTaskEffort = taskArgs && (agent === 'claude' || agent === 'codex' || agent === 'agy')
+          ? externalLaunchEffortLevel({agent, request: normalizeCodeAppTask(task) ?? '', mode: createProjectAgentEffortSetting(APP_DATA_DIR).getMode!()})
+          : null;
+        const taskEffort = plannedTaskEffort && (agent !== 'agy' || await externalAgyLaunchEffortSupported(resolveAgentBin('agy'),cdPath,plannedTaskEffort))
+          ? plannedTaskEffort : null;
         const cli = resolveOrcaCli();
         if (!cli) return new Response(JSON.stringify({ success: false, error: bootstrapOrcaInstall() }), { status: 400, headers });
 
         // 동시 요청(더블클릭 등)이 겹치면 블로킹 CLI 호출이 쌓이며 Bun 자체가 죽는 현상을
         // 확인 — Orca 작업 전체를 락으로 직렬화해 한 번에 하나씩만 실행되게 한다.
         return await withOrcaLock(async () => {
-          const ready = await ensureOrcaReady(cli);
+          const ready = delegatedTask ? await ensureOrcaReadyInBackground(cli) : await ensureOrcaReady(cli);
           if (!ready.ok) return new Response(JSON.stringify({ success: false, error: ready.error }), { status: 500, headers });
 
           const agentMap: Record<string, { agentName: AgentName | null; label: string; suffix?: string }> = {
@@ -24284,7 +30328,10 @@ end try`);
           const managedAgent = typeof agent === 'string' && agentMap[agent] ? agent : 'claude';
           const spec = agentMap[managedAgent]!;
           const displayName = typeof name === 'string' && name.trim() ? name.trim() : 'AgentsToZ';
-          const legacyTitle = `${displayName} · ${spec.label}`;
+          // A pinned Hermes tab carries its own label and title marker, so no title lookup ever takes it for plain Hermes.
+          const titleLabel = hermesPlan?.launchModel ? hermesExternalVariantLabel(hermesPlan.variant) : spec.label;
+          const titleAgent = hermesPlan?.launchModel ? `hermes-${hermesPlan.variant}` : managedAgent;
+          const legacyTitle = `${displayName} · ${titleLabel}`;
           // A Git worktree can be perfectly valid while Orca deliberately hides
           // it from the sidebar (AgentsToZ/Codex/plain `git worktree add`). In
           // that case Orca may return a background terminal handle with no
@@ -24308,7 +30355,7 @@ end try`);
             fallbackNotice = formatOrcaFloatingFallbackNotice(cdPath);
           }
           const titleForSurface = (asFloating: boolean): string => (asFloating
-            ? buildOrcaManagedFloatingTerminalTitle(name, spec.label, managedAgent, cdPath)
+            ? buildOrcaManagedFloatingTerminalTitle(name, titleLabel, titleAgent, cdPath)
             : legacyTitle);
           let terminalTitle = titleForSurface(effectiveFloating);
           const reuseExistingFloatingTerminal = async (
@@ -24410,7 +30457,8 @@ end try`);
             return null;
           };
 
-          if (effectiveFloating && newWindow !== true) {
+          // A request is never typed into an existing tab: it may be waiting on an approval menu.
+          if (effectiveFloating && newWindow !== true && !taskArgs && !hermesPinned) {
             const reused = await tryReuseFloatingTerminal();
             if (reused) return reused;
           }
@@ -24421,7 +30469,7 @@ end try`);
               error: `${spec.label} 실행 파일을 찾지 못했습니다. 설치 경로와 로그인 셸 PATH를 확인한 뒤 다시 시도해주세요.`,
             }), { status: 400, headers });
           }
-          if (!effectiveFloating) {
+          if (!effectiveFloating && !delegatedTask) {
             const reg = await orcaEnsureRepo(cli, repoPath ?? cdPath);
             if (!reg.ok) return new Response(JSON.stringify({ success: false, error: reg.error }), { status: 400, headers });
           }
@@ -24431,7 +30479,8 @@ end try`);
                 ? agentCliForWindowsCmd(spec.agentName, bypass)
                 : IS_WIN
                   ? agentCliForWsl(spec.agentName, bypass)
-                  : agentCli(spec.agentName, bypass)
+                  // Agent View (`claude agents`, spec.suffix) too: sized before it creates the session (src/claudeAgentView.ts).
+                  : agentCli(spec.agentName, bypass, taskArgs ?? undefined, taskEffort, hermesPlan?.args ?? [])
               : null;
             const suffixed = base && spec.suffix ? `${base} ${spec.suffix}` : base;
             return suffixed && spec.agentName
@@ -24448,8 +30497,8 @@ end try`);
             ? buildOrcaFloatingCommand(cdPath, initialAgentCommand)
             : null;
           let created = effectiveFloating
-            ? await createOrcaFloatingTerminal(cli, terminalTitle, initialTerminalCommand)
-            : await createOrcaWorktreeTerminal(cli, terminalTitle, cdPath, initialTerminalCommand);
+            ? await createOrcaFloatingTerminal(cli, terminalTitle, initialTerminalCommand, !delegatedTask)
+            : await createOrcaWorktreeTerminal(cli, terminalTitle, cdPath, initialTerminalCommand, !delegatedTask);
           // Orca tracks no worktree for this path (an ordinary folder, or a repo
           // it has not indexed). The floating workspace is not bound to a
           // repository, so open there instead of failing the launch — and say so.
@@ -24457,11 +30506,11 @@ end try`);
             effectiveFloating = true;
             terminalTitle = titleForSurface(true);
             fallbackNotice = formatOrcaFloatingFallbackNotice(cdPath);
-            if (newWindow !== true) {
+            if (newWindow !== true && !taskArgs && !hermesPinned) {
               const reused = await tryReuseFloatingTerminal();
               if (reused) return reused;
             }
-            created = await createOrcaFloatingTerminal(cli, terminalTitle, initialTerminalCommand);
+            created = await createOrcaFloatingTerminal(cli, terminalTitle, initialTerminalCommand, !delegatedTask);
           }
           if (!created.ok || !created.handle) {
             return new Response(JSON.stringify({
@@ -24499,18 +30548,18 @@ end try`);
           // so switching makes the main worktree pane render a worktree with no repo
           // behind it — the floating terminal opens fine while the worktree area goes
           // blank. Floating is surfaced by revealOrcaFloatingWorkspace() below instead.
-          if (!effectiveFloating) {
+          if (!effectiveFloating && !delegatedTask) {
             const switched = await nodeOrcaRunJsonRetry(cli, ['terminal', 'switch', '--terminal', handle], { timeoutMs: 5000, attempts: 2 });
             if (!switched.ok) {
               return new Response(JSON.stringify({ success: false, error: `Orca ${surfaceLabel} 화면 전환 실패: ${switched.error}` }), { status: 500, headers });
             }
           }
-          const revealed = effectiveFloating
+          const revealed = effectiveFloating && !delegatedTask
             ? await revealOrcaFloatingWorkspace(cli)
             : { ok: true, error: '' };
           const revealWarning = revealed.ok ? null : revealed.error;
           let registryWarning: string | null = null;
-          if (effectiveFloating) {
+          if (effectiveFloating && !hermesPinned) {
             try {
               // Persist only after the command (and, for an AI, launch
               // verification) succeeded. A failed launch must never turn an
@@ -24525,7 +30574,10 @@ end try`);
           const warnings = [fallbackNotice, registryWarning, revealWarning].filter((warning): warning is string => !!warning);
           return new Response(JSON.stringify({
             success: true,
-            message: `Orca ${surfaceLabel}에 ${spec.label}${bypass && agentCommand ? ' ⚡' : ''} 명령 전송 완료`
+            // The CLI was started with the request as its first message; verifyOrcaAgentStarted saw the agent run.
+            ...(taskArgs ? { taskApplied: 'initial-prompt' } : {}),
+            ...(hermesPlan?.launchModel ? hermesExternalReceipt(hermesPlan) : {}),
+            message: `Orca ${surfaceLabel}에 ${hermesPlan?.launchModel ? hermesExternalVariantLabel(hermesPlan.variant) : spec.label}${bypass && agentCommand ? ' ⚡' : ''} 명령 전송 완료${taskArgs ? ' · 작업 요청을 첫 메시지로 넣어 시작했습니다' : ''}${taskEffort ? ` · 에포트 자동 요청 · ${taskEffort}(그 창의 셸 설정에 따라 적용)` : ''}`
               + (warnings.length > 0
                 ? `\n${warnings.map((warning) => `⚠ ${warning}`).join('\n')}`
                 : '')
@@ -24677,7 +30729,9 @@ end try`);
           // "새 창"은 같은 이름의 기존 세션을 먼저 없애야 실제로 새 세션이 된다.
           // 기본 실행은 new-session 실패를 무시하고 attach — 있으면 기존 창, 없으면 새 창.
           const killFirst = fresh === true ? `tmux kill-session -t '${esc}' 2>/dev/null; ` : '';
-          const tmuxCmd = `${killFirst}tmux new-session -d -s '${esc}' -n '${winName}' 'zsh -l -c "${codexCli}"' 2>/dev/null; tmux set-option -g set-titles on 2>/dev/null; tmux set-option -g set-titles-string '#W' 2>/dev/null; tmux set-window-option -t '${esc}' automatic-rename off 2>/dev/null; tmux rename-window -t '${esc}' '${winName}' 2>/dev/null; tmux attach-session -t '${esc}'`;
+          // One quoted shell-command word, like the Claude routes: the effort wrapper line carries its own single quotes,
+          // which ended the old `'zsh -l -c "<line>"'` layer early and split the command (tmuxCommandArgument).
+          const tmuxCmd = `${killFirst}tmux new-session -d -s '${esc}' -n '${winName}' ${tmuxCommandArgument(codexCli)} 2>/dev/null; tmux set-option -g set-titles on 2>/dev/null; tmux set-option -g set-titles-string '#W' 2>/dev/null; tmux set-window-option -t '${esc}' automatic-rename off 2>/dev/null; tmux rename-window -t '${esc}' '${winName}' 2>/dev/null; tmux attach-session -t '${esc}'`;
           const cdPath = worktreePath ? worktreePath.split(',')[0].trim() : (folderPath ?? null);
           launch = await openTerminalWithCmd(tmuxCmd, cdPath, title, terminalApp === 'terminal' ? 'terminal' : 'iterm');
         }
@@ -24706,7 +30760,8 @@ end try`);
           const esc = escapeSq(session);
           const winName = escapeSq(title);
           const killFirst = fresh === true ? `tmux kill-session -t '${esc}' 2>/dev/null; ` : '';
-          const tmuxCmd = `${killFirst}tmux new-session -d -s '${esc}' -n '${winName}' 'zsh -l -c "${agyCli}"' 2>/dev/null; tmux set-option -g set-titles on 2>/dev/null; tmux set-option -g set-titles-string '#W' 2>/dev/null; tmux set-window-option -t '${esc}' automatic-rename off 2>/dev/null; tmux rename-window -t '${esc}' '${winName}' 2>/dev/null; tmux attach-session -t '${esc}'`;
+          // One quoted shell-command word, like the Codex route above: the effort wrapper line carries its own quotes.
+          const tmuxCmd = `${killFirst}tmux new-session -d -s '${esc}' -n '${winName}' ${tmuxCommandArgument(agyCli)} 2>/dev/null; tmux set-option -g set-titles on 2>/dev/null; tmux set-option -g set-titles-string '#W' 2>/dev/null; tmux set-window-option -t '${esc}' automatic-rename off 2>/dev/null; tmux rename-window -t '${esc}' '${winName}' 2>/dev/null; tmux attach-session -t '${esc}'`;
           const cdPath = worktreePath ? worktreePath.split(',')[0].trim() : (folderPath ?? null);
           launch = await openTerminalWithCmd(tmuxCmd, cdPath, title, terminalApp === 'terminal' ? 'terminal' : 'iterm');
         }
@@ -24821,8 +30876,8 @@ end try`);
         const sessionName = (name || cdPath.split('/').filter(Boolean).pop() || 'port').replace(/[^a-zA-Z0-9_-]/g, '_');
         const escapedSession = escapeSq(sessionName);
         const tmuxCmd = fresh
-          ? `${tmux} kill-session -t '${escapedSession}' 2>/dev/null; ${tmux} new-session -s '${escapedSession}' -c '${escapeSq(cdPath)}' ${claudeCli}`
-          : `${tmux} new-session -A -s '${escapedSession}' -c '${escapeSq(cdPath)}' ${claudeCli}`;
+          ? `${tmux} kill-session -t '${escapedSession}' 2>/dev/null; ${tmux} new-session -s '${escapedSession}' -c '${escapeSq(cdPath)}' ${tmuxCommandArgument(claudeCli)}`
+          : `${tmux} new-session -A -s '${escapedSession}' -c '${escapeSq(cdPath)}' ${tmuxCommandArgument(claudeCli)}`;
         const title = buildCmuxTitle((name || sessionName) + ' (tmux)', worktreePath, bypass);
         const cli = resolveCmuxCli();
         if (!cli && !cmuxAppExists()) return new Response(JSON.stringify({ error: 'cmux가 설치되지 않았습니다.' }), { status: 400, headers });
@@ -24863,7 +30918,9 @@ end try`);
         }
         const { bypass = false } = await req.json().catch(() => ({}));
         const cdPath = homedir() || '/';
-        const claudeCmd = bypass ? `${CLAUDE_PATH ?? 'claude'} --dangerously-skip-permissions agents` : `${CLAUDE_PATH ?? 'claude'} agents`;
+        // The same effort host as the other Claude launches: a request typed in Agent View is sized before it creates its
+        // session (src/claudeAgentView.ts). ` agents` is the host's trailing argument for Claude.
+        const claudeCmd = `${agentCli('claude', bypass === true)} agents`;
         const ws = nodeCmuxRun(cliPath, ['new-workspace', '--cwd', cdPath, '--command', claudeCmd, '--name', '🤖 Agent View']);
         if (!ws.ok) {
           return new Response(JSON.stringify({ success: false, error: cmuxAccessHelp(`cmux new-workspace 실패: ${ws.stderr || 'unknown'}`) }), { status: 500, headers });
@@ -24941,7 +30998,8 @@ end try`);
         }
         const baseName = (name && String(name).trim()) || cdPath.split('/').filter(Boolean).pop() || 'project';
         const title = `🤖 ${baseName} agents`;
-        const claudeCmd2 = bypass ? `${CLAUDE_PATH ?? 'claude'} --dangerously-skip-permissions agents` : `${CLAUDE_PATH ?? 'claude'} agents`;
+        // Under the effort host like /api/open-cmux-agent-view above.
+        const claudeCmd2 = `${agentCli('claude', bypass === true)} agents`;
         const ws = nodeCmuxRun(cliPath, ['new-workspace', '--cwd', cdPath, '--command', claudeCmd2, '--name', title]);
         if (!ws.ok) {
           return new Response(JSON.stringify({ success: false, error: cmuxAccessHelp(`cmux new-workspace 실패: ${ws.stderr || 'unknown'}`) }), { status: 500, headers });
@@ -25267,15 +31325,20 @@ end try`);
 
     if (url.pathname === "/api/open-terminal-hermes" && req.method === "POST") {
       try {
-        const { folderPath, name, worktreePath, terminalApp = 'iterm' } = await req.json();
+        const { folderPath, name, worktreePath, terminalApp = 'iterm', hermesVariant } = await req.json();
         const cdPath = worktreePath ? worktreePath.split(',')[0].trim() : (folderPath ?? null);
         const effectiveTerminalApp: 'iterm' | 'terminal' = terminalApp === 'iterm' && !existsSync('/Applications/iTerm.app')
           ? 'terminal'
           : terminalApp === 'terminal' ? 'terminal' : 'iterm';
-        const hermesCmd = terminalAgentCli('hermes', false);
-        const launch = await openTerminalWithCmd(hermesCmd, cdPath, buildWindowTitle(name || 'Hermes', worktreePath), effectiveTerminalApp);
-        return new Response(JSON.stringify(launchPayload(`${effectiveTerminalApp === 'terminal' ? 'Terminal' : 'iTerm'}에서 Hermes 실행`, launch)), { headers });
+        // 「Hermes · Claude/Codex」: the Workroom's own `chat -m … --provider …` (src/hermesExternalLaunch.ts); absent = as before.
+        const variant = await hermesExternalLaunchPlan('terminal', hermesVariant);
+        const hermesCmd = terminalAgentCli('hermes', false, variant.args);
+        const label = variant.launchModel ? hermesExternalVariantLabel(variant.variant) : 'Hermes';
+        const launch = await openTerminalWithCmd(hermesCmd, cdPath, buildWindowTitle(name || label, worktreePath), effectiveTerminalApp);
+        return new Response(JSON.stringify(launchPayload(`${effectiveTerminalApp === 'terminal' ? 'Terminal' : 'iTerm'}에서 ${label} 실행`, launch,
+          variant.launchModel ? hermesExternalReceipt(variant) : {})), { headers });
       } catch (error: any) {
+        const refused = hermesVariantRefusal(error, headers); if (refused) return refused;
         return new Response(JSON.stringify({ success: false, error: error.message }), { status: 500, headers });
       }
     }
@@ -25410,7 +31473,7 @@ end try`);
 
     if (url.pathname === "/api/open-browser" && req.method === "POST") {
       try {
-        const { url: targetUrl, browser = 'ego-lite', profileId } = await req.json();
+        const { url: targetUrl, browser = 'ego-lite', profileId, fallbackToSystem = false } = await req.json();
         let launch = buildPreferredBrowserLaunch({ browser, url: targetUrl });
         if (profileId) {
           if (browser !== 'chrome') throw new Error('Chrome 프로필은 Chrome에서만 사용할 수 있습니다.');
@@ -25418,11 +31481,21 @@ end try`);
           if (!profile) throw new Error('선택한 Chrome 프로필을 이 기기에서 찾을 수 없습니다.');
           launch = buildChromeProfileLaunch({ profile, url: targetUrl });
         }
-        const child = spawn({ cmd: [launch.command, ...launch.args], stdout: "ignore", stderr: "ignore" });
         // macOS open is a short-lived launcher: report a missing app instead of a false success.
         if (process.platform === 'darwin' && launch.command === '/usr/bin/open') {
-          if (await child.exited !== 0) throw new Error('선택한 브라우저를 열지 못했습니다. 설치 여부를 확인하거나 앱 설정에서 브라우저를 변경해주세요.');
-        } else { child.unref(); }
+          let verdict = await launchBrowserVerified([launch.command, ...launch.args], 'helper');
+          let opened = browser;
+          // Ego Lite was only the default: use the system browser, but never after an unverified open.
+          if (!verdict.ok && verdict.code === 'BROWSER_LAUNCH_FAILED' && browser === 'ego-lite' && fallbackToSystem === true) {
+            const system = buildPreferredBrowserLaunch({ browser: 'system', url: targetUrl });
+            verdict = await launchBrowserVerified([system.command, ...system.args], 'helper');
+            opened = 'system';
+          }
+          if (!verdict.ok) return Response.json({ success: false, code: verdict.code, error: verdict.error }, { status: 409, headers });
+          return Response.json({ success: true, browser: opened }, { headers });
+        } else {
+          spawn({ cmd: [launch.command, ...launch.args], stdout: "ignore", stderr: "ignore" }).unref();
+        }
         return new Response(JSON.stringify({ success: true }), { headers });
       } catch (error: any) {
         return new Response(JSON.stringify({ success: false, error: error.message }), { status: 400, headers });
@@ -26333,18 +32406,56 @@ ${evidence}`;
           }), { status: 400, headers });
         }
         let remoteRefreshError: string | undefined;
-        let remoteRefreshState: 'fetched' | 'no-origin' | undefined;
+        let remoteRefreshErrorCode: string | undefined;
+        let remoteRefreshNote: string | undefined;
+        let remoteRefreshState: 'fetched' | 'no-origin' | 'skipped' | undefined;
         if (fetchRemote) {
           const originResult = await runGitForStatus(folderPath, ['remote', 'get-url', 'origin']);
           if (originResult.ok) {
-            const fetchResult = await runGitForStatus(folderPath, ['fetch', '--prune', 'origin'], 15_000);
-            if (!fetchResult.ok) {
-              remoteRefreshError = fetchResult.timedOut
-                ? '원격 상태 확인 시간 초과'
-                : (fetchResult.stderr || '원격 상태 확인 실패');
-            } else {
-              remoteRefreshState = 'fetched';
-            }
+            // `git fetch --prune` rewrites remote refs, so it runs only under the workspace
+            // lease — and only the fetch does. One short try: when another job holds the
+            // lease, skip the fetch and still return the local list (the panel never hides
+            // behind a busy lease). Acquire, fetch and release are one turn of the git
+            // queue, so the lease is never held while the fetch waits behind other git
+            // calls; the hold ends with the fetch, which is killed after 15 seconds.
+            await enqueueGitStatusTask(async () => {
+              let fetchLease: WorkspaceLease | null = null;
+              try {
+                fetchLease = await acquireManagedWorkspaceLease(folderPath, 'manual', {
+                  purpose: 'remote refresh (git fetch)',
+                  attempts: 1,
+                  retryMs: 0,
+                });
+              } catch (error) {
+                const leaseError = error instanceof WorkspaceLeaseError ? error : workspaceLeaseUnavailable();
+                const holder = workspaceLeaseHolders.holderOf(leaseError);
+                const deadManualOwner = leaseError.code === 'WORKSPACE_LEASE_BUSY'
+                  && holder?.origin === 'other-process' && !holder.alive && holder.recoveryClass === 'manual';
+                if (leaseError.code === 'WORKSPACE_LEASE_BUSY' && !deadManualOwner) {
+                  remoteRefreshState = 'skipped';
+                  remoteRefreshNote = workspaceLeaseMessage(leaseError.code, holder);
+                } else {
+                  // Recovery, unsafe and I/O failures are not "busy": show them as the error
+                  // they are, so a left-behind lock is not mistaken for a running job.
+                  remoteRefreshErrorCode = deadManualOwner ? 'WORKSPACE_LEASE_RECOVERY_REQUIRED' : leaseError.code;
+                  remoteRefreshError = workspaceLeaseMessage(remoteRefreshErrorCode);
+                }
+              }
+              if (fetchLease) {
+                try {
+                  const fetchResult = await spawnGitForStatus(folderPath, PANEL_REMOTE_FETCH_ARGS, 15_000);
+                  if (!fetchResult.ok) {
+                    remoteRefreshError = fetchResult.timedOut
+                      ? '원격 상태 확인 시간 초과'
+                      : (fetchResult.stderr || '원격 상태 확인 실패');
+                  } else {
+                    remoteRefreshState = 'fetched';
+                  }
+                } finally {
+                  releaseManagedWorkspaceLease(fetchLease, 'worktree panel remote refresh');
+                }
+              }
+            });
           } else {
             // origin이 없는 로컬 저장소도 커밋/상태 갱신은 정상이다. 이를 오류로 보내면
             // 성공한 커밋 직후 UI가 실패 토스트를 띄우고 자동 폴링도 계속 재시도한다.
@@ -26368,7 +32479,9 @@ ${evidence}`;
                 worktrees: [],
                 notGitRepo: true,
                 ...(remoteRefreshError ? { remoteRefreshError } : {}),
+                ...(remoteRefreshErrorCode ? { remoteRefreshErrorCode } : {}),
                 ...(remoteRefreshState ? { remoteRefreshState } : {}),
+                ...(remoteRefreshNote ? { remoteRefreshNote } : {}),
               }), { headers });
             }
           }
@@ -26434,7 +32547,9 @@ ${evidence}`;
           ...readWorktreeCreatedAt(wt.path),
           ...(wt.branch && branchDates.has(wt.branch) ? { lastCommitAt: branchDates.get(wt.branch) } : {}),
           ...(remoteRefreshError ? { remoteRefreshError } : {}),
+          ...(remoteRefreshErrorCode ? { remoteRefreshErrorCode } : {}),
           ...(remoteRefreshState ? { remoteRefreshState } : {}),
+          ...(remoteRefreshNote ? { remoteRefreshNote } : {}),
         })));
 
         return new Response(JSON.stringify({ success: true, worktrees: withGitStatus }), { headers });
@@ -26481,72 +32596,50 @@ ${evidence}`;
         }
         const checkedOutBranches = new Set(worktrees.flatMap(worktree => worktree.branch ? [worktree.branch] : []));
         const primaryBranch = resolvePrimaryWorktreeBranch(worktrees) ?? null;
-        const originHead = await runGitForStatus(primaryPath, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
-        const defaultRemoteRef = originHead.ok && /^origin\/.+/u.test(originHead.stdout)
+        // Full name, not --short: a local branch named 'origin/main' makes --short print
+        // 'remotes/origin/main' (2026-12-06 review L1).
+        const originHead = await runGitForStatus(primaryPath, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
+        const originHeadTarget = originHead.ok && /^refs\/remotes\/origin\/.+/u.test(originHead.stdout)
           ? originHead.stdout
+          : null;
+        // origin/HEAD outlives its target when upstream renames master to main and
+        // fetch --prune drops origin/master. A dangling alias is no reliable default (L4).
+        const originHeadResolves = originHeadTarget
+          ? (await runGitForStatus(primaryPath, ['rev-parse', '--verify', '--quiet', `${originHeadTarget}^{commit}`])).ok
+          : false;
+        const defaultRemoteRef = originHeadTarget && originHeadResolves
+          ? originHeadTarget.slice('refs/remotes/'.length)
           : null;
         const defaultBranch = defaultRemoteRef?.slice('origin/'.length) || primaryBranch;
         const defaultReliable = !!defaultRemoteRef;
+        // Once origin/HEAD is reliable, local branches are compared with origin/<default>:
+        // a local default that is behind (unpulled) would call every merged branch unmerged.
         let localBaseRef: string | null = null;
-        if (defaultBranch) {
+        if (defaultReliable && defaultRemoteRef) {
+          localBaseRef = `refs/remotes/${defaultRemoteRef}`;
+        } else if (defaultBranch) {
           const localDefault = await runGitForStatus(primaryPath, ['show-ref', '--verify', '--quiet', `refs/heads/${defaultBranch}`]);
-          localBaseRef = localDefault.ok ? `refs/heads/${defaultBranch}` : defaultRemoteRef;
+          localBaseRef = localDefault.ok ? `refs/heads/${defaultBranch}` : null;
         }
-
-        const readRefs = async (scope: 'local' | 'remote'): Promise<{
-          observations: GitBranchHygieneObservation[];
-          total: number;
-        }> => {
-          const prefix = scope === 'local' ? 'refs/heads' : 'refs/remotes/origin';
-          const listed = await runGitForStatus(primaryPath, [
-            'for-each-ref',
-            '--sort=-committerdate',
-            '--format=%(refname:short)%09%(committerdate:iso-strict)%09%(upstream:short)',
-            prefix,
-          ]);
-          if (!listed.ok) return { observations: [], total: 0 };
-          const rows = listed.stdout.split(/\r?\n/u).flatMap(line => {
-            const [name, lastCommitAt = '', upstream = ''] = line.split('\t');
-            if (!name || (scope === 'remote' && name === 'origin/HEAD')) return [];
-            return [{ name, lastCommitAt: lastCommitAt || null, upstream: upstream || null }];
-          });
-          const limited = rows.slice(0, 200);
-          const observations: GitBranchHygieneObservation[] = [];
-          for (const row of limited) {
-            const branchRef = scope === 'local' ? `refs/heads/${row.name}` : `refs/remotes/${row.name}`;
-            const baseRef = scope === 'local' ? localBaseRef : defaultRemoteRef;
-            let uniqueCommits: number | null = null;
-            let behindDefault: number | null = null;
-            if (baseRef) {
-              const relation = await runGitForStatus(primaryPath, ['rev-list', '--left-right', '--count', `${baseRef}...${branchRef}`]);
-              if (relation.ok) {
-                const [behindRaw, uniqueRaw] = relation.stdout.split(/\s+/u);
-                const behind = Number.parseInt(behindRaw || '', 10);
-                const unique = Number.parseInt(uniqueRaw || '', 10);
-                behindDefault = Number.isInteger(behind) && behind >= 0 ? behind : null;
-                uniqueCommits = Number.isInteger(unique) && unique >= 0 ? unique : null;
-              }
-            }
-            observations.push({
-              name: row.name,
-              scope,
-              lastCommitAt: row.lastCommitAt,
-              checkedOut: scope === 'local' && checkedOutBranches.has(row.name),
-              uniqueCommits,
-              behindDefault,
-              upstream: scope === 'local' ? row.upstream : null,
-            });
-          }
-          return { observations, total: rows.length };
-        };
-
-        const [local, remote] = await Promise.all([readRefs('local'), readRefs('remote')]);
+        const run = (args: string[]) => runGitForStatus(primaryPath, args);
+        const [local, remote] = await Promise.all([
+          readGitBranchHygieneRefs({ run, scope: 'local', baseRef: localBaseRef, checkedOutBranches }),
+          readGitBranchHygieneRefs({ run, scope: 'remote', baseRef: defaultRemoteRef ? `refs/remotes/${defaultRemoteRef}` : null, checkedOutBranches }),
+        ]);
         const summary = summarizeGitBranchHygiene({
           defaultBranch,
           defaultRemoteRef,
           defaultReliable,
+          localBaseRef: localBaseRef?.replace(/^refs\/(?:heads|remotes)\//u, '') ?? null,
           observations: [...local.observations, ...remote.observations],
-          truncated: local.total > 200 || remote.total > 200,
+          totals: { local: local.total, remote: remote.total },
+          // A failed listing is unknown, never "0 branches · 양호" (2026-12-06 delta review LN1).
+          unreadableScopes: [
+            ...(local.listFailed ? ['local' as const] : []),
+            ...(remote.listFailed ? ['remote' as const] : []),
+          ],
+          // Only the per-branch fallback (Git older than 2.41) is capped.
+          truncated: local.capped || remote.capped,
         });
         return new Response(JSON.stringify({ success: true, summary }), { headers });
       } catch (error: any) {
@@ -26729,6 +32822,14 @@ ${evidence}`;
         }
         if (!existsSync(folderPath as string) || !statSync(folderPath as string).isDirectory()) {
           return new Response(JSON.stringify({ error: `프로젝트 폴더가 없습니다: ${folderPath}` }), { status: 400, headers });
+        }
+        if (!await macStubIsSafeToRun(process.platform, isMacGitGuard(GIT_PATH) ? '/usr/bin/git' : GIT_PATH, async () =>
+          (await runOnboardingProbeAsync('/usr/bin/xcode-select', ['-p'], 2_000)).ok
+        )) {
+          const code = 'GIT_DEVELOPER_TOOLS_MISSING';
+          return checkOnly
+            ? new Response(JSON.stringify({ alreadyGit: false, hasCommit: false, code }), { headers })
+            : new Response(JSON.stringify({ code, error: 'Git을 쓰려면 헬프데스크의 「프로그램」에서 Apple 개발자 도구를 준비하세요.' }), { status: 409, headers });
         }
         // 이미 git repo인지 확인
         const checkProc = Bun.spawn([GIT_PATH, "rev-parse", "--git-dir"], { cwd: folderPath, stdout: "pipe", stderr: "pipe" });
@@ -27052,11 +33153,44 @@ ${evidence}`;
       }
     }
 
+    // 「워크트리 정리 검토」 (src/WorktreeCleanupReview.tsx). Read-only, so it is not in WORKSPACE_MUTATION_PATH_FIELD (like
+    // /api/list-git-worktrees): it never prunes, removes, unlocks or recovers. The removal below checks the same rules again.
+    if (url.pathname === WORKTREE_REVIEW_PATH && req.method === "POST") {
+      try {
+        const body = await req.json().catch(() => null) as { folderPath?: unknown } | null;
+        const folderPath = body?.folderPath;
+        if (typeof folderPath !== 'string' || !folderPath || !isAbsolute(folderPath)) {
+          return new Response(JSON.stringify({ success: false, code: 'PROJECT_ROOT_INVALID', error: '프로젝트 폴더는 절대경로여야 합니다.' }), { status: 400, headers });
+        }
+        if (!existsSync(folderPath) || !statSync(folderPath).isDirectory()) {
+          return new Response(JSON.stringify({ success: false, code: 'PROJECT_ROOT_MISSING', error: '프로젝트 폴더가 없습니다.' }), { status: 400, headers });
+        }
+        // Real path, so a project registered through a symlink still recognises its own folder among the worktrees.
+        const result = await reviewWorktrees(realpathSync(folderPath), {
+          collect: root => collectWorktreeObservations(root),
+          // Same queue and environment as the removal's own status (optional locks stay as there: one status per press).
+          status: path => runGitForStatus(path, [...WORKTREE_REVIEW_STATUS_ARGS]),
+          inUse: worktreeUseEvidence,
+          leaseHeld: path => worktreeDirectoryLeaseHeld(APP_DATA_DIR, path),
+          // The screen gave up (its timeout or 「중지」): stop reading statuses, so the git queue is not held for nobody.
+          signal: req.signal,
+        });
+        if (!result.ok) return new Response(JSON.stringify({ success: false, code: result.code, error: result.error }), { status: 500, headers });
+        return new Response(JSON.stringify({ success: true, ...result.review }), { headers });
+      } catch (error: any) {
+        console.error(`[WorktreeReview] ${error?.code ?? error?.message ?? 'unknown error'}`);
+        return new Response(JSON.stringify({ success: false, code: 'WORKTREE_REVIEW_FAILED', error: '워크트리 상태를 읽지 못했습니다 — 아무것도 지우지 않았습니다' }), { status: 500, headers });
+      }
+    }
+
     if (url.pathname === "/api/git-worktree-remove" && req.method === "POST") {
       try {
-        const { folderPath, worktreePath, orcaManaged = false } = await req.json();
+        const { folderPath, worktreePath, orcaManaged = false, expectedHead, protectIgnored = false, protectRegistered = false, deleteMergedBranch = false } = await req.json();
         if (typeof folderPath !== 'string' || !folderPath || typeof worktreePath !== 'string' || !worktreePath) {
           return new Response(JSON.stringify({ error: "folderPath and worktreePath required" }), { status: 400, headers });
+        }
+        if (expectedHead !== undefined && (typeof expectedHead !== 'string' || !WORKTREE_HEAD_PATTERN.test(expectedHead))) {
+          return new Response(JSON.stringify({ code: 'WORKTREE_EXPECTED_HEAD_INVALID', error: 'expectedHead must be a commit id' }), { status: 400, headers });
         }
         if (!isAbsolute(folderPath) || !isAbsolute(worktreePath)) {
           return new Response(JSON.stringify({ error: "folderPath and worktreePath must be absolute" }), { status: 400, headers });
@@ -27102,6 +33236,15 @@ ${evidence}`;
             error: `잠긴 워크트리는 자동으로 잠금을 해제하거나 삭제하지 않습니다: ${target.path}`,
           }), { status: 409, headers });
         }
+        // 「머지된 브랜치도 지우기」 (opt-in), only after the worktree is gone: `git branch -d`, never -D, so git itself refuses a
+        // branch that is not merged (or is checked out elsewhere). Its failure never undoes or hides the removal.
+        const deleteRemovedWorktreeBranch = async (): Promise<{ branchDeleted?: boolean; branchError?: string }> => {
+          if (deleteMergedBranch !== true) return {};
+          const branch = target.branch;
+          if (!branch || branch === registered[0]?.branch) return { branchDeleted: false, branchError: '지울 브랜치가 없습니다.' };
+          const deleted = await runGitForStatus(primaryPath, ['branch', '-d', '--', branch]);
+          return deleted.ok ? { branchDeleted: true } : { branchDeleted: false, branchError: deleted.stderr || '브랜치를 지우지 못했습니다.' };
+        };
 
         // 물리 폴더가 외부에서 이미 사라진 경우에만 stale 메타데이터를 prune한다.
         // 존재하는 폴더에는 prune이나 재귀 삭제 폴백을 절대 적용하지 않는다.
@@ -27128,7 +33271,10 @@ ${evidence}`;
               error: '워크트리 폴더는 없지만 Git 등록이 남아 있습니다. 잠금 여부를 직접 확인해주세요.',
             }), { status: 500, headers });
           }
-          return new Response(JSON.stringify({ success: true, recovered: true }), { headers });
+          // Its folder was gone, so nothing showed the branch merged; `-d` alone would accept a branch merged only into its own
+          // upstream. The branch stays.
+          return new Response(JSON.stringify({ success: true, recovered: true,
+            ...(deleteMergedBranch === true ? { branchDeleted: false, branchError: '폴더가 없던 워크트리라 브랜치는 머지 여부를 확인하지 않고 남겼습니다.' } : {}) }), { headers });
         }
 
         // `--force`는 확인 모달 한 번으로 미커밋 파일까지 지워 버린다. 실제 Git 상태를
@@ -27148,6 +33294,29 @@ ${evidence}`;
             code: 'WORKTREE_DIRTY',
             error: '미커밋 변경 또는 추적되지 않은 파일이 있는 워크트리는 삭제하지 않습니다. 먼저 커밋하거나 직접 정리하세요.',
           }), { status: 409, headers });
+        }
+
+        // Right before removal (src/worktreeCleanupRules.ts): the HEAD the review saw, anything still running in it or
+        // holding it, and — when the review asked — ignored files that a rebuild would not bring back (.env, local data) and a
+        // registered project card on its folder (only this panel's own 「삭제」 cleans those cards).
+        let ignoredFiles: string[] | null | undefined;
+        if (protectIgnored === true) {
+          const ignoredStatus = await runGitForStatus(target.path, [...WORKTREE_REVIEW_STATUS_ARGS]);
+          ignoredFiles = ignoredStatus.ok ? parseWorktreeReviewStatus(ignoredStatus.stdout).ignored : null;
+        }
+        const use = await worktreeUseEvidence([target.path]);
+        const refusal = worktreeRemovalRefusal({
+          head: target.head ?? null,
+          expectedHead: typeof expectedHead === 'string' ? expectedHead : undefined,
+          inUse: use.byPath.get(target.path) ?? [],
+          useChecked: use.complete,
+          // This request holds its folderPath's lease; when that is this worktree, the lock found there is its own.
+          lease: worktreeLeaseHeldByOtherJob(APP_DATA_DIR, target.path, requestWorkspaceLease),
+          ignored: ignoredFiles,
+          registered: protectRegistered === true && use.registered.has(target.path),
+        });
+        if (refusal) {
+          return new Response(JSON.stringify({ code: refusal.code, error: refusal.error }), { status: 409, headers });
         }
 
         // Orca 관리 워크트리는 Orca CLI로 지워야 Orca 그래프에도 반영된다.
@@ -27188,7 +33357,7 @@ ${evidence}`;
               }), { status: 500, headers });
             }
             orcaWorktreeCache = null;
-            return new Response(JSON.stringify({ success: true, orcaManaged: true }), { headers });
+            return new Response(JSON.stringify({ success: true, orcaManaged: true, ...(await deleteRemovedWorktreeBranch()) }), { headers });
           }
           orcaFallbackReason = orcaOutcome.reason;
         }
@@ -27220,10 +33389,11 @@ ${evidence}`;
         }
         // Orca 목록에 사라진 경로가 남지 않도록 캐시를 비워 다음 조회에서 다시 스캔한다.
         if (orcaFallbackReason) orcaWorktreeCache = null;
+        const branchOutcome = await deleteRemovedWorktreeBranch();
         return new Response(JSON.stringify(
           orcaFallbackReason
-            ? { success: true, orcaFallback: true, orcaFallbackReason }
-            : { success: true },
+            ? { success: true, orcaFallback: true, orcaFallbackReason, ...branchOutcome }
+            : { success: true, ...branchOutcome },
         ), { headers });
       } catch (e: any) {
         return new Response(JSON.stringify({ error: e.message }), { status: 500, headers });
@@ -27493,7 +33663,7 @@ ${evidence}`;
     }
 
     if (url.pathname === '/api/onboarding/mac-setup') {
-      return handleMacSetup(req,ONBOARDING_MANAGEMENT_CAPABILITY,()=>macSetupHost??=new MacSetupHost(APP_DATA_DIR,createMacSetupEffects(APP_DATA_DIR)));
+      return handleMacSetup(req,ONBOARDING_MANAGEMENT_CAPABILITY,()=>macSetupHost??=new MacSetupHost(APP_DATA_DIR,getMacSetupEffects()));
     }
     if (url.pathname === '/api/onboarding/github') {
       return handleGithubSetup(req, ONBOARDING_MANAGEMENT_CAPABILITY, () => onboardingGithubHost ??= new OnboardingGithubHost(new OnboardingGithubStore(APP_DATA_DIR), onboardingGithubEffects()));
@@ -27803,6 +33973,56 @@ ${evidence}`;
           identity: null,
           unverified: true,
         }), { headers });
+      }
+    }
+
+    // 「개발자에게 로그 보내기」: prepare gathers and redacts, the person reads it, send sends exactly that.
+    if (url.pathname === "/api/voc/logs/prepare" && req.method === "POST") {
+      try {
+        const body = await req.json().catch(() => ({})) as { appVersion?: unknown };
+        const appVersion = typeof body.appVersion === "string" ? body.appVersion.slice(0, 100) : "";
+        const bundle = await buildDiagnosticBundle({
+          platform: process.platform === "win32" ? "windows" : "mac",
+          appVersion,
+          osVersion: await macOSVersion(),
+          sources: macDiagnosticSources({ appDataDir: APP_DATA_DIR, appVersion, startedAt: DIAGNOSTIC_STARTED_AT }),
+          home: homedir(),
+        });
+        rememberPreparedBundle(bundle);
+        return new Response(JSON.stringify({
+          success: true,
+          id: bundle.id,
+          sections: bundle.sections,
+          content: bundle.content,
+          chars: bundle.content.length,
+          configured: vocLogEndpoint(configuredVocEndpoint()) !== null,
+        }), { headers });
+      } catch (e: any) {
+        return new Response(JSON.stringify({ success: false, error: String(e?.message ?? e).slice(0, 200) }), { status: 500, headers });
+      }
+    }
+
+    if (url.pathname === "/api/voc/logs/send" && req.method === "POST") {
+      try {
+        const body = await req.json().catch(() => ({})) as { id?: unknown; note?: unknown };
+        const id = typeof body.id === "string" ? body.id : "";
+        const bundle = preparedBundle(id);
+        if (!bundle) {
+          return new Response(JSON.stringify({ success: false, delivery: { status: "expired" } }), { status: 410, headers });
+        }
+        const note = typeof body.note === "string" ? body.note : "";
+        const delivery = await sendDiagnosticBundle({
+          bundle,
+          note,
+          endpoint: vocLogEndpoint(configuredVocEndpoint()),
+          installationId: readOrCreateVocInstallationId(APP_DATA_DIR),
+        });
+        // Keep it while the outcome is unknown, so 「다시 보내기」 resends the same id.
+        if (delivery.status !== "unknown") forgetPreparedBundle(id);
+        const localCopy = saveLocalDiagnosticCopy(APP_DATA_DIR, bundle, note, delivery);
+        return new Response(JSON.stringify({ success: delivery.status === "sent", delivery, localCopy }), { headers });
+      } catch (e: any) {
+        return new Response(JSON.stringify({ success: false, error: String(e?.message ?? e).slice(0, 200) }), { status: 500, headers });
       }
     }
 
@@ -28460,58 +34680,7 @@ Analyze this project and reply with JSON only (no markdown, no explanation):
           }), { status: 400, headers });
         }
 
-        let outcome: ContextSessionFocusOutcome;
-        if (sourceAgent === 'codex') {
-          if (!isRecordedChatGptCodexSession(sessionId)) {
-            outcome = {
-              success: false,
-              code: 'CODEX_SESSION_UNAVAILABLE',
-              error: '현재 ChatGPT 데스크톱 Codex 세션으로 확인되지 않아 이동하지 않았습니다.',
-            };
-          } else if (IS_WIN) {
-            outcome = {
-              success: false,
-              code: 'CHATGPT_THREAD_NAVIGATION_UNSUPPORTED',
-              error: '현재 Windows에서는 ChatGPT Codex 작업 이동을 지원하지 않습니다.',
-            };
-          } else {
-            // The installed ChatGPT app owns the `codex` scheme. This is the
-            // existing-thread route, deliberately not `threads/new`.
-            const command = buildCodexDesktopDeepLinkCommand(
-              `codex://threads/${sessionId}`,
-              process.platform,
-            );
-            try {
-              await runAppDeepLinkCommand(command, 'ChatGPT 앱 URL 핸들러를 실행하지 못했습니다.');
-              outcome = { success: true, exact: true, message: 'ChatGPT 앱의 해당 Codex 작업으로 이동했습니다.' };
-            } catch (error) {
-              const detail = error instanceof Error ? error.message : String(error);
-              outcome = { success: false, code: 'CHATGPT_THREAD_FOCUS_FAILED', error: `ChatGPT 작업을 열지 못했습니다.${detail ? ` (${detail})` : ''}` };
-            }
-          }
-        } else {
-          const snapshot = readClaudeContextSnapshot(sessionId);
-          if (!snapshot) {
-            outcome = {
-              success: false,
-              code: 'CLAUDE_SESSION_UNAVAILABLE',
-              error: '현재 컨텍스트 스냅샷을 찾지 못했습니다. 세션이 종료됐거나 오래된 정보일 수 있습니다.',
-            };
-          } else {
-            const navigation = resolveClaudeSessionNavigation(snapshot.launchContext);
-            if (!navigation.available || !navigation.kind) {
-              outcome = { success: false, code: 'SESSION_NAVIGATION_UNSUPPORTED', error: navigation.detail };
-            } else if (navigation.kind === 'cmux-surface') {
-              outcome = await focusCmuxContextSession(snapshot.launchContext ?? {});
-            } else if (navigation.kind === 'orca-worktree-terminal') {
-              outcome = await focusOrcaWorktreeContextSession(sessionId, snapshot.launchContext ?? {});
-            } else if (navigation.kind === 'orca-floating-workspace') {
-              outcome = await revealOrcaFloatingContextSession();
-            } else {
-              outcome = { success: false, code: 'SESSION_NAVIGATION_UNSUPPORTED', error: '지원하지 않는 세션 이동 방식입니다.' };
-            }
-          }
-        }
+        const outcome = await navigateContextSessionById(sessionId, sourceAgent);
         return new Response(JSON.stringify(outcome), { status: outcome.success ? 200 : 409, headers });
       } catch (error: any) {
         return new Response(JSON.stringify({
@@ -28531,309 +34700,7 @@ Analyze this project and reply with JSON only (no markdown, no explanation):
     // and no guessing the window size (the 1M variant reports 1000000 correctly).
     if (url.pathname === "/api/context-usage" && req.method === "GET") {
       try {
-        const dir = join(APP_DATA_DIR, 'context');
-        const now = Date.now();
-        const claudeSnapshots = existsSync(dir) ? readdirSync(dir)
-          .filter((f: string) => f.endsWith('.json'))
-          .map((f: string) => {
-            const full = join(dir, f);
-            try { return { full, mtimeMs: statSync(full).mtimeMs }; } catch { return null; }
-          })
-          .filter((entry): entry is { full: string; mtimeMs: number } => entry !== null)
-          .sort((left, right) => right.mtimeMs - left.mtimeMs)
-          // Context files are disposable UI snapshots. Bound each five-second
-          // response so years of stale sessions cannot grow memory/JSON forever.
-          .slice(0, 256)
-          .map(({ full }) => {
-            try {
-              const snap = JSON.parse(readFileSync(full, 'utf-8'));
-              const cw = snap.contextWindow ?? {};
-              const capturedAt = snap.capturedAt ?? new Date(statSync(full).mtimeMs).toISOString();
-              const ageMs = now - new Date(capturedAt).getTime();
-              return {
-                launchContext: snap.launchContext ?? null,
-                session: {
-                  sessionId: snap.sessionId,
-                  sourceAgent: 'claude',
-                  cwd: snap.cwd ?? null,
-                  projectDir: snap.projectDir ?? null,
-                  modelId: snap.model?.id ?? null,
-                  modelName: snap.model?.display_name ?? null,
-                  windowSize: cw.context_window_size ?? null,
-                  usedPercent: cw.used_percentage ?? null,
-                  remainingPercent: cw.remaining_percentage ?? null,
-                  usedTokens: cw.current_usage
-                    ? (cw.current_usage.input_tokens ?? 0)
-                      + (cw.current_usage.cache_creation_input_tokens ?? 0)
-                      + (cw.current_usage.cache_read_input_tokens ?? 0)
-                    : null,
-                  costUsd: snap.cost?.total_cost_usd ?? null,
-                  capturedAt,
-                  ageMs,
-                  // Origin and navigation are resolved after the runtime probes
-                  // below: a session with an empty launch context is only
-                  // recognizable as a background agent from the agent listing.
-                  // The status line only re-renders while the session is being used, so a
-                  // stale file is a finished or idle session, not a live reading.
-                  state: ageMs < 5 * 60_000 ? 'active' : ageMs < 6 * 60 * 60_000 ? 'idle' : 'stale',
-                },
-              };
-            } catch { return null; }
-          })
-          .filter((row): row is NonNullable<typeof row> => row !== null && !!row.session.sessionId)
-          : [];
-        // After /clear the same terminal's capture appears under a new session ID — often before its first reply, so
-        // before it has a reading of its own. Match successors over every capture, then list only rows with a reading.
-        const nextClaudeConversation = nextClaudeConversations(claudeSnapshots
-          .filter(({ session }) => isSafeContextSessionId(session.sessionId))
-          .map(({ session, launchContext }) => ({
-            sessionId: session.sessionId, capturedAt: session.capturedAt, usedPercent: session.usedPercent,
-            usedTokens: session.usedTokens, launchContext,
-          })));
-        const claudeSnapshotRows = claudeSnapshots.filter(({ session }) => session.usedPercent !== null);
-
-        // Codex stores session metadata at the start of each rollout and the current
-        // context count near its tail. Read bounded head/tail slices so the five-second
-        // UI poll never loads multi-megabyte transcripts or prompt bodies into memory.
-        const codexSessions: any[] = [];
-        const chatGptThreadMetadataSnapshot = readChatGptThreadMetadataSnapshot();
-        const chatGptThreadMetadata = chatGptThreadMetadataSnapshot.metadata;
-        // This compact metadata scan includes project-bound Voice threads even
-        // when they have no token-count event, which is normal for a Voice
-        // conversation. Its stamp cache keeps the 5s panel poll inexpensive.
-        const chatGptVoiceSnapshot = readChatGptVoiceCandidateSnapshot();
-        const voiceBindingStateFor = (candidate: ProjectCodexVoiceCandidate) => {
-          // A cached project assignment is useful for keeping the row visible,
-          // but not proof that this Voice is still safe to attach to durable
-          // project memory. Fail closed until the current desktop state parses.
-          if (chatGptThreadMetadataSnapshot.availability !== 'fresh' || !chatGptVoiceSnapshot.available) {
-            return 'unverifiable';
-          }
-          const entry = chatGptThreadMetadata.get(candidate.sessionId);
-          const hint = entry?.projectHint;
-          const folderPath = hint?.pendingPath ?? hint?.assignedPath ?? hint?.path ?? null;
-          if (!folderPath) {
-            return 'not-associated';
-          }
-          return classifyProjectCodexSession({
-            folderPath,
-            candidates: [candidate],
-            metadata: chatGptThreadMetadata,
-            projectMetadataAvailable: true,
-            rolloutHeadersAvailable: true,
-          }).voice.state;
-        };
-        const sessionsDir = join(homedir(), '.codex', 'sessions');
-        if (existsSync(sessionsDir)) {
-          // Subagents are intentionally hidden below. Inspect a wider recent
-          // window first so a burst of implementation rollouts cannot crowd
-          // out the user's desktop/voice chat from this panel.
-          const files = await recentCodexRolloutFiles(96);
-
-          for (const file of files) {
-            try {
-              const summary = cachedCodexRolloutFileSummary(file);
-              const meta = summary?.meta ?? null;
-              const turn = summary?.turn ?? null;
-              const tokenEvent = summary?.tokenEvent ?? null;
-              // Subagent rollouts are implementation detail and would swamp the human
-              // session list. Their parent Codex app session remains visible.
-              if (!meta || isInternalContextSessionSource(meta.thread_source)) continue;
-              const sessionId = typeof meta.id === 'string'
-                ? meta.id
-                : typeof meta.session_id === 'string' ? meta.session_id : null;
-              if (!sessionId) continue;
-              const isDesktopVoice = meta.originator === 'Codex Desktop'
-                && meta.thread_source === 'realtime_voice';
-              const info = tokenEvent?.payload?.info ?? null;
-              const usedTokens = typeof info?.last_token_usage?.total_tokens === 'number'
-                ? info.last_token_usage.total_tokens
-                : null;
-              const windowSize = typeof (info?.model_context_window ?? meta.context_window) === 'number'
-                ? (info?.model_context_window ?? meta.context_window) as number
-                : null;
-              const hasUsageReading = usedTokens !== null && windowSize !== null && windowSize > 0;
-              // Voice rollouts commonly do not emit a token-count event. They
-              // still need a context row when ChatGPT records a project move;
-              // ordinary no-usage rollouts remain hidden to avoid turning this
-              // panel into a raw session-history dump.
-              if (!hasUsageReading && !isDesktopVoice) continue;
-              const usedPercent = hasUsageReading
-                ? Math.min(100, Math.round((usedTokens / windowSize) * 1000) / 10)
-                : null;
-              const capturedAt = tokenEvent?.timestamp ?? new Date(file.mtimeMs).toISOString();
-              const ageMs = now - new Date(capturedAt).getTime();
-              const cwd = turn?.cwd ?? meta.cwd ?? null;
-              const origin = classifyCodexSessionOrigin({
-                originator: meta.originator,
-                source: meta.source,
-                cwd,
-                threadSource: meta.thread_source,
-              });
-              const desktopMetadata = meta.originator === 'Codex Desktop' && typeof sessionId === 'string'
-                ? chatGptThreadMetadata.get(sessionId) ?? null
-                : null;
-              const voiceCandidate = isDesktopVoice
-                ? chatGptVoiceSnapshot.candidates.find((candidate) => candidate.sessionId === sessionId) ?? null
-                : null;
-              codexSessions.push({
-                sessionId,
-                sourceAgent: 'codex',
-                cwd,
-                initialCwd: meta.cwd ?? null,
-                projectDir: null,
-                threadSource: typeof meta.thread_source === 'string' ? meta.thread_source : null,
-                threadTitle: desktopMetadata?.threadTitle ?? null,
-                projectHint: desktopMetadata?.projectHint ?? null,
-                modelId: turn?.model ?? null,
-                modelName: turn?.model ?? (isDesktopVoice ? 'Codex Voice' : 'Codex'),
-                windowSize,
-                usedPercent,
-                remainingPercent: usedPercent === null ? null : Math.max(0, Math.round((100 - usedPercent) * 10) / 10),
-                usedTokens,
-                costUsd: null,
-                capturedAt,
-                ageMs,
-                ...origin,
-                originator: meta.originator ?? null,
-                voiceBindingState: voiceCandidate ? voiceBindingStateFor(voiceCandidate) : undefined,
-                navigation: resolveCodexSessionNavigation(origin),
-                // Codex rollout JSONL has no public foreground-window signal.
-                // Keep it as a recent record rather than claiming a live surface.
-                surfacePresence: 'not-applicable' as ContextSurfacePresence,
-                state: ageMs < 5 * 60_000 ? 'active' : ageMs < 6 * 60 * 60_000 ? 'idle' : 'stale',
-              });
-              if (codexSessions.length >= 24) break;
-            } catch { /* skip an unreadable rollout */ }
-          }
-        }
-
-        // A project-bound Voice conversation can be older than the recent 96
-        // rollout window, or have no token-count event at all. Add those
-        // records explicitly so a user who moved a Voice chat into a project
-        // can still find it in AI usage and continue that project's memory.
-        const displayedCodexSessionIds = new Set(
-          codexSessions
-            .map((session) => typeof session.sessionId === 'string' ? session.sessionId : null)
-            .filter((sessionId): sessionId is string => !!sessionId),
-        );
-        let addedProjectVoiceRows = 0;
-        for (const candidate of chatGptVoiceSnapshot.candidates
-          .filter((entry) => entry.originator === 'Codex Desktop' && entry.threadSource === 'realtime_voice')
-          .sort((left, right) => right.modifiedAtMs - left.modifiedAtMs)) {
-          if (displayedCodexSessionIds.has(candidate.sessionId)) continue;
-          const desktopMetadata = chatGptThreadMetadata.get(candidate.sessionId) ?? null;
-          if (!desktopMetadata?.projectHint) continue;
-          const cwd = candidate.latestTurnCwd ?? desktopMetadata.projectHint.appliedPath ?? null;
-          const origin = classifyCodexSessionOrigin({
-            originator: candidate.originator,
-            source: null,
-            cwd,
-            threadSource: candidate.threadSource,
-          });
-          const ageMs = Math.max(0, now - candidate.modifiedAtMs);
-          codexSessions.push({
-            sessionId: candidate.sessionId,
-            sourceAgent: 'codex',
-            cwd,
-            initialCwd: null,
-            projectDir: null,
-            threadSource: candidate.threadSource,
-            threadTitle: desktopMetadata.threadTitle,
-            projectHint: desktopMetadata.projectHint,
-            modelId: null,
-            modelName: 'Codex Voice',
-            windowSize: null,
-            usedPercent: null,
-            remainingPercent: null,
-            usedTokens: null,
-            costUsd: null,
-            capturedAt: new Date(candidate.modifiedAtMs).toISOString(),
-            ageMs,
-            ...origin,
-            originator: candidate.originator,
-            voiceBindingState: voiceBindingStateFor(candidate),
-            navigation: resolveCodexSessionNavigation(origin),
-            surfacePresence: 'not-applicable' as ContextSurfacePresence,
-            state: ageMs < 5 * 60_000 ? 'active' : ageMs < 6 * 60 * 60_000 ? 'idle' : 'stale',
-          });
-          displayedCodexSessionIds.add(candidate.sessionId);
-          addedProjectVoiceRows += 1;
-          if (addedProjectVoiceRows >= 24) break;
-        }
-
-        // The filesystem snapshot proves only when the usage was captured. For
-        // Orca/cmux it must agree with the live runtime before the UI treats a
-        // row as an open surface. Probe only rows that could be displayed; old
-        // history remains on disk without spending a CLI call every poll.
-        //
-        // Codex's rollout has no persisted Orca pane/session binding, but its
-        // origin can still say it came from Orca. Run the same single passive
-        // Orca status probe in that case so a stopped Orca cannot leave a
-        // falsely-current "Orca 플로팅" Codex row in the list.
-        const hasCodexOrcaSurface = codexSessions.some((session) => (
-          session.state !== 'stale'
-          && (session.surfaceKind === 'orca-floating' || session.surfaceKind === 'orca-worktree')
-        ));
-        const claudeSurfaceInspection = await inspectClaudeContextSurfacePresence(
-          claudeSnapshotRows
-            .filter(({ session }) => session.state !== 'stale')
-            .map(({ session, launchContext }) => ({ sessionId: session.sessionId, launchContext })),
-          { probeOrcaRuntimeWhenEmpty: hasCodexOrcaSurface },
-        );
-        const claudeSessions = claudeSnapshotRows.map(({ session, launchContext }) => {
-          const runtimeFacts = claudeAgentRuntimeFacts(
-            claudeSurfaceInspection.agentInventory,
-            session.sessionId,
-          );
-          const metadata = readClaudeSessionMetadata(session.sessionId);
-          const nextConversation = nextClaudeConversation.get(session.sessionId);
-          return {
-            ...session,
-            // What the dock reads to tell a /compact or /clear outcome (src/contextCommandOutcome.ts). Local API only.
-            ...(metadata?.lastCompaction ? { lastCompaction: metadata.lastCompaction } : {}),
-            ...(nextConversation ? { nextConversation } : {}),
-            // `projectDir` is the repository root, while `cwd` may legitimately
-            // be a subdirectory. Preserve the actual initial cwd so the UI does
-            // not report a project move just because Claude started in /src.
-            initialCwd: session.cwd ?? session.projectDir ?? null,
-            threadSource: null,
-            threadTitle: metadata?.threadTitle ?? null,
-            projectHint: metadata?.projectHint ?? null,
-            ...classifyClaudeSessionOrigin(launchContext, runtimeFacts),
-            navigation: resolveClaudeSessionNavigation(launchContext, runtimeFacts),
-            surfacePresence: claudeSurfaceInspection.presence.get(session.sessionId) ?? 'not-applicable',
-            // The Workroom its environment named: copy only (src/contextSessionCommandAvailability.ts), never a binding.
-            ...(isSafeContextSessionId(launchContext?.agentstozWorkroomSessionId)
-              ? { workroomSessionId: launchContext.agentstozWorkroomSessionId }
-              : {}),
-          };
-        });
-        // A Codex CLI session lives in a process; when none exists the row is a
-        // finished session, not a window we failed to locate.
-        const hasCodexCliSession = codexSessions.some((session) => (
-          session.originator === 'codex-tui' && session.state !== 'stale'
-        ));
-        const codexCliState = hasCodexCliSession
-          ? await readCodexTuiRuntimeState()
-          : 'unverified';
-        for (const session of codexSessions) {
-          if (session.surfaceKind === 'orca-floating' || session.surfaceKind === 'orca-worktree') {
-            session.surfacePresence = unboundOrcaContextSurfacePresence(
-              claudeSurfaceInspection.orcaRuntimeState,
-            );
-          } else if (session.originator === 'codex-tui') {
-            session.surfacePresence = codexTuiSurfacePresence(codexCliState);
-          }
-        }
-
-        const sessions = [...claudeSessions, ...codexSessions].sort((a, b) => a.ageMs - b.ageMs);
-
-        return new Response(JSON.stringify({
-          sessions,
-          captureInstalled: existsSync(dir),
-          codexCaptureAvailable: existsSync(sessionsDir),
-        }), { headers });
+        return new Response(JSON.stringify(await readContextUsageSnapshot()), { headers });
       } catch (e: any) {
         return new Response(JSON.stringify({ error: e.message, sessions: [] }), { status: 500, headers });
       }
@@ -29121,7 +34988,9 @@ Analyze this project and reply with JSON only (no markdown, no explanation):
       try {
         let launch: TerminalLaunchOutcome = { verified: true };
         if (IS_WIN) {
-          nodeSpawnSync("powershell.exe", ["-NoExit", "-Command", "gh auth login --web"], { stdio: "inherit" });
+          nodeSpawnSync("powershell.exe", ["-NoExit", "-Command", "gh auth login --web"], {
+            stdio: EMBEDDED_WINDOWS_OWNER_PIPE ? ['ignore', 'inherit', 'inherit'] : 'inherit',
+          });
         } else {
           const script = `tell application "Terminal"\n  activate\n  do script "gh auth login --web"\nend tell`;
           launch = await runAppleScriptChecked(script);
@@ -29193,7 +35062,9 @@ Analyze this project and reply with JSON only (no markdown, no explanation):
       try {
         let launch: TerminalLaunchOutcome = { verified: true };
         if (IS_WIN) {
-          nodeSpawnSync("powershell.exe", ["-NoExit", "-Command", "npx vercel login"], { stdio: "inherit" });
+          nodeSpawnSync("powershell.exe", ["-NoExit", "-Command", "npx vercel login"], {
+            stdio: EMBEDDED_WINDOWS_OWNER_PIPE ? ['ignore', 'inherit', 'inherit'] : 'inherit',
+          });
         } else {
           const script = `tell application "Terminal"\n  activate\n  do script "npx vercel login"\nend tell`;
           launch = await runAppleScriptChecked(script);
@@ -29307,12 +35178,30 @@ const agentDialogueAutoJoinTimer=setInterval(()=>{
   });
 },20_000);
 (agentDialogueAutoJoinTimer as any).unref?.();
+const communitySeniorLeaseTimer=setInterval(()=>{if(!remoteControlApiShutdown)void communitySeniorLease.tick().finally(()=>void hallReportTick());},SENIOR_LEASE_TICK_MS);
+(communitySeniorLeaseTimer as any).unref?.();
+queueMicrotask(()=>{
+  void communitySeniorLease.tick();
+  if (externalOpsAvailable && IS_BUNDLED_API_SIDECAR) {
+    void Promise.all([readCurrentExternalOpsGrant(), externalOpsOAuth.read()]).then(([grant, chatgpt]) => {
+      if (grant || chatgpt) refreshExternalOpsListener();
+    }).catch(() => console.warn('[external-ops-mcp] Listener unavailable.'));
+  }
+});
 queueMicrotask(()=>{void agentDialogueHost.maintenance().catch(()=>{});});
 // Another community Mac driving this one's Workroom. The same execution paths as this Mac's own
 // Workroom screen; see src/agentDialogueControl.ts for what is (and is not) reachable.
 const executeCommunityControl=createCommunityControlExecutor({
-  opsRequest:async(request,from)=>{if(!OPS_REQUESTS_ENABLED)throw new OpsRequestError('OPS_REQUEST_DISABLED','이 기기의 AgentsToZ는 다른 기기의 OPS 작업을 받지 않습니다. 설치된 앱에서 다시 시도하세요.');
+  ...(internetWorkroomPeerForward ? { workroomPeerApproval: internetWorkroomPeerForward.receive.bind(internetWorkroomPeerForward) } : {}),
+  ...(IS_WIN?{windowsWorkroomReady:()=>IS_BUNDLED_API_SIDECAR&&!!communityControlTransport&&windowsPtyAvailable()}:{}),
+  testerShard:async(request,from)=>testerShardHost.receive(request,{endpointId:from.endpointId!,deviceId:from.deviceId,name:from.name}),
+  ...(process.platform==='darwin'?{iosRemote:async(request:Record<string,unknown>,from:{endpointId?:string;deviceId:string;name:string})=>
+    iosRemoteHost.receive(request,{endpointId:from.endpointId!,deviceId:from.deviceId,name:from.name})}:{}),
+  opsRequest:async(request,from)=>{if(!OPS_REQUESTS_ENABLED)throw new OpsRequestError('OPS_REQUEST_DISABLED',opsReceiveOffMessage('이 기기의 AgentsToZ는 다른 기기의 OPS 작업을 받지 않습니다. 설치된 앱에서 다시 시도하세요.'));
     return opsRequestHost.receive(request,{endpointId:from.endpointId!,deviceId:from.deviceId,name:from.name});},
+  // Only a read of the 업무 스레드 links of the sender's own task; the threads themselves go through `workspace` below.
+  opsThreads:async(request,from)=>{if(!OPS_REQUESTS_ENABLED)throw new OpsRequestError('OPS_REQUEST_DISABLED',opsReceiveOffMessage('이 기기의 AgentsToZ는 다른 기기의 OPS 작업을 받지 않습니다. 설치된 앱에서 다시 시도하세요.'));
+    return opsRequestHost.threadsOf(request,{endpointId:from.endpointId!,deviceId:from.deviceId,name:from.name});},
   // `receiptOwner` keeps another device's submission receipts apart from this Mac's own; it never travels on the wire.
   terminal:(body,options)=>aiTerminalService.perform(body,undefined,options),
   // An AI of another community Mac using this one (src/computerUseRemoteHost.ts): sealed rows, its own execution lane.
@@ -29332,34 +35221,58 @@ const executeCommunityControl=createCommunityControlExecutor({
   },
 });
 let communityControlLastHandledAt:number|null=null;
-function scheduleCommunityControlPoll(delay:number){
-  const timer=setTimeout(async()=>{
-    if(remoteControlApiShutdown)return;
-    try{
-      // A computer-use call row may be detached: it is answered from its lane, so a slow Control never holds this poll.
-      const {handled}=await agentDialogueHost.controlPoll((request,from,controlId)=>{
-        devLog(`[AgentDialogue] control from ${from.name||from.deviceId}: ${String((request.body as any)?.operation??request.kind)}`);
-        return executeCommunityControl(request,from,controlId);
-      },computerUseRemote.pollOptions);
-      if(handled>0)communityControlLastHandledAt=Date.now();
-    }catch(error){
-      // A Mac outside the community or without a shared profile simply has nothing to take.
-      if(!(error instanceof AgentDialogueHostError&&/PROFILE|DEVICE_REQUIRED|KEY_MISSING/.test(error.code)))
-        devLog(`[AgentDialogue] control poll failed: ${error instanceof Error?error.message:String(error)}`);
-    }
-    scheduleCommunityControlPoll(communityControlPollDelay(communityControlLastHandledAt,Date.now()));
-  },delay);
-  (timer as any).unref?.();
-}
-scheduleCommunityControlPoll(5_000);
-// Independent of window visibility and relay request deadlines. No AI calls while the queue is empty.
-function scheduleOpsRequests(){
+// One line when the inbox changes state, in the normal log: devLog is off in an installed app, and a Mac that silently
+// takes nothing looks, from every other Mac, like one that is simply off (2026-11-08, 1호).
+let communityControlInboxLogKey:string|null=null;
+const noteCommunityControlInbox=(note:CommunityControlInboxNote)=>{
+  const {key,line}=communityControlInboxLog(communityControlInboxLogKey,note);communityControlInboxLogKey=key;
+  if(line)console.log(line);
+};
+// When another Mac's request is stored here (relay or tailnet), the poll runs at once instead of at its 0.6 s/3 s period
+// (Tailscale design C5). Each row is still taken once: the ledger claims it, and the loop never runs two polls at once.
+const communityControlArrivals=new CommunityControlArrivals();
+let communitySeniorLeaseAwaitsInbox=true;
+const communityControlLoop=new WakeableLoop(async()=>{
+  if(remoteControlApiShutdown){communityControlLoop.stop();return;}
+  try{
+    // A computer-use call row may be detached: it is answered from its lane, so a slow Control never holds this poll.
+    const {handled}=await agentDialogueHost.controlPoll(async(request,from,controlId)=>{
+      devLog(`[AgentDialogue] control from ${from.name||from.deviceId}: ${String((request.body as any)?.operation??request.kind)}`);
+      const arrival=communityControlArrivals.take(controlId),label=arrival?communityControlSegmentLabel(request):null,pickedAt=performance.now();
+      try{return await executeCommunityControl(request,from,controlId);}
+      finally{if(arrival&&label)console.log(communityControlSegmentLine(label,arrival,pickedAt,performance.now()));}
+    },computerUseRemote.pollOptions);
+    if(handled>0)communityControlLastHandledAt=Date.now();
+    noteCommunityControlInbox(agentDialogueHost.controlInboxState);
+  }catch(error){
+    noteCommunityControlInbox({error:error instanceof AgentDialogueHostError?error.code:typeof (error as {code?:unknown})?.code==='string'?String((error as {code:string}).code):'UNKNOWN',
+      message:error instanceof Error?error.message:''});
+    // A Mac outside the community or without a shared profile simply has nothing to take.
+    if(!(error instanceof AgentDialogueHostError&&/PROFILE|DEVICE_REQUIRED|KEY_MISSING/.test(error.code)))
+      devLog(`[AgentDialogue] control poll failed: ${error instanceof Error?error.message:String(error)}`);
+  }
+  // The lease's first tick runs before this loop's first inbox read, when this Mac cannot yet show it receives, so it only
+  // reads. Ask again once that read has finished rather than leaving the room without a 선임 until the next 20 s tick.
+  if(communitySeniorLeaseAwaitsInbox&&!remoteControlApiShutdown&&agentDialogueHost.controlInboxState.state!=='unknown'){
+    communitySeniorLeaseAwaitsInbox=false;void communitySeniorLease.tick().finally(()=>void hallReportTick());
+  }
+},()=>communityControlPollDelay(communityControlLastHandledAt,Date.now()));
+communityControlTransport?.onInbound(note=>{
+  // Teams rows go to their own dispatcher, never through this poll's executor, so only agent rows are timed.
+  if(note.purpose==='agent')communityControlArrivals.note(note,performance.now());
+  communityControlLoop.wake();
+});
+communityControlLoop.start(5_000);
+// Independent of window visibility and relay request deadlines (opsRequestLoop, defined with opsRequestHost).
+if(OPS_REQUESTS_ENABLED)opsRequestLoop.start(3_000);
+// A queued shard waits at most one tick; the run itself happens here, never inside a community row's deadline.
+function scheduleTesterShards(){
   const timer=setTimeout(async()=>{if(remoteControlApiShutdown)return;
-    try{await opsRequestHost.tick();}catch(error){devLog(`[OPS request] ${error instanceof Error?error.message:'failed'}`);}
-    scheduleOpsRequests();
-  },3_000);(timer as any).unref?.();
+    try{await testerShardHost.tick();}catch(error){devLog(`[Tester shard] ${error instanceof Error?error.message:'failed'}`);}
+    scheduleTesterShards();
+  },5_000);(timer as any).unref?.();
 }
-if(OPS_REQUESTS_ENABLED)scheduleOpsRequests();
+if(OPS_REQUESTS_ENABLED&&process.platform==='darwin')scheduleTesterShards();
 
 // Retention is a storage guarantee, not merely a UI filter. Purge expired
 // ciphertext even when the user does not open the panel or end a memory
@@ -29379,9 +35292,21 @@ const whatISaidRetentionTimer = setInterval(() => {
 // normal rollout record. Disabled settings make the tick a no-op without even
 // listing ~/.codex/sessions.
 let threadCheckpointTickRunning=false;
+/**
+ * Each step runs on its own (src/desktopAutomations.ts `runAutomationTickSteps`). Before 2026-12-06 one chain awaited them, so a
+ * throw from the schedule store skipped thread checkpoints, Codex auto-remember and every 아젠투지봇 routine, silently, every
+ * 15 seconds. The last failure of each step is kept for 「자동화 · 이 Mac」 and logged once per new message.
+ */
 async function tickWorkroomMemory(){
   if(threadCheckpointTickRunning)return;threadCheckpointTickRunning=true;threadCheckpointObservations=null;
-  try{await workroomScheduleHost.tick();await workroomThreadService.checkpointTick();await codexAutoRememberCoordinator.tick();}
+  void liveReportPush?.tick().catch(error=>devLog(`[Live report push] ${error instanceof Error?error.message:'failed'}`));
+  try{await runAutomationTickSteps([
+    {name:'workroom-schedules',run:()=>workroomScheduleHost.tick()},
+    {name:'thread-checkpoints',run:()=>workroomThreadService.checkpointTick()},
+    {name:'codex-auto-remember',run:()=>codexAutoRememberCoordinator.tick()},
+    // 아젠투지봇 루틴: only once a routine file exists, so a Mac without routines never opens the bot stores.
+    {name:'bot-routines',when:()=>!!agentsToZBotRoutinesInstance||existsSync(join(APP_DATA_DIR,'bots',BOT_ROUTINE_FILE)),run:()=>agentsToZBotRoutines().tick()},
+  ],automationTickHealth,Date.now,(step,message)=>console.warn(`[Automation] ${step}: ${message}`));}
   finally{threadCheckpointObservations=null;threadCheckpointTickRunning=false;}
 }
 const codexAutoRememberTimer = setInterval(() => {void tickWorkroomMemory().catch(()=>{});}, 15_000);
@@ -29428,6 +35353,13 @@ const memoryObservationCoordinator = new MemoryObservationCoordinator({
     validateRegistration:project.validateRegistration,store:memoryObservationStore,cursors:memoryObservationCursors,
   }),
 });
+const hermesMemoryBridge=new HermesMemoryBridge({saves:memoryObservationStore,
+  databasePaths:()=>configuredHermesInvocationHomes(homedir(),process.env.HERMES_HOME).map(home=>join(home,'state.db'))});
+const agyTranscriptDirectories=()=>[
+  ...['antigravity','antigravity-cli','antigravity-ide'].map(name=>join(homedir(),'.gemini',name,'brain')),
+  ...cliAccountManager.transcriptDirectories('agy'),
+];
+const agyMemoryBridge=new AgyMemoryBridge({saves:memoryObservationStore,roots:agyTranscriptDirectories});
 const memoryAutomaticHost = new MemorySaveAutomaticHost({
   enabled:()=>IS_BUNDLED_API_SIDECAR&&process.platform==='darwin'&&!remoteControlApiShutdown,
   store:memoryObservationStore,sessions:memorySessionStore,appDataRoot:realpathSync(APP_DATA_DIR),portalDataFile:PORTAL_DATA_FILE,
@@ -29446,6 +35378,8 @@ const memoryAutomaticHost = new MemorySaveAutomaticHost({
   resolve:async id=>{
     const target=await resolveAiTerminalRegisteredTarget(id),memory=await detectProjectMemoryIdentity(target.cwd);
     if(!target.revalidate||!memory.exists||!memory.config?.memoryId)return null;
+    // Never the shared OPS Control folder: its memory changes only through a reviewed candidate (memory audit 2026-11-06).
+    if(controlProfileHost.store.protectsSharedRoot(target.cwd)||controlProfileHost.store.protectsSharedRoot(memory.projectRoot))return null;
     const revalidate=target.revalidate,root=realpathSync(memory.projectRoot),memoryId=memory.config.memoryId;
     return {id,cwd:target.cwd,root,memoryId,validate:async()=>{
       if(remoteControlApiShutdown)return false;
@@ -29454,10 +35388,15 @@ const memoryAutomaticHost = new MemorySaveAutomaticHost({
     }};
   },
   discover:cwd=>memoryObservationDiscovery.discover(cwd),
+  hermes:hermesMemoryBridge,
+  agy:agyMemoryBridge,
   voice:{observe:(target,id)=>getVoiceMemoryBridge().observe(target,id),source:(target,id,source)=>getVoiceMemoryBridge().source(target,id,source)},
   providerHost:id=>({appDataRoot:realpathSync(APP_DATA_DIR),installationId:id,
-    executable:()=>resolveLocalExecutable('claude',[join(homedir(),'.local/bin/claude'),'/opt/homebrew/bin/claude','/usr/local/bin/claude'])}),
-  acquireApp:()=>acquireManagedWorkspaceDirectoryLease(APP_DATA_DIR),acquireWorkspace:root=>acquireManagedWorkspaceLease(root),
+    // Windows: the package's real claude.exe, as every other agent launch takes it — never npm's
+    // claude.cmd, which Bun.spawn would hand to cmd.exe together with this provider's JSON arguments.
+    executable:()=>{if(IS_WIN){const bin=resolveAgentBin('claude');return isAbsolute(bin)&&bin.toLowerCase().endsWith('.exe')?bin:null;}
+      return resolveLocalExecutable('claude',[join(homedir(),'.local/bin/claude'),'/opt/homebrew/bin/claude','/usr/local/bin/claude']);}}),
+  acquireApp:()=>acquireManagedWorkspaceDirectoryLease(APP_DATA_DIR),acquireWorkspace:root=>acquireManagedWorkspaceLease(root,'manual',{purpose:'automatic-memory-v2'}),
   release:lease=>{releaseManagedWorkspaceLease(lease,'automatic-memory-v2');},
   preflight:async root=>{
     const current=detectProjectMemory(root);if(current.config?.autoBackup===false)return;
@@ -29467,6 +35406,95 @@ const memoryAutomaticHost = new MemorySaveAutomaticHost({
   recoveryPreflight:root=>preflightProjectMemoryRecovery({folderPath:root,portalDataFile:PORTAL_DATA_FILE}),
   disableLegacy:()=>codexAutoRememberCoordinator.setEnabled(false),
   maintenanceStatus:()=>memorySaveMaintenance.status(),
+  afterSavedCompaction:(target,sources,policyActive,conversationSaved)=>{
+    const enabled=()=>!remoteControlApiShutdown&&policyActive();
+    if(!enabled())return null;
+    const compactions:(()=>Promise<void>)[]=[];
+    const workroom=aiTerminalService.automaticCompactionBindings();
+    const ownedCodex=new Set(workroom.filter(binding=>binding.agent==='codex').map(binding=>binding.providerSessionId));
+    const policy=memoryAutomaticHost.policy();
+    const bindings=[...workroom,...orcaSavedCompactionBindings(sources,target.id,target.cwd,readClaudeContextSnapshot),
+      ...externalCodexCompactionBindings(sources,target.id,target.cwd,ownedCodex),
+      ...externalClaudeCompactionBindings(sources,target.id,target.cwd,readClaudeContextSnapshot)];
+    for(const binding of uniqueSavedCompactionBindings(bindings,sources,target.id)){
+      const proof=prepareSavedCompaction({sources,bindings:[binding],targetId:target.id,cwd:target.cwd,enabled,snapshot:readClaudeContextSnapshot});
+      if(!proof)continue;
+      compactions.push(async()=>{
+        const stillCurrent=()=>conversationSaved(binding.agent,binding.providerSessionId)&&proof.stillCurrent();
+        if(!stillCurrent())return;
+        if(isExternalClaudeCompactionBinding(binding)){
+          if(!policy.compaction?.enabled)return;
+          const state=await externalClaudeCompactions.compact({...proof,binding,stillCurrent},
+            {memoryId:target.memoryId,policyRevision:policy.revision,compactionRevision:policy.compaction.revision});
+          devLog(`[automatic-memory] external Claude context compaction input: ${state}`);
+          return;
+        }
+        if(isExternalCodexCompactionBinding(binding)){
+          if(!policy.compaction?.enabled)return;
+          const state=await externalCodexCompactions.compact({...proof,binding,stillCurrent},
+            {memoryId:target.memoryId,policyRevision:policy.revision,compactionRevision:policy.compaction.revision});
+          devLog(`[automatic-memory] external Codex context compaction input: ${state}`);
+          return;
+        }
+        const state=await (isOrcaSavedCompactionBinding(binding)
+          ?orcaSavedCompactions.compact({...proof,binding,stillCurrent})
+          :aiTerminalService.compactAfterAutomaticSave({...proof,binding,stillCurrent}));
+        devLog(`[automatic-memory] context compaction input: ${state}`);
+      });
+    }
+    for(const binding of uniqueSavedCompactionBindings(aiTerminalService.turnCompactionBindings(target.id),sources,target.id)){
+      const item=sources.find(({source})=>source.agent===binding.agent&&source.coverageKind==='complete-turn'
+        &&source.sessionId===binding.providerSessionId&&source.turnId===binding.turnId&&source.sourceDigest===binding.sourceDigest);
+      if(!item)continue;
+      let evidence:Pick<SavedCompactionProof,'stillCurrent'|'readResult'>|null=null;
+      try{evidence=binding.agent==='agy'?agyMemoryBridge.compaction(item.source,target.cwd,binding.transcriptDirDigest)
+        :hermesMemoryBridge.compaction(item.source,target.cwd);}catch{/* An unreadable profile supplies no evidence. */}
+      if(!evidence)continue;
+      const {readResult,stillCurrent}=evidence;
+      const requestId='auto_compact_'+createHash('sha256').update(JSON.stringify([binding.sessionId,binding.turnId,binding.sourceDigest])).digest('hex').slice(0,40);
+      const startedAt=Date.now();
+      compactions.push(async()=>{
+        const state=await aiTerminalService.compactAfterAutomaticSave({binding,requestId,startedAt,readResult,
+          stillCurrent:()=>enabled()&&conversationSaved(binding.agent,binding.providerSessionId)&&stillCurrent()});
+        devLog(`[automatic-memory] ${binding.agent} context compaction input: ${state}`);
+      });
+    }
+    const compaction=policy.compaction;
+    if(compaction?.enabled){
+      for(const {source} of sources){
+        if(source.agent==='agy'){
+          const transcriptDirDigest=externalAgyCompactions.transcriptDigest(source,target.cwd);
+          if(!transcriptDirDigest)continue;
+          let evidence:ReturnType<AgyMemoryBridge['compaction']>;
+          try{evidence=agyMemoryBridge.compaction(source,target.cwd,transcriptDirDigest);}catch{continue;}
+          if(!evidence)continue;
+          compactions.push(async()=>{
+            const state=await externalAgyCompactions.compact(source,target.cwd,evidence,
+              {policyRevision:policy.revision,compactionRevision:compaction.revision},
+              ()=>enabled()&&conversationSaved('agy',source.sessionId));
+            devLog(`[automatic-memory] external Antigravity context compaction input: ${state}`);
+          });
+          continue;
+        }
+        if(source.agent!=='hermes'||!externalHermesCompactions.matches(source,target.cwd))continue;
+        let evidence:ReturnType<HermesMemoryBridge['compaction']>;
+        try{evidence=hermesMemoryBridge.compaction(source,target.cwd);}catch{continue;}
+        if(!evidence)continue;
+        compactions.push(async()=>{
+          const state=await externalHermesCompactions.compact(source,target.cwd,evidence,
+            {policyRevision:policy.revision,compactionRevision:compaction.revision},
+            ()=>enabled()&&conversationSaved('hermes',source.sessionId));
+          devLog(`[automatic-memory] external Hermes context compaction input: ${state}`);
+        });
+      }
+    }
+    return compactions.length?async()=>{
+      for(const compact of compactions){
+        if(!enabled()||!await target.validate())break;
+        try{await compact();}catch{devLog('[automatic-memory] context compaction input unavailable');}
+      }
+    }:null;
+  },
 });
 async function resolvePreCompactionTarget(id:string):Promise<RecoveryTarget|null>{
   const target=await resolveAiTerminalRegisteredTarget(id),identity=await detectProjectMemoryIdentity(target.cwd);
@@ -29485,9 +35513,14 @@ async function readPreCompactionSource(body:PreCompactionHookRequest){
     }
     throw Error('Hermes 원본 대화와 작업 폴더를 확인하지 못했습니다.');
   }
+  if(body.agent==='agy'){
+    const hookWorkspace=body.workspacePaths?.[0];
+    if(!hookWorkspace)throw Error('Antigravity의 정확한 작업 폴더를 확인하지 못했습니다.');
+    return readAgyRecoverySource({sessionId:body.sessionId,cwd:body.cwd,hookWorkspace,
+      roots:agyTranscriptDirectories(),transcriptDirDigest:body.agyTranscriptDirDigest});
+  }
   const roots=body.agent==='codex'?[join(homedir(),'.codex','sessions'),...cliAccountManager.transcriptDirectories('codex')]
-    :body.agent==='claude'?[join(homedir(),'.claude','projects'),...cliAccountManager.transcriptDirectories('claude')]
-    :['antigravity','antigravity-cli','antigravity-ide'].map(name=>join(homedir(),'.gemini',name,'brain'));
+    :[join(homedir(),'.claude','projects'),...cliAccountManager.transcriptDirectories('claude')];
   if(body.agent==='codex'){
     for(const file of await recentCodexRolloutFiles(96)){
       const summary=cachedCodexRolloutFileSummary(file);if(summary?.meta?.id!==body.sessionId)continue;
@@ -29495,12 +35528,10 @@ async function readPreCompactionSource(body:PreCompactionHookRequest){
       if(root)return readRecoveryJsonl({agent:'codex',sessionId:body.sessionId,cwd:body.cwd,path:file.full,providerRoot:root});
     }
   }else for(const root of roots){
-    const paths=body.agent==='claude'?claudeProjectSlugCandidates(body.cwd).map(slug=>join(root,slug,body.sessionId+'.jsonl'))
-      :[join(root,body.sessionId,'.system_generated','logs','transcript.jsonl')];
+    const paths=claudeProjectSlugCandidates(body.cwd).map(slug=>join(root,slug,body.sessionId+'.jsonl'));
     for(const path of paths){
       if(!existsSync(path))continue;
-      return readRecoveryJsonl({agent:body.agent,sessionId:body.sessionId,cwd:body.cwd,path,providerRoot:root,
-        ...(body.agent==='agy'?{hookWorkspace:body.workspacePaths![0]}:{})});
+      return readRecoveryJsonl({agent:'claude',sessionId:body.sessionId,cwd:body.cwd,path,providerRoot:root});
     }
   }
   throw Error('제공자의 원본 대화를 찾지 못했습니다.');
@@ -29586,6 +35617,30 @@ const correctionOutcomeManagement=new CorrectionOutcomeManagement({
   conversationTitle:sessionId=>workroomConversationService.submissionJournal().forSession(sessionId)?.title??null,
   checks:async targetId=>readTesterManifestChecks((await resolveAiTerminalRegisteredTarget(targetId)).cwd),
 });
+// Feedback v2 (src/projectMemoryTaskOutcome.ts): delivery receipts of related memory and a person's attestation on this
+// Mac are the only positive evidence Recall uses. AGENTSTOZ_TASK_MEMORY=off stops delivery and never opens the store.
+const TASK_MEMORY_ACTIVE=taskMemoryPipelineActive(process.env);
+let taskMemoryOutcomeStore:TaskMemoryOutcomeStore|null=null;
+const taskMemoryOutcomeObserver=TASK_MEMORY_ACTIVE?new TaskMemoryOutcomeObserver({
+  store:()=>taskMemoryOutcomeStore??=new TaskMemoryOutcomeStore(APP_DATA_DIR),
+  journal:()=>{try{return workroomConversationService.submissionJournal();}catch{return null;}},
+}):null;
+if(taskMemoryOutcomeObserver)registerTaskMemoryOutcomeCounts(memoryId=>taskMemoryOutcomeObserver.counts(memoryId));
+const taskMemoryOutcomeManagement=new TaskMemoryOutcomeManagement({
+  active:()=>TASK_MEMORY_ACTIVE,
+  store:()=>taskMemoryOutcomeStore??=new TaskMemoryOutcomeStore(APP_DATA_DIR),
+  observe:()=>{taskMemoryOutcomeObserver?.observe();},
+  memory:async folderPath=>{
+    try{
+      const status=detectProjectMemoryForRecall(folderPath);
+      if(!status.exists||!status.config||!status.memoryPath)return null;
+      return {memoryId:status.config.memoryId,entries:parseCorrectionMemoryEntries(readMemoryDocument(status.projectRoot,status.memoryPath))
+        .map(entry=>({entryKey:entry.entryKey,contentVersionHash:entry.contentVersionHash,title:entry.title}))};
+    }catch{return null;}
+  },
+  excluded:targetId=>correctionOutcomeTargetExclusion(targetId,correctionOutcomeExclusionDeps),
+  conversationTitle:sessionId=>workroomConversationService.submissionJournal().forSession(sessionId)?.title??null,
+});
 const projectCorrectionReview = new ProjectMemoryCorrectionReview({
   enabled:()=>!remoteControlApiShutdown,
   targets:async()=> (await loadAgentRuntimeTargetInventory()).targets
@@ -29604,8 +35659,26 @@ const memorySaveMaintenanceTimer=setInterval(()=>{
   void memorySaveMaintenance.tick();
   void preCompactionRecovery.maintenance().catch(()=>{});
   void projectCorrectionReview.tick().catch(()=>{});
+  if(!remoteControlApiShutdown)try{taskMemoryOutcomeObserver?.observe();}catch{/* reported through its state; retried next tick */}
 },60_000);
 memorySaveMaintenanceTimer.unref();
+
+// Run without an open panel or a model call. This checks one bounded page per tick.
+if(IS_BUNDLED_API_SIDECAR){
+  let offset=0,inFlight=false,lastFailure='',scopeId:string|undefined;
+  setInterval(()=>{
+    if(inFlight||remoteControlApiShutdown)return;
+    inFlight=true;
+    void withCommonMemoryDeadline(()=>commonMemoryService.refreshVerifiedPage(offset,scopeId),45_000)
+      .then(page=>{offset=page.nextOffset??0;scopeId=page.scopeId;lastFailure='';})
+      .catch(error=>{
+        const code=error instanceof CommonMemoryError?error.code:'COMMON_MEMORY_REFRESH_FAILED';
+        if(code!==lastFailure&&code!=='COMMON_MEMORY_CLOUD_REQUIRED')console.warn('[Common Memory] automatic refresh:',code);
+        lastFailure=code;
+      })
+      .finally(()=>{inFlight=false;});
+  },5*60_000).unref();
+}
 async function automaticMemoryManualResponse(result:AutomaticMemoryRunResult,path:string,headers:HeadersInit){
   // Manual memory actions retain their independent best-effort What I Said capture.
   const capture=await bestEffortWhatISaidCapture(path);
@@ -29650,13 +35723,15 @@ queueMicrotask(() => { void memoryObservationCoordinator.tick(); });
 // 설치형 Tauri 앱이 시작한 사이드카는 부모 앱이 강제 종료돼도 고아 프로세스로
 // 남지 않아야 한다. 일반 개발 서버에는 이 환경변수가 없으므로 영향을 주지 않는다.
 const embeddedParentPid = EMBEDDED_PARENT_PID;
-if (Number.isInteger(embeddedParentPid) && embeddedParentPid > 1) {
+if (EMBEDDED_WINDOWS_OWNER_PIPE) {
+  watchLocalApiOwnerPipe(process.stdin, () => { void shutdownRemoteControlApi(0, 'Windows owner pipe closed'); });
+} else if (Number.isInteger(embeddedParentPid) && embeddedParentPid > 1) {
   setInterval(() => {
     try {
       process.kill(embeddedParentPid, 0);
     } catch {
       console.log(`[Sidecar] parent ${embeddedParentPid} exited — shutting down`);
-      void shutdownRemoteControlApi(0);
+      void shutdownRemoteControlApi(0, 'parent exit');
     }
   }, 2_000);
 }
@@ -29695,18 +35770,23 @@ void healPortalDeviceIdentityOnBoot().catch(error => {
 // 설치된 Mac/Windows마다 Claude·Codex·Antigravity가 같은 전역 응답 규칙을 읽는다.
 // 기존 사용자 지침은 보존하고 AgentsToZ 마커 블록만 멱등 갱신한다. Hermes 홈은 CLI가
 // 실제로 있을 때만 건드려, 설정 폴더 생성만으로 설치 판정을 오염시키지 않는다.
+// ⚠️ 그 사람이 동의한 것만 넣는다(src/agentInstructionsConsent.ts) — 고르기 전에는 아무것도 쓰지 않고,
+// 이미 블록이 있는 기기(예전 빌드를 돌린 Mac)는 지금 그대로 켜진 것으로 한 번 기록한다.
+// 「프롬프트 자동 교정」을 켠 기기만 공식 모델 문서(Anthropic·OpenAI·Google 고정 URL 3개)를 하루 한 번 읽어 새 모델 id를 기록한다
+// (src/modelDocsWatch.ts). 끄면 다음 tick부터 멈춘다. 페이지 본문은 지침에 들어가지 않는다 — 검증된 모델 id만 남긴다.
+if (process.env.AGENTSTOZ_SKIP_MODEL_DOCS_WATCH !== "1") {
+  startModelDocsWatch({
+    appDataDir: APP_DATA_DIR,
+    enabled: () => readAgentInstructionsConsent(APP_DATA_DIR)?.promptClarity === "on",
+    fetch: (url, init) => fetch(url, init),
+    log: line => console.log(line),
+  });
+}
 if (process.env.AGENTSTOZ_SKIP_OUTPUT_STYLE_SYNC !== "1") {
   queueMicrotask(() => {
     try {
-      const hermes = hermesCliPath();
-      const results = installDeviceSharedOutputStyle({
-        home: homedir(),
-        hermesHome: hermes ? join(homedir(), ".hermes") : null,
-      });
-      const invocationResults = installAgentsToZInvocation({
-        home: homedir(),
-        hermesHomes: hermes ? configuredHermesInvocationHomes(homedir(), process.env.HERMES_HOME) : [],
-      });
+      const { consent, outputStyle: results, invocation: invocationResults } = syncAgentInstructions(APP_DATA_DIR, agentInstructionHomes());
+      if (!consent) console.log("[AgentOutputStyle] AI 공통 지침은 아직 고르지 않아 설치하지 않았습니다(헬프데스크 · AI 연결).");
       const changed = results.filter(result => result.changed).map(result => result.target);
       if (changed.length > 0) console.log(`[AgentOutputStyle] 공통 응답 규칙 갱신: ${changed.join(", ")}`);
       const invocationChanged = invocationResults.filter(result => result.changed).map(result => result.target);
@@ -29733,10 +35813,10 @@ if (process.env.AGENTSTOZ_SKIP_HERMES_SYNC !== "1") {
   // 그동안 API가 응답하지 못하면 헬스체크가 먼저 깨진다.
   queueMicrotask(() => {
     try {
-      const status = detectHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() });
+      const status = detectHermesProjectMemoryAdapter(hermesAdapterOptions());
       if (!status.updateAvailable) return;
       const from = status.installedVersion;
-      installHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() });
+      installHermesProjectMemoryAdapter(hermesAdapterOptions());
       // ⚠️ "게이트웨이를 재시작하라"고 안내하지 말 것. **셸로** 그렇게 하면 Hermes가 막는다 —
       // "cannot restart or stop the gateway from inside the gateway process".
       // 그 대화를 돌리는 것이 바로 그 게이트웨이라 SIGTERM 이 명령 자신에게 전파된다.

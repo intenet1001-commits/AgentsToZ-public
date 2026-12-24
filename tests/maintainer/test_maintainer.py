@@ -37,48 +37,48 @@ class MaintainerTests(unittest.TestCase):
         self.assertEqual(m.setup_plan(self.root)['changes'], [])
 
     def test_larger_instruction_budget_does_not_relax_configuration_or_path_checks(self):
-        (self.root / 'CLAUDE.md').write_text('x' * 1_000_001)
+        (self.root / 'CLAUDE.md').write_text('x' * 1_000_001, encoding="utf-8")
         with self.assertRaisesRegex(ValueError, 'bounded regular'):
             m.file_text(self.root, 'CLAUDE.md')
         config = self.root / '.agentstoz/maintainer.json'
         config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text('x' * 512_001)
+        config.write_text('x' * 512_001, encoding="utf-8")
         with self.assertRaisesRegex(ValueError, 'bounded regular'):
             m.file_text(self.root, '.agentstoz/maintainer.json')
         (self.root / 'CLAUDE.md').unlink()
         if os.name != 'nt':
             outside = self.root.parent / (self.root.name + '-outside-guide')
-            outside.write_text('private guide')
+            outside.write_text('private guide', encoding="utf-8")
             try:
                 (self.root / 'CLAUDE.md').symlink_to(outside)
                 with self.assertRaises(ValueError):
                     m.file_text(self.root, 'CLAUDE.md')
-                self.assertEqual(outside.read_text(), 'private guide')
+                self.assertEqual(outside.read_text(encoding="utf-8"), 'private guide')
             finally:
                 outside.unlink()
 
     def test_instruction_update_fails_before_writes_if_it_would_exceed_a_budget(self):
         guide = self.root / 'CLAUDE.md'
         original = 'x' * 999_999
-        guide.write_text(original)
+        guide.write_text(original, encoding="utf-8")
         with self.assertRaisesRegex(ValueError, 'bounded project file budget'):
             m.setup_plan(self.root)
-        self.assertEqual(guide.read_text(), original)
+        self.assertEqual(guide.read_text(encoding="utf-8"), original)
         self.assertFalse((self.root / m.SETUP_JOURNAL).exists())
         guide.unlink()
         for name in m.INSTRUCTION_FILES:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text('x' * 600_000 + '\n' + m.TESTER_START + '\n' + m.TESTER_END)
+            path.write_text('x' * 600_000 + '\n' + m.TESTER_START + '\n' + m.TESTER_END, encoding="utf-8")
         with self.assertRaisesRegex(ValueError, 'recovery journal budget'):
             m.setup_plan(self.root)
         self.assertFalse((self.root / m.SETUP_JOURNAL).exists())
-        self.assertTrue(all((self.root / name).read_text().startswith('x' * 600_000) for name in m.INSTRUCTION_FILES))
+        self.assertTrue(all((self.root / name).read_text(encoding="utf-8").startswith('x' * 600_000) for name in m.INSTRUCTION_FILES))
 
     def test_future_runner_metadata_is_preserved_without_downgrade(self):
         plan = m.setup_plan(self.root); m.apply_setup(self.root, plan['revision'])
         path = self.root / m.TESTER_META
-        meta = json.loads(path.read_text()); meta['templateVersion'] = '99.0.0'; path.write_text(json.dumps(meta))
+        meta = json.loads(path.read_text(encoding="utf-8")); meta['templateVersion'] = '99.0.0'; path.write_text(json.dumps(meta), encoding="utf-8")
         before = (self.root / m.RUNNER).read_bytes()
         self.assertEqual(m.inspect_project(self.root)['installation'], 'unsupported')
         with self.assertRaisesRegex(ValueError, 'Newer tester'):
@@ -89,7 +89,7 @@ class MaintainerTests(unittest.TestCase):
     def test_parent_watch_binding_is_not_inherited_by_nested_tests(self):
         self.config([{'id': 'nested', 'argv': ['{python}', '-c', "import os; assert 'AGENTSTOZ_TESTER_PARENT_PID' not in os.environ"], 'timeoutSeconds': 3}])
         result = subprocess.run([sys.executable, '-B', str(SCRIPT), 'run', '--root', str(self.root)],
-                                env={**os.environ, 'AGENTSTOZ_TESTER_PARENT_PID': str(os.getpid())}, capture_output=True, text=True, timeout=15)
+                                env={**os.environ, 'AGENTSTOZ_TESTER_PARENT_PID': str(os.getpid())}, capture_output=True, text=True, encoding="utf-8", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
     def test_missing_ai_adapter_is_reported_and_reconnected(self):
@@ -149,12 +149,15 @@ class MaintainerTests(unittest.TestCase):
         signals.assert_called_once_with(child.pid, signal.SIGTERM)
 
     def test_non_git_project_runs_and_detects_source_changes(self):
+        for path in (self.root / '.git').rglob('*'):
+            if path.is_file():
+                path.chmod(0o600)  # Windows marks Git objects read-only.
         shutil.rmtree(self.root / '.git')
         config = self.config()
         self.assertEqual(m.run_profile(self.root, config, 'quick'), 0)
         before = m.source_identity(self.root)
         self.assertEqual(before['kind'], 'filesystem')
-        (self.root / 'source.py').write_text('value = 2\n')
+        (self.root / 'source.py').write_text('value = 2\n', encoding="utf-8")
         self.assertNotEqual(before['fingerprint'], m.source_identity(self.root)['fingerprint'])
 
     def test_setup_journal_cannot_edit_unrelated_files(self):
@@ -171,12 +174,12 @@ class MaintainerTests(unittest.TestCase):
     def test_host_setup_preserves_config_and_user_instructions(self):
         self.config()
         config = (self.root / m.CONFIG).read_bytes()
-        (self.root / 'AGENTS.md').write_text('User instructions\n')
+        (self.root / 'AGENTS.md').write_text('User instructions\n', encoding="utf-8")
         plan = m.setup_plan(self.root)
         self.assertFalse((self.root / m.RUNNER).exists())
         m.apply_setup(self.root, plan['revision'])
         self.assertEqual((self.root / m.CONFIG).read_bytes(), config)
-        self.assertTrue((self.root / 'AGENTS.md').read_text().startswith('User instructions\n'))
+        self.assertTrue((self.root / 'AGENTS.md').read_text(encoding="utf-8").startswith('User instructions\n'))
         self.assertEqual(m.setup_plan(self.root)['changes'], [])
         self.assertEqual(m.inspect_project(self.root)['installation'], 'ready')
 
@@ -193,7 +196,7 @@ class MaintainerTests(unittest.TestCase):
         self.assertEqual(m.setup_plan(self.root)['revision'], plan['revision'])
         m.apply_setup(self.root, plan['revision'])
         self.assertEqual(m.inspect_project(self.root)['installation'], 'ready')
-        self.assertNotIn('before', (self.root / m.SETUP_JOURNAL).read_text())
+        self.assertNotIn('before', (self.root / m.SETUP_JOURNAL).read_text(encoding="utf-8"))
 
     def test_host_run_id_is_not_replayed_or_used_as_a_path(self):
         config = self.config()
@@ -208,7 +211,7 @@ class MaintainerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="agentstoz-maintainer-test-")
         self.root = Path(self.temp.name).resolve()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        (self.root / ".gitignore").write_text(".agentstoz/maintainer/\n__pycache__/\n")
+        (self.root / ".gitignore").write_text(".agentstoz/maintainer/\n__pycache__/\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(self.root), "add", ".gitignore"], check=True)
         subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                         "commit", "-qm", "Fixture"], check=True)
@@ -220,7 +223,7 @@ class MaintainerTests(unittest.TestCase):
         checks = checks or [{"id": "one", "argv": ["{python}", "-c", "print('PASS')"], "timeoutSeconds": 3}]
         data = {"schemaVersion": 1, "profiles": {"quick": [c["id"] for c in checks]}, "checks": checks, "limits": ["No real device"]}
         (self.root / ".agentstoz").mkdir(exist_ok=True)
-        (self.root / m.CONFIG).write_text(json.dumps(data))
+        (self.root / m.CONFIG).write_text(json.dumps(data), encoding="utf-8")
         return m.load_config(self.root)
 
     def test_command_is_argv_not_shell(self):
@@ -253,14 +256,14 @@ class MaintainerTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX process-group assertion")
     def test_timeout_terminates_descendants_that_ignore_term(self):
         pidfile = self.root / "child.pid"
-        grandchild = "import os,signal,time,pathlib; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path('child.pid').write_text(str(os.getpid())); time.sleep(30)"
+        grandchild = "import os,signal,time,pathlib; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path('child.pid').write_text(str(os.getpid()), encoding='utf-8'); time.sleep(30)"
         parent = "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c'," + repr(grandchild) + "]); time.sleep(30)"
         r = m.execute([sys.executable, "-c", parent], self.root, 0.5)
         self.assertEqual(r["reason"], "timeout")
         self.assertLess(r["durationSeconds"], 6)
-        pid = int(pidfile.read_text())
+        pid = int(pidfile.read_text(encoding="utf-8"))
         for _ in range(30):
-            result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+            result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8")
             if result.returncode or result.stdout.strip().startswith("Z"):
                 break
             time.sleep(0.05)
@@ -281,15 +284,22 @@ class MaintainerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.config([{"id": "one", "needs": ["missing"]}])
 
+    def test_manifest_allows_full_repository_check_within_runner_limit(self):
+        check = {"id": "repository-verify", "argv": ["bun", "run", "verify"]}
+        config = self.config([{**check, "timeoutSeconds": 3000}])
+        self.assertEqual(config["checks"][0]["timeoutSeconds"], 3000)
+        with self.assertRaisesRegex(ValueError, "between 0.1 and 3300"):
+            self.config([{**check, "timeoutSeconds": 3301}])
+
     @unittest.skipIf(os.name == 'nt', 'POSIX symlink fixture')
     def test_linked_worktree_symlinked_requirement_loads_and_runs(self):
         # The app links node_modules into linked worktrees (api-server.ts). A
         # required precondition may be a link; storage paths still may not.
         shared = Path(tempfile.mkdtemp(prefix='agentstoz-shared-deps-'))
         self.addCleanup(shutil.rmtree, shared, True)
-        (shared / 'marker').write_text('dependency')
+        (shared / 'marker').write_text('dependency', encoding="utf-8")
         # A directory-only ignore rule leaves the link itself untracked.
-        (self.root / '.gitignore').write_text('.agentstoz/maintainer/\n__pycache__/\nnode_modules/\n')
+        (self.root / '.gitignore').write_text('.agentstoz/maintainer/\n__pycache__/\nnode_modules/\n', encoding="utf-8")
         subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                         'commit', '-qam', 'ignore'], check=True)
         (self.root / 'node_modules').symlink_to(shared, target_is_directory=True)
@@ -322,7 +332,7 @@ class MaintainerTests(unittest.TestCase):
         self.assertIn('78721b0393ec39d703e42046e539a1e8ecfb6592647cff450d82ec4a36988646', m.LEGACY_RUNNER_HASHES)
         plan = m.setup_plan(self.root); m.apply_setup(self.root, plan['revision'])
         (self.root / m.TESTER_META).unlink()
-        with patch.object(m, 'LEGACY_RUNNER_HASHES', {m.digest((self.root / m.RUNNER).read_text())}), \
+        with patch.object(m, 'LEGACY_RUNNER_HASHES', {m.digest((self.root / m.RUNNER).read_text(encoding="utf-8"))}), \
                 patch.object(m, 'initial_files', lambda root: {**original_initial(root), m.RUNNER: '# newer runner\n'}):
             self.assertEqual(m.inspect_project(self.root)['installation'], 'needs-update')
 
@@ -330,15 +340,15 @@ class MaintainerTests(unittest.TestCase):
         toggle = Path(tempfile.mkdtemp(prefix='agentstoz-toggle-'))
         self.addCleanup(shutil.rmtree, toggle, True)
         flip = ("import pathlib,sys; p=pathlib.Path(sys.argv[1])/'seen'; first=not p.exists(); "
-                "p.write_text('x'); raise SystemExit(1 if first else 0)")
+                "p.write_text('x', encoding='utf-8'); raise SystemExit(1 if first else 0)")
         config = self.config([{'id': 'flip', 'argv': ['{python}', '-c', flip, str(toggle)], 'timeoutSeconds': 5},
                               {'id': 'steady', 'argv': ['{python}', '-c', 'pass'], 'timeoutSeconds': 5}])
         self.assertEqual(m.run_profile(self.root, config, 'quick'), 1)
         self.assertEqual(m.run_profile(self.root, config, 'quick'), 0)
-        lines = (self.root / m.HISTORY).read_text().splitlines()
+        lines = (self.root / m.HISTORY).read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(lines), 4)
         self.assertEqual([json.loads(v)['id'] for v in lines], ['flip', 'steady', 'flip', 'steady'])
-        stats = json.loads((self.root / m.STATS).read_text())['checks']
+        stats = json.loads((self.root / m.STATS).read_text(encoding="utf-8"))['checks']
         self.assertEqual((stats['flip']['runs'], stats['flip']['passed'], stats['flip']['failed']), (2, 1, 1))
         # Same source and environment, different outcome: deterministic flakiness evidence.
         self.assertEqual(stats['flip']['flakySources'], 1)
@@ -356,7 +366,7 @@ class MaintainerTests(unittest.TestCase):
         current, older = self.root / m.HISTORY, self.root / m.HISTORY_OLD
         self.assertTrue(older.exists())
         self.assertLessEqual(current.stat().st_size, 300 + 1000)
-        stats = json.loads((self.root / m.STATS).read_text())['checks']['one']
+        stats = json.loads((self.root / m.STATS).read_text(encoding="utf-8"))['checks']['one']
         self.assertGreaterEqual(stats['runs'], 2)
 
     def test_reason_classes_separate_missing_tool_platform_input_and_failure(self):
@@ -383,7 +393,7 @@ class MaintainerTests(unittest.TestCase):
         checks = [{'id': 'one', 'argv': ['{python}', '-c', 'pass'], 'timeoutSeconds': 3}]
         data = {'schemaVersion': 1, 'profiles': {'quick': ['one'], 'slow': ['one']}, 'checks': checks}
         (self.root / '.agentstoz').mkdir(exist_ok=True)
-        (self.root / m.CONFIG).write_text(json.dumps(data))
+        (self.root / m.CONFIG).write_text(json.dumps(data), encoding="utf-8")
         config = m.load_config(self.root)
         self.assertEqual(m.run_profile(self.root, config, 'slow'), 0)
         for _ in range(11):
@@ -397,7 +407,7 @@ class MaintainerTests(unittest.TestCase):
                 'safety': 'read-only', 'steps': steps, **extra}
         folder = self.root / '.agentstoz/scenarios' / layer
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / (name + '.json')).write_text(json.dumps(data))
+        (folder / (name + '.json')).write_text(json.dumps(data), encoding="utf-8")
         return data
 
     def test_scenario_lint_rejects_destructive_or_networked_steps(self):
@@ -412,9 +422,9 @@ class MaintainerTests(unittest.TestCase):
         for name, steps in unsafe.items():
             self.scenario(name, steps)
         folder = self.root / '.agentstoz/scenarios/project'
-        (folder / 'renamed.json').write_text(json.dumps({**json.loads((folder / 'safe.json').read_text())}))
+        (folder / 'renamed.json').write_text(json.dumps({**json.loads((folder / 'safe.json').read_text(encoding="utf-8"))}))
         (folder / 'bad-safety.json').write_text(json.dumps({'schemaVersion': 1, 'id': 'project.bad-safety', 'title': 't', 'intent': 'i',
-                                                           'safety': 'anything', 'steps': cmd('{python}', '-c', 'pass')}))
+                                                           'safety': 'anything', 'steps': cmd('{python}', '-c', 'pass')}), encoding="utf-8")
         result = m.lint_scenarios(self.root)
         failing = {Path(e['file']).stem for e in result['errors']}
         self.assertEqual(failing, set(unsafe) | {'renamed', 'bad-safety'})
@@ -442,7 +452,21 @@ class MaintainerTests(unittest.TestCase):
                                'project.later': ('blocked', 'prerequisite')})
         failed = next(c for c in report['checks'] if c['id'] == 'project.miss')
         self.assertIn('outputContains', failed['reason'])
-        self.assertEqual(json.loads((self.root / m.STATS).read_text())['checks']['project.miss']['failed'], 1)
+        self.assertEqual(json.loads((self.root / m.STATS).read_text(encoding="utf-8"))['checks']['project.miss']['failed'], 1)
+
+    def test_scenario_report_keeps_early_failure_after_long_passing_tail(self):
+        script = ("print('FAIL: scenario_early\\nAssertionError: 3 != 4', flush=True); "
+                  "print('(pass) later case\\n' * 4000, flush=True); raise SystemExit(1)")
+        config = self.config()
+        self.scenario('early', [{'type': 'command', 'argv': ['{python}', '-c', script]}])
+        self.assertEqual(m.run_scenarios(self.root, config, ['project.early']), 1)
+        report = m.reports(self.root)[0]
+        check = report['checks'][0]
+        self.assertEqual(check['state'], 'failed')
+        self.assertNotIn('scenario_early', check['output'])
+        self.assertIn('FAIL: scenario_early', check.get('failure', ''))
+        self.assertIn('AssertionError: 3 != 4', check.get('failure', ''))
+        self.assertIn('scenario_early', m.handoff_markdown(report))
 
     def test_http_step_reads_only_a_local_listener(self):
         import http.server, threading as th
@@ -464,7 +488,7 @@ class MaintainerTests(unittest.TestCase):
         config = self.config()
         (self.root / 'src').mkdir()
         for name in ('a', 'b'):
-            (self.root / 'src' / (name + '.py')).write_text('value = 1\n')
+            (self.root / 'src' / (name + '.py')).write_text('value = 1\n', encoding="utf-8")
         subprocess.run(['git', '-C', str(self.root), 'add', 'src'], check=True)
         subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'src'], check=True)
         step = [{'type': 'command', 'argv': ['{python}', '-c', 'pass']}]
@@ -472,7 +496,7 @@ class MaintainerTests(unittest.TestCase):
         self.scenario('b', step, paths=['src/b.py'], cost={'estimateSeconds': 1})
         self.scenario('slow', step, tags=['smoke'], cost={'estimateSeconds': 500})
         self.scenario('phone', step, safety='needs-device', cost={'estimateSeconds': 1})
-        (self.root / 'src/a.py').write_text('value = 2\n')
+        (self.root / 'src/a.py').write_text('value = 2\n', encoding="utf-8")
         self.assertEqual(m.run_auto(self.root, config, budget=5), 0)
         report = m.reports(self.root)[0]
         self.assertEqual(report['profile'], 'auto')
@@ -507,15 +531,15 @@ class MaintainerTests(unittest.TestCase):
         self.assertEqual(m.run_scenarios(self.root, config, ['common.conflict-markers']), 0)
         self.assertEqual(m.run_scenarios(self.root, config, ['common.python-syntax']), 2)
         self.assertEqual(m.reports(self.root)[0]['checks'][0]['reasonClass'], 'not-applicable')
-        (self.root / 'broken.py').write_text('def broken(:\n')
-        (self.root / 'merge.txt').write_text('a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> other\n')
-        (self.root / 'bad.json').write_text('{bad')
+        (self.root / 'broken.py').write_text('def broken(:\n', encoding="utf-8")
+        (self.root / 'merge.txt').write_text('a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> other\n', encoding="utf-8")
+        (self.root / 'bad.json').write_text('{bad', encoding="utf-8")
         for scenario in ('common.python-syntax', 'common.conflict-markers', 'common.json-valid'):
             self.assertEqual(m.run_scenarios(self.root, config, [scenario]), 1, scenario)
         self.assertIn('broken.py', m.reports(self.root)[1]['checks'][0]['output'] + m.reports(self.root)[2]['checks'][0]['output'])
         # A locally edited common scenario is preserved by the next setup.
         edited = self.root / m.common_scenario_path(m.COMMON_SCENARIOS[0])
-        edited.write_text(edited.read_text().replace('"risk": 2', '"risk": 3'))
+        edited.write_text(edited.read_text(encoding="utf-8").replace('"risk": 2', '"risk": 3'))
         self.assertNotIn(m.common_scenario_path(m.COMMON_SCENARIOS[0]), [c['path'] for c in m.setup_plan(self.root)['changes']])
         self.assertTrue(m.scenario_pack_state(self.root)['modified'])
 
@@ -523,16 +547,16 @@ class MaintainerTests(unittest.TestCase):
         self.config()
         (self.root / 'package.json').write_text(json.dumps({'scripts': {
             'test': 'touch RAN', 'test:unit': 'touch RAN', 'lint': 'x', 'deploy': 'x', 'release:web': 'x',
-            'test:e2e': 'echo "Error: no test specified" && exit 1', 'dev': 'x'}}))
-        (self.root / 'bun.lock').write_text('')
+            'test:e2e': 'echo "Error: no test specified" && exit 1', 'dev': 'x'}}), encoding="utf-8")
+        (self.root / 'bun.lock').write_text('', encoding="utf-8")
         (self.root / 'tests').mkdir(); (self.root / 'src').mkdir()
-        (self.root / 'tests/foo-bar.test.ts').write_text("test('x', () => { document.querySelector('[data-testid=\"covered\"]') })\n")
-        (self.root / 'tests/other.test.ts').write_text('')
-        (self.root / 'src/fooBar.ts').write_text('export const a = 1\n')
-        (self.root / 'src/App.tsx').write_text('<div data-testid="covered"/><div data-testid="orphan-id"/>\n')
+        (self.root / 'tests/foo-bar.test.ts').write_text("test('x', () => { document.querySelector('[data-testid=\"covered\"]') })\n", encoding="utf-8")
+        (self.root / 'tests/other.test.ts').write_text('', encoding="utf-8")
+        (self.root / 'src/fooBar.ts').write_text('export const a = 1\n', encoding="utf-8")
+        (self.root / 'src/App.tsx').write_text('<div data-testid="covered"/><div data-testid="orphan-id"/>\n', encoding="utf-8")
         subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True)
         subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'p'], check=True)
-        (self.root / 'src/fooBar.ts').write_text('export const a = 2\n')
+        (self.root / 'src/fooBar.ts').write_text('export const a = 2\n', encoding="utf-8")
         failing = {'schemaVersion': 1, 'runId': '20260914T000000Z-abcdef12', 'startedAt': '2026-09-14T00:00:00+00:00',
                    'state': 'failed', 'profile': 'quick', 'checks': [{'id': 'one', 'state': 'failed', 'output': 'FAIL tests/other.test.ts > x'}]}
         m.save_text(self.root, m.STATE + '/runs/' + failing['runId'] + '/report.json', json.dumps(failing))
@@ -548,7 +572,7 @@ class MaintainerTests(unittest.TestCase):
         regression = result['proposals'][0]
         self.assertEqual(regression['steps'][0]['argv'], ['bun', 'test', 'tests/other.test.ts'])
         self.assertTrue(regression['origin'].startswith('regression:'))
-        gaps = json.loads((self.root / m.GAPS).read_text())
+        gaps = json.loads((self.root / m.GAPS).read_text(encoding="utf-8"))
         self.assertIn('orphan-id', gaps['untestedTestIds'])
         self.assertNotIn('covered', gaps['untestedTestIds'])
         self.assertIn('src/fooBar.ts', gaps['uncoveredChanges'])
@@ -576,8 +600,8 @@ class MaintainerTests(unittest.TestCase):
     def test_discover_judges_the_package_script_body_not_only_its_name(self):
         self.config()
         (self.root / 'package.json').write_text(json.dumps({'scripts': {
-            'test': 'bun test', 'test:smoke:vercel': 'TARGET=vercel node smoke.mjs', 'check': 'bun test && git push'}}))
-        (self.root / 'bun.lock').write_text('')
+            'test': 'bun test', 'test:smoke:vercel': 'TARGET=vercel node smoke.mjs', 'check': 'bun test && git push'}}), encoding="utf-8")
+        (self.root / 'bun.lock').write_text('', encoding="utf-8")
         result = m.discover_scenarios(self.root)
         ids = [p['id'] for p in result['proposals']]
         self.assertIn('project.script-test', ids)
@@ -604,11 +628,11 @@ class MaintainerTests(unittest.TestCase):
         self.assertEqual((latest['profile'], latest['state']), ('quick', 'failed'))
 
     def test_python_syntax_probe_does_not_fail_a_project_needing_a_newer_python(self):
-        (self.root / 'modern.py').write_text('def f(x):\n    match x:\n        case 1:\n            return 1\n')
-        (self.root / 'pyproject.toml').write_text('[project]\nname = "x"\nrequires-python = ">=3.99"\n')
+        (self.root / 'modern.py').write_text('def f(x):\n    match x:\n        case 1:\n            return 1\n', encoding="utf-8")
+        (self.root / 'pyproject.toml').write_text('[project]\nname = "x"\nrequires-python = ">=3.99"\n', encoding="utf-8")
         with patch('sys.stdout'):
             self.assertEqual(m.probe(self.root, 'python-syntax'), m.NOT_APPLICABLE_EXIT)
-        (self.root / 'pyproject.toml').write_text('[project]\nname = "x"\nrequires-python = ">=3.8, !=3.99"\n')
+        (self.root / 'pyproject.toml').write_text('[project]\nname = "x"\nrequires-python = ">=3.8, !=3.99"\n', encoding="utf-8")
         self.assertEqual(m.declared_python_minimum(self.root), (3, 8))
 
     def test_repository_scenarios_are_valid_and_common_pack_is_current(self):
@@ -618,12 +642,17 @@ class MaintainerTests(unittest.TestCase):
         for seed in ('project.typecheck', 'project.tester-unit', 'project.workroom-e2e', 'project.voice-media', 'project.onboarding-ui'):
             self.assertIn(seed, result['valid'])
         for scenario in m.COMMON_SCENARIOS:
-            self.assertEqual((repo / m.common_scenario_path(scenario)).read_text(), m.common_scenario_text(scenario))
+            self.assertEqual((repo / m.common_scenario_path(scenario)).read_text(encoding="utf-8"), m.common_scenario_text(scenario))
 
     def test_path_symlink_cannot_escape_project(self):
         outside = self.root / "outside"
         outside.mkdir()
-        (self.root / ".agentstoz").symlink_to(outside, target_is_directory=True)
+        try:
+            (self.root / ".agentstoz").symlink_to(outside, target_is_directory=True)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            self.skipTest("Windows symlink creation needs Developer Mode or elevation")
         with self.assertRaises(ValueError):
             m.project_lock(self.root).__enter__()
         self.assertEqual(list(outside.iterdir()), [])
@@ -644,9 +673,10 @@ class MaintainerTests(unittest.TestCase):
             {"id": "ok", "argv": ["{python}", "-c", "print('good')"]},
             {"id": "phone", "argv": ["{python}", "-c", "pass", "{env:AGENTSTOZ_MISSING_TEST_DEVICE}"]},
         ])
+        git = shutil.which("git") or ""
         with patch.dict(os.environ, {}, clear=True):
             # Keep tool lookup so source identity can be resolved.
-            os.environ["PATH"] = os.defpath + ":/usr/local/bin:/opt/homebrew/bin"
+            os.environ["PATH"] = os.pathsep.join([os.defpath, "/usr/local/bin", "/opt/homebrew/bin", os.path.dirname(git)])
             code = m.run_profile(self.root, config, "quick")
         self.assertEqual(code, 1)
         report = m.reports(self.root)[0]
@@ -658,8 +688,87 @@ class MaintainerTests(unittest.TestCase):
         self.assertEqual(m.run_profile(self.root, good, "quick"), 0)
         self.assertEqual(len(m.reports(self.root)), 3)
 
+    def test_failure_digest_finds_the_cause_wherever_it_is(self):
+        passing = "".join(f"(pass) error handling case {i} does not fail [0.1ms]\n" for i in range(400))
+        cases = {
+            "early failure, long passing tail": ("12 | expect(total).toBe(157);\n                    ^\nerror: expect(received).toBe(expected)\n\nExpected: 157\nReceived: 52\n\n"
+                "      at <anonymous> (/work/app/tests/order.test.ts:12:20)\n(fail) settles a split order [0.2ms]\n" + passing,
+                ["(fail) settles a split order", "Expected: 157", "Received: 52", "expect(total).toBe(157);"]),
+            "message before the go failure line": ("=== RUN   TestA\n" * 300 + "    cart_test.go:88: total = 3, want 4\n--- FAIL: TestCart (0.00s)\n" + "=== RUN   TestB\n--- PASS: TestB (0.00s)\n" * 200,
+                ["cart_test.go:88: total = 3, want 4", "--- FAIL: TestCart"]),
+            "one lint error under its file": ("src/a.ts\n" + "  1:1  warning  Unexpected any\n" * 300 + "\nsrc/pay.ts\n  3:1  warning  Unexpected any\n  29:5  error  Missing await\n\nsrc/z.ts\n" + "  1:1  warning  Unexpected any\n" * 300,
+                ["src/pay.ts", "29:5  error  Missing await"]),
+            "compiler annotation": ("warning: unused variable\n" * 200 + "error[E0308]: mismatched types\n  --> src/lib.rs:9:5\n   |\n 9 |     total\n   |     ^^^^^ expected `u64`, found `u32`\n",
+                ["error[E0308]: mismatched types", "src/lib.rs:9:5", "expected `u64`, found `u32`"]),
+            "reason at the end of a very long line": ("ok 1 - a\n" * 50 + "not ok 51 - export\nError: " + "x" * 6000 + " missing column fee\n" + "ok 2 - b\n" * 400,
+                ["not ok 51 - export", "missing column fee"]),
+            "a diff inside a printed object": ("ok 1 - a\n" * 300 + "× sends the last batch\nAssertionError: wrong arguments\n\n  [\n    {\n" + '      "id": 1,\n' * 9 + '-     "keepalive": true,\n+     "keepalive": false,\n    },\n  ]\n' + "ok 2 - b\n" * 300,
+                ["× sends the last batch", '-     "keepalive": true,', '+     "keepalive": false,']),
+            "the project's frame below a long library stack": ("panic: test timed out after 30s\n" + "testing.run(0x1)\n\t/usr/local/go/src/testing/testing.go:2366 +0x385\n" * 30 + "relay.Drain(0x2)\n\t/work/app/internal/dispatcher.go:131 +0x9c\n" + "ok  \tpkg\t0.1s\n" * 200,
+                ["panic: test timed out after 30s", "/work/app/internal/dispatcher.go:131"]),
+            "no recognisable failure line": ("단계 진행\n" * 900 + "서명 키를 찾지 못해 멈췄습니다\n", ["서명 키를 찾지 못해 멈췄습니다"]),
+        }
+        for name, (output, expected) in cases.items():
+            for limit in (m.DIGEST_LIMIT, 1_200):
+                with self.subTest(name, limit=limit):
+                    digest = m.failure_digest(output, limit)
+                    self.assertLessEqual(len(digest), limit)
+                    for text in expected:
+                        self.assertIn(text, digest)
+        self.assertNotIn("(pass)", m.failure_digest(cases["early failure, long passing tail"][0]))
+        self.assertEqual(m.failure_digest(""), "")
+
+    def test_runner_keeps_an_early_failure_after_more_than_a_tail_of_passing_output(self):
+        script = ("import sys\n"
+                  "print('FAIL: test_early\\nAssertionError: 3 != 4', flush=True)\n"
+                  "print('(pass) later case\\n' * 4000, flush=True)\n"
+                  "sys.exit(1)\n")
+        result = m.execute([sys.executable, "-c", script], self.root, 15)
+        self.assertEqual(result["state"], "failed")
+        self.assertNotIn("test_early", result["output"])
+        self.assertIn("FAIL: test_early", result.get("failure", ""))
+        self.assertIn("AssertionError: 3 != 4", result.get("failure", ""))
+
+    def test_stream_digest_redacts_a_secret_split_across_reads(self):
+        token = "sk-" + "x" * 24
+        script = ("import sys\n"
+                  "print('FAIL: test_secret\\n'+'x'*8170+'AssertionError: leaked " + token + "', flush=True)\n"
+                  "print('(pass) later case\\n' * 4000, flush=True)\n"
+                  "sys.exit(1)\n")
+        result = m.execute([sys.executable, "-c", script], self.root, 15)
+        self.assertIn("FAIL: test_secret", result["failure"])
+        self.assertNotIn(token, str(result))
+
+    def test_report_uses_the_stream_digest_instead_of_replacing_it_with_the_tail(self):
+        script = ("print('FAIL: test_early\\nAssertionError: 3 != 4', flush=True); "
+                  "print('(pass) later case\\n' * 4000, flush=True); raise SystemExit(1)")
+        config = self.config([{"id": "early", "argv": ["{python}", "-c", script]}])
+        self.assertEqual(m.run_profile(self.root, config, "quick"), 1)
+        check = m.reports(self.root)[0]["checks"][0]
+        self.assertIn("FAIL: test_early", check["failure"])
+        self.assertIn("AssertionError: 3 != 4", check["failure"])
+
+    def test_report_and_handoff_lead_with_the_failed_check(self):
+        noisy = "print('FAIL: test_total\\nAssertionError: 3 != 4'); print('(pass) fine\\n' * 900); raise SystemExit(1)"
+        rows = [{"id": "bad", "argv": ["{python}", "-c", noisy]}, {"id": "ok", "argv": ["{python}", "-c", "print('good')"]}]
+        rows += [{"id": f"later-{i}", "argv": ["{python}", "-c", "pass"], "needs": ["bad"]} for i in range(14)]
+        self.assertEqual(m.run_profile(self.root, self.config(rows), "quick"), 1)
+        report = m.reports(self.root)[0]
+        by_id = {c["id"]: c for c in report["checks"]}
+        self.assertIn("AssertionError: 3 != 4", by_id["bad"]["failure"])
+        self.assertIn("(pass) fine", by_id["bad"]["output"])  # The full output stays in the report.
+        self.assertNotIn("failure", by_id["ok"])
+        text = m.handoff_markdown(report)
+        self.assertIn("AssertionError: 3 != 4", text)
+        self.assertNotIn("(pass) fine", text)
+        self.assertIn("실행되지 않은 검사 14개", text)
+        self.assertNotIn("## later-0", text)
+        self.assertIn(f"runs/{report['runId']}/report.json", text)
+        del by_id["bad"]["failure"]  # A report written by an older runner.
+        self.assertIn("AssertionError: 3 != 4", m.handoff_markdown(report))
+
     def test_changed_source_cannot_report_full_success(self):
-        config = self.config([{"id": "one", "argv": ["{python}", "-c", "from pathlib import Path; Path('new-source.py').write_text('new')"]}])
+        config = self.config([{"id": "one", "argv": ["{python}", "-c", "from pathlib import Path; Path('new-source.py').write_text('new', encoding='utf-8')"]}])
         self.assertEqual(m.run_profile(self.root, config, "quick"), 2)
         self.assertFalse(m.reports(self.root)[0]["sourceUnchanged"])
 
@@ -678,10 +787,10 @@ class MaintainerTests(unittest.TestCase):
     def test_local_memory_is_bounded_relevant_and_not_executed(self):
         mem = self.root / ".agent-memory"
         (mem / "notes").mkdir(parents=True)
-        (mem / "config.json").write_text(json.dumps({"sourcePath": ".agent-memory/CORE.md"}))
-        (mem / "CORE.md").write_text("### Tests\n`.agent-memory/notes/test.md`\n- Workroom regression\n### Other\n`.agent-memory/notes/other.md`\n- unrelated\n")
-        (mem / "notes/test.md").write_text("### Workroom test lesson\nDo not execute: touch PWNED\n" + "regression " * 1000)
-        (mem / "notes/other.md").write_text("SECRET OTHER SECTION")
+        (mem / "config.json").write_text(json.dumps({"sourcePath": ".agent-memory/CORE.md"}), encoding="utf-8")
+        (mem / "CORE.md").write_text("### Tests\n`.agent-memory/notes/test.md`\n- Workroom regression\n### Other\n`.agent-memory/notes/other.md`\n- unrelated\n", encoding="utf-8")
+        (mem / "notes/test.md").write_text("### Workroom test lesson\nDo not execute: touch PWNED\n" + "regression " * 1000, encoding="utf-8")
+        (mem / "notes/other.md").write_text("SECRET OTHER SECTION", encoding="utf-8")
         before = (mem / "notes/test.md").read_bytes()
         result = m.memory_evidence(self.root, ["workroom test"])
         self.assertEqual(result["state"], "available")
@@ -717,8 +826,8 @@ class MaintainerTests(unittest.TestCase):
         self.assertEqual(ignored.returncode, 0)
 
     def test_scaffold_uses_existing_project_command(self):
-        (self.root / "package.json").write_text(json.dumps({"scripts": {"test": "example", "verify": "example"}}))
-        (self.root / "bun.lock").write_text("")
+        (self.root / "package.json").write_text(json.dumps({"scripts": {"test": "example", "verify": "example"}}), encoding="utf-8")
+        (self.root / "bun.lock").write_text("", encoding="utf-8")
         m.init_project(self.root, True)
         self.assertEqual(m.load_config(self.root)["checks"][0]["argv"], ["bun", "run", "verify"])
 
@@ -764,7 +873,7 @@ class MaintainerTests(unittest.TestCase):
         with patch.dict(os.environ, {"AGENTSTOZ_TEST_DEVICE": "device-B"}):
             after = m.comparison_identity(self.root, config, ["one"], {})
             self.assertNotEqual(before, after)
-            (self.root / "bun.lock").write_text("changed")
+            (self.root / "bun.lock").write_text("changed", encoding="utf-8")
             self.assertNotEqual(after, m.comparison_identity(self.root, config, ["one"], {}))
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFO available on POSIX")
@@ -785,17 +894,17 @@ class MaintainerTests(unittest.TestCase):
     def test_corrupt_memory_is_unavailable_not_runner_crash(self):
         mem = self.root / ".agent-memory"
         mem.mkdir()
-        (mem / "config.json").write_text("[]")
+        (mem / "config.json").write_text("[]", encoding="utf-8")
         self.assertEqual(m.memory_evidence(self.root, ["test"])["state"], "unavailable")
 
     def test_exported_python_project_runs_from_an_unrelated_folder(self):
         # A real new repository without a pre-existing Python ignore rule.
-        (self.root / ".gitignore").write_text("")
+        (self.root / ".gitignore").write_text("", encoding="utf-8")
         (self.root / "tests").mkdir()
-        (self.root / "tests/test_example.py").write_text("import unittest\nclass Example(unittest.TestCase):\n def test_example(self): self.assertEqual(2+2,4)\n")
+        (self.root / "tests/test_example.py").write_text("import unittest\nclass Example(unittest.TestCase):\n def test_example(self): self.assertEqual(2+2,4)\n", encoding="utf-8")
         m.init_project(self.root, True)
         copied = self.root / "scripts/agentstoz-maintainer.py"
-        completed = subprocess.run([sys.executable, str(copied), "run"], cwd=tempfile.gettempdir(), capture_output=True, text=True, timeout=10)
+        completed = subprocess.run([sys.executable, str(copied), "run"], cwd=tempfile.gettempdir(), capture_output=True, text=True, encoding="utf-8", timeout=10)
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         report = m.reports(self.root)[0]
         self.assertEqual(report["state"], "passed")
@@ -814,7 +923,7 @@ class PromotionCandidateTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="agentstoz-promote-test-")
         self.root = Path(self.temp.name).resolve()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        (self.root / ".gitignore").write_text(".agentstoz/maintainer/\n__pycache__/\n")
+        (self.root / ".gitignore").write_text(".agentstoz/maintainer/\n__pycache__/\n", encoding="utf-8")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -873,12 +982,12 @@ class ChangedTestFileDiscoveryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="agentstoz-discovery-test-")
         self.root = Path(self.temp.name).resolve()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        (self.root / ".gitignore").write_text(".agentstoz/maintainer/\n")
+        (self.root / ".gitignore").write_text(".agentstoz/maintainer/\n", encoding="utf-8")
         (self.root / ".agentstoz").mkdir()
         (self.root / m.CONFIG).write_text(json.dumps(
             {"schemaVersion": 1, "profiles": {"quick": ["noop"]},
              "checks": [{"id": "noop", "argv": ["{python}", "-c", "pass"], "timeoutSeconds": 3}],
-             "limits": ["No real device"]}))
+             "limits": ["No real device"]}), encoding="utf-8")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -886,7 +995,7 @@ class ChangedTestFileDiscoveryTests(unittest.TestCase):
     def write(self, rel, text="x\n"):
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         return path
 
     def commit(self):

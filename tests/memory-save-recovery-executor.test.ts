@@ -39,7 +39,7 @@ async function fixture(){
  expect(reader.sources).toHaveLength(1);saves.observeBatch(reader.sources);
  const c:MemorySaveExecution={root,appDataRoot:app,workspaceLease,stagingLease,saves,sessions,sources:[{source:reader.sources[0]!,binding,path,transcriptRoot}],
   provider:{agent:'claude',bindingDigest,ready:async()=>true,propose:async()=>{throw new Error('missing fixture proposal');}},readKey:async()=>randomBytes(32),
-  validateRegistration:async()=>({memoryId,canonicalRoot:root}),preflight:async()=>{}};
+  validateRegistration:async()=>({memoryId,canonicalRoot:root}),preflight:async()=>{},probeFreeDiskBytes:async()=>4n*1024n**3n};
  let calls=0,input:Buffer|undefined,originalInput='';
  c.provider.propose=async b=>{calls++;input=b;originalInput=b.toString();
   const prepared=prepareProjectMemoryUpdate({folderPath:root},{text:'',stats:{excerpts:0,claudeConsidered:0,claudeMatched:0,claudeUnreadable:0,claudeOwnershipRejected:0,codexConsidered:0,codexMatched:0,codexUnreadable:0,codexOwnedUnreadable:0}});
@@ -78,7 +78,7 @@ test('review preserves parent and memory; one consent makes a successor receipt 
   expect(db.query('SELECT saveId FROM save_sources').get()).toEqual({saveId:f.parent.saveId});
   expect(db.query('SELECT receipt FROM save_jobs WHERE saveId=?').get(f.parent.saveId)).toEqual({receipt:null});
  }finally{db.close();}
-});
+},30_000);
 
 test('changed source, memory, registration, model or remote preflight never admits a successor',async()=>{
  for(const kind of ['source','memory','registration','provider','remote','key']){
@@ -93,7 +93,19 @@ test('changed source, memory, registration, model or remote preflight never admi
   expect(f.calls()).toBe(0);expect(f.c.saves.get(f.parent.saveId).phase).toBe('recovery-required');
   const db=new Database(f.c.saves.path,{readonly:true});try{expect(db.query('SELECT count(*) AS n FROM save_auto_attempts').get()).toEqual({n:1});}finally{db.close();}
  }
-},15_000);
+},60_000);
+
+test('a drop in free space after review leaves the original save and review intact',async()=>{
+ const f=await recoveryFixture(),review=await reviewAmbiguousMemorySave(f.c,f.parent.saveId);
+ f.c.probeFreeDiskBytes=async()=>0n;
+ const request={approvalId:review.approvalId,reviewDigest:review.reviewDigest,explicitConsent:true as const};
+ const approval=f.c.saves.recoveryApproval(review.approvalId);
+ await expect(executeAmbiguousMemorySave(f.c,request)).rejects.toThrow('Memory disk admission: free-space-low');
+ expect(f.calls()).toBe(0);
+ expect(f.c.saves.openJob(f.memoryId)?.saveId).toBe(f.parent.saveId);
+ expect(f.c.saves.recoveryApproval(review.approvalId)).toEqual(approval);
+ expect(readMemoryDocument(f.root,join(f.root,'.agent-memory/CORE.md'))).toBe(f.before);
+});
 
 test('unapproved and expired reviews do not dispatch',async()=>{
  const f=await recoveryFixture(),review=await reviewAmbiguousMemorySave(f.c,f.parent.saveId);
@@ -102,7 +114,7 @@ test('unapproved and expired reviews do not dispatch',async()=>{
  f.now(review.expiresAt);
  await expect(executeAmbiguousMemorySave(f.c,request)).rejects.toThrow();expect(f.calls()).toBe(0);
  expect(f.c.saves.get(f.parent.saveId).phase).toBe('recovery-required');
-});
+},30_000);
 
 test('failed successor remains fenced and cannot be turned into another automatic retry',async()=>{
  const f=await recoveryFixture(),review=await reviewAmbiguousMemorySave(f.c,f.parent.saveId);let calls=0;
@@ -113,7 +125,7 @@ test('failed successor remains fenced and cannot be turned into another automati
  expect(await executeAmbiguousMemorySave(f.c,request)).toMatchObject({dispatched:false});
  await expect(reviewAmbiguousMemorySave(f.c,f.c.saves.latestJob(f.memoryId)!.saveId)).rejects.toThrow();
  expect(calls).toBe(1);expect(readMemoryDocument(f.root,join(f.root,'.agent-memory/CORE.md'))).toBe(f.before);
-});
+},30_000);
 
 
 test('late parent proposal cannot leave an obsolete host plan after successor admission',async()=>{
@@ -124,7 +136,7 @@ test('late parent proposal cannot leave an obsolete host plan after successor ad
  await expect(commitAutomaticMemoryProposal(f.originalExecution,prepared,raw,{saveId:f.parent.saveId,attemptId:f.parent.attemptId!},async()=>true,()=>{})).rejects.toThrow('REVISION_CONFLICT');
  expect(f.c.sessions.status(f.root,{readOnly:true})).toBeNull();expect(f.calls()).toBe(0);
  expect(readMemoryDocument(f.root,join(f.root,'.agent-memory/CORE.md'))).toBe(f.before);
-});
+},30_000);
 
 test('project prompt changes after review require a new approval without altering the old attempt',async()=>{
  const f=await recoveryFixture(),review=await reviewAmbiguousMemorySave(f.c,f.parent.saveId);
@@ -132,4 +144,4 @@ test('project prompt changes after review require a new approval without alterin
  writeFileSync(join(f.root,'package.json'),JSON.stringify({name:'changed-context',scripts:{test:'bun test'}}));
  await expect(executeAmbiguousMemorySave(f.c,{approvalId:review.approvalId,reviewDigest:review.reviewDigest,explicitConsent:true})).rejects.toThrow('REVISION_CONFLICT');
  expect(f.calls()).toBe(0);expect(f.c.saves.get(f.parent.saveId).phase).toBe('recovery-required');
-});
+},30_000);

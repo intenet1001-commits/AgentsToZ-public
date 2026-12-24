@@ -13,6 +13,7 @@ export type AgentLaunchSurfaceKind =
   | 'orca-floating'
   | 'orca-worktree'
   | 'cmux'
+  | 'herdr'
   | 'tmux'
   | 'terminal';
 
@@ -42,6 +43,7 @@ export function resolveAgentLaunchSurface(input: AgentLaunchSurfaceInput): Agent
     return input.orcaLaunchMode === 'floating' ? 'orca-floating' : 'orca-worktree';
   }
   if (input.terminalApp === 'cmux') return 'cmux';
+  if (input.terminalApp === 'herdr') return 'herdr';
   if (input.terminalApp === 'wsl') return input.tmuxMode === false ? 'terminal' : 'tmux';
   if (input.terminalApp === 'iterm' || input.terminalApp === 'terminal') {
     return input.tmuxMode ? 'tmux' : 'terminal';
@@ -57,6 +59,8 @@ const SURFACE_REUSE: Record<AgentLaunchSurfaceKind, AgentLaunchReuse> = {
   'orca-worktree': 'always-new',
   // `cmux new-workspace` always creates a workspace.
   cmux: 'always-new',
+  // Herdr lists live agents with their folder (`agent list`); the same agent there is focused, not prompted again.
+  herdr: 'reuse-or-new',
   // `tmux new-session -d … || attach` is reuse by construction.
   tmux: 'reuse-or-new',
   // A bare terminal window has no session identity to come back to.
@@ -68,6 +72,7 @@ const SURFACE_NAME: Record<AgentLaunchSurfaceKind, string> = {
   'orca-floating': 'Orca 플로팅',
   'orca-worktree': 'Orca 워크트리 내부',
   cmux: 'cmux',
+  herdr: 'Herdr',
   tmux: 'tmux',
   terminal: '터미널',
 };

@@ -1,0 +1,3842 @@
+{
+  "schemaVersion": 1,
+  "measuredAt": "2026-12-05T15:54:39.483Z",
+  "environment": {
+    "machineModel": "Mac16,8",
+    "cpuModel": "Apple M4 Pro",
+    "cpuCount": 14,
+    "totalMemoryGiB": 24,
+    "os": "Darwin 25.6.0 (26.7)",
+    "bunVersion": "1.4.2",
+    "gitHead": "a201c60ff52fa83ed825b9cb74fb870b75bc7f92",
+    "gitDirty": false,
+    "loadavgStart": [
+      3.56,
+      3.35,
+      3.6
+    ],
+    "loadavgEnd": [
+      3.47,
+      3.34,
+      3.59
+    ]
+  },
+  "measurements": {
+    "remote.coldpath.active.restarted.rpc100.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 100ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc100.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        180,
+        180,
+        180
+      ],
+      "min": 180,
+      "median": 180,
+      "p90": 180,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 100ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.restarted.rpc100.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 100ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.restarted.rpc100.t-live": {
+      "unit": "ms",
+      "samples": [
+        5679.5,
+        5320,
+        6490
+      ],
+      "min": 5320,
+      "median": 5679.5,
+      "p90": 6490,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 100ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 5679.5ms · 최대 6490ms · t_projects 평균 2395.5ms · W 평균 814ms(최대 1260) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc200.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 200ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc200.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        172,
+        172,
+        172
+      ],
+      "min": 172,
+      "median": 172,
+      "p90": 172,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 200ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.restarted.rpc200.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 200ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.restarted.rpc200.t-live": {
+      "unit": "ms",
+      "samples": [
+        6916.5,
+        6500,
+        7660
+      ],
+      "min": 6500,
+      "median": 6916.5,
+      "p90": 7660,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 200ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 6916.5ms · 최대 7660ms · t_projects 평균 2603.5ms · W 평균 1100ms(최대 1715) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc300.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 300ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc300.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        163,
+        163,
+        163
+      ],
+      "min": 163,
+      "median": 163,
+      "p90": 163,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 300ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.restarted.rpc300.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 300ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.restarted.rpc300.t-live": {
+      "unit": "ms",
+      "samples": [
+        7940,
+        7690,
+        9040
+      ],
+      "min": 7690,
+      "median": 7940,
+      "p90": 9040,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 300ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 7940ms · 최대 9040ms · t_projects 평균 2809ms · W 평균 1447.3ms(최대 1985) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc400.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 400ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc400.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        155,
+        155,
+        155
+      ],
+      "min": 155,
+      "median": 155,
+      "p90": 155,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 400ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.restarted.rpc400.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 400ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.restarted.rpc400.t-live": {
+      "unit": "ms",
+      "samples": [
+        9225,
+        8870,
+        10210
+      ],
+      "min": 8870,
+      "median": 9225,
+      "p90": 10210,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 400ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 9225ms · 최대 10210ms · t_projects 평균 2992.5ms · W 평균 1406.8ms(최대 2455) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc500.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 500ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc500.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        146,
+        146,
+        146
+      ],
+      "min": 146,
+      "median": 146,
+      "p90": 146,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 500ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.restarted.rpc500.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 500ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.restarted.rpc500.t-live": {
+      "unit": "ms",
+      "samples": [
+        10557.8,
+        9850,
+        13320
+      ],
+      "min": 9850,
+      "median": 10557.8,
+      "p90": 13320,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 500ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 10557.8ms · 최대 13320ms · t_projects 평균 3162.5ms · W 평균 1710ms(최대 2620) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc600.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 600ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.restarted.rpc600.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        133,
+        133,
+        133
+      ],
+      "min": 133,
+      "median": 133,
+      "p90": 133,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 600ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.restarted.rpc600.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 600ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.restarted.rpc600.t-live": {
+      "unit": "ms",
+      "samples": [
+        11892.5,
+        10910,
+        15060
+      ],
+      "min": 10910,
+      "median": 11892.5,
+      "p90": 15060,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · Mac 재시작 뒤 · L 600ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 11892.5ms · 최대 15060ms · t_projects 평균 3396ms · W 평균 2041.5ms(최대 3155) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc100.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 100ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc100.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        176,
+        176,
+        176
+      ],
+      "min": 176,
+      "median": 176,
+      "p90": 176,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 100ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.rpc100.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 100ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.rpc100.t-live": {
+      "unit": "ms",
+      "samples": [
+        4182.5,
+        3840,
+        4910
+      ],
+      "min": 3840,
+      "median": 4182.5,
+      "p90": 4910,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 100ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 4182.5ms · 최대 4910ms · t_projects 평균 5598.5ms · W 평균 803ms(최대 1370) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc200.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 200ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc200.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        169,
+        169,
+        169
+      ],
+      "min": 169,
+      "median": 169,
+      "p90": 169,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 200ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.rpc200.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 200ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.rpc200.t-live": {
+      "unit": "ms",
+      "samples": [
+        4808.5,
+        4390,
+        5710
+      ],
+      "min": 4390,
+      "median": 4808.5,
+      "p90": 5710,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 200ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 4808.5ms · 최대 5710ms · t_projects 평균 6424ms · W 평균 862.8ms(최대 1575) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc300.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 300ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc300.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        162,
+        162,
+        162
+      ],
+      "min": 162,
+      "median": 162,
+      "p90": 162,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 300ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.rpc300.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 300ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.rpc300.t-live": {
+      "unit": "ms",
+      "samples": [
+        5271,
+        5110,
+        6550
+      ],
+      "min": 5110,
+      "median": 5271,
+      "p90": 6550,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 300ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 5271ms · 최대 6550ms · t_projects 평균 7173.5ms · W 평균 1194.5ms(최대 2110) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc400.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 400ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc400.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        155,
+        155,
+        155
+      ],
+      "min": 155,
+      "median": 155,
+      "p90": 155,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 400ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.rpc400.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 400ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.rpc400.t-live": {
+      "unit": "ms",
+      "samples": [
+        6026.5,
+        5700,
+        7170
+      ],
+      "min": 5700,
+      "median": 6026.5,
+      "p90": 7170,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 400ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 6026.5ms · 최대 7170ms · t_projects 평균 8324.5ms · W 평균 1385ms(최대 2320) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc500.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 500ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc500.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        144,
+        144,
+        144
+      ],
+      "min": 144,
+      "median": 144,
+      "p90": 144,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 500ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.rpc500.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 500ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.rpc500.t-live": {
+      "unit": "ms",
+      "samples": [
+        6971,
+        6380,
+        7990
+      ],
+      "min": 6380,
+      "median": 6971,
+      "p90": 7990,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 500ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 6971ms · 최대 7990ms · t_projects 평균 9929ms · W 평균 1901.3ms(최대 2780) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc600.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 600ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.active.rpc600.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        130,
+        130,
+        130
+      ],
+      "min": 130,
+      "median": 130,
+      "p90": 130,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 600ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.active.rpc600.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 600ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.active.rpc600.t-live": {
+      "unit": "ms",
+      "samples": [
+        7455,
+        7080,
+        8770
+      ],
+      "min": 7080,
+      "median": 7455,
+      "p90": 8770,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). active · L 600ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 7455ms · 최대 8770ms · t_projects 평균 10840.5ms · W 평균 1988ms(최대 3020) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc100.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        3,
+        3,
+        3
+      ],
+      "min": 3,
+      "median": 3,
+      "p90": 3,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 100ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc100.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        181,
+        181,
+        181
+      ],
+      "min": 181,
+      "median": 181,
+      "p90": 181,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 100ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.restarted.rpc100.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 100ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.restarted.rpc100.t-live": {
+      "unit": "ms",
+      "samples": [
+        11521,
+        11110,
+        19890
+      ],
+      "min": 11110,
+      "median": 11521,
+      "p90": 19890,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 100ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 11521ms · 최대 19890ms · t_projects 평균 8412ms · W 평균 5341.5ms(최대 12295) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc200.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        3,
+        3,
+        3
+      ],
+      "min": 3,
+      "median": 3,
+      "p90": 3,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 200ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc200.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        172,
+        172,
+        172
+      ],
+      "min": 172,
+      "median": 172,
+      "p90": 172,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 200ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.restarted.rpc200.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 200ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.restarted.rpc200.t-live": {
+      "unit": "ms",
+      "samples": [
+        12615,
+        12870,
+        18000
+      ],
+      "min": 12615,
+      "median": 12870,
+      "p90": 18000,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 200ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 12615ms · 최대 18000ms · t_projects 평균 8414ms · W 평균 5095.3ms(최대 10520) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc300.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        3,
+        3,
+        3
+      ],
+      "min": 3,
+      "median": 3,
+      "p90": 3,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 300ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc300.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        164,
+        164,
+        164
+      ],
+      "min": 164,
+      "median": 164,
+      "p90": 164,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 300ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.restarted.rpc300.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 300ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.restarted.rpc300.t-live": {
+      "unit": "ms",
+      "samples": [
+        15112,
+        14920,
+        20400
+      ],
+      "min": 14920,
+      "median": 15112,
+      "p90": 20400,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 300ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 15112ms · 최대 20400ms · t_projects 평균 9537ms · W 평균 6160.5ms(최대 11865) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc400.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        3,
+        3,
+        3
+      ],
+      "min": 3,
+      "median": 3,
+      "p90": 3,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 400ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc400.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        159,
+        159,
+        159
+      ],
+      "min": 159,
+      "median": 159,
+      "p90": 159,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 400ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.restarted.rpc400.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 400ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.restarted.rpc400.t-live": {
+      "unit": "ms",
+      "samples": [
+        16276.5,
+        16650,
+        23470
+      ],
+      "min": 16276.5,
+      "median": 16650,
+      "p90": 23470,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 400ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 16276.5ms · 최대 23470ms · t_projects 평균 9532.5ms · W 평균 5632.5ms(최대 11805) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc500.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        3,
+        3,
+        3
+      ],
+      "min": 3,
+      "median": 3,
+      "p90": 3,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 500ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc500.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        143,
+        143,
+        143
+      ],
+      "min": 143,
+      "median": 143,
+      "p90": 143,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 500ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.restarted.rpc500.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 500ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.restarted.rpc500.t-live": {
+      "unit": "ms",
+      "samples": [
+        17458.8,
+        16070,
+        23430
+      ],
+      "min": 16070,
+      "median": 17458.8,
+      "p90": 23430,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 500ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 17458.8ms · 최대 23430ms · t_projects 평균 9314ms · W 평균 5364.3ms(최대 12085) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc600.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        7,
+        7,
+        7
+      ],
+      "min": 7,
+      "median": 7,
+      "p90": 7,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 600ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.restarted.rpc600.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        132,
+        132,
+        132
+      ],
+      "min": 132,
+      "median": 132,
+      "p90": 132,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 600ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.restarted.rpc600.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 600ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.restarted.rpc600.t-live": {
+      "unit": "ms",
+      "samples": [
+        21699.5,
+        20920,
+        47490
+      ],
+      "min": 20920,
+      "median": 21699.5,
+      "p90": 47490,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · Mac 재시작 뒤 · L 600ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 21699.5ms · 최대 47490ms · t_projects 평균 11149.5ms · W 평균 6851.8ms(최대 12785) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc100.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 100ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc100.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        178,
+        178,
+        178
+      ],
+      "min": 178,
+      "median": 178,
+      "p90": 178,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 100ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.rpc100.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 100ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.rpc100.t-live": {
+      "unit": "ms",
+      "samples": [
+        9075,
+        8190,
+        15850
+      ],
+      "min": 8190,
+      "median": 9075,
+      "p90": 15850,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 100ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 9075ms · 최대 15850ms · t_projects 평균 10488.5ms · W 평균 5732ms(최대 12275) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc200.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 200ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc200.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        173,
+        173,
+        173
+      ],
+      "min": 173,
+      "median": 173,
+      "p90": 173,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 200ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.rpc200.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 200ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.rpc200.t-live": {
+      "unit": "ms",
+      "samples": [
+        9762,
+        9260,
+        15250
+      ],
+      "min": 9260,
+      "median": 9762,
+      "p90": 15250,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 200ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 9762ms · 최대 15250ms · t_projects 평균 11621ms · W 평균 6194ms(최대 11530) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc300.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 300ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc300.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        162,
+        162,
+        162
+      ],
+      "min": 162,
+      "median": 162,
+      "p90": 162,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 300ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.rpc300.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 300ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.rpc300.t-live": {
+      "unit": "ms",
+      "samples": [
+        10547.5,
+        10160,
+        17070
+      ],
+      "min": 10160,
+      "median": 10547.5,
+      "p90": 17070,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 300ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 10547.5ms · 최대 17070ms · t_projects 평균 12808ms · W 평균 6583ms(최대 12685) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc400.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 400ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc400.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        155,
+        155,
+        155
+      ],
+      "min": 155,
+      "median": 155,
+      "p90": 155,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 400ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.rpc400.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 400ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.rpc400.t-live": {
+      "unit": "ms",
+      "samples": [
+        11207,
+        11290,
+        16690
+      ],
+      "min": 11207,
+      "median": 11290,
+      "p90": 16690,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 400ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 11207ms · 최대 16690ms · t_projects 평균 14124.5ms · W 평균 6870.3ms(최대 12395) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc500.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 500ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc500.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        141,
+        141,
+        141
+      ],
+      "min": 141,
+      "median": 141,
+      "p90": 141,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 500ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.rpc500.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 500ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.rpc500.t-live": {
+      "unit": "ms",
+      "samples": [
+        11872.5,
+        11000,
+        18280
+      ],
+      "min": 11000,
+      "median": 11872.5,
+      "p90": 18280,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 500ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 11872.5ms · 최대 18280ms · t_projects 평균 15090ms · W 평균 7210ms(최대 13365) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc600.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 600ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.dormant.rpc600.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        130,
+        130,
+        130
+      ],
+      "min": 130,
+      "median": 130,
+      "p90": 130,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 600ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.dormant.rpc600.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 600ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.dormant.rpc600.t-live": {
+      "unit": "ms",
+      "samples": [
+        11118,
+        11490,
+        17870
+      ],
+      "min": 11118,
+      "median": 11490,
+      "p90": 17870,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). dormant · L 600ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 11118ms · 최대 17870ms · t_projects 평균 15011.5ms · W 평균 6132.5ms(최대 12385) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc100.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 100ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc100.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        179,
+        179,
+        179
+      ],
+      "min": 179,
+      "median": 179,
+      "p90": 179,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 100ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.restarted.rpc100.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 100ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.restarted.rpc100.t-live": {
+      "unit": "ms",
+      "samples": [
+        7848.5,
+        8530,
+        10960
+      ],
+      "min": 7848.5,
+      "median": 8530,
+      "p90": 10960,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 100ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 7848.5ms · 최대 10960ms · t_projects 평균 2402ms · W 평균 3070ms(최대 5220) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc200.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 200ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc200.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        172,
+        172,
+        172
+      ],
+      "min": 172,
+      "median": 172,
+      "p90": 172,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 200ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.restarted.rpc200.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 200ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.restarted.rpc200.t-live": {
+      "unit": "ms",
+      "samples": [
+        8538,
+        7710,
+        11430
+      ],
+      "min": 7710,
+      "median": 8538,
+      "p90": 11430,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 200ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 8538ms · 최대 11430ms · t_projects 평균 2603ms · W 평균 2642.5ms(최대 5170) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc300.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 300ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc300.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        164,
+        164,
+        164
+      ],
+      "min": 164,
+      "median": 164,
+      "p90": 164,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 300ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.restarted.rpc300.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 300ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.restarted.rpc300.t-live": {
+      "unit": "ms",
+      "samples": [
+        9941.5,
+        8980,
+        11960
+      ],
+      "min": 8980,
+      "median": 9941.5,
+      "p90": 11960,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 300ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 9941.5ms · 최대 11960ms · t_projects 평균 2790ms · W 평균 3245.8ms(최대 5815) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc400.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 400ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc400.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        157,
+        157,
+        157
+      ],
+      "min": 157,
+      "median": 157,
+      "p90": 157,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 400ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.restarted.rpc400.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 400ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.restarted.rpc400.t-live": {
+      "unit": "ms",
+      "samples": [
+        11230.5,
+        10750,
+        14690
+      ],
+      "min": 10750,
+      "median": 11230.5,
+      "p90": 14690,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 400ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 11230.5ms · 최대 14690ms · t_projects 평균 2994ms · W 평균 3663ms(최대 6475) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc500.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 500ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc500.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        145,
+        145,
+        145
+      ],
+      "min": 145,
+      "median": 145,
+      "p90": 145,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 500ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.restarted.rpc500.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 500ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.restarted.rpc500.t-live": {
+      "unit": "ms",
+      "samples": [
+        13222,
+        13220,
+        16970
+      ],
+      "min": 13220,
+      "median": 13222,
+      "p90": 16970,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 500ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 13222ms · 최대 16970ms · t_projects 평균 3148.5ms · W 평균 3734.5ms(최대 6770) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc600.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        2,
+        2,
+        2
+      ],
+      "min": 2,
+      "median": 2,
+      "p90": 2,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 600ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.restarted.rpc600.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        132,
+        132,
+        132
+      ],
+      "min": 132,
+      "median": 132,
+      "p90": 132,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 600ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.restarted.rpc600.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 600ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.restarted.rpc600.t-live": {
+      "unit": "ms",
+      "samples": [
+        13766.8,
+        13275,
+        17950
+      ],
+      "min": 13275,
+      "median": 13766.8,
+      "p90": 17950,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · Mac 재시작 뒤 · L 600ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 13766.8ms · 최대 17950ms · t_projects 평균 3350.5ms · W 평균 3722.5ms(최대 6935) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc100.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 100ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc100.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        178,
+        178,
+        178
+      ],
+      "min": 178,
+      "median": 178,
+      "p90": 178,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 100ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.rpc100.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 100ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.rpc100.t-live": {
+      "unit": "ms",
+      "samples": [
+        6003,
+        5980,
+        8260
+      ],
+      "min": 5980,
+      "median": 6003,
+      "p90": 8260,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 100ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 6003ms · 최대 8260ms · t_projects 평균 7388.5ms · W 평균 2625ms(최대 5290) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc200.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 200ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc200.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        170,
+        170,
+        170
+      ],
+      "min": 170,
+      "median": 170,
+      "p90": 170,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 200ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.rpc200.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 200ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.rpc200.t-live": {
+      "unit": "ms",
+      "samples": [
+        6371,
+        6760,
+        9190
+      ],
+      "min": 6371,
+      "median": 6760,
+      "p90": 9190,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 200ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 6371ms · 최대 9190ms · t_projects 평균 8224ms · W 평균 2653.8ms(최대 5450) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc300.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 300ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc300.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        162,
+        162,
+        162
+      ],
+      "min": 162,
+      "median": 162,
+      "p90": 162,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 300ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.rpc300.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 300ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.rpc300.t-live": {
+      "unit": "ms",
+      "samples": [
+        7407.5,
+        7550,
+        10150
+      ],
+      "min": 7407.5,
+      "median": 7550,
+      "p90": 10150,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 300ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 7407.5ms · 최대 10150ms · t_projects 평균 9711.5ms · W 평균 3202.3ms(최대 5770) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc400.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 400ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc400.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        155,
+        155,
+        155
+      ],
+      "min": 155,
+      "median": 155,
+      "p90": 155,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 400ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.rpc400.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 400ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.rpc400.t-live": {
+      "unit": "ms",
+      "samples": [
+        7538.5,
+        7020,
+        10950
+      ],
+      "min": 7020,
+      "median": 7538.5,
+      "p90": 10950,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 400ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 7538.5ms · 최대 10950ms · t_projects 평균 10176ms · W 평균 3020.5ms(최대 6025) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc500.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 500ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc500.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        144,
+        144,
+        144
+      ],
+      "min": 144,
+      "median": 144,
+      "p90": 144,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 500ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.rpc500.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 500ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.rpc500.t-live": {
+      "unit": "ms",
+      "samples": [
+        9136,
+        9180,
+        10880
+      ],
+      "min": 9136,
+      "median": 9180,
+      "p90": 10880,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 500ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 9136ms · 최대 10880ms · t_projects 평균 12512ms · W 평균 4111ms(최대 6625) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc600.critical-exchanges": {
+      "unit": "count",
+      "samples": [
+        1,
+        1,
+        1
+      ],
+      "min": 1,
+      "median": 1,
+      "p90": 1,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 600ms: t_live까지 끝난 휴대폰 요청 수(직렬 레인, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "remote.coldpath.idle.rpc600.phone-rpc-per-open": {
+      "unit": "count",
+      "samples": [
+        131,
+        131,
+        131
+      ],
+      "min": 131,
+      "median": 131,
+      "p90": 131,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 600ms: 한 번 열 때(120초) 휴대폰 RPC 수(status·receive·send·ack, 위상 중 최대).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 10
+    },
+    "remote.coldpath.idle.rpc600.stalled-opens": {
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0
+      ],
+      "min": 0,
+      "median": 0,
+      "p90": 0,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 600ms: 120초 안에 「에이전트」가 살아나지 않은 위상 수(0쪽을 다시 묻는 길이 없어 멈춘 열기).",
+      "reproducible": true,
+      "notes": "",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      },
+      "regressionFloor": 1
+    },
+    "remote.coldpath.idle.rpc600.t-live": {
+      "unit": "ms",
+      "samples": [
+        8939.5,
+        8450,
+        11680
+      ],
+      "min": 8450,
+      "median": 8939.5,
+      "p90": 11680,
+      "method": "scripts/perf/remote-cold-path.ts: 실제 RemoteControlRelayController + 실제 RemoteControlInternetAgent(가상 시계, 박자·dormant 분할 그대로) + 메모리 릴레이(SQL과 같은 도장 규칙) + 포털 냉시작 읽기 모형. 앱 아이콘 = 0, 부팅 2.2초, agents.list 처리 0.25초. 표본 = 위상 0..19초(1초 간격). idle · L 600ms: 앱 아이콘부터 「에이전트」 agents.list 답까지(가상 시각).",
+      "reproducible": false,
+      "notes": "평균 8939.5ms · 최대 11680ms · t_projects 평균 12929.5ms · W 평균 3680ms(최대 6360) · 실패 0",
+      "loadavg": {
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  }
+}

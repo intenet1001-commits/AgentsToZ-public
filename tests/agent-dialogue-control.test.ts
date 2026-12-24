@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test';
-import {createCommunityControlExecutor,communityControlDetachable,communityControlPollDelay,COMMUNITY_CONTROL_ACTIVE_POLL_MS,COMMUNITY_CONTROL_IDLE_POLL_MS} from '../src/agentDialogueControl';
+import {createCommunityControlExecutor,communityControlDetachable,communityControlPollDelay,communityControlSegmentLabel,communityControlSegmentLine,CommunityControlArrivals,COMMUNITY_CONTROL_ACTIVE_POLL_MS,COMMUNITY_CONTROL_ARRIVALS_LIMIT,COMMUNITY_CONTROL_IDLE_POLL_MS} from '../src/agentDialogueControl';
 import {AGENT_DIALOGUE_CONTROL_DETACHED} from '../src/agentDialogueHost';
 import {COMPUTER_USE_REMOTE_ERRORS} from '../src/computerUseRemoteProtocol';
 import {communityDeviceLabel} from '../src/workroomDeviceLabel';
@@ -67,6 +67,29 @@ test('the 「기기」 row lays out as a row, not as a stretched column', async(
 });
 
 import {createCommunityControlExecutor as executorForPrivilegeTest} from '../src/agentDialogueControl';
+test('Windows project and terminal requests require its signed runtime and explicitly confirm readiness', async () => {
+  let ready=false;
+  const operations:string[]=[];
+  const run=executorForPrivilegeTest({
+    windowsWorkroomReady:()=>ready,
+    projects:async()=>{operations.push('projects');return {projects:[],deviceName:'Windows',opsTargetId:null};},
+    terminal:async(body)=>{operations.push(String(body.operation));return {sessions:[]};},
+    workspace:async()=>({}),opsRequest:async()=>({state:'queued'}),
+  });
+  const sender={deviceId:'sender',endpointId:'11111111-2222-4333-8444-555555555555',name:'sender'};
+  await expect(run({kind:'projects'})).rejects.toThrow('서명된 커뮤니티 연결과 워크룸 실행 환경');
+  await expect(run({kind:'terminal',body:{operation:'list'}})).rejects.toThrow('서명된 커뮤니티 연결과 워크룸 실행 환경');
+  expect(operations).toEqual([]);
+  expect(await run({kind:'ops-request'},sender)).toEqual({receipt:{state:'queued'}});
+  ready=true;
+  expect(await run({kind:'projects'})).toMatchObject({windowsWorkroomReady:true});
+  expect(await run({kind:'terminal',body:{operation:'list'}})).toEqual({result:{sessions:[]}});
+  await expect(run({kind:'terminal',body:{operation:'start',bypassPermissions:true}})).rejects.toThrow('권한 우회');
+  ready=false;
+  await expect(run({kind:'terminal',body:{operation:'input'}})).rejects.toThrow('서명된 커뮤니티 연결과 워크룸 실행 환경');
+  expect(operations).toEqual(['projects','list']);
+});
+
 test('a request from another device cannot start a bypassed or resumed session', async () => {
   const seen: unknown[] = [];
   const run = executorForPrivilegeTest({terminal: async body => { seen.push(body); return {}; }, workspace: async () => ({}), projects: async () => ({projects: [], opsTargetId: null, deviceName: 'x'})});
@@ -168,4 +191,110 @@ test('a computer-use row goes to the receiving host with the mailbox\'s sender a
   await expect(run({kind: 'computer-use-x'}, from, 'c5')).rejects.toThrow('지원하지 않는 기기 제어 요청입니다.');
   expect(terminalCalls).toEqual(['list']);
   expect(handed).toHaveLength(2);
+});
+
+import {communityControlInboxLog} from '../src/agentDialogueControl';
+test('the control inbox says once, in the normal log, why this Mac takes no other Mac\'s request', () => {
+  // A normal start is quiet; a poll skipped while another runs changes nothing.
+  expect(communityControlInboxLog(null, {state: 'inside', failed: []})).toEqual({key: 'inside:', line: null});
+  expect(communityControlInboxLog('inside:', {state: 'unknown', failed: []})).toEqual({key: 'inside:', line: null});
+  expect(communityControlInboxLog(null, {state: 'unknown', failed: []})).toEqual({key: null, line: null});
+  const outside = communityControlInboxLog('inside:', {state: 'outside', failed: []});
+  expect(outside.line).toContain('커뮤니티 방 안에 없어');
+  // Said once, not every three seconds.
+  expect(communityControlInboxLog(outside.key, {state: 'outside', failed: []}).line).toBeNull();
+  expect(communityControlInboxLog(null, {state: 'off', failed: []}).line).toContain('대화 끝점이 꺼져');
+  expect(communityControlInboxLog('outside:', {state: 'inside', failed: []}).line).toBe('[AgentDialogue] 제어 우편함: 다른 Mac의 요청을 다시 받습니다');
+  expect(communityControlInboxLog('inside:', {state: 'inside', failed: ['agent']}).line).toContain('agent 우편함은 읽지 못했습니다');
+  // Keyed on the code: a changing message does not repeat the line; a long one is cut to one line.
+  const failed = communityControlInboxLog('inside:', {error: 'AGENT_DIALOGUE_RPC_FAILED', message: 'first\n' + 'x'.repeat(400)});
+  expect(failed.key).toBe('error:AGENT_DIALOGUE_RPC_FAILED');
+  expect(failed.line).not.toContain('\n');
+  expect(failed.line!.length).toBeLessThan(260);
+  expect(communityControlInboxLog(failed.key, {error: 'AGENT_DIALOGUE_RPC_FAILED', message: 'second'}).line).toBeNull();
+  // A Mac reading only the database mailbox is said even at start: relay senders never reach it, yet it stays listed.
+  const database = communityControlInboxLog(null, {state: 'inside', failed: [], via: 'database'});
+  expect(database.line).toContain('Control 연결 없이');
+  expect(communityControlInboxLog(database.key, {state: 'inside', failed: [], via: 'database'}).line).toBeNull();
+  expect(communityControlInboxLog(null, {state: 'inside', failed: [], via: 'relay'}).line).toBeNull();
+});
+
+// Tailscale design C5 (DESIGN §4.2-5): how long each stretch took, for the requests a person waits on, without content.
+test('only requests a person waits on get a timing line, named by a fixed label', () => {
+  expect(communityControlSegmentLabel({kind:'terminal',body:{operation:'start',targetId:'p'}})).toBe('terminal.start');
+  expect(communityControlSegmentLabel({kind:'terminal',body:{operation:'submission'}})).toBe('terminal.submission');
+  expect(communityControlSegmentLabel({kind:'ops-request',operation:'submit',requestId:'r',text:'비밀 작업 내용'})).toBe('ops-request.submit');
+  expect(communityControlSegmentLabel({kind:'tester-shard'})).toBe('tester-shard');
+  for(const quiet of [{kind:'terminal',body:{operation:'read'}},{kind:'terminal',body:{operation:'list'}},{kind:'terminal',body:{operation:'resize'}},
+    {kind:'terminal',body:{operation:'workspace'}},{kind:'terminal',body:{operation:'start'},bg:1},{kind:'ops-request',operation:'status'},
+    {kind:'computer-use',op:'call'},{kind:'projects'},{kind:'terminal',body:{operation:'start\n[AgentDialogue] 가짜 줄'}},{kind:'terminal',body:null},{kind:'unknown'}])
+    expect(communityControlSegmentLabel(quiet as Record<string,unknown>)).toBeNull();
+});
+
+test('the timing line names the route and each stretch, never the request, device or ID', () => {
+  const line=communityControlSegmentLine('terminal.input',{route:'direct',sentAgoMs:41.6,seenAt:1_000},1_012.4,1_830);
+  expect(line).toBe('[AgentDialogue] 제어 구간 terminal.input (direct): 보냄→받음 42ms(두 기기 시계) · 받음→꺼냄 12ms · 꺼냄→실행 끝 818ms');
+  expect(communityControlSegmentLine('ops-request.submit',{route:'relay',sentAgoMs:-15,seenAt:0},600,601)).toContain('보냄→받음 -15ms');
+});
+
+test('arrival times wait for the poll to take their row, and never grow without bound', () => {
+  const arrivals=new CommunityControlArrivals();
+  arrivals.note({controlId:'c1',route:'relay',sentAgoMs:20},5);
+  expect(arrivals.take('c1')).toEqual({route:'relay',sentAgoMs:20,seenAt:5});
+  expect(arrivals.take('c1')).toBeUndefined();
+  for(let i=0;i<COMMUNITY_CONTROL_ARRIVALS_LIMIT+10;i++)arrivals.note({controlId:`r${i}`,route:'relay',sentAgoMs:1},i);
+  expect(arrivals.size).toBe(COMMUNITY_CONTROL_ARRIVALS_LIMIT);
+  expect(arrivals.take('r0')).toBeUndefined();
+  expect(arrivals.take(`r${COMMUNITY_CONTROL_ARRIVALS_LIMIT+9}`)?.seenAt).toBe(COMMUNITY_CONTROL_ARRIVALS_LIMIT+9);
+});
+
+import {COMMUNITY_CONTROL_FEATURE_OFF_ERROR,COMMUNITY_CONTROL_KINDS,COMMUNITY_CONTROL_UNKNOWN_KIND_ERROR} from '../src/agentDialogueControl';
+import {OPS_REQUEST_LEGACY_UNSUPPORTED_MESSAGE} from '../src/opsRequestProtocol';
+// Tailscale design C7 (review 2-18): a kind this Mac knows but turned off is not answered like a kind it has never heard of.
+test('an unknown kind reads as an older Mac, a turned-off kind as off, an allowed kind runs', async () => {
+  const off = new Set<string>(['tester-shard']);
+  const calls: string[] = [];
+  const asked: string[] = [];
+  const from = {deviceId: '11111111-1111-4111-8111-111111111111', name: '1호', endpointId: '22222222-2222-4222-8222-222222222222'};
+  const run = createCommunityControlExecutor({
+    terminal: async body => {calls.push('terminal:' + String(body.operation)); return {sessions: []};},
+    workspace: async () => ({ok: true}),
+    projects: async () => ({projects: [], opsTargetId: null, deviceName: '3호'}),
+    testerShard: async () => {calls.push('tester-shard'); return {state: 'queued'};},
+    computerUse: async () => {calls.push('computer-use'); return {v: 1};},
+    featureOff: kind => {asked.push(kind); return off.has(kind);},
+  });
+  // Unknown: the exact sentence every sender reads as «update that Mac»; the off switch is not even asked.
+  for (const kind of ['device-status', 'shell', 'team', ''])
+    await expect(run({kind}, from, 'c1')).rejects.toThrow(COMMUNITY_CONTROL_UNKNOWN_KIND_ERROR);
+  await expect(run({body: {}}, from, 'c1')).rejects.toThrow(COMMUNITY_CONTROL_UNKNOWN_KIND_ERROR);
+  expect(asked).toEqual([]);
+  // Turned off here: its own sentence, nothing runs.
+  await expect(run({kind: 'tester-shard', operation: 'submit'}, from, 'c2')).rejects.toThrow(COMMUNITY_CONTROL_FEATURE_OFF_ERROR);
+  expect(COMMUNITY_CONTROL_FEATURE_OFF_ERROR).not.toBe(COMMUNITY_CONTROL_UNKNOWN_KIND_ERROR);
+  // Allowed: runs as before.
+  expect(await run({kind: 'terminal', body: {operation: 'list'}}, from, 'c3')).toEqual({result: {sessions: []}});
+  // Turning a kind on again is read on the next row, not cached.
+  off.delete('tester-shard');
+  expect(await run({kind: 'tester-shard', operation: 'submit'}, from, 'c4')).toEqual({receipt: {state: 'queued'}});
+  // Computer use keeps its own protocol's refusals: the switch is never asked for it.
+  expect(await run({kind: 'computer-use', op: 'hello'}, from, 'c5')).toEqual({v: 1});
+  expect(asked).toEqual(['tester-shard', 'terminal', 'tester-shard']);
+  expect(calls).toEqual(['terminal:list', 'tester-shard', 'computer-use']);
+  // Bypass and resume are still refused with every feature on.
+  await expect(run({kind: 'terminal', body: {operation: 'start', bypassPermissions: true}}, from, 'c6')).rejects.toThrow('권한 우회나 다시 시작');
+  await expect(run({kind: 'terminal', body: {operation: 'start', resumeFrom: 'x'}}, from, 'c7')).rejects.toThrow('권한 우회나 다시 시작');
+  expect(calls).toHaveLength(3);
+});
+
+test('an off switch that fails counts as off, and every known kind is one the executor actually handles', async () => {
+  const run = createCommunityControlExecutor({
+    terminal: async () => ({sessions: []}), workspace: async () => ({}), projects: async () => ({projects: [], opsTargetId: null, deviceName: '3호'}),
+    featureOff: () => {throw new Error('settings unreadable');},
+  });
+  await expect(run({kind: 'terminal', body: {operation: 'list'}})).rejects.toThrow(COMMUNITY_CONTROL_FEATURE_OFF_ERROR);
+  expect([...COMMUNITY_CONTROL_KINDS].sort()).toEqual(['computer-use', 'ios-automation-remote', 'ops-request', 'projects', 'terminal', 'tester-shard', 'workroom-peer-approval']);
+  // The senders match the receiver's sentence by value; they now share one constant.
+  expect(OPS_REQUEST_LEGACY_UNSUPPORTED_MESSAGE).toBe(COMMUNITY_CONTROL_UNKNOWN_KIND_ERROR);
+  expect(COMMUNITY_CONTROL_UNKNOWN_KIND_ERROR).toBe('지원하지 않는 기기 제어 요청입니다.');
 });

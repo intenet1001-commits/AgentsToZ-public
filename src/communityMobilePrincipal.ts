@@ -6,8 +6,10 @@ export interface CommunityMobileAuthority {origin:string;issuerPublicKey:string;
 export const COMMUNITY_MOBILE_CAPABILITY_ORDER=['screen.view','screen.control','screen.receive.view','screen.receive.control',
   'agent.communicate','teams.run','computer-use.agent-settings','computer-use.browser','screen.desktop-trust','screen.owner-delegation'] as const;
 export type CommunityMobileCapability=typeof COMMUNITY_MOBILE_CAPABILITY_ORDER[number];
+export const COMMUNITY_MACOS_OWNER_PRESENCE_POLICY='macos-owner-presence-v1' as const;
 export interface CommunityDeviceAuthorizationBody {
-  version:1;communityId:string;profileId:string;enrollmentId:string;deviceId:string;deviceKind:'desktop'|'mobile';name:string;
+  version:1|2;authenticationPolicy?:typeof COMMUNITY_MACOS_OWNER_PRESENCE_POLICY;
+  communityId:string;profileId:string;enrollmentId:string;deviceId:string;deviceKind:'desktop'|'mobile';name:string;
   hostPublicKey:string;publicKey:string;biometricPublicKey:string;controlKey:string|null;agentDeviceId:string|null;
   capabilities:readonly CommunityMobileCapability[];revision:number;keyEpoch:number;issuedAt:number;expiresAt:number;
 }
@@ -102,10 +104,14 @@ function expectation(value:CommunityDeviceAuthorizationExpectation):void {
 /** An issuer credential is immutable and branded; a class prototype or a caller Boolean cannot create authority. */
 export class CommunityDeviceAuthorization {
   readonly policyDigest:string;readonly receiptOwnerHash:string;
+  /** Compatibility wire name only: a V2 desktop proves the explicit OS owner-verification policy. */
+  get ownerVerificationKey():string{return this.body.biometricPublicKey;}
   private constructor(token:typeof TOKEN,readonly body:Readonly<CommunityDeviceAuthorizationBody>,readonly envelope:Readonly<CommunityAccessEnvelope>,readonly authority:Readonly<CommunityMobileAuthority>){
     if(token!==TOKEN)fail('UNVERIFIED_PRINCIPAL');
     const b=body;
-    this.policyDigest=digest('',[b.version,b.communityId,b.profileId,b.enrollmentId,b.deviceId,b.agentDeviceId,b.deviceKind,b.name,b.hostPublicKey,b.publicKey,b.biometricPublicKey,b.controlKey,b.capabilities,b.revision,b.keyEpoch]);
+    const policyValues:unknown[]=[b.version,b.communityId,b.profileId,b.enrollmentId,b.deviceId,b.agentDeviceId,b.deviceKind,b.name,b.hostPublicKey,b.publicKey,b.biometricPublicKey,b.controlKey,b.capabilities,b.revision,b.keyEpoch];
+    if(b.version===2)policyValues.push(b.authenticationPolicy);
+    this.policyDigest=digest('',policyValues);
     this.receiptOwnerHash=digest('agentstoz.community-mobile-control/receipt-owner/v2\0',[b.profileId,b.communityId,b.enrollmentId,b.deviceId,b.keyEpoch,b.publicKey]);
     knownAuthorizations.add(this);Object.freeze(this);
   }
@@ -121,8 +127,12 @@ export class CommunityDeviceAuthorization {
     const seenDevice=new Set<string>(),seenEnrollment=new Set<string>(),seenOperation=new Set<string>();
     let selected:Readonly<CommunityDeviceAuthorizationBody>|undefined;
     for(const raw of values){
-      const v=communityObject(raw,AUTH_KEYS);
-      if(v.version!==1||!['communityId','profileId','enrollmentId','deviceId'].every(k=>uuid(v[k]))||v.profileId!==a.profileId||v.communityId!==expected.communityId
+      // The legacy spelling remains on the wire; version 2's key proves the signed macOS owner policy,
+      // not that biometric authentication occurred. Missing/unknown policy and mobile version 2 stay closed.
+      const version=raw!==null&&typeof raw==='object'&&!Array.isArray(raw)?(raw as Record<string,unknown>).version:undefined;
+      const v=communityObject(raw,version===2?[...AUTH_KEYS,'authenticationPolicy']:AUTH_KEYS);
+      if(!(v.version===1||v.version===2&&v.deviceKind==='desktop'&&v.authenticationPolicy===COMMUNITY_MACOS_OWNER_PRESENCE_POLICY)
+        ||!['communityId','profileId','enrollmentId','deviceId'].every(k=>uuid(v[k]))||v.profileId!==a.profileId||v.communityId!==expected.communityId
         ||!['mobile','desktop'].includes(v.deviceKind as string)||typeof v.name!=='string'||!v.name.trim()||v.name!==v.name.trim()||encoder.encode(v.name).length>120
         ||/[\p{Cc}\p{Cf}]/u.test(v.name)||decoder.decode(encoder.encode(v.name))!==v.name
         ||!integer(v.revision)||v.revision<1||!integer(v.keyEpoch)||v.keyEpoch<1||v.issuedAt!==reply.issuedAt||!integer(v.issuedAt)||!integer(v.expiresAt)

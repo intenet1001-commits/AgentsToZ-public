@@ -1,7 +1,9 @@
 //! Assemble a local, unpublished test app. Does not install, sign for distribution or publish it.
 fn main(){
  use cef::build_util::mac::{bundle,BundleInfo};
- let root=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf();
+ // A cached executable may have been compiled in a different Git checkout.
+ let root=std::env::var_os("ATZ_WORKROOM_BROWSER_BUNDLE_ROOT").map(std::path::PathBuf::from)
+  .unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf());
  let qa=std::env::args().any(|x|x=="--qa");
  let app_target=if qa{root.join("experiments/owned-browser-native/target/debug")}else{root.join("src-tauri/target/debug")};let native_target=root.join("native/workroom-browser/target/debug");
  std::fs::copy(native_target.join("agentstoz-browser-helper"),app_target.join("agentstoz-browser-helper")).unwrap();

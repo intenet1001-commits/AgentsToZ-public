@@ -24,7 +24,9 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   try{
     const context=await browser.newContext({viewport:{width:1280,height:800}});const page=await context.newPage();const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
     await page.goto(server.url.toString());
-    assert.equal(await status(page),'눌러서 말하기');ok('the dock is on screen before any voice');
+    assert.equal(await status(page),'대기 중 · AI 연결 꺼짐');
+    assert.equal((await requests(page,'prepare')).length+(await requests(page,'connect')).length,0);
+    ok('the dock is ready before opening a voice connection');
 
     // First tap: consent has not been given on this device, so the panel asks for it.
     await page.getByTestId('voice-dock-call').click();await page.getByTestId('voice-panel').waitFor();
@@ -158,6 +160,25 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
     await page.evaluate(()=>(window as any).transcribe());await page.getByTestId('voice-dock-draft').waitFor({timeout:8000});
     await page.getByTestId('voice-dock-draft-discard').click();await page.getByTestId('voice-dock-draft').waitFor({state:'detached',timeout:4000});
     ok('버리기 discards the draft from the dock');
+    await page.getByTestId('voice-dock-partner-ops').click();
+    await page.getByTestId('voice-dock-status').filter({hasText:'총괄 응답중'}).waitFor();
+    await page.getByTestId('voice-dock-call').click();
+    const paseoPanel=page.getByTestId('voice-panel');
+    await page.evaluate(()=>(window as any).preparePaseo());
+    const startPaseo=paseoPanel.getByRole('button',{name:'Paseo에서 시작',exact:true});
+    await startPaseo.waitFor({timeout:8000});
+    assert.match(await paseoPanel.getByRole('heading',{name:/3호.*Paseo.*Sonnet.*low/}).innerText(),/3호.*Paseo.*Sonnet.*low/);
+    const panelSubmits=(await requests(page,'submit')).length;
+    assert.equal(await startPaseo.isEnabled(),false);
+    await paseoPanel.getByRole('checkbox',{name:/표시된 원격 Paseo 작업공간/}).check();
+    await startPaseo.click();
+    await until(async()=>(await requests(page,'submit')).length===panelSubmits+1,'one desktop Paseo launch');
+    assert.equal((await requests(page,'submit')).at(-1).text,'README 구조를 살펴봐');
+    await paseoPanel.getByRole('status').filter({hasText:'원격 작업 시작을 확인 중'}).waitFor();
+    await paseoPanel.getByRole('button',{name:'음성 창 내리기'}).click();
+    await page.getByTestId('voice-dock-partner').click();
+    await page.getByTestId('voice-dock-relay').waitFor();
+    ok('desktop panel names the Paseo route and settings, and requires confirmation before one launch');
     // Pop-ups close like pop-ups: outside click, Escape.
     await page.getByTestId('voice-dock-partner-more').click();await page.getByTestId('voice-dock-picker').waitFor();
     assert.equal(await page.getByTestId('voice-dock-captions').count(),0,'subtitles step aside while a list is open');
@@ -172,8 +193,14 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
     ok('the dock folds to one row and unfolds');
     if(shots)await page.screenshot({path:`${shots}/dock-${name}-desktop.png`});
 
+    await page.evaluate(()=>{(window as any).holdStop=true;});
     await page.getByTestId('voice-dock-stop').click();
-    await page.getByTestId('voice-dock-status').filter({hasText:'눌러서 말하기'}).waitFor();
+    await page.getByTestId('voice-dock-stopping').waitFor();
+    assert.equal(await page.getByTestId('voice-dock-call').isDisabled(),true);
+    assert.equal(await page.getByTestId('voice-dock-text-start').isDisabled(),true);
+    await page.evaluate(()=>{(window as any).holdStop=false;(window as any).releaseStop();});
+    await page.getByTestId('voice-dock-stopping').waitFor({state:'detached'});
+    await page.getByTestId('voice-dock-status').filter({hasText:'대기 중 · AI 연결 꺼짐'}).waitFor();
     // After the end: the dock says why it ended, and the old subtitles are gone.
     await page.getByTestId('voice-dock-notice').waitFor();assert.match(await page.getByTestId('voice-dock-notice').innerText(),/종료/);
     assert.equal(await page.getByTestId('voice-dock-captions').count(),0);ok('after the end the dock says why and clears the subtitles');
@@ -226,6 +253,28 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
     const compact=await box(mobile,'voice-dock-restore');assert.ok(compact.width<=60&&compact.height>=44,'minimized phone voice is one touch target');
     if(shots)await mobile.screenshot({path:`${shots}/dock-${name}-phone-minimized.png`});
     await mobile.getByTestId('voice-dock-restore').click();
+    await mobile.evaluate(()=>(window as any).preparePaseo());
+    const mobilePaseo=mobile.getByTestId('voice-dock-draft');
+    await mobilePaseo.waitFor({timeout:8000});
+    assert.match(await mobilePaseo.innerText(),/3호.*Paseo.*Sonnet.*low/);
+    assert.equal((await requests(mobile,'submit')).length,0);
+    await mobilePaseo.getByRole('button',{name:'Paseo에서 시작',exact:true}).tap();
+    await until(async()=>(await requests(mobile,'submit')).length===1,'one phone Paseo launch');
+    assert.equal((await requests(mobile,'submit')).at(-1).text,'README 구조를 살펴봐');
+    await mobile.getByTestId('voice-dock-notice').filter({hasText:'원격 작업 시작을 확인 중'}).waitFor();
+    await mobile.evaluate(()=>(window as any).reportPaseoUnconfirmed());
+    await mobile.getByTestId('voice-dock-notice').filter({hasText:'원격 시작 미확인'}).waitFor({timeout:8000});
+    assert.equal((await requests(mobile,'submit')).length,1);
+    ok('a phone tap sends the displayed Paseo draft once and shows pending and unconfirmed start status');
+    await mobile.evaluate(()=>(window as any).preparePaseo(true));
+    await mobilePaseo.getByText(/3호.*Paseo.*auto \/ auto/).waitFor({timeout:8000});
+    await mobilePaseo.getByRole('button',{name:'Paseo에서 시작',exact:true}).tap();
+    await until(async()=>(await requests(mobile,'submit')).length===2,'one phone automatic Paseo launch');
+    await mobile.evaluate(()=>(window as any).reportPaseoStarted());
+    await mobile.getByTestId('voice-dock-notice')
+      .filter({hasText:/원격 작업 시작 확인.*실행 설정 claude-sonnet-5-5 \/ low.*승인 대기/}).waitFor({timeout:8000});
+    assert.equal((await requests(mobile,'submit')).length,2);
+    ok('an automatic Paseo start displays the model and effort from the receipt and the pending approval');
     await emit(mobile,{type:'conversation.item.input_audio_transcription.completed',item_id:'phone-u1',transcript:'아젠투지, 현재 진행 상황 알려줘'});
     await emit(mobile,{type:'response.output_audio_transcript.done',item_id:'phone-a1',transcript:'vibe2 워크룸 종료 상태를 확인했습니다.'});
     await mobile.getByTestId('voice-dock-fullscreen-open').click();

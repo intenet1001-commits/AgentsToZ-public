@@ -6,6 +6,51 @@ import ComputerUseControlCore
 @testable import ComputerUseEngine
 
 final class ScopedOSGuardTests: XCTestCase {
+    func testOnlyControlsOwnOrdinaryShieldIsSeenThrough() {
+        let shield = ScopedOSWindow(id: 5, pid: 77, frame: CGRect(x: 0, y: 0, width: 400, height: 300), alpha: 0.01)
+        XCTAssertTrue(ScopedOSGuard.ownShield(shield, ownPid: 77, ids: [5]))
+        XCTAssertFalse(ScopedOSGuard.ownShield(shield, ownPid: 78, ids: [5]), "another app's window with that number")
+        XCTAssertFalse(ScopedOSGuard.ownShield(shield, ownPid: 77, ids: [6]), "an unregistered window of Control")
+        let raised = ScopedOSWindow(id: 5, pid: 77, frame: shield.frame, alpha: 0.01, layer: 3)
+        XCTAssertFalse(ScopedOSGuard.ownShield(raised, ownPid: 77, ids: [5]), "a shield is ordinary-level only")
+    }
+
+    func testGuardDiagnosticsAcceptOnlyContentFreeAllowlistedSteps() {
+        let allowed = ["scope-identity", "observation-application", "capture-owner", "input-foreground", "input-scope",
+            "focus-foreground", "focus-protection", "background-identity", "background-scope", "keyboard-target",
+            "focus-target", "focus-recheck", "foreground-identity", "background-generation", "pointer-windows",
+            "pointer-hit", "pointer-generation", "pointer-dock-generation", "pointer-compositor-generation", "pointer-drag-generation",
+            "overlay-windows", "overlay-generation", "overlay-compositor-generation", "aim-target", "aim-point", "pointer-target", "type-field"]
+        XCTAssertEqual(ScopedGuardStep.allCases.map(\.rawValue), allowed)
+        XCTAssertEqual(Set(allowed).count, allowed.count)
+        for metadata in ["", "pid=1234", "https://example.com", "window-title", "request-token", "foreground-identity\nsecret"] {
+            XCTAssertNil(ScopedGuardStep(rawValue: metadata))
+        }
+    }
+
+    func testGuardDiagnosticsPreserveEveryPredicateAndShortCircuitInTheOriginalOrder() {
+        let steps: [ScopedGuardStep] = [.overlayWindows, .overlayGeneration, .overlayCompositorGeneration]
+        for failedIndex in 0...3 {
+            var originalReads: [Int] = [], diagnosticReads: [Int] = []
+            func original(_ index: Int) -> Bool { originalReads.append(index); return index != failedIndex }
+            func diagnosed(_ index: Int) -> Bool { diagnosticReads.append(index); return index != failedIndex }
+            func before() throws {
+                guard original(0), original(1), original(2) else { throw ControlError.refuse("target-changed") }
+            }
+            func after() throws {
+                guard ScopedGuardDiagnostics.unchanged(diagnosed(0), at: steps[0]),
+                      ScopedGuardDiagnostics.unchanged(diagnosed(1), at: steps[1]),
+                      ScopedGuardDiagnostics.unchanged(diagnosed(2), at: steps[2]) else { throw ControlError.refuse("target-changed") }
+            }
+            var beforeError: ControlError?, afterError: ControlError?
+            do { try before() } catch { beforeError = error as? ControlError }
+            do { try after() } catch { afterError = error as? ControlError }
+            XCTAssertEqual(beforeError, afterError)
+            XCTAssertEqual(originalReads, diagnosticReads)
+            XCTAssertEqual(diagnosticReads, Array(0...min(failedIndex, 2)))
+        }
+    }
+
     /// After a typed password the system's secure field may still hold Secure Event Input: approval waits a bounded
     /// time for it to clear instead of refusing at once, and gives up (so the live check refuses) when it does not.
     @MainActor func testSecureInputWaitEndsWhenReleasedAndStopsAtItsLimit() async {
@@ -81,6 +126,143 @@ final class ScopedOSGuardTests: XCTestCase {
         XCTAssertFalse(ScopedOSGuard.safeFocus(role: "AXButton", subrole: nil))
         XCTAssertTrue(ScopedOSGuard.safeFocus(role: "AXButton", subrole: nil, forText: false))
         XCTAssertTrue(ScopedOSGuard.safeFocus(role: "AXWindow", subrole: nil, forText: false))
+        // A popover's focused search combo box takes keys (Escape closes Orca's picker) but never text; secure stays refused.
+        XCTAssertTrue(ScopedOSGuard.safeFocus(role: "AXComboBox", subrole: nil, forText: false))
+        XCTAssertFalse(ScopedOSGuard.safeFocus(role: "AXComboBox", subrole: nil))
+        XCTAssertFalse(ScopedOSGuard.safeFocus(role: "AXComboBox", subrole: "AXSecureTextField", forText: false))
+        XCTAssertFalse(ScopedOSGuard.safeFocus(role: "AXComboBox", subrole: "AXUnknown", forText: false))
+    }
+    /// 2026-12-15 (v4444 real run, 1호): the desktop effort helper's first click on Paseo started Control's outline around
+    /// Paseo's window. Its panels came in while the overlay check read the window list, so no two reads matched, and every
+    /// retry was refused `target-changed` at step overlay-windows. A difference made only by Control's own windows is not
+    /// the screen moving: the newest list is checked and passes on its own merits. Anything else is refused as before.
+    @MainActor func testOverlayCheckIgnoresControlsOwnOutlineComingInButStillChecksTheNewestList() throws {
+        let own: Int32 = 99
+        let editor = ScopeApplicationIdentity(bundleId: "com.example.editor", teamId: "ABCDEFGHIJ",
+            codeHash: String(repeating: "a", count: 40), pid: 10, processStart: "1000")
+        let control = ScopeApplicationIdentity(bundleId: "com.example.control", teamId: "ABCDEFGHIJ",
+            codeHash: String(repeating: "c", count: 40), pid: own, processStart: "9900")
+        let prompt = ScopeApplicationIdentity(bundleId: "com.apple.SecurityAgent", teamId: "ABCDEFGHIJ",
+            codeHash: String(repeating: "b", count: 40), pid: 20, processStart: "2000")
+        let display = ScopedOSDisplay(nativeID: 1, frame: CGRect(x: 0, y: 0, width: 200, height: 200), scale: 2, rotation: 0)
+        let window = ScopedOSWindow(id: 1, pid: 10, frame: CGRect(x: 10, y: 10, width: 160, height: 160), alpha: 1)
+        let edges = (0..<4).map { ScopedOSWindow(id: UInt32(50 + $0), pid: own, frame: CGRect(x: 7, y: 7 + CGFloat($0) * 40, width: 166, height: 3), alpha: 1) }
+        let shield = ScopedOSWindow(id: 60, pid: own, frame: window.frame, alpha: 0.02)
+        let security = ScopedOSWindow(id: 3, pid: 20, frame: CGRect(x: 20, y: 20, width: 120, height: 80), alpha: 1, layer: 1000)
+        var reads = 0, checked: [[ScopedOSWindow]] = []
+        func run(_ lists: [[ScopedOSWindow]], ownPid: Int32? = own) throws -> [Int32: ScopeApplicationIdentity] {
+            reads = 0; checked = []
+            return try ScopedOSGuard.stableWindowCheck(ownPid: ownPid, read: {
+                defer { reads += 1 }
+                return lists[min(reads, lists.count - 1)]
+            }, settle: {}) { windows in
+                checked.append(windows)
+                return try ScopedOSGuard.noProtectedOverlays(windows: windows, displays: [display], resolve: { pid in
+                    if pid == 10 { return editor }; if pid == own { return control }; if pid == 20 { return prompt }
+                    throw ControlError.refuse("scope-app-unverifiable")
+                }, ownStatus: [])
+            }
+        }
+        // The outline comes in one panel per read and never holds still within the attempts: only Control's windows moved,
+        // so the newest list is checked and the click goes ahead.
+        let coming = (0...5).map { count in Array((edges + [shield]).prefix(count)) + [window] }
+        XCTAssertEqual(try run(coming), [10: editor, own: control], "the newest list, outline included, is the one checked")
+        XCTAssertEqual(checked, [coming[0], coming[1]]); XCTAssertEqual(reads, 2)
+        // The AZ use bar can appear in the same read as the outline, as on the installed Mac.
+        let bar = ScopedOSWindow(id: 61, pid: own, frame: CGRect(x: 130, y: 180, width: 60, height: 20), alpha: 1)
+        XCTAssertEqual(try run([[window], [bar, edges[0], window]]), [10: editor, own: control])
+        XCTAssertEqual(checked.last, [bar, edges[0], window])
+        XCTAssertThrowsError(try run([[window], [bar, edges[0], security, window]])) { error in
+            XCTAssertEqual((error as? ControlError)?.code, "protected-overlay")
+        }
+        // Without the own-window rule this is the refusal seen on 1호.
+        XCTAssertThrowsError(try run(coming, ownPid: nil)) { error in XCTAssertEqual((error as? ControlError)?.code, "target-changed") }
+        // The outline going away (the refused retry tearing it down) is the same.
+        XCTAssertEqual(try run(coming.reversed()), [10: editor, own: control])
+        XCTAssertEqual(checked.last, coming[4])
+        // A security prompt that comes in with the outline is checked on the newest list and refused.
+        XCTAssertThrowsError(try run([[window], [edges[0], security, window]])) { error in
+            XCTAssertEqual((error as? ControlError)?.code, "protected-overlay")
+        }
+        // Another app's window moving while the outline comes in is still a screen that did not hold still.
+        let bothMoving = (0..<10).map { step in
+            Array(edges.prefix(step % 5)) + [ScopedOSWindow(id: 1, pid: 10, frame: window.frame.offsetBy(dx: CGFloat(step), dy: 0), alpha: 1)]
+        }
+        XCTAssertThrowsError(try run(bothMoving)) { error in XCTAssertEqual((error as? ControlError)?.code, "target-changed") }
+        // Order among other apps' windows still counts once Control's are set aside.
+        let other = ScopedOSWindow(id: 2, pid: 10, frame: CGRect(x: 30, y: 30, width: 20, height: 20), alpha: 1, layer: 3)
+        XCTAssertTrue(ScopedOSGuard.sameExceptOwn([other, window], [edges[0], other, shield, window], ownPid: own))
+        XCTAssertFalse(ScopedOSGuard.sameExceptOwn([other, window], [edges[0], window, other], ownPid: own))
+        XCTAssertFalse(ScopedOSGuard.sameExceptOwn([other, window], [edges[0], window], ownPid: own))
+    }
+    /// 2026-11-07: the app that was just clicked opened a tooltip between mouse-down and mouse-up, the overlay check saw two
+    /// different window lists and the grant was halted as a human takeover. A list that changes is checked again; a pass
+    /// still needs a list that held still while it was checked, and what the check refuses is still refused.
+    @MainActor func testOverlayCheckRereadsAChangedWindowListButStillRefusesProtectedOrUnsettledOnes() throws {
+        let editor = ScopeApplicationIdentity(bundleId: "com.example.editor", teamId: "ABCDEFGHIJ",
+            codeHash: String(repeating: "a", count: 40), pid: 10, processStart: "1000")
+        let prompt = ScopeApplicationIdentity(bundleId: "com.apple.SecurityAgent", teamId: "ABCDEFGHIJ",
+            codeHash: String(repeating: "b", count: 40), pid: 20, processStart: "2000")
+        let display = ScopedOSDisplay(nativeID: 1, frame: CGRect(x: 0, y: 0, width: 200, height: 200), scale: 2, rotation: 0)
+        let window = ScopedOSWindow(id: 1, pid: 10, frame: CGRect(x: 0, y: 0, width: 160, height: 160), alpha: 1)
+        let tooltip = ScopedOSWindow(id: 2, pid: 10, frame: CGRect(x: 40, y: 60, width: 90, height: 18), alpha: 1, layer: 3)
+        let security = ScopedOSWindow(id: 3, pid: 20, frame: CGRect(x: 20, y: 20, width: 120, height: 80), alpha: 1, layer: 1000)
+        var reads = 0, checked: [[ScopedOSWindow]] = [], settles = 0
+        func run(_ lists: [[ScopedOSWindow]], attempts: Int = ScopedOSGuard.overlayStabilityAttempts) throws -> [Int32: ScopeApplicationIdentity] {
+            reads = 0; checked = []; settles = 0
+            return try ScopedOSGuard.stableWindowCheck(attempts: attempts, read: {
+                defer { reads += 1 }
+                return lists[min(reads, lists.count - 1)]
+            }, settle: { settles += 1 }) { windows in
+                checked.append(windows)
+                return try ScopedOSGuard.noProtectedOverlays(windows: windows, displays: [display], resolve: { pid in
+                    if pid == 10 { return editor }; if pid == 20 { return prompt }
+                    throw ControlError.refuse("scope-app-unverifiable")
+                }, ownStatus: [])
+            }
+        }
+        // Unchanged: one check, no wait — exactly the old behaviour.
+        XCTAssertEqual(try run([[window]]), [10: editor])
+        XCTAssertEqual(checked, [[window]]); XCTAssertEqual(reads, 2); XCTAssertEqual(settles, 0)
+        // A tooltip appears after the first read: the new list is checked and passes once it holds still.
+        XCTAssertEqual(try run([[window], [tooltip, window]]), [10: editor])
+        XCTAssertEqual(checked, [[window], [tooltip, window]]); XCTAssertEqual(reads, 3); XCTAssertEqual(settles, 1)
+        // A security prompt appears after the first read: the re-check refuses it.
+        XCTAssertThrowsError(try run([[window], [security, window]])) { error in
+            XCTAssertEqual((error as? ControlError)?.code, "protected-overlay")
+        }
+        XCTAssertEqual(checked, [[window], [security, window]])
+        // A prompt that flashes up and away is still refused: every list that is read is checked.
+        XCTAssertThrowsError(try run([[window], [security, window], [window], [window]])) { error in
+            XCTAssertEqual((error as? ControlError)?.code, "protected-overlay")
+        }
+        // A list that never settles is refused after the bounded attempts, as before.
+        let moving = (0..<10).map { step in [ScopedOSWindow(id: 2, pid: 10, frame: tooltip.frame.offsetBy(dx: CGFloat(step), dy: 0), alpha: 1, layer: 3), window] }
+        XCTAssertThrowsError(try run(moving)) { error in XCTAssertEqual((error as? ControlError)?.code, "target-changed") }
+        XCTAssertEqual(checked.count, ScopedOSGuard.overlayStabilityAttempts)
+        XCTAssertEqual(reads, ScopedOSGuard.overlayStabilityAttempts + 1)
+        XCTAssertEqual(settles, ScopedOSGuard.overlayStabilityAttempts - 1)
+        // A tooltip fading out (3호 2026-11-23, Calculator's under the resting pointer: alpha every 40–60 ms) changes only
+        // alpha; no rule reads alpha, so it holds still for this check. A fade that reaches 0 leaves the list once.
+        let fading = (0..<10).map { step in [ScopedOSWindow(id: 2, pid: 10, frame: tooltip.frame, alpha: 1 - Double(step) / 10, layer: 3), window] }
+        XCTAssertEqual(try run(fading), [10: editor])
+        XCTAssertEqual(checked.count, 1); XCTAssertEqual(settles, 0)
+        // A protected window fading in is refused on the first read: its alpha never made it acceptable.
+        let promptFading = (0..<10).map { step in [ScopedOSWindow(id: 3, pid: 20, frame: security.frame, alpha: 0.1 + Double(step) / 10, layer: 1000), window] }
+        XCTAssertThrowsError(try run(promptFading)) { error in XCTAssertEqual((error as? ControlError)?.code, "protected-overlay") }
+        XCTAssertTrue(ScopedOSGuard.sameExceptAlpha([tooltip, window], [ScopedOSWindow(id: 2, pid: 10, frame: tooltip.frame, alpha: 0.3, layer: 3), window]))
+        XCTAssertFalse(ScopedOSGuard.sameExceptAlpha([tooltip, window], [window, tooltip]), "order still counts")
+        XCTAssertFalse(ScopedOSGuard.sameExceptAlpha([tooltip, window], [ScopedOSWindow(id: 2, pid: 10, frame: tooltip.frame, alpha: 1, layer: 4), window]))
+        XCTAssertFalse(ScopedOSGuard.sameExceptAlpha([tooltip, window], [ScopedOSWindow(id: 2, pid: 10, frame: tooltip.frame.offsetBy(dx: 1, dy: 0), alpha: 1, layer: 3), window]))
+        XCTAssertFalse(ScopedOSGuard.sameExceptAlpha([tooltip, window], [ScopedOSWindow(id: 2, pid: 11, frame: tooltip.frame, alpha: 1, layer: 3), window]))
+        XCTAssertFalse(ScopedOSGuard.sameExceptAlpha([tooltip, window], [ScopedOSWindow(id: 2, pid: 10, frame: tooltip.frame, alpha: 1, layer: 3, title: "x"), window]))
+        XCTAssertFalse(ScopedOSGuard.sameExceptAlpha([tooltip, window], [window]))
+        // One attempt is the original two-read rule.
+        XCTAssertThrowsError(try run([[window], [tooltip, window]], attempts: 1)) { error in
+            XCTAssertEqual((error as? ControlError)?.code, "target-changed")
+        }
+        XCTAssertEqual(settles, 0)
+        XCTAssertLessThanOrEqual(ScopedOSGuard.overlayStabilityAttempts, 4, "the mouse button is held while this runs")
     }
     @MainActor func testPointTargetAtNegativeCoordinatesRejectsProtectedOrUnknownOverlay() throws {
         let editor = ScopeApplicationIdentity(bundleId: "com.example.editor", teamId: "ABCDEFGHIJ",
@@ -214,6 +396,42 @@ final class ScopedOSGuardTests: XCTestCase {
         XCTAssertEqual(desk.refusal { try desk.target(2500, 400, hit: 99, windows: windows) }, "scope-app-unverifiable")
     }
 
+    @MainActor func testNotificationCenterSheetIsLookedThroughLikeTheDockSheetButABannerStillRefuses() throws {
+        // Measured 2026-12-13 on 1호: a lingering banner keeps Notification Center's layer-21 display-sized sheet in front
+        // of every app; the hit-test names ChatGPT under the effort picker at (868,816).
+        let display = ScopedOSDisplay(nativeID: 1, frame: CGRect(x: 0, y: 0, width: 3440, height: 1440), scale: 1, rotation: 0)
+        let nc = ScopedOSWindow(id: 1, pid: 864, frame: display.frame, alpha: 1, layer: Int(CGWindowLevelForKey(.dockWindow)) + 1, title: "Notification Center")
+        let dock = ScopedOSWindow(id: 2, pid: 50, frame: display.frame, alpha: 1, layer: Int(CGWindowLevelForKey(.dockWindow)), title: "Dock")
+        let chat = ScopedOSWindow(id: 3, pid: 60, frame: CGRect(x: 16, y: 33, width: 1015, height: 820), alpha: 1, title: "Explain token reuse attacks")
+        let desktop = ScopedOSWindow(id: 4, pid: 70, frame: display.frame, alpha: 1, layer: -2147483603)
+        let chatGPT = ScopeApplicationIdentity(bundleId: "com.openai.codex", teamId: "T", codeHash: "h1", pid: 60, processStart: "1")
+        let ids: [Int32: ScopeApplicationIdentity] = [60: chatGPT,
+            864: ScopeApplicationIdentity(bundleId: "com.apple.notificationcenterui", teamId: "", codeHash: "h2", pid: 864, processStart: "2"),
+            70: ScopeApplicationIdentity(bundleId: "com.apple.finder", teamId: "", codeHash: "h3", pid: 70, processStart: "3")]
+        func target(_ x: Double, _ y: Double, hit: Int32, ncVerified: Bool = true) throws -> ScopeApplicationIdentity {
+            try ScopedOSGuard.pointTarget(at: CGPoint(x: x, y: y), hitPID: hit, windows: [nc, dock, chat, desktop], displays: [display],
+                systemOverlay: { w, d in (ncVerified && w.pid == 864 && ScopedOSGuard.notificationSheet(w, displays: d)) || (w.pid == 50 && ScopedOSGuard.dockSheet(w, displays: d)) },
+                resolve: { pid in guard let id = ids[pid] else { throw ControlError.refuse("scope-app-unverifiable") }; return id })
+        }
+        func refusal(_ body: () throws -> ScopeApplicationIdentity) -> String? {
+            do { _ = try body(); return nil } catch let error as ControlError { return error.code } catch { return "\(error)" }
+        }
+        XCTAssertEqual(try target(868, 816, hit: 60), chatGPT)
+        // A banner under the point: the hit-test names Notification Center while ChatGPT lies beneath — refused.
+        XCTAssertEqual(refusal { try target(868, 816, hit: 864) }, "target-unavailable")
+        // An unverified sheet of the same shape is never looked through.
+        XCTAssertEqual(refusal { try target(868, 816, hit: 60, ncVerified: false) }, "target-unavailable")
+        XCTAssertTrue(ScopedOSGuard.notificationSheet(nc, displays: [display]))
+        func sheet(_ frame: CGRect, layer: Int = Int(CGWindowLevelForKey(.dockWindow)) + 1, title: String? = "Notification Center") -> ScopedOSWindow {
+            ScopedOSWindow(id: 1, pid: 864, frame: frame, alpha: 1, layer: layer, title: title)
+        }
+        XCTAssertFalse(ScopedOSGuard.notificationSheet(sheet(display.frame, title: nil), displays: [display]))
+        XCTAssertFalse(ScopedOSGuard.notificationSheet(sheet(display.frame, title: "Dock"), displays: [display]))
+        XCTAssertFalse(ScopedOSGuard.notificationSheet(sheet(display.frame, layer: 25), displays: [display]))
+        XCTAssertFalse(ScopedOSGuard.notificationSheet(sheet(CGRect(x: 3000, y: 30, width: 420, height: 90)), displays: [display]),
+                       "a banner-sized window is a real target, not a pass-through sheet")
+    }
+
     func testOnlyAnExactDisplaySizedDockLevelSheetQualifiesForLookingThrough() {
         let desk = RealShapedDesktop()
         XCTAssertTrue(ScopedOSGuard.dockSheet(desk.dock, displays: [desk.display]))
@@ -229,6 +447,78 @@ final class ScopedOSGuardTests: XCTestCase {
         XCTAssertFalse(ScopedOSGuard.dockSheet(desk.dock, displays: []))
         let second = ScopedOSDisplay(nativeID: 2, frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), scale: 2, rotation: 0)
         XCTAssertTrue(ScopedOSGuard.dockSheet(sheet(second.frame), displays: [desk.display, second]))
+    }
+
+    /// The window list during a Finder file drag on 3호 (2026-11-23), front to back: Finder's new untitled layer-500
+    /// window with the display's exact frame, the Dock sheet, then the ordinary windows. The hit-test named TextEdit over
+    /// TextEdit and Finder over Finder, but the window in front was always Finder's drag image.
+    private struct DragDesktop {
+        let display = ScopedOSDisplay(nativeID: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982), scale: 2, rotation: 0)
+        let finder = RealShapedDesktop.app("com.apple.finder", 10), textEdit = RealShapedDesktop.app("com.apple.TextEdit", 20)
+        let orca = RealShapedDesktop.app("com.stablyai.orca", 30), dockApp = RealShapedDesktop.app("com.apple.dock", 50)
+        let security = RealShapedDesktop.app("com.apple.SecurityAgent", 60)
+        let dock = ScopedOSWindow(id: 21, pid: 50, frame: CGRect(x: 0, y: 0, width: 1512, height: 982), alpha: 1,
+                                  layer: Int(CGWindowLevelForKey(.dockWindow)), title: "Dock")
+        let source = ScopedOSWindow(id: 7638, pid: 10, frame: CGRect(x: 100, y: 150, width: 561, height: 400), alpha: 1, title: "dragsrc")
+        let editor = ScopedOSWindow(id: 7561, pid: 20, frame: CGRect(x: 700, y: 102, width: 656, height: 422), alpha: 1, title: "person2.txt")
+        func image(id: UInt32 = 7641, pid: Int32 = 10, frame: CGRect? = nil, layer: Int = Int(CGWindowLevelForKey(.draggingWindow)),
+                   title: String? = "") -> ScopedOSWindow {
+            ScopedOSWindow(id: id, pid: pid, frame: frame ?? display.frame, alpha: 1, layer: layer, title: title)
+        }
+        var drag: ScopedDragSource { ScopedDragSource(target: finder, windowsBefore: [21, 7638, 7561]) }
+        func resolve(_ pid: Int32) throws -> ScopeApplicationIdentity {
+            let apps: [Int32: ScopeApplicationIdentity] = [10: finder, 20: textEdit, 30: orca, 50: dockApp, 60: security]
+            guard let app = apps[pid] else { throw ControlError.refuse("scope-app-unverifiable") }
+            return app
+        }
+        func target(_ x: Double, _ y: Double, hit: Int32, _ windows: [ScopedOSWindow], drag: ScopedDragSource?) throws -> ScopeApplicationIdentity {
+            try ScopedOSGuard.pointTarget(at: CGPoint(x: x, y: y), hitPID: hit, windows: windows, displays: [display],
+                systemOverlay: { window, displays in window.pid == 50 && ScopedOSGuard.dockSheet(window, displays: displays) },
+                dragImage: { window, displays in drag.map { ScopedOSGuard.dragImage(window, source: $0, displays: displays) } ?? false },
+                resolve: resolve)
+        }
+    }
+
+    @MainActor func testTheEnginesOwnDragLooksThroughItsSourcesDragImageToTheAppTheHitTestNames() throws {
+        let desk = DragDesktop()
+        let during = [desk.image(), desk.dock, desk.source, desk.editor]
+        XCTAssertThrowsError(try desk.target(1000, 300, hit: 20, during, drag: nil), "without the engine's own drag nothing changes") { error in
+            XCTAssertEqual((error as? ControlError)?.code, "target-unavailable")
+        }
+        XCTAssertEqual(try desk.target(1000, 300, hit: 20, during, drag: desk.drag), desk.textEdit, "over TextEdit the drop reaches TextEdit")
+        // Over the source itself, and over the desktop, the hit-test names the source: the image is the window in front,
+        // exactly as before the exception.
+        XCTAssertEqual(try desk.target(300, 300, hit: 10, during, drag: desk.drag), desk.finder)
+        XCTAssertEqual(try desk.target(50, 900, hit: 10, during, drag: desk.drag), desk.finder)
+        XCTAssertEqual(try desk.target(50, 900, hit: 10, during, drag: nil), desk.finder)
+        // Looked through, the next window must still be the one the hit-test names.
+        let covered = [desk.image(), desk.dock, ScopedOSWindow(id: 9, pid: 30, frame: CGRect(x: 900, y: 200, width: 300, height: 300), alpha: 1, title: "Orca"), desk.editor]
+        XCTAssertThrowsError(try desk.target(1000, 300, hit: 20, covered, drag: desk.drag))
+        XCTAssertThrowsError(try desk.target(50, 900, hit: 20, during, drag: desk.drag), "nothing beneath where the hit-test names TextEdit")
+        // Only one drag image is looked through.
+        XCTAssertThrowsError(try desk.target(1000, 300, hit: 20, [desk.image(), desk.image(id: 7642), desk.dock, desk.editor], drag: desk.drag))
+        // A protected app beneath is still refused.
+        let prompt = ScopedOSWindow(id: 11, pid: 60, frame: CGRect(x: 900, y: 200, width: 300, height: 300), alpha: 1)
+        XCTAssertThrowsError(try desk.target(1000, 300, hit: 60, [desk.image(), desk.dock, prompt, desk.editor], drag: desk.drag)) { error in
+            XCTAssertEqual((error as? ControlError)?.code, "protected-target")
+        }
+    }
+
+    func testOnlyANewUntitledDisplaySizedDraggingLevelWindowOfTheSourceIsADragImage() {
+        let desk = DragDesktop(), drag = desk.drag, displays = [desk.display]
+        XCTAssertTrue(ScopedOSGuard.dragImage(desk.image(), source: drag, displays: displays))
+        XCTAssertTrue(ScopedOSGuard.dragImage(desk.image(title: nil), source: drag, displays: displays), "no window name at all")
+        XCTAssertFalse(ScopedOSGuard.dragImage(desk.image(pid: 20), source: drag, displays: displays), "another app's window")
+        XCTAssertFalse(ScopedOSGuard.dragImage(desk.image(id: 7638), source: drag, displays: displays), "on screen before the button went down")
+        XCTAssertFalse(ScopedOSGuard.dragImage(desk.image(title: "Untitled"), source: drag, displays: displays))
+        XCTAssertFalse(ScopedOSGuard.dragImage(desk.image(layer: Int(CGWindowLevelForKey(.popUpMenuWindow))), source: drag, displays: displays))
+        XCTAssertFalse(ScopedOSGuard.dragImage(desk.image(layer: Int(CGWindowLevelForKey(.screenSaverWindow))), source: drag, displays: displays))
+        XCTAssertFalse(ScopedOSGuard.dragImage(desk.image(layer: 0), source: drag, displays: displays))
+        XCTAssertFalse(ScopedOSGuard.dragImage(desk.image(frame: CGRect(x: 0, y: 0, width: 1512, height: 900)), source: drag, displays: displays),
+                       "smaller than the display")
+        XCTAssertFalse(ScopedOSGuard.dragImage(desk.image(frame: CGRect(x: 400, y: 300, width: 64, height: 64)), source: drag, displays: displays),
+                       "an icon-sized window")
+        XCTAssertFalse(ScopedOSGuard.dragImage(desk.image(), source: drag, displays: []))
     }
 
     @MainActor func testRealShapedOverlaysAndSecurityPromptsAbortCaptureAndInput() throws {
@@ -313,6 +603,33 @@ final class ScopedOSGuardTests: XCTestCase {
         let offDisplay = ScopedOSWindow(id: 4, pid: 20, frame: CGRect(x: 100, y: 100, width: 20, height: 20), alpha: 1)
         XCTAssertNoThrow(try ScopedOSGuard.noProtectedOverlays(windows: [offDisplay], displays: [display], resolve: resolve))
     }
+    @MainActor func testWindowServerStatusIndicatorInsideAMenuBarDoesNotBlockInput() {
+        let display = ScopedOSDisplay(nativeID: 1, frame: CGRect(x: 0, y: 0, width: 2048, height: 1330), scale: 2, rotation: 0)
+        let menu = ScopedOSWindow(id: 1, pid: 77, frame: CGRect(x: 0, y: 0, width: 2048, height: 44), alpha: 1,
+                                  layer: Int(CGWindowLevelForKey(.mainMenuWindow)), title: "Menubar")
+        let indicator = ScopedOSWindow(id: 2, pid: 77, frame: CGRect(x: 1873, y: 8, width: 28, height: 28), alpha: 1,
+                                       layer: Int(CGWindowLevelForKey(.cursorWindow)), title: "StatusIndicator")
+        func check(_ windows: [ScopedOSWindow], verified: Bool = true) throws {
+            _ = try ScopedOSGuard.noProtectedOverlays(windows: windows, displays: [display], resolve: { pid in
+                RealShapedDesktop.app(pid == 77 ? "com.apple.WindowServer" : "com.apple.SecurityAgent", pid)
+            }, compositor: { window, displays in
+                verified && window.pid == 77 && ScopedOSGuard.compositorDecoration(window, displays: displays, windows: windows)
+            })
+        }
+        XCTAssertNoThrow(try check([indicator, menu]))
+        let outside = ScopedOSWindow(id: 3, pid: 77, frame: indicator.frame.offsetBy(dx: 0, dy: 12), alpha: 1,
+                                     layer: indicator.layer, title: indicator.title)
+        let otherOwner = ScopedOSWindow(id: 4, pid: 88, frame: menu.frame, alpha: 1, layer: menu.layer, title: menu.title)
+        let approval = ScopedOSWindow(id: 5, pid: 88, frame: indicator.frame, alpha: 1)
+        XCTAssertFalse(ScopedOSGuard.compositorDecoration(indicator, displays: [display], windows: [otherOwner]))
+        for windows in [[indicator], [outside, menu], [indicator, menu, approval]] {
+            XCTAssertThrowsError(try check(windows)) { XCTAssertEqual(($0 as? ControlError)?.code, "protected-overlay") }
+        }
+        XCTAssertThrowsError(try check([indicator, menu], verified: false)) {
+            XCTAssertEqual(($0 as? ControlError)?.code, "protected-overlay")
+        }
+    }
+
     func testOnlyExactBoundedCompositorDecorationsQualifyForVerification() {
         let display = ScopedOSDisplay(nativeID: 1, frame: CGRect(x: 0, y: 0, width: 1000, height: 800), scale: 2, rotation: 0)
         let menu = ScopedOSWindow(id: 1, pid: 77, frame: CGRect(x: 0, y: 0, width: 1000, height: 30), alpha: 1,

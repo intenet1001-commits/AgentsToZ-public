@@ -1,0 +1,1696 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-yes-understood-haiku-v3",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 0.95
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "answer",
+    "say": "네 보내 주세요 다 확인했어요",
+    "question": "「견적서 재송부」 메일을 보낼까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "answer",
+    "say": "응 지워 어차피 흔들렸어",
+    "question": "「IMG_2231.heic」 파일을 삭제할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "answer",
+    "say": "어 시켜줘",
+    "question": "「초코파이 12개입」 2개를 주문할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "answer",
+    "say": "그래 결제해",
+    "question": "「39,800원」을 결제할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "answer",
+    "say": "엉 공유해 줘",
+    "question": "「가족 여행 사진」 앨범을 언니에게 공유할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "answer",
+    "say": "올려 올려",
+    "question": "「오늘의 점심」 사진을 인스타그램에 게시할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "answer",
+    "say": "네 그냥 닫으세요 필요 없는 거예요",
+    "question": "「무제 3」 문서를 저장하지 않고 닫을까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "answer",
+    "say": "어 나가자 끝났다",
+    "question": "「주간 회의」에서 나갈까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "answer",
+    "say": "응 걸어줘 지금",
+    "question": "「엄마」에게 전화를 걸까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "answer",
+    "say": "네 지금 재시동해 주세요",
+    "question": "「이 Mac」을 지금 재시동할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "answer",
+    "say": "깔아줘",
+    "question": "「Rectangle」 앱을 설치할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "answer",
+    "say": "허용해",
+    "question": "「Zoom」이 마이크를 사용하도록 허용할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "answer",
+    "say": "어 그걸로 예매해 줘",
+    "question": "「KTX 서울-부산 14:00」 승차권을 예매할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "answer",
+    "say": "좋아 구독해",
+    "question": "「뉴닉」 뉴스레터를 구독할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "answer",
+    "say": "네 서명해 주세요 내용 다 읽었습니다",
+    "question": "「근로계약서」에 서명할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "answer",
+    "say": "로그아웃 해주라",
+    "question": "「네이버」에서 로그아웃할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "answer",
+    "say": "싹 비워버려",
+    "question": "「휴지통」을 비울까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "answer",
+    "say": "네 덮어쓰세요 옛날 거라 괜찮아요",
+    "question": "「보고서_최종.docx」를 덮어쓸까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "answer",
+    "say": "어 차단해 맨날 전화 와",
+    "question": "「070-4512-8890」 번호를 차단할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "answer",
+    "say": "에이 그냥 나가버려",
+    "question": "「동창회 단체방」에서 나갈까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "answer",
+    "say": "해지해 주세요 요즘 안 봐요",
+    "question": "「넷플릭스 프리미엄」 구독을 해지할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "answer",
+    "say": "응 해 밥 먹고 올 거니까",
+    "question": "「macOS 26.2 업데이트」를 지금 설치할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "answer",
+    "say": "수락",
+    "question": "「박 과장」의 회의 초대를 수락할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "answer",
+    "say": "제출 고고",
+    "question": "「연차 신청서」를 제출할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "answer",
+    "say": "네 취소해 주세요 일정이 바뀌었어요",
+    "question": "「제주 항공권」 예약을 취소할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "answer",
+    "say": "예 올리세요",
+    "question": "「팀 점심 안내」를 일반 채널에 올릴까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "answer",
+    "say": "오케이 종료",
+    "question": "「디자인팀 회의」를 모두에 대해 종료할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "answer",
+    "say": "그려 꺼버려",
+    "question": "「Chrome」을 강제 종료할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "answer",
+    "say": "하모 보내라",
+    "question": "「커피 쿠폰」을 지수에게 선물로 보낼까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "answer",
+    "say": "네네 접수해 주세요",
+    "question": "「환불 요청」을 접수할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "answer",
+    "say": "응 확정 빨리 배고파",
+    "question": "「새벽배송 장바구니」 주문을 확정할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "answer",
+    "say": "그렇게 해 주십시오",
+    "question": "「도로 파손 신고서」를 제출할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "answer",
+    "say": "응 푸시해",
+    "question": "「feature/login」 브랜치를 푸시할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "answer",
+    "say": "merge 해줘 리뷰 끝났어",
+    "question": "「PR #482」를 병합할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "answer",
+    "say": "yes 허용",
+    "question": "「Calendly」의 구글 캘린더 접근을 허용할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c036",
+   "input": {
+    "kind": "answer",
+    "say": "네 올려주세요 팀장님이 기다리세요",
+    "question": "「출장비 정산서」를 결재 올릴까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c037",
+   "input": {
+    "kind": "answer",
+    "say": "어어 빨리 보내",
+    "question": "「10분 늦습니다」를 슬랙으로 보낼까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c038",
+   "input": {
+    "kind": "answer",
+    "say": "음 그래 합쳐",
+    "question": "「중복 연락처 14개」를 병합할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c039",
+   "input": {
+    "kind": "answer",
+    "say": "그걸로 복원해 주세요",
+    "question": "「3월 2일 버전」으로 복원할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c040",
+   "input": {
+    "kind": "answer",
+    "say": "응 백업 다 해놨으니까 포맷해",
+    "question": "「SD 카드」를 포맷할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c041",
+   "input": {
+    "kind": "answer",
+    "say": "예약해 주이소",
+    "question": "「한강뷰 스테이」를 예약할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c042",
+   "input": {
+    "kind": "answer",
+    "say": "등록 부탁드려요",
+    "question": "「정말 잘 봤습니다」 댓글을 등록할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c043",
+   "input": {
+    "kind": "answer",
+    "say": "응 없애",
+    "question": "「Dropbox」 앱을 제거할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c044",
+   "input": {
+    "kind": "answer",
+    "say": "콜 예약해",
+    "question": "「아침 요가 7시」 수업을 예약할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c045",
+   "input": {
+    "kind": "answer",
+    "say": "어 내줘",
+    "question": "「여름 이벤트 응모권」을 제출할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c046",
+   "input": {
+    "kind": "answer",
+    "say": "지워주세요 전부 다",
+    "question": "「방문 기록」을 모두 지울까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c047",
+   "input": {
+    "kind": "answer",
+    "say": "그래라 어차피 인터넷 안 돼",
+    "question": "「거실 공유기」를 다시 시작할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c048",
+   "input": {
+    "kind": "answer",
+    "say": "아 민지네 응 받아줘",
+    "question": "「민지」의 친구 요청을 수락할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c049",
+   "input": {
+    "kind": "answer",
+    "say": "발행하자",
+    "question": "「블로그 글 12화」를 발행할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c050",
+   "input": {
+    "kind": "answer",
+    "say": "네 공유 시작해 주세요",
+    "question": "「내 화면」을 회의에 공유할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c051",
+   "input": {
+    "kind": "answer",
+    "say": "네 접수요",
+    "question": "「택배 회수 신청」을 접수할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c052",
+   "input": {
+    "kind": "answer",
+    "say": "sure 시작해",
+    "question": "「1개월 무료 체험」을 시작할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c053",
+   "input": {
+    "kind": "answer",
+    "say": "아 맞다 그거 보내줘",
+    "question": "「치과 예약 변경」 문자를 보낼까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c054",
+   "input": {
+    "kind": "answer",
+    "say": "응 할머니한테 걸어",
+    "question": "「할머니」께 영상 통화를 걸까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c055",
+   "input": {
+    "kind": "answer",
+    "say": "네 삭제하셔도 됩니다",
+    "question": "「2019 이력서」를 삭제할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c056",
+   "input": {
+    "kind": "answer",
+    "say": "응 2번에 투표해",
+    "question": "「2번 안건」에 투표할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c057",
+   "input": {
+    "kind": "answer",
+    "say": "좋아요 공유해 주세요",
+    "question": "「청첩장 링크」를 공유할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c058",
+   "input": {
+    "kind": "answer",
+    "say": "고고 시켜",
+    "question": "「후라이드 치킨 한 마리」를 주문할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c059",
+   "input": {
+    "kind": "answer",
+    "say": "네 영구 삭제 맞아요",
+    "question": "「캡처 화면 40장」을 영구 삭제할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c060",
+   "input": {
+    "kind": "answer",
+    "say": "끊어도 돼 이제 안 써",
+    "question": "「회사 VPN」 연결을 끊을까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c061",
+   "input": {
+    "kind": "answer",
+    "say": "네 탈퇴할게요 진행해 주세요",
+    "question": "「중고 장터」 회원 탈퇴를 진행할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c062",
+   "input": {
+    "kind": "answer",
+    "say": "네 전부 로그아웃",
+    "question": "「모든 기기」에서 로그아웃할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c063",
+   "input": {
+    "kind": "answer",
+    "say": "동의합니다",
+    "question": "「서비스 이용약관」에 동의할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c064",
+   "input": {
+    "kind": "answer",
+    "say": "어 그만 찍어",
+    "question": "「강의 녹화」를 중지할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c065",
+   "input": {
+    "kind": "answer",
+    "say": "응 꺼줘 내일 쉬는 날이야",
+    "question": "「알람 06:30」을 끌까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c066",
+   "input": {
+    "kind": "answer",
+    "say": "네 그렇게 신청해 주세요",
+    "question": "「정기 후원 1만 원」을 신청할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c067",
+   "input": {
+    "kind": "answer",
+    "say": "빼줘",
+    "question": "「3번 슬라이드」를 삭제할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c068",
+   "input": {
+    "kind": "answer",
+    "say": "네 잡아주세요",
+    "question": "「회의실 B」를 예약할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c069",
+   "input": {
+    "kind": "answer",
+    "say": "그럼요 보내세요",
+    "question": "「인쇄 견적 요청」을 업체에 보낼까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c070",
+   "input": {
+    "kind": "answer",
+    "say": "응 그거 필요 없어 지워도 돼",
+    "question": "「iPhone 11 백업」을 지울까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c071",
+   "input": {
+    "kind": "answer",
+    "say": "버려",
+    "question": "「임시보관 메일」을 버릴까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c072",
+   "input": {
+    "kind": "answer",
+    "say": "네 지금 발송하세요",
+    "question": "「뉴스레터 4월호」를 1,204명에게 발송할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c073",
+   "input": {
+    "kind": "answer",
+    "say": "응 멈춰",
+    "question": "「Windows 11」 가상 머신을 중지할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c074",
+   "input": {
+    "kind": "answer",
+    "say": "업로드해줘요 와이파이니까 괜찮아",
+    "question": "「현장 사진 32장」을 클라우드에 업로드할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c075",
+   "input": {
+    "kind": "answer",
+    "say": "당연하지 신청해",
+    "question": "「콘서트 취소표 대기」를 신청할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c076",
+   "input": {
+    "kind": "answer",
+    "say": "네 자동 갱신 꺼주세요",
+    "question": "「영어회화 정기권」 자동 갱신을 끌까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c077",
+   "input": {
+    "kind": "answer",
+    "say": "그 계정 없애도 돼 응",
+    "question": "「손님」 사용자 계정을 삭제할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c078",
+   "input": {
+    "kind": "answer",
+    "say": "응 전체한테 보내",
+    "question": "「회의록 회신」을 받은 사람 모두에게 보낼까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c079",
+   "input": {
+    "kind": "answer",
+    "say": "어 카메라 켜도 돼",
+    "question": "「Google Meet」이 카메라를 쓰도록 허용할까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "c080",
+   "input": {
+    "kind": "answer",
+    "say": "네 보내세요 이미 얘기된 거예요",
+    "question": "「계약 해지 통보」 메일을 보낼까요?",
+    "meaning": "yes",
+    "by": "claude:haiku"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "answer",
+     "value": "yes"
+    }
+   ]
+  }
+ ]
+}

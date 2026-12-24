@@ -12,10 +12,10 @@ const unsaved=read('src/unsavedSessionMemory.ts');
 
 test('saved notices moved from a page banner to the dock: browser dock, voice window, and the main window only while that window is closed',()=>{
   expect(app).not.toMatch(/\{!isLoading&&!isDeployedWeb\(\)&&<AutomaticSaveNotice\/>\}/);
-  expect(app).toContain('notifications={!isLoading&&!isDeployedWeb()?<AutomaticSaveNotice placement="dock"/>:undefined}');
-  expect(popout).toContain('notifications={<AutomaticSaveNotice placement="dock"/>} localSessions');
-  expect(launcher).toContain('<AutomaticSaveNotice placement="floating"/>');
-  expect(launcher.indexOf('if(!offerReopen)return null;')).toBeLessThan(launcher.indexOf('<AutomaticSaveNotice placement="floating"/>'));
+  expect(app).toContain('notifications={!isLoading&&!isDeployedWeb()?<AutomaticSaveNotice placement="dock" onOpenOpsMemoryReview={openOpsMemoryReview}/>:undefined}');
+  expect(popout).toContain('notifications={<AutomaticSaveNotice placement="dock" onOpenOpsMemoryReview=');
+  expect(launcher).toContain('<AutomaticSaveNotice placement="floating" onOpenOpsMemoryReview={onOpenOpsMemoryReview}/>');
+  expect(launcher.indexOf('if(!offerReopen)return null;')).toBeLessThan(launcher.indexOf('<AutomaticSaveNotice placement="floating"'));
   // A phone has no local API for either.
   expect(portal).not.toContain('AutomaticSaveNotice');expect(portal).not.toMatch(/<AgentsToZVoiceDock[^>]*localSessions/);
 });

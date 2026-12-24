@@ -1,0 +1,7 @@
+{
+  "id": "agentstoz-composer",
+  "name": "AgentsToZ",
+  "requirements": {
+    "paseo": ">=0.17.5"
+  }
+}

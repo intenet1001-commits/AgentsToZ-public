@@ -8,7 +8,7 @@
  *   2. 호스트 관리 API로 인터넷 원격을 켠다 → QR에 `supabase`(shim origin·anon 키)가 있어야 한다(운영 경로).
  *   3. 휴대폰: QR을 열고 이메일 코드로 로그인(shim GoTrue) → 휴대폰 SAS == 호스트 SAS → Mac 승인은 관리 API로 스크립트
  *      (영수증 scriptedApproval:true) → 「연결됨」.
- *   4. 프로젝트 alpha 시작·정지: 휴대폰 카드 버튼 ↔ 호스트 영수증(픽스처 서버의 기동 기록·LISTEN 소켓).
+ *   4. 프로젝트 alpha 시작·재실행·정지: 휴대폰 카드 버튼 ↔ 호스트 영수증(픽스처 서버의 기동 기록·LISTEN 소켓).
  *   5. 워크룸: Mac 쪽 허용은 관리 API로 스크립트(scriptedApproval:true) → 휴대폰 「새 작업」(beta · 가짜 CLI) → 입력 왕복 ↔ 가짜
  *      CLI 기록(입력이 정확히 한 번).
  *   6. 음성 사례: 로그인된 기기에 다른 Supabase를 담은 QR → 거절 화면, shim 요청 0건(claim RPC 0건).
@@ -19,7 +19,7 @@
  *      「원격 작업」 탭 → 로그인 → SAS 일치 → 승인 → 「연결됨」 → 프로젝트 목록.
  *   9. 정리 뒤: 남은 픽스처 서버 정리(호스트는 종료할 때 프로젝트 서버를 멈추지 않는다) · shim 보고서(모르는 경로 0·거절 origin 0·
  *      claim RPC = 휴대폰 claim 수) · relay-db.json 순번 감사(재사용 0, 단조 증가, 복원 세션의 호스트 순번이 재시작에서
- *      RELAY_RESTART_MIN_SKIP 이상 건너뜀) · 휴대폰(끊긴 origin 0, 메타·헤더 CSP를 넓혔음, 페이지 오류 0) · 카드 따라오기(허용 밖 탭 0).
+ *      RELAY_RESTART_MIN_SKIP 이상 건너뜀) · 휴대폰(끊긴 origin 0, 메타·헤더 CSP를 넓혔음, 페이지 오류 0).
  *
  * 레인은 src/ 호스트 코드를 import하지 않는다. QR 프래그먼트(#pair=)는 증거·로그·사유에 적지 않는다.
  * 대역은 labels.standIn에 적는다(아래 STAND_IN_LABELS). 막힘·건너뜀은 통과가 아니다.
@@ -89,20 +89,6 @@ export const STAND_IN_LABELS: readonly string[] = Object.freeze([
  * 레인은 src/를 import하지 않으므로 값을 옮겨 적고, 단위 시험이 원문과 같은지 본다.
  */
 export const RELAY_RESTART_MIN_SKIP = 1024;
-
-/**
- * 알려진 제품 문제(이 레인이 처음 관측, 2026-11-01): 「실행」에 대한 호스트의 답은 서버가 포트를 열기 전의 카드다(remoteControlCore
- * `#refreshProjectCards`가 동작 직후에 읽는다). 그래서 카드가 스스로 「실행 중」으로 따라오지 않고 사람이 「새로고침」을 한 번 눌러야 한다.
- * 레인은 그 탭을 허용하되 이 이름으로 결과(details.knownIssues·labels.standIn)에 올린다. 다른 전환에서 탭이 필요하거나 허용보다 많으면 실패다.
- */
-export const KNOWN_CARD_FOLLOW_ISSUE = 'card-does-not-follow-start';
-export type CardTransition = 'before' | 'start' | 'stop';
-/** 전환마다 허용하는 「새로고침」 탭 수. start만 알려진 문제로 1번까지. */
-export const CARD_FOLLOW_TAP_ALLOWANCE: Readonly<Record<CardTransition, number>> = Object.freeze({before: 0, start: 1, stop: 0});
-/** 카드 하나가 따라오기를 기다리는 시도 수(눌렀든 못 눌렀든 센다 — 휴대폰이 오프라인이면 버튼이 없어 탭이 늘지 않는다). */
-export const CARD_FOLLOW_MAX_ATTEMPTS = 3;
-/** 카드 하나를 기다리는 전체 한도 — 이 안에 끝나지 않으면 실패다(레인이 멈추지 않는다). */
-export const CARD_FOLLOW_DEADLINE_MS = 150_000;
 
 /**
  * 호스트 샌드박스 안에서는 setuid인 /bin/ps를 실행할 수 없다(EPERM). api-server의 runningHermesDesktops가 PATH 기준 `ps`를
@@ -244,60 +230,6 @@ export function judgeRestartSkip(audit: RelaySequenceAudit, sessionPrefix: strin
   return {problems: [], jump: group.jumpAcrossRestart};
 }
 
-/**
- * 카드 하나가 호스트를 따라오기를 기다린다: 먼저 스스로 따라오는지 보고(15초), 아니면 「새로고침」을 눌러 본다. 시도 수는 **눌렀든 못
- * 눌렀든** 센다 — 버튼은 휴대폰이 online이고 바쁘지 않을 때만 있어서(remote-control-portal-main.tsx `remote-refresh`), 탭 수로 세면
- * 호스트가 죽거나 휴대폰이 오프라인일 때 끝나지 않았다(검토 #1). 전체 한도도 있다. 휴대폰 경고는 checkAlert가 바로 던진다.
- */
-export async function followCard(probes: {
-  waitEnabled: (timeoutMs: number) => Promise<boolean>;
-  tapRefresh: (timeoutMs: number) => Promise<boolean>;
-  checkAlert: () => Promise<void>;
-}, limits: {maxAttempts?: number; deadlineMs?: number; firstWaitMs?: number; waitMs?: number; now?: () => number} = {}): Promise<{followed: boolean; refreshTaps: number; attempts: number}> {
-  const now = limits.now ?? Date.now;
-  const deadline = now() + (limits.deadlineMs ?? CARD_FOLLOW_DEADLINE_MS);
-  const maxAttempts = limits.maxAttempts ?? CARD_FOLLOW_MAX_ATTEMPTS;
-  const remaining = (cap: number) => Math.max(1_000, Math.min(cap, deadline - now()));
-  let refreshTaps = 0;
-  let attempts = 0;
-  let followed = await probes.waitEnabled(remaining(limits.firstWaitMs ?? 15_000));
-  while (!followed && attempts < maxAttempts && now() < deadline) {
-    attempts += 1;
-    await probes.checkAlert();
-    if (await probes.tapRefresh(remaining(limits.waitMs ?? 30_000))) refreshTaps += 1;
-    followed = await probes.waitEnabled(remaining(limits.waitMs ?? 30_000));
-  }
-  return {followed, refreshTaps, attempts};
-}
-
-export interface CardFollowEntry {step: string; transition: CardTransition; refreshTaps: number; attempts?: number; followed: boolean; status?: string}
-
-export interface CardFollowJudgement {
-  problems: string[];
-  /** 허용 안에서 탭이 필요했던 단계 — 알려진 문제로 결과에 올린다. 없으면 null. */
-  knownIssue: {id: string; summary: string; occurrences: Array<{step: string; taps: number}>} | null;
-}
-
-/** 휴대폰 카드가 호스트를 따라왔는가: 전환별 허용 탭 수를 넘으면 실패, 허용 안의 탭은 알려진 문제로 이름을 붙여 올린다. */
-export function judgeCardFollow(entries: readonly CardFollowEntry[]): CardFollowJudgement {
-  const problems: string[] = [];
-  const occurrences: Array<{step: string; taps: number}> = [];
-  for (const entry of entries) {
-    const allowed = CARD_FOLLOW_TAP_ALLOWANCE[entry.transition];
-    if (!entry.followed) { problems.push(`${entry.step}: the phone card never followed the host`); continue; }
-    if (entry.refreshTaps > allowed) problems.push(`${entry.step}: the phone card followed the host only after ${entry.refreshTaps} 새로고침 tap(s), allowed ${allowed}`);
-    else if (entry.refreshTaps > 0) occurrences.push({step: entry.step, taps: entry.refreshTaps});
-  }
-  return {
-    problems,
-    knownIssue: occurrences.length ? {
-      id: KNOWN_CARD_FOLLOW_ISSUE,
-      summary: 'after 실행 the host answers with the card captured before the server bound its port; the card did not turn 실행 중 by itself and needed one 새로고침 tap',
-      occurrences,
-    } : null,
-  };
-}
-
 export interface PhoneJudgementInput {
   label: string;
   aborted: readonly string[];
@@ -344,6 +276,7 @@ export function fixtureServerSource(startsFile: string, port: number): string {
     "import {appendFileSync} from 'node:fs';",
     `const port = Number(process.env.PORT) || ${port};`,
     `appendFileSync(${JSON.stringify(startsFile)}, \`\${new Date().toISOString()} pid=\${process.pid} port=\${port}\\n\`);`,
+    "await Bun.sleep(1_200);",
     "Bun.serve({hostname: '127.0.0.1', port, fetch: () => new Response('relay-alpha fixture')});",
     '',
   ].join('\n');
@@ -487,7 +420,6 @@ export async function runRelayWebJourney(ctx: LaneContext): Promise<LaneOutcome>
   const builds: PortalBuildResult[] = [];
   const details: Record<string, unknown> = {};
   let outcome: LaneOutcome | null = null;
-  const cardFollow: CardFollowEntry[] = [];
   /** 정리 때 남은 픽스처 서버를 찾는 데 쓴다(실행 전에 실패하면 null). */
   let fixture: {startsFile: string; port: number; alphaDir: string} | null = null;
   /** 복원된(재시작을 건넌) 세션 — 재시작 건너뛰기 판정 대상. */
@@ -621,33 +553,15 @@ export async function runRelayWebJourney(ctx: LaneContext): Promise<LaneOutcome>
     details.claimRequestsFromWebPhone = phone.rpcCalls(CLAIM_RPC);
 
     // ── 4. 시작·정지 ──
-    details.cardFollow = cardFollow;
-    /**
-     * 호스트가 실제로 바뀐 뒤(포트 관측) 휴대폰 카드가 따라오는가. 호스트는 동작 직후의 카드를 돌려주므로(remoteControlCore
-     * `#refreshProjectCards` — 서버가 포트를 열기 전일 수 있다) 카드가 옛 상태로 남으면 사람처럼 「새로고침」을 누른다.
-     * 시도 수는 눌렀든 못 눌렀든 센다(휴대폰이 오프라인·바쁨이면 버튼이 없어 탭이 늘지 않는다 — 예전에는 그때 끝없이 돌았다, 검토 #1)
-     * 그리고 전체 한도(CARD_FOLLOW_DEADLINE_MS)가 있다. 누른 횟수는 사후에 judgeCardFollow가 전환별 허용 수로 판정한다.
-     */
-    const cardFollows = async (label: string, transition: CardTransition) => {
-      const action = transition === 'start' ? 'stop' : 'start';
-      const {followed, refreshTaps, attempts} = await followCard({
-        waitEnabled: ms => phone.waitForProjectAction(PROJECT_ALPHA, action, ms).then(() => true, () => false),
-        tapRefresh: ms => phone.tapRefresh(ms),
-        checkAlert: () => failOnPhoneAlert(phone).then(() => undefined),
-      });
-      cardFollow.push({step: label, transition, refreshTaps, attempts, followed, status: await phone.projectStatus(PROJECT_ALPHA)});
-      if (!followed) throw new StepFailure(`the phone card never offered 「${action}」 (${attempts} attempt(s), ${refreshTaps} 새로고침 tap(s), pill ${await phone.pillText() || '(none)'})`);
-      return refreshTaps;
-    };
     const alphaListening = () => fixtureListening(startsFile, alphaPort);
-    const startStop = async (label: string, expectedStarts: number) => {
-      await step(`${label}: open 프로젝트 관리`, async () => { await phone.openProjects(); await cardFollows(`${label}-before`, 'before'); });
+    const startStop = async (label: string, expectedStarts: number, restart = false) => {
+      await step(`${label}: open 프로젝트·폴더, live Mac`, async () => { await phone.openProjects(); await phone.waitForProjectAction(PROJECT_ALPHA, 'start'); });
       await step(`${label}: phone taps 실행 → host starts ${PROJECT_ALPHA}`, async () => {
         await phone.clickProjectAction(PROJECT_ALPHA, 'start');
         // 이 탭이 띄운 서버(기동 기록의 마지막 pid)가 듣고 있어야 한다 — 기동 줄이 기대 수에 이르기 전의 리스너는 셈하지 않는다.
         await until(`${PROJECT_ALPHA} (the fixture server this tap started) listening on its port`, 90_000,
           async () => (lineCount(startsFile) >= expectedStarts && alphaListening().listening) || await failOnPhoneAlert(phone));
-        await cardFollows(`${label}-start`, 'start');
+        await phone.waitForProjectAction(PROJECT_ALPHA, 'stop', 15_000);
       });
       const starts = lineCount(startsFile);
       const running = alphaListening();
@@ -655,15 +569,24 @@ export async function runRelayWebJourney(ctx: LaneContext): Promise<LaneOutcome>
       if (starts !== expectedStarts) throw new StepFailure(`${label}: the fixture server booted ${starts} time(s), expected ${expectedStarts} (one tap = one execution)`);
       if (!running.listening) throw new StepFailure(`${label}: the port ${alphaPort} listener is not the fixture server this tap started (listeners ${running.listeners.length})`);
       await phone.screenshot(shotPath(`${label}-running`));
+      if (restart) {
+        await step(`${label}: phone taps 재시작 → a new server listens and the card follows`, async () => {
+          await phone.clickProjectAction(PROJECT_ALPHA, 'restart');
+          await until('the replacement fixture server is listening', 90_000,
+            async () => (lineCount(startsFile) === expectedStarts + 1 && alphaListening().listening) || await failOnPhoneAlert(phone));
+          await phone.waitForProjectAction(PROJECT_ALPHA, 'stop', 15_000);
+          receipt({step: `${label}-restart`, project: PROJECT_ALPHA, fixtureBootLines: lineCount(startsFile), phoneStatus: await phone.projectStatus(PROJECT_ALPHA)});
+        });
+      }
       await step(`${label}: phone taps 중지 → host stops ${PROJECT_ALPHA}`, async () => {
         await phone.clickProjectAction(PROJECT_ALPHA, 'stop');
         await until(`${PROJECT_ALPHA} (the started pid) no longer listening`, 90_000, async () => !alphaListening().listening || await failOnPhoneAlert(phone));
-        await cardFollows(`${label}-stop`, 'stop');
+        await phone.waitForProjectAction(PROJECT_ALPHA, 'start', 15_000);
       });
       const stopped = alphaListening();
       receipt({step: `${label}-stop`, project: PROJECT_ALPHA, listeningPidIsStartedPid: stopped.listening, listenersOnPort: stopped.listeners.length, fixtureBootLines: lineCount(startsFile), phoneStatus: await phone.projectStatus(PROJECT_ALPHA)});
     };
-    await startStop('web', 1);
+    await startStop('web', 1, true);
 
     // ── 5. 워크룸 ──
     const targets = await step('host lists workroom targets', async () => {
@@ -729,9 +652,9 @@ export async function runRelayWebJourney(ctx: LaneContext): Promise<LaneOutcome>
     receipt({step: 'restart', sameSessionApproved: true, sessionId: session.sessionId.slice(0, 8)});
     restoredSessionId = session.sessionId;
     // 표시는 5초 정지 동안 「연결됨」에서 바뀌지 않는다(pillWhileStopped, 실측) — 이 단계는 재개의 증거가 아니라 다음 왕복의 전제다.
-    // 재개의 증거: 같은 세션으로 시작·정지 왕복(기동 2번째) · 이 휴대폰의 claim 추가 0 · 릴레이 순번 건너뛰기(사후 judgeRestartSkip).
+    // 재개의 증거: 같은 세션으로 다시 시작·정지 왕복 · 이 휴대폰의 claim 추가 0 · 릴레이 순번 건너뛰기(사후 judgeRestartSkip).
     await step('phone shows 연결됨 after the restart (precondition only — no new QR, no re-claim)', () => phone.waitForPill('연결됨', 120_000));
-    await startStop('after-restart', 2);
+    await startStop('after-restart', 3);
     details.claimRequestsFromWebPhoneAfterRestart = phone.rpcCalls(CLAIM_RPC);
     if (phone.rpcCalls(CLAIM_RPC) !== details.claimRequestsFromWebPhone) throw new StepFailure('the phone claimed again after the host restart (resume must not need a new QR)');
 
@@ -838,15 +761,6 @@ export async function runRelayWebJourney(ctx: LaneContext): Promise<LaneOutcome>
   }
   // 휴대폰(검토 #5): 끊긴 origin(3001·*.supabase.co 포함) 0, /remote/를 연 휴대폰은 메타·헤더 CSP를 모두 넓혔어야 한다.
   postProblems.push(...judgePhones(phoneSummaries));
-  // 카드 따라오기(검토 #4): 허용 밖 탭은 실패, 허용 안의 탭은 알려진 문제로 이름을 붙여 결과에 올린다(details만이 아니라).
-  const cards = judgeCardFollow(cardFollow);
-  if (outcome?.status === 'pass') postProblems.push(...cards.problems);
-  const knownIssues = cards.knownIssue ? [cards.knownIssue] : [];
-  if (cards.knownIssue) {
-    const taps = cards.knownIssue.occurrences.reduce((sum, entry) => sum + entry.taps, 0);
-    labels.standIn.push(`known issue ${cards.knownIssue.id}: ${taps} manual 새로고침 tap(s) stood in for the card following the host by itself (${cards.knownIssue.occurrences.map(entry => entry.step).join(', ')})`);
-  }
-  details.knownIssues = knownIssues;
   if (outcome?.status === 'pass' && postProblems.length) outcome = {status: 'fail', reason: `post-run checks: ${postProblems.join('; ')}`.slice(0, 1_500)};
 
   const summary = {
@@ -877,8 +791,6 @@ export async function runRelayWebJourney(ctx: LaneContext): Promise<LaneOutcome>
       shim: details.shim ?? null,
       relaySequences: details.relaySequences ?? null,
       restartSkip: details.restartSkip ?? null,
-      knownIssues,
-      cardFollow: cardFollow.map(entry => ({step: entry.step, refreshTaps: entry.refreshTaps, attempts: entry.attempts ?? 0, followed: entry.followed})),
       fixtureServers: details.fixtureServers ?? null,
       foreign: details.foreign ?? null,
       phones: phoneSummaries.map(phone => ({label: phone.label, shimRequests: phone.shimRequests, claimRequests: phone.claimRequests, aborted: phone.aborted, csp: phone.csp, loadedRemote: phone.loadedRemote})),

@@ -37,6 +37,7 @@ import {
   readWhatISaidTranscriptClassifications,
   verifyWhatISaidTranscriptCursorAnchor,
   type WhatISaidCryptoLocation,
+  type WhatISaidAgent,
   type WhatISaidPromptOrigin,
   type WhatISaidTranscriptCursor,
 } from "./whatISaidStore";
@@ -46,6 +47,8 @@ import {
   WhatISaidCodexDeliveryTracker,
   type WhatISaidPromptDelivery,
 } from './whatISaidCodexDelivery';
+import { isWhatISaidHostEnvelope } from './whatISaidHostEnvelope';
+import { macSafeGitCommand } from './macDeveloperToolsGuard';
 
 /**
  * Transcript discovery for opted-in What-I-said projects.
@@ -92,6 +95,19 @@ export interface WhatISaidTranscriptCollectorInput extends WhatISaidCryptoLocati
   deviceName?: string | null;
   /** Content-free clipboard evidence supplied by the local sidecar. */
   promptOrigin?: (text: string, recordedAt: string, delivery: WhatISaidPromptDelivery) => WhatISaidPromptOrigin;
+  /**
+   * Read Antigravity (agy) prompts too. The host turns it on only where the prompts can go: a Mac without a cloud
+   * copy, or a cloud copy whose schema accepts `antigravity` — a row the cloud refuses would leave a hole behind its
+   * upload cursor. Off, the history file's cursor does not move, so a later pass still finds every prompt.
+   */
+  includeAntigravity?: boolean;
+  /** Test override for agy's prompt history (`~/.gemini/antigravity-cli/history.jsonl`). */
+  antigravityHistoryFile?: string;
+}
+
+/** agy keeps one prompt history for every folder; each line names its folder (`workspace`). */
+export function defaultAntigravityHistoryFile(): string {
+  return join(homedir(), '.gemini', 'antigravity-cli', 'history.jsonl');
 }
 
 export interface WhatISaidTranscriptCollectionResult {
@@ -154,7 +170,10 @@ function emptyResult(enabled: boolean, enabledAt: string | null): WhatISaidTrans
 }
 
 function productionWorktreeList(projectRoot: string): string {
-  const result = spawnSync("git", ["-C", projectRoot, "worktree", "list", "--porcelain"], {
+  // Never the macOS /usr/bin/git stub without developer tools: it opens an installer window (macDeveloperToolsGuard).
+  const git = macSafeGitCommand();
+  if (!git) return "";
+  const result = spawnSync(git, ["-C", projectRoot, "worktree", "list", "--porcelain"], {
     encoding: "utf8",
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
@@ -163,7 +182,9 @@ function productionWorktreeList(projectRoot: string): string {
 }
 
 function productionGitTopLevel(projectRoot: string): string | null {
-  const result = spawnSync("git", ["-C", projectRoot, "rev-parse", "--show-toplevel"], {
+  const git = macSafeGitCommand();
+  if (!git) return null;
+  const result = spawnSync(git, ["-C", projectRoot, "rev-parse", "--show-toplevel"], {
     encoding: "utf8",
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
@@ -366,7 +387,7 @@ function codexCandidateSnapshot(candidate: { file: string; sourceId: string },
         position += bytes.length;
       }
     } finally { closeSync(handle); }
-    const cwd = header ? codexRolloutCwd(header) : null;
+    const cwd = header ? codexRolloutCwd(header, { excludeSubagents: true }) : null;
     if (cwd && !cwdBelongsToExactRoot(cwd, roots)) {
       return [candidate.sourceId, String(info.dev), String(info.ino), info.birthtimeMs, header];
     }
@@ -468,7 +489,7 @@ function isJsonRecord(value: unknown): value is Record<string, unknown> {
 
 function hasMalformedOwnedUserSchema(
   record: Record<string, unknown>,
-  sourceAgent: "claude" | "codex",
+  sourceAgent: WhatISaidAgent,
 ): boolean {
   if (sourceAgent === "claude") {
     if (record.type !== "user") return false;
@@ -528,7 +549,7 @@ function claudeTypedCommandExcerpt(record: Record<string, unknown>, captureSince
 }
 
 function receiptMalformedUserLine(input: WhatISaidTranscriptCollectorInput & {
-  sourceAgent: "claude" | "codex";
+  sourceAgent: WhatISaidAgent;
   recordBytes: number;
   lineNumber: number;
   eventSourceIdentity: string;
@@ -554,8 +575,33 @@ function receiptMalformedUserLine(input: WhatISaidTranscriptCollectorInput & {
   }
 }
 
+/**
+ * One line of agy's prompt history: `{display, timestamp (ms), workspace}` — what the person typed, when, and in which
+ * folder. The folder is the only ownership evidence, as a Claude row's cwd is: a line without one, or for another
+ * folder, is not this project's and gets no receipt. An owned line that is not a prompt gets a content-free one.
+ * A bare slash command (`/model`) carries no words of the person and is skipped, as Claude's are.
+ */
+export function antigravityHistoryExcerpt(
+  record: Record<string, unknown>,
+  captureSince: string,
+  exactRoots: readonly string[],
+): { kind: 'foreign' } | { kind: 'malformed' } | { kind: 'owned'; excerpt: SessionExcerpt | null } {
+  const workspace = record.workspace;
+  if (typeof workspace !== 'string' || !isAbsolute(workspace) || workspace.includes('\0')
+    || !cwdBelongsToExactRoot(workspace, exactRoots)) return { kind: 'foreign' };
+  const display = record.display;
+  const timestamp = record.timestamp;
+  if (typeof display !== 'string' || display.trim().length === 0 || display.includes('\0')
+    || typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) return { kind: 'malformed' };
+  const recordedMs = Math.trunc(timestamp);
+  const sinceMs = Date.parse(captureSince);
+  if (Number.isFinite(sinceMs) && recordedMs < sinceMs) return { kind: 'owned', excerpt: null };
+  if (/^\/[^\s]+$/.test(display.trim())) return { kind: 'owned', excerpt: null };
+  return { kind: 'owned', excerpt: { role: 'user', recordedAt: new Date(recordedMs).toISOString(), text: display } };
+}
+
 function storeUserLine(input: WhatISaidTranscriptCollectorInput & {
-  sourceAgent: "claude" | "codex";
+  sourceAgent: WhatISaidAgent;
   exactRoots: readonly string[];
   line: string;
   recordBytes: number;
@@ -595,8 +641,19 @@ function storeUserLine(input: WhatISaidTranscriptCollectorInput & {
     if (hasMalformedOwnedUserSchema(record, input.sourceAgent)) {
       return receiptMalformedUserLine(input);
     }
-    const command = owned.excerpts.length === 0 ? claudeTypedCommandExcerpt(record, input.captureSince) : null;
-    excerpts = command ? [command] : owned.excerpts;
+    // A host envelope (a finished background task, injected context) is not the person's words: never a prompt, never a
+    // receipt. A typed slash command still becomes `/name args` below.
+    const ownedExcerpts = owned.excerpts.filter(excerpt => !isWhatISaidHostEnvelope(excerpt.text));
+    const command = ownedExcerpts.length === 0 ? claudeTypedCommandExcerpt(record, input.captureSince) : null;
+    excerpts = command ? [command] : ownedExcerpts;
+  } else if (input.sourceAgent === "antigravity") {
+    const line = antigravityHistoryExcerpt(record, input.captureSince, input.exactRoots);
+    if (line.kind === 'foreign') {
+      input.result.ownershipRejected += 1;
+      return true;
+    }
+    if (line.kind === 'malformed') return receiptMalformedUserLine(input);
+    excerpts = line.excerpt ? [line.excerpt] : [];
   } else {
     if (hasMalformedOwnedUserSchema(record, input.sourceAgent)) {
       return receiptMalformedUserLine(input);
@@ -604,7 +661,7 @@ function storeUserLine(input: WhatISaidTranscriptCollectorInput & {
     excerpts = extractCodexExcerpts([input.line], input.captureSince);
   }
   for (const excerpt of excerpts) {
-    if (excerpt.role !== "user") continue;
+    if (excerpt.role !== "user" || isWhatISaidHostEnvelope(excerpt.text)) continue;
     input.result.userEvents += 1;
     if (!excerpt.recordedAt || !Number.isFinite(Date.parse(excerpt.recordedAt))) {
       input.result.withheld += 1;
@@ -650,7 +707,7 @@ function storeUserLine(input: WhatISaidTranscriptCollectorInput & {
 }
 
 function collectFileIncrementally(input: WhatISaidTranscriptCollectorInput & {
-  sourceAgent: "claude" | "codex";
+  sourceAgent: WhatISaidAgent;
   file: string;
   scannedFrom: string;
   captureSince: string;
@@ -680,7 +737,9 @@ function collectFileIncrementally(input: WhatISaidTranscriptCollectorInput & {
     // Transcripts are append-only. Once the filesystem says the whole file
     // predates the overlap baseline, reading hundreds of MB cannot discover a
     // candidate event and only turns every capture into an O(history) sweep.
-    if (input.backfill !== true && info.mtimeMs < Date.parse(input.scannedFrom)) return;
+    // Not for agy's one small history file: collection can be held off while scans advance (the cloud schema gate),
+    // so an older mtime does not mean its post-consent lines were read. Its cursor keeps the re-read to the anchor.
+    if (input.backfill !== true && input.sourceAgent !== "antigravity" && info.mtimeMs < Date.parse(input.scannedFrom)) return;
     const snapshotSize = info.size;
     const fileIdentity = `${String(info.dev)}:${String(info.ino)}:${Math.trunc(info.birthtimeMs)}`;
     const headerEvidence = input.codexHeaderEvidence && input.codexHeaderEvidence.fileIdentity === fileIdentity
@@ -1032,12 +1091,15 @@ export function collectWhatISaidTranscripts(
 
 /** Content-free binding to exact project/worktree and registered provider source roots. */
 export function whatISaidCollectionScope(input: Pick<WhatISaidTranscriptCollectorInput,
-  'projectRoot' | 'worktreeRoots' | 'gitWorktreeList' | 'gitTopLevel' | 'claudeProjectsDir' | 'codexSessionsDir' | 'additionalClaudeProjectsDirs' | 'additionalCodexSessionsDirs'>): string {
+  'projectRoot' | 'worktreeRoots' | 'gitWorktreeList' | 'gitTopLevel' | 'claudeProjectsDir' | 'codexSessionsDir' | 'additionalClaudeProjectsDirs' | 'additionalCodexSessionsDirs'
+  | 'includeAntigravity' | 'antigravityHistoryFile'>): string {
   const paths = (values: readonly string[]) => [...new Set(values.map(value => canonicalDirectory(value) ?? resolve(value)))].sort();
   return createHash('sha256').update(JSON.stringify({
     roots: exactWhatISaidWorktreeRoots(input).sort(),
     claude: paths([input.claudeProjectsDir ?? join(homedir(), '.claude', 'projects'), ...(input.additionalClaudeProjectsDirs ?? [])]),
     codex: paths([input.codexSessionsDir ?? join(homedir(), '.codex', 'sessions'), ...(input.additionalCodexSessionsDirs ?? [])]),
+    // A receipt covers only what was read: a pass without agy must not stand for one with it.
+    ...(input.includeAntigravity === true ? { antigravity: resolve(input.antigravityHistoryFile ?? defaultAntigravityHistoryFile()) } : {}),
   })).digest('hex');
 }
 
@@ -1398,7 +1460,7 @@ function collectWhatISaidTranscriptsInner(
               result.unreadable += 1;
             }
           } else {
-            const cwd = codexRolloutCwd(header);
+            const cwd = codexRolloutCwd(header, { excludeSubagents: true });
             owned = !!cwd && cwdBelongsToExactRoot(cwd, roots);
             codexHeaderEvidence = { bytes: Buffer.from(`${header}\n`, 'utf8'), fileIdentity: snapshot.fileIdentity,
               size: snapshot.size, mtimeMs: snapshot.mtimeMs };
@@ -1476,6 +1538,34 @@ function collectWhatISaidTranscriptsInner(
       break;
     }
     discoveryCursor = advancedDiscovery.cursor;
+  }
+
+  // Antigravity (agy, 2026-11-06): one history file for every folder, read like a Claude transcript — the regular
+  // pass from the consent instant, an explicit backfill through the scanner's own backfill cursor.
+  if (input.includeAntigravity === true) {
+    const historyFile = input.antigravityHistoryFile ?? defaultAntigravityHistoryFile();
+    let present = false;
+    try { present = lstatSync(historyFile).isFile(); } catch { present = false; }
+    if (present) {
+      if (budget.remaining <= 0 || scanStopped(input)) {
+        result.budgetExhausted = true;
+        result.hasMore = true;
+        result.pendingFiles += 1;
+      } else {
+        collectFileIncrementally({
+          ...input,
+          now: scannedThrough,
+          sourceAgent: "antigravity",
+          file: historyFile,
+          scannedFrom,
+          captureSince: input.backfill === true ? new Date(0).toISOString() : status.enabledAt,
+          backfillRetention: status.retention,
+          exactRoots: roots,
+          budget,
+          result,
+        });
+      }
+    }
   }
 
   // A partial scan must replay from the previous checkpoint. Source-event HMAC

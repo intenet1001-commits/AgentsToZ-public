@@ -8,8 +8,12 @@ import {approveInternetSessionWithWorkroom} from './internetRemoteWorkroomApprov
 import {ALL_WORKROOM_TARGETS,workroomApprovalScope,workroomApprovalOptions} from './workroomApprovalScope';
 import {MOBILE_WORKSPACE_SCOPE_LABELS,type MobileWorkspaceScope} from './mobileWorkspaceProtocol';
 import {REMOTE_HISTORY_SCOPES,REMOTE_HISTORY_SCOPE_LABELS,historyGrantFields,toggleHistoryScope,type RemoteHistoryScope} from './workroomHistoryRemoteProtocol';
-import {describeInternetApprovalPrefill,prefillFromPreset,readInternetApprovalPreset,rememberInternetApproval} from './internetApprovalPreset';
+import {describeInternetApprovalPrefill,prefillFromPreset,readInternetApprovalPreset} from './internetApprovalPreset';
+// A remembered approval is also the default a Screen-registered device starts with: mirrored to the sidecar (decisions 2, 3).
+import {crossDeviceApproverApi,rememberAndMirrorInternetApproval,type CrossDeviceApproverView} from './qrRemoteControlClient';
+import {EXTERNAL_SESSION_FOCUS_HINT,EXTERNAL_SESSION_FOCUS_LABEL,externalSessionFocusSave,saveExternalSessionAccess,toggleExternalSessionFocus,toggleExternalSessionList} from './workroomAccessSave';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { WorkroomPeerApprovalReview } from './workroomPeerApprovalSettings';
 import {
   CheckCircle2,
   Cloud,
@@ -60,12 +64,171 @@ export interface InternetQrRemoteControlDialogProps {
 type BusyAction = 'refresh' | 'enable' | 'issue' | 'approve' | 'scopes' | 'revoke' | 'disable' | null;
 type Notice = { kind: 'success' | 'error'; message: string } | null;
 type SessionScopeDraft = { task: boolean; conversation: boolean };
-type WorkroomConnection = { id: string; allowed: boolean; durable?: boolean; expiresAt?: string | null; workspaceScopes?:MobileWorkspaceScope[]; historyScopes?:RemoteHistoryScope[] };
+type WorkroomConnection = { id: string; allowed: boolean; durable?: boolean; expiresAt?: string | null; workspaceScopes?:MobileWorkspaceScope[]; historyScopes?:RemoteHistoryScope[]; filesTargetId?:string|null; automationTargetId?:string|null; externalSessionsTargetId?:string|null; externalSessionsFocusTargetId?:string|null; voiceRemoteOpsTargetId?:string|null; grantScope?:{targetIds?:string[];workspaceRootIds?:string[]}|null; grantRevision?:number|null };
 type PendingWorkroomGrant = {scope:string;workspaceScopes:MobileWorkspaceScope[]};
 const mobileFeatureScopes = ['voice.use','records.read','memory.save','duty.manage','worktree.manage'] as const satisfies readonly MobileWorkspaceScope[];
 
-const individuallyGrantedScopes = ['ops-memory.manage','meta-memory.manage','common-memory.manage','projects.add'] as const satisfies readonly MobileWorkspaceScope[];
+const individuallyGrantedScopes = ['voice.remote-ops','bots.chat','ops-memory.manage','meta-memory.manage','common-memory.manage','projects.add','files.read','automation.manage'] as const satisfies readonly MobileWorkspaceScope[];
 const displayedMobileScopes = [...mobileFeatureScopes, ...individuallyGrantedScopes];
+const singleProjectFeature = (scope: MobileWorkspaceScope) => scope === 'files.read' || scope === 'external-sessions.read' || scope === 'automation.manage';
+
+function InternetWorkroomPeerApprovalSettings({ request, sessions, disabled }: {
+  request: NonNullable<InternetRemoteControlApi['workroomPeerApproval']>;
+  sessions: readonly InternetRemoteControlSession[];
+  disabled: boolean;
+}) {
+  const [review, setReview] = useState<WorkroomPeerApprovalReview>();
+  const [requester, setRequester] = useState('');
+  const [selection, setSelection] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const agent = requester === 'agent';
+  // 「화면 등록 워크룸 열기」 (2026-12-17): a Screen-registered phone may open this Mac's Workroom on these devices' approval.
+  const screen = requester === 'screen';
+  const list = agent ? review?.agentApprovers : screen ? review?.screenApprovers : undefined;
+  const current = agent || screen ? (list ?? []).map(entry => ({
+    approverSessionId: entry.sessionId, fingerprint: entry.fingerprint,
+  })) : review?.grants.filter(grant => grant.requesterSessionId === requester) ?? [];
+  const candidates = review?.candidates.filter(candidate =>
+    agent ? candidate.agentEligible === true
+      // Only a device whose approval app reads Screen opens (it read `inbox-screen` once) can approve one.
+      : screen ? candidate.screenEligible === true : candidate.sessionId !== requester) ?? [];
+  const candidateValue = (candidate: WorkroomPeerApprovalReview['candidates'][number]) => candidate.sessionId + ':' + candidate.fingerprint;
+  const selected = candidates.find(candidate => candidateValue(candidate) === selection);
+  async function refresh() {
+    setBusy(true);
+    setNotice('');
+    try { setReview(await request()); }
+    catch { setNotice('재인증 승인 설정을 불러오지 못했습니다.'); }
+    finally { setBusy(false); }
+  }
+  async function save(change: {sessionId:string; fingerprint:string}, remove: boolean) {
+    if (!review || !requester) return;
+    const approvers = current.filter(grant => grant.approverSessionId !== change.sessionId)
+      .map(grant => ({sessionId:grant.approverSessionId,fingerprint:grant.fingerprint}));
+    if (!remove) approvers.push(change);
+    setBusy(true);
+    try {
+      setReview(await request(agent ? { revision: review.revision, agentApprovers: approvers } :
+        screen ? { revision: review.revision, screenApprovers: approvers } :
+        { revision: review.revision, requesterSessionId: requester, approvers }));
+      setSelection('');
+      setNotice(remove ? '선택한 기기의 재인증 승인 권한을 해제했습니다.' : '선택한 기기에 재인증 승인 권한을 부여했습니다.');
+    } catch (error) { setNotice(readableError(error)); }
+    finally { setBusy(false); }
+  }
+  return <details className="internet-workroom-features" data-testid="workroom-peer-approval-settings">
+    <summary>다른 기기에서 생체 인증 승인</summary>
+    <p>승인할 iPhone 워크룸에서 「승인 기기로 신청」을 누르거나, 승인할 Mac의 Viewer에서 「워크룸 재인증 승인… → 이 Mac 등록 요청…」을 누른 뒤 이 목록을 새로고침하세요. 여러 기기를 허용해 두면 재인증할 때 사용할 기기를 고를 수 있습니다.</p>
+    <button type="button" disabled={disabled || busy} onClick={() => void refresh()}>승인 기기 새로고침</button>
+    {review && <>
+      <label>승인 요청 출처
+        <select value={requester} disabled={disabled || busy} onChange={event => { setRequester(event.target.value); setSelection(''); }}>
+          <option value="">출처 선택</option>
+          {review.agentApprovers !== undefined && <option value="agent">이 Mac에 연결된 에이전트</option>}
+          {review.screenApprovers !== undefined && <option value="screen">화면 제어로 등록한 기기의 워크룸 열기</option>}
+          {sessions.map(session => <option key={session.sessionId} value={session.sessionId}>
+            {connectionDisplayName(internetConnectionLabelKey(session.sessionId), session.controllerName)} · {session.sessionId.slice(-8)}
+          </option>)}
+        </select>
+      </label>
+      {agent && <p>워크룸, 외부 CLI, 데스크톱 앱에 연결된 에이전트가 요청하면 여기서 허용한 모바일 모두의 승인 목록에 표시됩니다.</p>}
+      {screen && <p>화면 제어로 등록한 iPhone·iPad가 「다른 기기에서 승인」으로 이 Mac의 워크룸을 열면, 여기서 허용한 기기의 Face ID·Touch ID 승인으로 열립니다. 요청하는 기기는 처음 한 번 자기 생체 인증으로 준비해야 합니다. 목록에는 이 요청을 표시할 수 있는 최신 앱만 나옵니다.</p>}
+      {requester && <label>생체 인증을 할 기기
+        <select value={selection} disabled={disabled || busy} onChange={event => setSelection(event.target.value)}>
+          <option value="">기기 선택</option>
+          {candidates.map(candidate => <option key={candidate.sessionId} value={candidateValue(candidate)}>
+            {candidate.name} · {candidate.fingerprint.slice(0, 8)}
+          </option>)}
+        </select>
+      </label>}
+      <button type="button" disabled={disabled || busy || !requester || !selected ||
+        current.some(grant => grant.approverSessionId === selected.sessionId && grant.fingerprint === selected.fingerprint)}
+        onClick={() => { if(selected)void save({sessionId:selected.sessionId,fingerprint:selected.fingerprint},false); }}>이 기기에 승인 허용</button>
+      {current.length>0 && <ul aria-label="허용된 승인 기기">
+        {current.map(grant => {
+          const name=candidates.find(candidate=>candidate.sessionId===grant.approverSessionId)?.name ?? '승인 기기';
+          return <li key={grant.approverSessionId}>{name} · {grant.fingerprint.slice(0,8)}{' '}
+            <button type="button" disabled={disabled || busy} aria-label={`${name} ${grant.fingerprint.slice(0,8)} 승인 권한 해제`}
+              onClick={()=>void save({sessionId:grant.approverSessionId,fingerprint:grant.fingerprint},true)}>권한 해제</button>
+          </li>;
+        })}
+      </ul>}
+    </>}
+    {notice && <p role="status">{notice}</p>}
+  </details>;
+}
+
+/**
+ * 결재할 휴대폰 (2026-12-11, opt-in): a phone registered here may allow, with its Face ID, another Mac's OPS task to start on
+ * this Mac. Registering asks this Mac's Touch ID; removing does not. With no phone registered nothing changes.
+ */
+function CrossDeviceApproverSettings({ disabled }: { disabled: boolean }) {
+  const [view, setView] = useState<CrossDeviceApproverView>();
+  const [selection, setSelection] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const selected = view?.candidates.find(candidate => candidate.fingerprint === selection);
+  async function run(action: () => Promise<CrossDeviceApproverView>, done: string) {
+    setBusy(true);
+    setNotice('');
+    try { setView(await action()); setSelection(''); if (done) setNotice(done); }
+    catch (error) { setNotice(readableError(error)); }
+    finally { setBusy(false); }
+  }
+  return <details className="internet-workroom-features" data-testid="cross-device-approver-settings">
+    <summary>다른 Mac의 작업을 휴대폰으로 결재</summary>
+    <p>여기 등록한 휴대폰은 다른 Mac이 이 Mac의 OPS에 맡긴 작업을 시작하기 전에 Face ID로 허락하거나 거절할 수 있습니다. 등록한 휴대폰이 없으면 지금처럼 바로 시작합니다. 등록은 이 Mac의 Touch ID로만 할 수 있습니다.</p>
+    <button type="button" disabled={disabled || busy} onClick={() => void run(() => crossDeviceApproverApi.review(), '')}>결재 휴대폰 새로고침</button>
+    {view && <>
+      {!view.available && <p>이 Mac의 커뮤니티 연결을 확인하지 못해 등록할 휴대폰을 보여 드리지 못했습니다.</p>}
+      <label>등록할 휴대폰
+        <select value={selection} disabled={disabled || busy || !view.candidates.length} onChange={event => setSelection(event.target.value)}>
+          <option value="">휴대폰 선택</option>
+          {view.candidates.map(candidate => <option key={candidate.fingerprint} value={candidate.fingerprint}>{candidate.name} · {candidate.code}</option>)}
+        </select>
+      </label>
+      {selected && <p>휴대폰의 결재함에 보이는 코드가 {selected.code}인지 확인한 뒤 등록하세요.</p>}
+      <button type="button" disabled={disabled || busy || !selected || !view.ownerProof}
+        onClick={() => { if (selected) void run(() => crossDeviceApproverApi.add(selected, view.revision), `${selected.name}을 결재 휴대폰으로 등록했습니다.`); }}>Touch ID로 등록</button>
+      {view.approvers.length > 0 && <ul aria-label="등록된 결재 휴대폰">
+        {view.approvers.map(approver => <li key={approver.fingerprint}>{approver.name} · {approver.code}{' '}
+          <button type="button" disabled={disabled || busy} aria-label={`${approver.name} ${approver.code} 결재 등록 해제`}
+            onClick={() => void run(() => crossDeviceApproverApi.remove(approver.fingerprint, view.revision), `${approver.name}의 결재 등록을 해제했습니다.`)}>등록 해제</button>
+        </li>)}
+      </ul>}
+    </>}
+    {notice && <p role="status">{notice}</p>}
+  </details>;
+}
+
+/** This permission has a dedicated compare-and-set operation; ordinary feature saves cannot turn it on. */
+function ExternalSessionGrant({connection,scope,disabled,onSaved,onError}:{connection:WorkroomConnection|undefined;scope:string;disabled:boolean;onSaved:(rows:WorkroomConnection[])=>void;onError:(error:unknown)=>void}) {
+  const target=scope.startsWith('target:')?scope.slice('target:'.length):'';
+  const [chosen,setChosen]=useState(connection?.externalSessionsTargetId===target&&!!target);
+  const [focus,setFocus]=useState(connection?.externalSessionsFocusTargetId===target&&!!target);
+  const [dirty,setDirty]=useState(false);const [busy,setBusy]=useState(false);const live=useRef(true);
+  useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
+  useEffect(()=>{if(!dirty){
+    setChosen(connection?.externalSessionsTargetId===target&&!!target);
+    setFocus(connection?.externalSessionsFocusTargetId===target&&!!target);
+  }},[connection?.externalSessionsTargetId,connection?.externalSessionsFocusTargetId,target,dirty]);
+  const grant=connection?.grantScope;
+  const available=!!target&&!!connection?.allowed&&!!connection.durable&&!!grant&&Object.keys(grant).length===1&&Array.isArray(grant.targetIds)&&grant.targetIds.length===1&&grant.targetIds[0]===target&&Number.isSafeInteger(connection.grantRevision)&&(connection.grantRevision??0)>0;
+  // The window consent needs the list; the shared toggles keep the two boxes consistent, each still its own choice.
+  const apply=(next:{list:boolean;focus:boolean})=>{setChosen(next.list);setFocus(next.focus);setDirty(true);};
+  return <fieldset className="internet-workroom-features" data-testid="approved-external-sessions-permission"><legend>외부 AI 세션 (선택)</legend>
+    <p>선택한 프로젝트의 외부 AI 세션 목록을 이 기기에서 볼 수 있고, 따로 허용하면 휴대폰에서 그 세션 창으로 바로 갈 수 있습니다. 먼저 이 기기에 프로젝트 하나를 워크룸 범위로 허용하세요.</p>
+    <label><input type="checkbox" aria-label="선택한 프로젝트의 외부 AI 세션 목록 보기" checked={chosen} disabled={disabled||busy||!available} onChange={event=>apply(toggleExternalSessionList({list:chosen,focus},event.target.checked))}/>선택한 프로젝트의 외부 AI 세션 목록 보기</label>
+    <label><input type="checkbox" data-testid="approved-external-sessions-focus" aria-label={EXTERNAL_SESSION_FOCUS_LABEL} aria-describedby={`external-focus-hint-${connection?.id??'none'}`} checked={chosen&&focus} disabled={disabled||busy||!available} onChange={event=>apply(toggleExternalSessionFocus({list:chosen,focus},event.target.checked))}/>{EXTERNAL_SESSION_FOCUS_LABEL}</label>
+    <p id={`external-focus-hint-${connection?.id??'none'}`}>{EXTERNAL_SESSION_FOCUS_HINT}</p>
+    <button type="button" data-testid="approved-external-sessions-save" disabled={disabled||busy||!available||!dirty} onClick={async()=>{if(!connection||!available)return;setBusy(true);try{
+      const result=await saveExternalSessionAccess(body=>terminalLocalRequest(AI_TERMINAL_PREFIX+'/access',body),connection.id,target,chosen,()=>live.current,
+        externalSessionFocusSave({list:chosen,focus},connection.externalSessionsFocusTargetId===target,connection.grantRevision!));
+      if(live.current){onSaved(result.connections??[]);setDirty(false);}
+    }catch(error){if(live.current)onError(error);}finally{if(live.current)setBusy(false);}}}>외부 AI 세션 권한 저장</button>
+  </fieldset>;
+}
 
 function MobileFeatureSelection({ selected, disabled, onChange, connectionLabel }: {
   selected: readonly MobileWorkspaceScope[];
@@ -86,6 +249,7 @@ const interactiveSelector = [
   'button:not([disabled])',
   'input:not([disabled])',
   'select:not([disabled])',
+  'summary',
   'a[href]',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
@@ -108,8 +272,16 @@ const readableTime = (value: string | null): string => {
     : '확인할 수 없음';
 };
 
+/**
+ * Said where the person reads the switch (2026-12-12): 1호's relay host was off for a week and the dialog's only word for it was
+ * a grey 「꺼짐」 chip, while the phone's Workroom looked broken. Off is a state, not a fault: it is never switched back on
+ * automatically, and the same-Wi‑Fi paths (the Screen-registered Workroom, the LAN QR) do not depend on it.
+ */
+export const INTERNET_REMOTE_OFF_LABEL = '외부 인터넷 원격제어 꺼짐';
+export const INTERNET_REMOTE_OFF_NOTE = '지금 외부 인터넷 원격제어가 꺼져 있어 다른 네트워크의 휴대폰은 이 Mac에 닿지 않습니다. 저절로 다시 켜지지 않으며, 켜려면 아래에서 켜고 휴대폰 앱으로 새 QR을 스캔합니다. 같은 Wi‑Fi의 생체 인증 워크룸(화면 제어로 등록한 휴대폰)과 같은 Wi‑Fi QR은 이 설정과 상관없이 그대로 씁니다.';
+
 const stateLabels: Record<InternetRemoteControlState, string> = {
-  disabled: '꺼짐',
+  disabled: INTERNET_REMOTE_OFF_LABEL,
   pairing: 'QR 연결 대기',
   'approval-required': 'Mac 승인 필요',
   online: '외부 인터넷 연결됨',
@@ -161,12 +333,14 @@ export function InternetQrRemoteControlDialog({
   const visiblePairingIdRef = useRef<string | null>(null);
   const [approvalCodes, setApprovalCodes] = useState<Record<string, string>>({});
   const [taskScopeApprovals, setTaskScopeApprovals] = useState<Record<string, boolean>>({});
-  const [conversationScopeApprovals, setConversationScopeApprovals] = useState<Record<string, boolean>>({});
   const [workroomApprovals,setWorkroomApprovals]=useState<Record<string,boolean>>({});
   const [workroomScopes,setWorkroomScopes]=useState<Record<string,string>>({});
   const [workroomFeatureScopes,setWorkroomFeatureScopes]=useState<Record<string,MobileWorkspaceScope[]>>({});
+  const [voiceOpsChoices,setVoiceOpsChoices]=useState<Record<string,boolean|undefined>>({});
+  const [automationChoices,setAutomationChoices]=useState<Record<string,{scope:string;enabled:boolean}|undefined>>({});
   const [workroomHistoryScopes,setWorkroomHistoryScopes]=useState<Record<string,RemoteHistoryScope[]>>({});
   const [workroomOptions,setWorkroomOptions]=useState<{value:string;label:string}[]>([]);
+  const [voiceOpsTarget,setVoiceOpsTarget]=useState<string|null>(null);
   const [workroomOptionError,setWorkroomOptionError]=useState('');
   const [pendingWorkroom,setPendingWorkroom]=useState<Record<string,PendingWorkroomGrant>>({});
   /** Pending phones whose boxes were pre-selected from the last approval (sessionId → the card's one-line summary). */
@@ -174,28 +348,75 @@ export function InternetQrRemoteControlDialog({
   const prefillAppliedRef=useRef(new Set<string>());
   const [workroomConnections, setWorkroomConnections] = useState<WorkroomConnection[] | null>(null);
   useEffect(()=>{
-    if(!open){setWorkroomApprovals({});setWorkroomScopes({});setWorkroomFeatureScopes({});setWorkroomHistoryScopes({});setWorkroomConnections(null);prefillAppliedRef.current.clear();setApprovalPrefills({});return;}
+    if(!open){setWorkroomApprovals({});setWorkroomScopes({});setWorkroomFeatureScopes({});setVoiceOpsChoices({});setWorkroomHistoryScopes({});setWorkroomConnections(null);setVoiceOpsTarget(null);prefillAppliedRef.current.clear();setApprovalPrefills({});return;}
     setWorkroomOptions([]);
     let stopped=false;
     Promise.all([terminalLocalRequest(AI_TERMINAL_PREFIX+'/access',{}).then(access=>{if(!stopped)setWorkroomConnections(access.connections??[]);return access;}),new AgentRuntimeClient().targets()]).then(([access,inventory])=>{
       if(stopped)return;
+      setVoiceOpsTarget(typeof access.opsTargetId==='string'?access.opsTargetId:null);
       const approvalOptions=workroomApprovalOptions(inventory);
       setWorkroomOptions([...approvalOptions.options,...(access.workspaceRoots??[]).map((r:{workspaceRootId:string;name:string})=>({value:'root:'+r.workspaceRootId,label:r.name+' · 이 기기가 새로 만든 프로젝트'}))]);setWorkroomOptionError(approvalOptions.notice);
     }).catch(error=>{if(!stopped)setWorkroomOptionError(readableError(error));});
     return()=>{stopped=true};
   },[open]);
+  const canGrantVoiceOps=(scope:string,targetId=voiceOpsTarget)=>!!targetId&&(scope==='target:'+targetId
+    ||scope===ALL_WORKROOM_TARGETS&&workroomOptions.some(option=>option.value==='target:'+targetId));
+  const voiceOpsUnavailable=(sessionId:string,selected:readonly MobileWorkspaceScope[])=>
+    !canGrantVoiceOps(workroomScopes[sessionId]??'')||!selected.includes('voice.use');
   // The grant is replaced as a whole, so the history choice (a separate field) rides along every save; it is sent only
   // when ticked, keeping the request body of an unticked dialog exactly as before.
-  const grantWorkroom=async(sessionId:string,scope:string,workspaceScopes=workroomFeatureScopes[sessionId]??[],historyScopes=workroomHistoryScopes[sessionId]??workroomConnections?.find(connection=>connection.id==='internet:'+sessionId)?.historyScopes??[])=>{
-    const result=await terminalLocalRequest(AI_TERMINAL_PREFIX+'/access',{owner:'internet:'+sessionId,enabled:true,rememberDevice:true,workspaceScopes,...historyGrantFields(historyScopes),...workroomApprovalScope(scope,workroomOptions)});
+  const grantWorkroom=async(sessionId:string,scope:string,workspaceScopes=workroomFeatureScopes[sessionId]??[],historyScopes=workroomHistoryScopes[sessionId]??workroomConnections?.find(connection=>connection.id==='internet:'+sessionId)?.historyScopes??[],applyVoiceOpsChoice=true)=>{
+    const selectedScope=workroomApprovalScope(scope,workroomOptions);
+    // Never replay a cached external checkbox. Preserve only the latest confirmed same-project grant, and tie the save
+    // to its revision so another window's revoke between the read and write cannot be undone.
+    const scopedFeatures=workspaceScopes.filter(feature=>feature!=='external-sessions.read'&&feature!=='voice.remote-ops'&&feature!=='automation.manage'
+      &&(!singleProjectFeature(feature)||scope.startsWith('target:')));
+    const listing=await terminalLocalRequest(AI_TERMINAL_PREFIX+'/access',{});
+    const latest:WorkroomConnection|undefined=Array.isArray(listing?.connections)?listing.connections.find((row:WorkroomConnection)=>row.id==='internet:'+sessionId):undefined;
+    const matchingOps=typeof listing?.opsTargetId==='string'&&canGrantVoiceOps(scope,listing.opsTargetId)&&scopedFeatures.includes('voice.use');
+    const voiceOpsChoice=applyVoiceOpsChoice?voiceOpsChoices[sessionId]:undefined;
+    if(voiceOpsChoice===true&&!matchingOps)throw Error('다른 기기 OPS에 작업을 맡기려면 운영 프로젝트와 음성 대화 권한을 함께 선택하세요.');
+    if(matchingOps&&(voiceOpsChoice??latest?.voiceRemoteOpsTargetId===listing.opsTargetId))scopedFeatures.push('voice.remote-ops');
+    const target=scope.startsWith('target:')?scope.slice('target:'.length):'';
+    const automationChoice=applyVoiceOpsChoice&&automationChoices[sessionId]?.scope===scope?automationChoices[sessionId]?.enabled:undefined;
+    if(target&&(automationChoice??latest?.automationTargetId===target))scopedFeatures.push('automation.manage');
+    const preserve=!!target&&latest?.externalSessionsTargetId===target&&Number.isSafeInteger(latest.grantRevision)&&(latest.grantRevision??0)>0;
+    if(preserve)scopedFeatures.push('external-sessions.read');
+    const hasRevision=!!latest&&Object.hasOwn(latest,'grantRevision')&&(latest.grantRevision===null||Number.isSafeInteger(latest.grantRevision));
+    const result=await terminalLocalRequest(AI_TERMINAL_PREFIX+'/access',{owner:'internet:'+sessionId,enabled:true,rememberDevice:true,workspaceScopes:scopedFeatures,...(hasRevision?{expectedGrantRevision:latest!.grantRevision??0}:{}),...historyGrantFields(historyScopes),...selectedScope});
     setWorkroomConnections(result.connections??[]);
-    rememberInternetApproval({workroom:true,scope,workspaceScopes,historyScopes});
+    const saved:WorkroomConnection|undefined=result.connections?.find((row:WorkroomConnection)=>row.id==='internet:'+sessionId);
+    if(saved)setWorkroomFeatureScopes(current=>({...current,[sessionId]:saved.workspaceScopes??[]}));
+    setVoiceOpsChoices(current=>({...current,[sessionId]:undefined}));
+    setAutomationChoices(current=>({...current,[sessionId]:undefined}));
+    rememberAndMirrorInternetApproval({workroom:true,scope,workspaceScopes,historyScopes});
     return result;
   };
-  const setWorkroomFeatureScope=(sessionId:string,scope:MobileWorkspaceScope,enabled:boolean)=>setWorkroomFeatureScopes(current=>({
-    ...current,
-    [sessionId]:enabled?[...new Set([...(current[sessionId]??[]),scope])]:(current[sessionId]??[]).filter(value=>value!==scope),
-  }));
+  const chooseWorkroomScope=(sessionId:string,scope:string)=>{
+    const saved=workroomConnections?.find(c=>c.id==='internet:'+sessionId);
+    setWorkroomScopes(current=>({...current,[sessionId]:scope}));
+    setAutomationChoices(current=>({...current,[sessionId]:undefined}));
+    if(!canGrantVoiceOps(scope))setVoiceOpsChoices(current=>({...current,[sessionId]:undefined}));
+    setWorkroomFeatureScopes(current=>({...current,[sessionId]:(current[sessionId]??saved?.workspaceScopes??[]).filter(feature=>{
+      const boundTarget=feature==='files.read'?saved?.filesTargetId:feature==='external-sessions.read'?saved?.externalSessionsTargetId:
+        feature==='automation.manage'?saved?.automationTargetId:null;
+      return feature==='voice.remote-ops'?canGrantVoiceOps(scope):
+        !singleProjectFeature(feature)||!!boundTarget&&scope==='target:'+boundTarget&&!!saved?.workspaceScopes?.includes(feature);
+    })}));
+  };
+  const setWorkroomFeatureScope=(sessionId:string,scope:MobileWorkspaceScope,enabled:boolean)=>{
+    if(scope==='automation.manage')setAutomationChoices(current=>({...current,[sessionId]:{scope:workroomScopes[sessionId]??'',enabled}}));
+    if(scope==='voice.remote-ops'||scope==='voice.use'&&!enabled)setVoiceOpsChoices(current=>({...current,[sessionId]:enabled}));
+    setWorkroomFeatureScopes(current=>({
+      ...current,
+      [sessionId]:enabled?[...new Set([...(current[sessionId]??[]),scope])]:(current[sessionId]??[]).filter(value=>value!==scope&&(scope!=='voice.use'||value!=='voice.remote-ops')),
+    }));
+  };
+  const setWorkroomFeatureSelection=(sessionId:string,scopes:MobileWorkspaceScope[])=>{
+    const hasVoice=scopes.includes('voice.use');
+    if(!hasVoice)setVoiceOpsChoices(current=>({...current,[sessionId]:false}));
+    setWorkroomFeatureScopes(current=>({...current,[sessionId]:hasVoice?scopes:scopes.filter(scope=>scope!=='voice.remote-ops')}));
+  };
   const [sessionScopeDrafts, setSessionScopeDrafts] = useState<Record<string, SessionScopeDraft>>({});
   const [riskAcknowledged, setRiskAcknowledged] = useState(false);
   const [busy, setBusyState] = useState<BusyAction>(null);
@@ -224,8 +445,7 @@ export function InternetQrRemoteControlDialog({
       // update yet, so reading workroomFeatureScopes here could save an old set.
       const saved = workroomConnections?.find(connection => connection.id === 'internet:' + sessionId)?.workspaceScopes ?? [];
       const scopes = [...new Set([...mobileFeatureScopes, ...(workroomFeatureScopes[sessionId] ?? saved)])];
-      await grantWorkroom(sessionId, scope, scopes);
-      setWorkroomFeatureScopes(current => ({ ...current, [sessionId]: scopes }));
+      await grantWorkroom(sessionId, scope, scopes, undefined, false);
       setNotice({ kind: 'success', message: '모바일 기능 5개를 한 번에 허용하고 저장했습니다. iPhone에서 음성 창을 다시 열어 주세요.' });
     } catch (error) {
       setNotice({ kind: 'error', message: readableError(error) });
@@ -282,7 +502,6 @@ export function InternetQrRemoteControlDialog({
       visiblePairingIdRef.current = null;
       setApprovalCodes({});
       setTaskScopeApprovals({});
-      setConversationScopeApprovals({});
       setSessionScopeDrafts({});
       setControllerOrigin('');
       setRiskAcknowledged(false);
@@ -297,7 +516,6 @@ export function InternetQrRemoteControlDialog({
     visiblePairingIdRef.current = null;
     setApprovalCodes({});
     setTaskScopeApprovals({});
-    setConversationScopeApprovals({});
     setSessionScopeDrafts({});
     setNotice(null);
     try {
@@ -422,8 +640,10 @@ export function InternetQrRemoteControlDialog({
     if (preset.workroom && workroomOptions.length === 0 && !workroomOptionError) return;
     const fresh = pendingSessions.filter(session => !prefillAppliedRef.current.has(session.sessionId));
     if (!fresh.length) return;
+    // The Codex conversation box is no longer offered to a new phone (no phone screen uses it since 2026-11-08); the preset
+    // has no conversation field, so an old remembered tick is neither pre-selected nor named in the card's summary.
     const prefill = prefillFromPreset(preset, workroomOptions, AGENT_RUNTIME_MANAGED_EXECUTION_ENABLED);
-    if (!prefill) return;
+    if (!prefill || !(prefill.workroom || prefill.task)) return;
     const summary = describeInternetApprovalPrefill(prefill, workroomOptions);
     for (const { sessionId } of fresh) {
       prefillAppliedRef.current.add(sessionId);
@@ -434,7 +654,6 @@ export function InternetQrRemoteControlDialog({
         setWorkroomFeatureScopes(current => keep(current, prefill.workspaceScopes));
         setWorkroomHistoryScopes(current => keep(current, prefill.historyScopes));
       }
-      if (prefill.conversation) setConversationScopeApprovals(current => keep(current, true));
       if (prefill.task) setTaskScopeApprovals(current => keep(current, true));
       setApprovalPrefills(current => ({ ...current, [sessionId]: summary }));
     }
@@ -442,8 +661,8 @@ export function InternetQrRemoteControlDialog({
 
   const clearApprovalPrefill = (sessionId: string) => {
     const drop = <T,>(current: Record<string, T>) => { const next = { ...current }; delete next[sessionId]; return next; };
-    setWorkroomApprovals(drop); setWorkroomScopes(drop); setWorkroomFeatureScopes(drop); setWorkroomHistoryScopes(drop);
-    setConversationScopeApprovals(drop); setTaskScopeApprovals(drop); setApprovalPrefills(drop);
+    setWorkroomApprovals(drop); setWorkroomScopes(drop); setWorkroomFeatureScopes(drop); setVoiceOpsChoices(drop); setWorkroomHistoryScopes(drop);
+    setTaskScopeApprovals(drop); setApprovalPrefills(drop);
   };
 
   // Whether the QR on screen lets the app open its bundled portal (the Mac put its public
@@ -550,7 +769,9 @@ export function InternetQrRemoteControlDialog({
     try {
       const grantTaskScope = AGENT_RUNTIME_MANAGED_EXECUTION_ENABLED
         && taskScopeApprovals[session.sessionId] === true;
-      const grantConversationScope = conversationScopeApprovals[session.sessionId] === true;
+      // A new phone is never granted the stored-Codex-conversation scope: the phone's console that used it was removed
+      // (2026-11-08) and nothing else asks for it. The wire field stays, so the host and earlier grants are unchanged.
+      const grantConversationScope = false;
       const approval=await approveInternetSessionWithWorkroom(()=>api.approveSession(
         session.sessionId,
         entered,
@@ -559,7 +780,7 @@ export function InternetQrRemoteControlDialog({
       ),workroomApprovals[session.sessionId]?()=>grantWorkroom(session.sessionId,workroomScope!,workroomFeatureScopes[session.sessionId]??[]):undefined);
       applyStatus(approval.status);
       // The workroom half is remembered by grantWorkroom when it succeeds; an approval without it clears it.
-      rememberInternetApproval({conversation:grantConversationScope,task:grantTaskScope,...(workroomApprovals[session.sessionId]?{}:{workroom:false,workspaceScopes:[],historyScopes:[]})});
+      rememberAndMirrorInternetApproval({task:grantTaskScope,...(workroomApprovals[session.sessionId]?{}:{workroom:false,workspaceScopes:[],historyScopes:[]})});
       setApprovalPrefills(current=>{const next={...current};delete next[session.sessionId];return next;});
       if(approval.workroomError)setPendingWorkroom(current=>({...current,[session.sessionId]:{scope:workroomScope!,workspaceScopes:workroomFeatureScopes[session.sessionId]??[]}}));
       setApprovalCodes(current => {
@@ -568,11 +789,6 @@ export function InternetQrRemoteControlDialog({
         return next;
       });
       setTaskScopeApprovals(current => {
-        const next = { ...current };
-        delete next[session.sessionId];
-        return next;
-      });
-      setConversationScopeApprovals(current => {
         const next = { ...current };
         delete next[session.sessionId];
         return next;
@@ -609,10 +825,12 @@ export function InternetQrRemoteControlDialog({
     const nextTaskScope = AGENT_RUNTIME_MANAGED_EXECUTION_ENABLED
       ? draft.task
       : session.taskScopeGranted && draft.task;
+    // The same for the stored-Codex-conversation scope: no phone screen uses it any more (2026-11-08), so an earlier
+    // grant can be kept or turned off here, never added.
+    const nextConversationScope = session.conversationScopeGranted && draft.conversation;
     if (nextTaskScope === session.taskScopeGranted
-      && draft.conversation === session.conversationScopeGranted) return;
-    const addsAuthority = (!session.taskScopeGranted && nextTaskScope)
-      || (!session.conversationScopeGranted && draft.conversation);
+      && nextConversationScope === session.conversationScopeGranted) return;
+    const addsAuthority = !session.taskScopeGranted && nextTaskScope;
     if (addsAuthority && !(await confirmAction(
       `${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)}에 선택한 Codex 런타임 권한을 추가할까요? 원격에서는 위험 권한 우회 실행이 허용되지 않습니다.`,
     ))) return;
@@ -622,9 +840,9 @@ export function InternetQrRemoteControlDialog({
       applyStatus(await api.updateSessionScopes(
         session.sessionId,
         nextTaskScope,
-        draft.conversation,
+        nextConversationScope,
       ));
-      rememberInternetApproval({conversation:draft.conversation,task:nextTaskScope});
+      rememberAndMirrorInternetApproval({task:nextTaskScope});
       setSessionScopeDrafts(current => {
         const next = { ...current };
         delete next[session.sessionId];
@@ -705,31 +923,33 @@ export function InternetQrRemoteControlDialog({
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
-          <div className="mb-4 grid grid-cols-1 gap-3 lg:grid-cols-3">
-            <div className="rounded-xl border border-sky-300/15 bg-sky-300/[0.05] p-3 text-xs leading-5 text-sky-100">
-              <div className="mb-1 flex items-center gap-2 font-semibold"><Cloud className="h-4 w-4" /> 두 가지 연결 · QR 하나</div>
-              <strong className="text-[var(--text-primary)]">앱으로 원격제어</strong>: AgentsToZ 앱으로 스캔하면 앱 안의 화면이 열리고 이메일 코드로 로그인합니다. 웹 주소에 접속하지 않습니다.{' '}
-              <strong className="text-[var(--text-primary)]">웹앱으로 원격제어</strong>(비상용): 휴대폰 카메라·브라우저로 스캔하면 웹앱 주소가 열립니다. 현재 구성은 Vercel에서 검증합니다. 정적 /remote 파일·Supabase 환경값·보안 헤더를 제공하는 HTTPS 호스트가 필요합니다.
+          <details className="mb-4 rounded-xl border border-[rgb(var(--surface-highlight-rgb))]/[0.08] bg-[rgb(var(--surface-shade-rgb))]/20">
+            <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-semibold text-zinc-300">연결 방식과 허용 범위</summary>
+            <div className="grid grid-cols-1 gap-3 px-3 pb-3 lg:grid-cols-3">
+              <div className="rounded-xl border border-sky-300/15 bg-sky-300/[0.05] p-3 text-xs leading-5 text-sky-100">
+                <div className="mb-1 flex items-center gap-2 font-semibold"><Cloud className="h-4 w-4" /> 두 가지 연결 · QR 하나</div>
+                <strong className="text-[var(--text-primary)]">앱으로 원격제어</strong>: AgentsToZ 앱으로 스캔하면 앱 안의 화면이 열리고 이메일 코드로 로그인합니다. 웹 주소에 접속하지 않습니다.{' '}
+                <strong className="text-[var(--text-primary)]">웹앱으로 원격제어</strong>(비상용): 휴대폰 카메라·브라우저로 스캔하면 웹앱 주소가 열립니다. 현재 구성은 Vercel에서 검증합니다. 정적 /remote 파일·Supabase 환경값·보안 헤더를 제공하는 HTTPS 호스트가 필요합니다.
+              </div>
+              <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.05] p-3 text-xs leading-5 text-amber-100">
+                <div className="mb-1 flex items-center gap-2 font-semibold"><KeyRound className="h-4 w-4" /> 직접 승인</div>
+                QR은 <strong className="text-[var(--text-primary)]">30일·1회용</strong> 초대장입니다. 유효기간이 길어도
+                휴대폰과 Mac의 6자리 코드가 정확히 같을 때만 승인되며, 승인된 연결도 최대 30일 유지됩니다.
+              </div>
+              <div className="rounded-xl border border-teal-300/15 bg-teal-300/[0.05] p-3 text-xs leading-5 text-teal-100">
+                <div className="mb-1 flex items-center gap-2 font-semibold"><ShieldCheck className="h-4 w-4" /> 제한된 권한</div>
+                승인된 연결은 최대 30일 유지됩니다. 등록 프로젝트·워크트리 제어, 프로젝트·AgentsToZ/Orca 워크트리 생성,
+                안전한 Codex 첫 대화 생성과 공식 Claude Code 원격 대화 시작,
+                확인된 Git Commit·안전 Pull·Push·기본 브랜치 Merge와 허용된 앱 열기만 제공합니다.
+              </div>
+              <p className="m-0 text-xs leading-5 text-zinc-300 lg:col-span-3">
+                휴대폰에서 QR을 연 뒤 로그인해야 합니다. 앱은 <strong className="text-[var(--text-primary)]">이메일 코드</strong>, 웹앱은 <strong className="text-[var(--text-primary)]">Google 로그인</strong> 또는 이메일 코드입니다.
+                임의 파일 읽기·쓰기, 임의 명령, 워크트리 삭제, AI 대화·자격증명·장기기억·What I Said·프롬프트 원문에는 접근 권한을 주지 않습니다.
+                Git 작업은 등록 프로젝트에서 휴대폰 확인 후 정해진 안전 동작만 실행하며,
+                이 Mac은 외부에 로컬 포트를 열지 않고 암호화된 릴레이를 확인합니다.
+              </p>
             </div>
-            <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.05] p-3 text-xs leading-5 text-amber-100">
-              <div className="mb-1 flex items-center gap-2 font-semibold"><KeyRound className="h-4 w-4" /> 직접 승인</div>
-              QR은 <strong className="text-[var(--text-primary)]">30일·1회용</strong> 초대장입니다. 유효기간이 길어도
-              휴대폰과 Mac의 6자리 코드가 정확히 같을 때만 승인되며, 승인된 연결도 최대 30일 유지됩니다.
-            </div>
-            <div className="rounded-xl border border-teal-300/15 bg-teal-300/[0.05] p-3 text-xs leading-5 text-teal-100">
-              <div className="mb-1 flex items-center gap-2 font-semibold"><ShieldCheck className="h-4 w-4" /> 제한된 권한</div>
-              승인된 연결은 최대 30일 유지됩니다. 등록 프로젝트·워크트리 제어, 프로젝트·AgentsToZ/Orca 워크트리 생성,
-              안전한 Codex 첫 대화 생성과 공식 Claude Code 원격 대화 시작,
-              확인된 Git Commit·안전 Pull·Push·기본 브랜치 Merge와 허용된 앱 열기만 제공합니다.
-            </div>
-          </div>
-
-          <div className="mb-4 rounded-xl border border-[rgb(var(--surface-highlight-rgb))]/[0.08] bg-[rgb(var(--surface-shade-rgb))]/20 p-3 text-xs leading-5 text-zinc-300">
-            휴대폰에서 QR을 연 뒤 로그인해야 합니다. 앱은 <strong className="text-[var(--text-primary)]">이메일 코드</strong>, 웹앱은 <strong className="text-[var(--text-primary)]">Google 로그인</strong> 또는 이메일 코드입니다.
-            임의 파일 읽기·쓰기, 임의 명령, 워크트리 삭제, AI 대화·자격증명·장기기억·What I Said·프롬프트 원문에는 접근 권한을 주지 않습니다.
-            Git 작업은 등록 프로젝트에서 휴대폰 확인 후 정해진 안전 동작만 실행하며,
-            이 Mac은 외부에 로컬 포트를 열지 않고 암호화된 릴레이를 확인합니다.
-          </div>
+          </details>
 
           {Object.entries(pendingWorkroom).map(([sessionId,grant])=><div key={sessionId} role="alert" className="internet-workroom-retry">연결 승인 완료 · 워크룸 권한 저장 필요<button type="button" aria-label={`연결 ${sessionId.slice(-8)} 권한 저장 다시 시도`} disabled={busy!==null} onClick={async()=>{setBusy('scopes');try{await grantWorkroom(sessionId,grant.scope,grant.workspaceScopes);setPendingWorkroom(current=>{const next={...current};delete next[sessionId];return next});setNotice({kind:'success',message:'워크룸 권한을 저장했습니다.'})}catch(error){setNotice({kind:'error',message:readableError(error)})}finally{setBusy(null)}}}>권한 저장 다시 시도</button></div>)}
             {notice && (
@@ -782,6 +1002,10 @@ export function InternetQrRemoteControlDialog({
 
               {!status.enabled ? (
                 <section className="rounded-2xl border border-[rgb(var(--surface-highlight-rgb))]/[0.08] bg-[rgb(var(--surface-highlight-rgb))]/[0.025] p-4">
+                  <p role="status" data-testid="internet-remote-off-note"
+                    className="mb-3 mt-0 rounded-xl border border-[rgb(var(--surface-highlight-rgb))]/10 bg-[rgb(var(--surface-highlight-rgb))]/[0.04] px-3 py-2 text-xs leading-5 text-zinc-200">
+                    {INTERNET_REMOTE_OFF_NOTE}
+                  </p>
                   <h3 className="m-0 text-sm font-semibold text-zinc-100">원격제어 켜기 · 앱으로 원격제어</h3>
                   <p className="mb-3 mt-1 text-xs leading-5 text-zinc-500" data-testid="internet-remote-app-only-intro">
                     iPhone의 AgentsToZ 앱으로 QR을 스캔하면 됩니다. 이 Mac의 Supabase 주소·공개 키가 QR에 들어 있어
@@ -936,9 +1160,9 @@ export function InternetQrRemoteControlDialog({
                             <input type="checkbox" data-testid="grant-internet-workroom" aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 워크룸 작업 허용`} checked={workroomApprovals[session.sessionId]===true} disabled={busy!==null} onChange={e=>setWorkroomApprovals(current=>({...current,[session.sessionId]:e.target.checked}))}/>
                             <span>이 기기에서 워크룸 작업 허용 · 최대 30일<span className="block">선택한 프로젝트에서 CLI를 실행하고 입력·출력을 사용합니다. 재연결과 앱 재시작 후에도 유지됩니다.</span></span>
                           </label>
-                          {workroomApprovals[session.sessionId]&&<label className="internet-workroom-scope">허용 범위<select aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 워크룸 허용 범위`} disabled={busy!==null} value={workroomScopes[session.sessionId]??''} onChange={e=>setWorkroomScopes(current=>({...current,[session.sessionId]:e.target.value}))}><option value="">프로젝트 또는 작업 폴더 선택</option>{workroomOptions.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>{workroomOptionError&&<p role="alert">{workroomOptionError}</p>}</label>}
+                          {workroomApprovals[session.sessionId]&&<label className="internet-workroom-scope">허용 범위<select aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 워크룸 허용 범위`} disabled={busy!==null} value={workroomScopes[session.sessionId]??''} onChange={e=>chooseWorkroomScope(session.sessionId,e.target.value)}><option value="">프로젝트 또는 작업 폴더 선택</option>{workroomOptions.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>{workroomOptionError&&<p role="alert">{workroomOptionError}</p>}</label>}
                           {workroomApprovals[session.sessionId]&&workroomScopes[session.sessionId]===ALL_WORKROOM_TARGETS&&<p>현재 목록의 모든 프로젝트·워크트리에서 CLI 입력·출력을 허용합니다. 이후 추가되는 프로젝트는 포함되지 않습니다. 기록 조회·기억 저장 등의 권한은 별도로 설정합니다.</p>}
-                          {workroomApprovals[session.sessionId]&&<fieldset className="internet-workroom-features" data-testid="grant-internet-workroom-features"><legend>모바일에서 함께 허용할 기능</legend><MobileFeatureSelection connectionLabel={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)}`} selected={workroomFeatureScopes[session.sessionId]??[]} disabled={busy!==null} onChange={scopes=>setWorkroomFeatureScopes(current=>({...current,[session.sessionId]:scopes}))}/>{displayedMobileScopes.map(scope=><label key={scope}><input type="checkbox" checked={(workroomFeatureScopes[session.sessionId]??[]).includes(scope)} disabled={busy!==null} onChange={event=>setWorkroomFeatureScope(session.sessionId,scope,event.target.checked)}/><span>{MOBILE_WORKSPACE_SCOPE_LABELS[scope]}</span></label>)}<p>선택한 기능만 허용됩니다. 메타 공통 기억 관리 권한은 프로젝트 범위와 별도로 이 Mac의 공통 기억 전체에 적용되며, 위 전체 선택 버튼에는 포함되지 않습니다.</p></fieldset>}
+                          {workroomApprovals[session.sessionId]&&<fieldset className="internet-workroom-features" data-testid="grant-internet-workroom-features"><legend>모바일에서 함께 허용할 기능</legend><MobileFeatureSelection connectionLabel={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)}`} selected={workroomFeatureScopes[session.sessionId]??[]} disabled={busy!==null} onChange={scopes=>setWorkroomFeatureSelection(session.sessionId,scopes)}/>{displayedMobileScopes.map(scope=><label key={scope}><input type="checkbox" checked={(workroomFeatureScopes[session.sessionId]??[]).includes(scope)} disabled={busy!==null||singleProjectFeature(scope)&&!workroomScopes[session.sessionId]?.startsWith('target:')||scope==='voice.remote-ops'&&voiceOpsUnavailable(session.sessionId,workroomFeatureScopes[session.sessionId]??[])} onChange={event=>setWorkroomFeatureScope(session.sessionId,scope,event.target.checked)}/><span>{MOBILE_WORKSPACE_SCOPE_LABELS[scope]}</span></label>)}<p>파일·변경 보기와 외부 AI 세션 목록은 프로젝트나 워크트리 하나를 고른 뒤 각각 따로 허용합니다. 외부 세션 목록은 해당 프로젝트의 작업 정보만 휴대폰에 보여 줍니다. 메타 공통 기억 관리 권한은 프로젝트 범위와 별도로 이 Mac의 공통 기억 전체에 적용되며, 위 전체 선택 버튼에는 포함되지 않습니다.</p></fieldset>}
                           {AGENT_RUNTIME_MANAGED_EXECUTION_ENABLED&&                          <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-xl border border-sky-300/15 bg-sky-300/[0.04] p-3 text-xs leading-5 text-zinc-300">
                             <input
                               type="checkbox"
@@ -961,29 +1185,17 @@ export function InternetQrRemoteControlDialog({
                               </span>
                             </span>
                           </label>}
-                          <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-xl border border-violet-300/15 bg-violet-300/[0.04] p-3 text-xs leading-5 text-zinc-300">
-                            <input
-                              type="checkbox"
-                              data-testid="grant-internet-remote-conversation-scope"
-                              checked={conversationScopeApprovals[session.sessionId] === true}
-                              onChange={event => setConversationScopeApprovals(current => ({
-                                ...current,
-                                [session.sessionId]: event.target.checked,
-                              }))}
-                              disabled={busy !== null}
-                              className="mt-1 h-4 w-4 shrink-0 accent-violet-300"
-                            />
-                            <span>
-                              이 모바일 기기에서 지속형 Codex 대화 및 대화 기록 열람 허용
-                              <span className="block text-[10px] text-zinc-500">작업 실행 권한과 별개입니다. 선택한 프로젝트의 필터링된 대화 기록이 종단간 암호화되어 전송됩니다.</span>
-                            </span>
-                          </label>
+                          {/* No 「지속형 Codex 대화」 box here (2026-11-08): the phone's console that used that scope was removed, and
+                              the phone continues every AI session in the 워크룸 granted above. */}
                         </section>
                       );
                     })}
 
                     <section className="rounded-2xl border border-[rgb(var(--surface-highlight-rgb))]/[0.08] bg-[rgb(var(--surface-highlight-rgb))]/[0.025] p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="m-0 text-sm font-semibold text-zinc-100">승인된 모바일 기기</h3>{onOpenWorkroom&&connectedSessions.length>0&&<button type="button" onClick={onOpenWorkroom}>전체 워크룸 열기</button>}</div>
+                      {api.workroomPeerApproval && <InternetWorkroomPeerApprovalSettings
+                        request={api.workroomPeerApproval} sessions={connectedSessions} disabled={busy !== null} />}
+                      {api.workroomPeerApproval && <CrossDeviceApproverSettings disabled={busy !== null} />}
                       {connectedSessions.length ? (
                         <div className="mt-3 space-y-2">
                           {connectedSessions.map(session => {
@@ -996,6 +1208,10 @@ export function InternetQrRemoteControlDialog({
                             const workroomConnection = workroomConnections?.find(connection => connection.id === 'internet:' + session.sessionId);
                             const canEditTaskScope = AGENT_RUNTIME_MANAGED_EXECUTION_ENABLED
                               || draft.task;
+                            // Each Codex box is drawn only while it can matter: the task box while the runtime gate is open
+                            // or an earlier grant can still be turned off, the conversation box only for an earlier grant.
+                            const showTaskScope = AGENT_RUNTIME_MANAGED_EXECUTION_ENABLED || session.taskScopeGranted;
+                            const showConversationScope = session.conversationScopeGranted;
                             const updateDraft = (change: Partial<SessionScopeDraft>) => {
                               setSessionScopeDrafts(current => ({
                                 ...current,
@@ -1037,10 +1253,11 @@ export function InternetQrRemoteControlDialog({
                                       : '워크룸에서 이 기기의 작업 권한을 허용해 주세요.'}</span>
                                   <span>휴대폰에서 프로젝트의 ‘워크룸에서 작업’을 선택하면 Codex·Claude Code·Hermes·Antigravity CLI를 사용할 수 있습니다. 각 CLI의 설치와 로그인이 필요합니다.</span>
                                   <span>음성 {workroomConnection?.workspaceScopes?.includes('voice.use')?'허용':'미허용'} · 기록 {workroomConnection?.workspaceScopes?.includes('records.read')?'허용':'미허용'} · 기억 저장 {workroomConnection?.workspaceScopes?.includes('memory.save')?'허용':'미허용'}</span>
-                                  <details className="internet-workroom-permissions" data-testid="approved-internet-workroom-permissions"><summary aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 모바일 음성·기록 권한 설정`}>모바일 음성·기록 권한 설정</summary><label className="internet-workroom-scope">허용 범위<select aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 승인된 기기 워크룸 허용 범위`} disabled={busy!==null} value={workroomScopes[session.sessionId]??''} onChange={event=>setWorkroomScopes(current=>({...current,[session.sessionId]:event.target.value}))}><option value="">프로젝트 또는 작업 폴더 선택</option>{workroomOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label><button type="button" className="internet-workroom-grant-all" data-testid="grant-all-approved-internet-workroom-features" aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 5개 기능 한 번에 허용·저장`} disabled={busy!==null||!workroomOptions.some(option=>option.value===workroomScopes[session.sessionId])} onClick={()=>void handleGrantAllApprovedFeatures(session.sessionId)}>5개 기능 한 번에 허용·저장</button><p className="internet-workroom-saved-count" data-testid="saved-internet-workroom-feature-count">현재 저장된 기능 {(workroomConnection?.workspaceScopes??[]).filter(scope=>mobileFeatureScopes.some(feature=>feature===scope)).length}/5개 · 선택한 프로젝트 범위에 바로 적용됩니다.</p><fieldset className="internet-workroom-features"><legend>이 기기에서 허용할 기능</legend><p>메타 공통 기억은 이 Mac 전체를 조회·관리하는 별도 권한입니다. 5개 기능 일괄 허용에는 포함되지 않습니다.</p><MobileFeatureSelection connectionLabel={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)}`} selected={workroomFeatureScopes[session.sessionId]??workroomConnection?.workspaceScopes??[]} disabled={busy!==null} onChange={scopes=>setWorkroomFeatureScopes(current=>({...current,[session.sessionId]:scopes}))}/>{displayedMobileScopes.map(scope=><label key={scope}><input type="checkbox" checked={(workroomFeatureScopes[session.sessionId]??workroomConnection?.workspaceScopes??[]).includes(scope)} disabled={busy!==null} onChange={event=>{if(workroomFeatureScopes[session.sessionId]===undefined)setWorkroomFeatureScopes(current=>({...current,[session.sessionId]:[...(workroomConnection?.workspaceScopes??[])]}));setWorkroomFeatureScope(session.sessionId,scope,event.target.checked)}}/><span>{MOBILE_WORKSPACE_SCOPE_LABELS[scope]}</span></label>)}</fieldset><fieldset className="internet-workroom-features" data-testid="approved-internet-workroom-history"><legend>워크룸 대화 기록 (선택)</legend><p>선택한 프로젝트의 지난 워크룸 대화 목록을 휴대폰에서 보고, 저장된 대화를 이 Mac에서 다시 열 수 있습니다. 권한 우회 없이 열리고, 결과가 불확실하면 다시 실행하지 않습니다. 기본은 꺼져 있습니다.</p>{REMOTE_HISTORY_SCOPES.map(scope=><label key={scope}><input type="checkbox" data-testid={`approved-internet-workroom-history-${scope}`} checked={(workroomHistoryScopes[session.sessionId]??workroomConnection?.historyScopes??[]).includes(scope)} disabled={busy!==null} onChange={event=>{const current=workroomHistoryScopes[session.sessionId]??workroomConnection?.historyScopes??[];setWorkroomHistoryScopes(previous=>({...previous,[session.sessionId]:toggleHistoryScope(current,scope,event.target.checked)}))}}/><span>{REMOTE_HISTORY_SCOPE_LABELS[scope]}</span></label>)}</fieldset><button type="button" data-testid="save-approved-internet-workroom-permissions" aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 선택한 프로젝트·권한 적용`} disabled={busy!==null||!workroomOptions.some(option=>option.value===workroomScopes[session.sessionId])} onClick={async()=>{setBusy('scopes');setNotice(null);try{await grantWorkroom(session.sessionId,workroomScopes[session.sessionId]!,workroomFeatureScopes[session.sessionId]??workroomConnection?.workspaceScopes??[]);setNotice({kind:'success',message:'이 기기의 모바일 음성·기록 권한을 저장했습니다. iPhone에서 음성 창을 다시 열어 주세요.'})}catch(error){setNotice({kind:'error',message:readableError(error)})}finally{setBusy(null)}}}>선택한 프로젝트·권한 적용</button></details>
+                                  <details className="internet-workroom-permissions" data-testid="approved-internet-workroom-permissions"><summary aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 모바일 음성·기록 권한 설정`}>모바일 음성·기록 권한 설정</summary><label className="internet-workroom-scope">허용 범위<select aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 승인된 기기 워크룸 허용 범위`} disabled={busy!==null} value={workroomScopes[session.sessionId]??''} onChange={event=>chooseWorkroomScope(session.sessionId,event.target.value)}><option value="">프로젝트 또는 작업 폴더 선택</option>{workroomOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label><button type="button" className="internet-workroom-grant-all" data-testid="grant-all-approved-internet-workroom-features" aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 5개 기능 한 번에 허용·저장`} disabled={busy!==null||!workroomOptions.some(option=>option.value===workroomScopes[session.sessionId])} onClick={()=>void handleGrantAllApprovedFeatures(session.sessionId)}>5개 기능 한 번에 허용·저장</button><p className="internet-workroom-saved-count" data-testid="saved-internet-workroom-feature-count">현재 저장된 기능 {(workroomConnection?.workspaceScopes??[]).filter(scope=>mobileFeatureScopes.some(feature=>feature===scope)).length}/5개 · 선택한 프로젝트 범위에 바로 적용됩니다.</p><fieldset className="internet-workroom-features"><legend>이 기기에서 허용할 기능</legend><p>파일·변경 보기와 외부 AI 세션 목록은 프로젝트 또는 워크트리 하나에서 각각 따로 허용합니다. 외부 세션 목록은 해당 프로젝트의 작업 정보만 휴대폰에 보여 줍니다. 메타 공통 기억은 이 Mac 전체에 적용됩니다.</p><MobileFeatureSelection connectionLabel={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)}`} selected={workroomFeatureScopes[session.sessionId]??workroomConnection?.workspaceScopes??[]} disabled={busy!==null} onChange={scopes=>setWorkroomFeatureSelection(session.sessionId,scopes)}/>{displayedMobileScopes.map(scope=><label key={scope}><input type="checkbox" checked={(workroomFeatureScopes[session.sessionId]??workroomConnection?.workspaceScopes??[]).includes(scope)} disabled={busy!==null||singleProjectFeature(scope)&&!workroomScopes[session.sessionId]?.startsWith('target:')||scope==='voice.remote-ops'&&voiceOpsUnavailable(session.sessionId,workroomFeatureScopes[session.sessionId]??workroomConnection?.workspaceScopes??[])} onChange={event=>{if(workroomFeatureScopes[session.sessionId]===undefined)setWorkroomFeatureScopes(current=>({...current,[session.sessionId]:[...(workroomConnection?.workspaceScopes??[])]}));setWorkroomFeatureScope(session.sessionId,scope,event.target.checked)}}/><span>{MOBILE_WORKSPACE_SCOPE_LABELS[scope]}</span></label>)}</fieldset><ExternalSessionGrant key={`${session.sessionId}:${workroomScopes[session.sessionId]??""}`} connection={workroomConnection} scope={workroomScopes[session.sessionId]??""} disabled={busy!==null} onSaved={setWorkroomConnections} onError={error=>setNotice({kind:"error",message:readableError(error)})}/><fieldset className="internet-workroom-features" data-testid="approved-internet-workroom-history"><legend>워크룸 대화 기록 (선택)</legend><p>선택한 프로젝트의 지난 워크룸 대화 목록을 휴대폰에서 보고, 저장된 대화를 이 Mac에서 다시 열 수 있습니다. 권한 우회 없이 열리고, 결과가 불확실하면 다시 실행하지 않습니다. 기본은 꺼져 있습니다.</p>{REMOTE_HISTORY_SCOPES.map(scope=><label key={scope}><input type="checkbox" data-testid={`approved-internet-workroom-history-${scope}`} checked={(workroomHistoryScopes[session.sessionId]??workroomConnection?.historyScopes??[]).includes(scope)} disabled={busy!==null} onChange={event=>{const current=workroomHistoryScopes[session.sessionId]??workroomConnection?.historyScopes??[];setWorkroomHistoryScopes(previous=>({...previous,[session.sessionId]:toggleHistoryScope(current,scope,event.target.checked)}))}}/><span>{REMOTE_HISTORY_SCOPE_LABELS[scope]}</span></label>)}</fieldset><button type="button" data-testid="save-approved-internet-workroom-permissions" aria-label={`${connectionDisplayName(internetConnectionLabelKey(session.sessionId),session.controllerName)} · 연결 ${session.sessionId.slice(-8)} 선택한 프로젝트·권한 적용`} disabled={busy!==null||!workroomOptions.some(option=>option.value===workroomScopes[session.sessionId])} onClick={async()=>{setBusy('scopes');setNotice(null);try{await grantWorkroom(session.sessionId,workroomScopes[session.sessionId]!,workroomFeatureScopes[session.sessionId]??workroomConnection?.workspaceScopes??[]);setNotice({kind:'success',message:'이 기기의 모바일 음성·기록 권한을 저장했습니다. iPhone에서 음성 창을 다시 열어 주세요.'})}catch(error){setNotice({kind:'error',message:readableError(error)})}finally{setBusy(null)}}}>선택한 프로젝트·권한 적용</button></details>
                                 </div>
+                                {(showTaskScope || showConversationScope) && <>
                                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                                  {(AGENT_RUNTIME_MANAGED_EXECUTION_ENABLED || session.taskScopeGranted) && <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-sky-300/15 bg-sky-300/[0.04] px-3 text-xs text-zinc-300">
+                                  {showTaskScope && <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-sky-300/15 bg-sky-300/[0.04] px-3 text-xs text-zinc-300">
                                     <input
                                       type="checkbox"
                                       data-testid="update-internet-remote-task-scope"
@@ -1060,7 +1277,7 @@ export function InternetQrRemoteControlDialog({
                                       )}
                                     </span>
                                   </label>}
-                                  <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/15 bg-violet-300/[0.04] px-3 text-xs text-zinc-300">
+                                  {showConversationScope && <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-300/15 bg-violet-300/[0.04] px-3 text-xs text-zinc-300">
                                     <input
                                       type="checkbox"
                                       data-testid="update-internet-remote-conversation-scope"
@@ -1069,11 +1286,18 @@ export function InternetQrRemoteControlDialog({
                                       disabled={busy !== null}
                                       className="h-4 w-4 shrink-0 accent-violet-300"
                                     />
-                                    지속형 Codex 대화·기록 (읽기 전용)
-                                  </label>
+                                    <span>
+                                      Codex 대화 기록 열람
+                                      <span className="block text-[10px] text-zinc-500">
+                                        {draft.conversation
+                                          ? '과거 승인 권한 · 지금 휴대폰 화면은 쓰지 않음 · 해제만 가능'
+                                          : '이전 권한 해제 선택됨'}
+                                      </span>
+                                    </span>
+                                  </label>}
                                 </div>
                                 <div className="mt-2 flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center">
-                                  <p className="m-0 text-[10px] leading-4 text-zinc-500">CLI 작업은 위 워크룸 권한을 사용합니다. 아래 저장 버튼은 지속형 대화{session.taskScopeGranted ? '·이전 자동 작업' : ''} 권한에만 적용됩니다.</p>
+                                  <p className="m-0 text-[10px] leading-4 text-zinc-500">CLI 작업은 위 워크룸 권한을 사용합니다. 이 저장 버튼은 이전 Codex 권한에만 적용됩니다.</p>
                                   <button
                                     type="button"
                                     data-testid="save-internet-remote-session-scopes"
@@ -1085,6 +1309,7 @@ export function InternetQrRemoteControlDialog({
                                     {busy === 'scopes' ? '저장 중…' : '권한 저장'}
                                   </button>
                                 </div>
+                                </>}
                               </div>
                             );
                           })}

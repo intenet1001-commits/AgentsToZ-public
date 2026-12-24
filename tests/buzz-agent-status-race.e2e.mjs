@@ -64,6 +64,35 @@ const answerOperation=(path,id,reply)=>{
 };
 const browser=await chromium.launch({headless:true});
 try{
+  {
+    const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();
+    try{
+      await page.goto(`http://127.0.0.1:${server.port}`);
+      const render=async (configurationState,configurationProblem)=>{
+        await waitForRequest('project-A');
+        const reply=status('project-A');
+        reply.defaultRuntime='hermes';
+        reply.runtimes.push({id:'hermes',label:'Hermes',installed:true,executablePath:null,configurationState,configurationProblem});
+        answer('project-A',reply);
+      };
+      const refresh=page.getByRole('button',{name:'다시 확인'});
+      const timeoutText='Hermes 모델 상태 확인 시간이 초과됐습니다. 다시 확인하세요.';
+      await render('unknown',timeoutText);
+      const unknown=page.getByText('Hermes 모델 상태 미확인',{exact:true});
+      await unknown.waitFor({timeout:3000});
+      await page.getByText(timeoutText,{exact:true}).waitFor();
+      assert.equal(await page.getByText('Hermes 사용 가능',{exact:true}).count(),0);
+      assert.equal(await page.getByText('Claude Code 사용 가능',{exact:true}).count(),1);
+      await refresh.click();
+      await render('needs-model','기본 모델을 설정하세요.');
+      await page.getByText('Hermes 모델 설정 필요',{exact:true}).waitFor();
+      await refresh.click();
+      await render('ready',null);
+      await page.getByText('Hermes 사용 가능',{exact:true}).waitFor();
+      assert.equal(await unknown.count(),0);
+      assert.equal(await page.getByText(timeoutText,{exact:true}).count(),0);
+    }finally{await context.close();}
+  }
   for(const late of ['success','error']){
     const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage(),errors=[];
     page.on('pageerror',error=>errors.push(error.message));

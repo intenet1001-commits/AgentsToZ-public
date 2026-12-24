@@ -8,10 +8,26 @@
 정본은 세 곳이며 함께 바꿉니다.
 
 - 코드: `Sources/ComputerUseControlCore/ControlProtocol.swift`, `ControlState.swift`
-- 사례: `Tests/ControlContract/requests.json` (유효 23건, 무효 38건, 성공 응답 4건 `replies`)
+- 사례: `Tests/ControlContract/requests.json` (유효 26건, 무효 38건, 성공 응답 4건 `replies`)
 - 이 문서
 
 검증은 `bun scripts/check-computer-use-control.ts`(Swift core 검사 25건)와 `swift test`로 합니다. 시험 결과는 문서 끝에 적었습니다.
+
+## ChatGPT 창의 Live Hands
+
+`agentstoz_use_live_hands`는 이 Mac의 Codex Desktop에서 사용자가 선택한 ChatGPT 창을 대상으로 한다.
+호스트는 MCP 연결의 프로세스 계보를 확인한다. Control은 시작 당시 앞에 있는 ChatGPT 앱과 포커스 창을 읽고,
+`com.openai.codex` 및 서명 팀 `2DC432GLL2`를 확인한다. 사람은 Control에서 확인한 창에 한해 Touch ID 또는
+Mac 암호로 승인한다. 범용 앱·전체 Mac·창 승인에서 이 권한을 가져오거나 반대로 사용할 수 없다.
+
+`start`가 반환한 세션 ID로 승인 상태를 읽고, 승인한 창으로 돌아와 `observe`한다. Control은 창의 네이티브
+툴바에서 하나로 확인되는 사이드바 버튼만 반환한다. `point`는 버튼에 클릭을 받지 않는 표시를 잠깐 띄운다.
+`press`는 최신 관찰의 AX 요소를 한 번 누른다. 입력 직전 Control이 서명·프로세스 시작 시점·창·요소·
+사람의 입력 카운터를 대조한다. 화면 이미지, 작성창, 전송·승인 버튼, 보안 대화상자는 이 요청에 제공되지 않는다.
+
+정정은 새 관찰을 만든다. 창 이동이나 사람의 새 입력이 감지되면 이전 관찰로 누를 수 없다. `stop`과 연결 종료는
+승인 대기와 조작권을 끝낸다. 전달이 불확실한 입력은 원래 ID의 `receipt`로 확인한다. 도구 호출의 승인은 MCP 연결과
+그 호출에서 받은 세션 ID에 결속한다. 앱이 여러 대화에 MCP 연결을 공유할 때 별도의 대화 인증으로 간주하지 않는다.
 
 ## 1. 전송
 

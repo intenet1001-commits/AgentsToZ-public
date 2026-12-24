@@ -10,11 +10,22 @@ const destination = resolve(argument);
 if (destination === root || destination.startsWith(root + '/')) throw new Error('Export outside the app checkout.');
 // Refuse to overwrite an existing SDK release. Export a new version to a fresh directory.
 if (existsSync(destination)) throw new Error('Output already exists. Use a fresh release folder; never overwrite a version.');
-const entries = ['packages/runtime-sdk/index.ts', 'packages/runtime-sdk/client.ts'];
+const metadata = JSON.parse(readFileSync(join(root, 'packages/runtime-sdk/package.json'), 'utf8')) as {
+  name: string;
+  version: string;
+  exports: Record<string,{types:string;import:string}>;
+  dependencies: Record<string,string>;
+  peerDependencies: Record<string,string>;
+};
+const moduleEntries = Object.keys(metadata.exports).map(key => {
+  if (key !== '.' && !/^\.\/[a-z][a-z0-9-]*$/.test(key)) throw new Error(`Invalid SDK entry: ${key}`);
+  return { entry: `packages/runtime-sdk/${key === '.' ? 'index' : key.slice(2)}.ts`, target: key === '.' ? 'bun' : 'browser' } as const;
+});
+const entries = moduleEntries.map(({entry})=>entry);
 const sourceFiles = new Set<string>();
-function collect(file: string): void {
+function collect(file: string, through: readonly string[] = []): void {
   if (sourceFiles.has(file)) return;
-  if (!file.startsWith('src/') && !file.startsWith('packages/runtime-sdk/')) throw new Error(`Unexpected dependency: ${file}`);
+  if (!file.startsWith('src/') && !file.startsWith('packages/runtime-sdk/')) throw new Error(`Unexpected SDK dependency: ${[...through,file].join(" -> ")}`);
   const text = readFileSync(join(root, file), 'utf8');
   sourceFiles.add(file);
   const node = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
@@ -26,14 +37,13 @@ function collect(file: string): void {
       const base = resolve(root, dirname(file), specifier);
       const path = [base, base + '.ts', base + '.tsx', join(base, 'index.ts')].find(path => existsSync(path));
       if (!path) throw new Error(`Unresolved dependency: ${file}: ${specifier}`);
-      collect(relative(root, path));
+      collect(relative(root, path), [...through,file]);
     }
     ts.forEachChild(child, visit);
   }
   visit(node);
 }
-entries.forEach(collect);
-const metadata = JSON.parse(readFileSync(join(root, 'packages/runtime-sdk/package.json'), 'utf8'));
+entries.forEach(entry=>collect(entry));
 mkdirSync(destination, { recursive: true });
 for (const file of sourceFiles) {
   const target = join(destination, file);
@@ -49,12 +59,17 @@ const declarationConfig = {
 writeFileSync(join(destination, 'tsconfig.json'), JSON.stringify(declarationConfig, null, 2) + '\n');
 const commit = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root });
 if (commit.exitCode !== 0) throw new Error('Cannot record source revision.');
+const releaseFiles = ['package.json', 'README.md', 'CHANGELOG.md'].map(name=>`packages/runtime-sdk/${name}`);
+const status = Bun.spawnSync(['git', 'status', '--porcelain', '--untracked-files=all', '--', ...sourceFiles, ...releaseFiles], { cwd: root });
+if (status.exitCode !== 0) throw new Error('Cannot verify SDK source state.');
 const manifest = {
   schemaVersion: 1, sdkVersion: metadata.version, sourceCommit: commit.stdout.toString().trim(),
+  sourceMatchesCommit: status.stdout.length === 0,
+  entries: Object.fromEntries(moduleEntries.map(({entry,target})=>[entry,target])),
   files: Object.fromEntries([...sourceFiles].sort().map(file => [file, createHash('sha256').update(readFileSync(join(root, file))).digest('hex')])),
 };
 writeFileSync(join(destination, 'source-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-for (const [entry, target] of [[entries[0]!, 'bun'], [entries[1]!, 'browser']] as const) {
+for (const {entry,target} of moduleEntries) {
   const result = await Bun.build({ entrypoints: [join(destination, entry)], target, outdir: join(destination, 'dist'), external: ['@tauri-apps/api/core'], packages: 'external' });
   if (!result.success) throw new Error(result.logs.map(String).join('\n'));
 }

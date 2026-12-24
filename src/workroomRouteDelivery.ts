@@ -27,20 +27,20 @@ import {
 } from './aiTerminalProtocol';
 import {REMOTE_CONTROL_RELAY_MAX_PLAINTEXT_BYTES} from './remoteControlRelayCrypto';
 import {planWorkroomRoute, workroomDeliveryInstruction, workroomRouteConfirmation, workroomRouteHeldReceipt, workroomRouteReceipt, workroomRouteUncertainReceipt} from './workroomProjectMention';
-import {blockingPendingLaunch, launchNeverStarted, submitWorkroomDraft, WorkroomLaunchUnsupportedError, WorkroomSubmissionUnsupportedError, type PendingWorkroomLaunch, type PendingWorkroomSubmission} from './workroomSubmissionClient';
+import {blockingPendingLaunch, launchNeverStarted, submitWorkroomDraft, WorkroomLaunchProjectDeniedError, WorkroomLaunchUnsupportedError, WorkroomSubmissionUnsupportedError, type PendingWorkroomLaunch, type PendingWorkroomSubmission} from './workroomSubmissionClient';
 import {normalizeSubmissionReceipt, validateSubmissionText, type WorkroomSubmissionReceipt} from './workroomSubmissionProtocol';
 import {forgetFailedLegacyStart, legacyRouteRetryConfirmation, legacyRouteRetryHeldReceipt, readFailedLegacyStart, rememberFailedLegacyStart, sessionOpenedSinceFailedStart} from './workroomLegacyStartGuard';
 
 /**
- * Self-contained. Whether the bottom of a screen is a question the next Enter would answer: a trust
- * or approval dialog, a y/n prompt, or a menu with a highlighted numbered option. Only the last ten
- * non-empty rows count, so an answered prompt that scrolled up does not block, and weak signals (an
+ * Self-contained. Whether the screen is holding input in a native panel or a question the next Enter would answer: a trust
+ * or approval dialog, a y/n prompt, or a menu with a highlighted numbered option. The last ten
+ * non-empty rows usually suffice. An answered prompt above the composer does not block, and weak signals (an
  * answer option such as "Allow", a question) count only together, so ordinary transcript text does not.
  */
-export function workroomScreenAwaitsAnswer(lines: readonly string[] | null | undefined): boolean {
-  if (!lines) return false;
+export function workroomScreenInputBlock(lines: readonly string[] | null | undefined): 'question' | 'context-panel' | 'model-panel' | null {
+  if (!lines) return null;
   const tail: string[] = [];
-  for (let index = lines.length - 1; index >= 0 && tail.length < 10; index--) {
+  for (let index = lines.length - 1; index >= 0 && tail.length < 24; index--) {
     const line = String(lines[index] ?? '').replace(/[│┃║╭╮╰╯─━═┌┐└┘├┤┬┴┼▌▐]/g, ' ').replace(/\s+/g, ' ').trim();
     if (line) tail.unshift(line);
   }
@@ -52,17 +52,50 @@ export function workroomScreenAwaitsAnswer(lines: readonly string[] | null | und
   for (let index = tail.length - 1; index >= 0; index--) {
     if (/^[>›»❯](?:$|\s+(?:ask codex to do anything|type your message|send a message)\b)/i.test(tail[index]!)) { idleAt = index; break; }
   }
-  const live = tail.slice(idleAt + 1);
+  const afterComposer = tail.slice(idleAt + 1);
+  const live = afterComposer.slice(-10);
   const text = live.join('\n');
-  if (/\bdo you trust\b/i.test(text)) return true;
-  if (/[([](?:y\/n|yes\/no)[)\]]/i.test(text)) return true;
-  if (/\benter to (?:confirm|continue|select|proceed|submit)\b/i.test(text)) return true;
+  // agy leaves an empty-looking composer above its context panel. The native navigation footer
+  // stays at the bottom while the panel scrolls. Require a panel label as well as the footer.
+  const footer = live.slice(-5).join(' ');
+  if (/(?:^| )↑\/↓ Scroll(?: ·)? pgup\/pgdown Page(?: ·)? ctrl\+end Bottom(?: ·)? ctrl\+home Top(?: ·)? esc Close(?: |$)/i.test(footer)
+    && (live.some(line => /^Related: \/artifact · \/skill · \/rewind$/i.test(line))
+      || lines.some(line => /^\s*└ Context Usage\s*$/.test(line)))) return 'context-panel';
+  // The native agy picker only exposes the model name on its options. Its footer
+  // and effort control together distinguish it from previous chat output.
+  if (/(?:^| )Keyboard: ↑\/↓ Navigate ←\/→ Effort enter Select esc Go Back(?: |$)/i.test(footer)
+    && live.some(line => /^Effort ◂ .* ▸$/i.test(line))) return 'model-panel';
+  if (/\bdo you trust\b/i.test(text)) return 'question';
+  // Claude's startup trust explanation can wrap beyond the normal dialog window.
+  if (afterComposer.some(line => /^quick safety check: is this a project\b/i.test(line))
+    && live.some(line => /^(?:[❯›▸▶➤>]\s*)?(?:\d{1,2}[.)]\s*)?yes, i trust this folder\.?$/i.test(line))
+    && live.some(line => /^(?:[❯›▸▶➤>]\s*)?(?:\d{1,2}[.)]\s*)?no, exit\.?$/i.test(line))) return 'question';
+  if (/[([](?:y\/n|yes\/no)[)\]]/i.test(text)) return 'question';
+  if (/\benter to (?:confirm|continue|select|proceed|submit)\b/i.test(text)) return 'question';
+  // Hermes' numbered confirmation footer keeps these key labels in every locale.
+  if (live.some(line => /1\/2\/3/.test(line) && /↑\/↓/.test(line) && /esc\/ctrl\+c/i.test(line))
+    && live.some(line => /^❯\s*\[[123]\]\s+\S/.test(line))
+    && new Set(live.map(line => /^(?:❯\s*)?\[([123])\]\s+\S/.exec(line)?.[1]).filter(Boolean)).size === 3) return 'question';
+  // On a short screen the Hermes first-run telemetry title can scroll off the top. The native footer
+  // and all three radio rows must still be at the bottom, below any old composer.
+  if (/^↑↓ navigate ENTER\/SPACE select ESC cancel\n(?:→ )?\([○●]\) Collect and send to Nous\n(?:→ )?\([○●]\) Collect locally only\n(?:→ )?\([○●]\) No thanks$/i.test(live.slice(-4).join('\n'))) return 'question';
+  // Antigravity's onboarding checkbox and buttons both consume Enter. The title
+  // can scroll off a small terminal, so the vendor links also identify the screen.
+  if (live.some(line => /^↑\/↓ Navigate · enter (?:Toggle|Confirm)$/i.test(line))
+    && live.some(line => /\bPrevious\b.*\bDone\b/i.test(line))
+    && (afterComposer.some(line => /^(?:> )?\[[ x]\] Yes, I agree to help improve Antigravity CLI by allowing$/i.test(line))
+      || (afterComposer.some(line => /^- Terms of Service: https:\/\/antigravity\.google\/terms$/i.test(line))
+        && afterComposer.some(line => /^- Privacy Policy: https:\/\/policies\.google\.com\/privacy$/i.test(line))))) return 'question';
   // A highlighted numbered option is a menu only with a sibling option.
   const numbered = live.map(line => /^(?:[❯›▸▶➤>]\s*)?(\d{1,2})[.)]\s*\S/.exec(line)?.[1]).filter(Boolean);
-  if (live.some(line => /^[❯›▸▶➤>]\s*\d{1,2}[.)]\s*\S/.test(line)) && new Set(numbered).size > 1) return true;
+  if (live.some(line => /^[❯›▸▶➤>]\s*\d{1,2}[.)]\s*\S/.test(line)) && new Set(numbered).size > 1) return 'question';
   const option = live.some(line => /^(?:[❯›▸▶➤•*]\s*)?(?:\d{1,2}[.)]\s*)?(?:yes|no|allow|deny|approve|reject|always|accept|decline)\b/i.test(line));
   const question = live.some(line => /\?\s*$/.test(line) && /\b(?:allow|approve|proceed|continue|run|trust|want|like|confirm|accept)\b/i.test(line));
-  return option && question;
+  return option && question ? 'question' : null;
+}
+
+export function workroomScreenAwaitsAnswer(lines: readonly string[] | null | undefined): boolean {
+  return workroomScreenInputBlock(lines) !== null;
 }
 
 /** Self-contained. The last non-empty rows of a screen for a dialog: box borders dropped, bounded in count and width. */
@@ -435,6 +468,12 @@ export async function deliverWorkroomRoute(input: WorkroomRouteDeliveryInput): P
     try { pending = records.pending(sessionId); } catch { pending = {id: 'unreadable-record', sessionId, receipt: null}; }
     if (pending) throw new Error('받는 세션에 앞서 보낸 요청의 전달 결과가 아직 미확정입니다. 그 세션에서 제출 결과를 확인한 뒤 다시 전달하세요. 작성 중인 내용은 유지했습니다.');
   };
+  /**
+   * A whole-request submission takes 24,000 bytes of text without control characters. A handoff that will be typed that
+   * way is checked here, before a dialog is shown or a session is opened for it: found only at typing time, the refusal
+   * left a new CLI running with nothing delivered — one more on every retry. Raw input (no submission) has no such limit.
+   */
+  const assertTypable = () => { if (submission) validateSubmissionText(launchText); };
   /** `written`, or why not. Nothing is retried, and nothing falls back to raw input after a request was sent. */
   const typeInto = async (sessionId: string): Promise<{written: true} | {written: false; detail?: string}> => {
     if (!submission) { await typeIntoRaw(sessionId); return {written: true}; }
@@ -475,6 +514,7 @@ export async function deliverWorkroomRoute(input: WorkroomRouteDeliveryInput): P
         launch: {targetId: target.targetId, agent, cols: 100, rows: 28, bypassPermissions: input.bypassPermissions},
         prepared: value => remember(pendingRecord(value))});
     } catch (error) {
+      if (error instanceof WorkroomLaunchProjectDeniedError) { remember(null); return {kind: 'refused', error}; }
       // Nothing ran: this path cannot take a launch. Only launches go back to a plain start, on the user's next click.
       if (error instanceof WorkroomSubmissionUnsupportedError) { remember(null); throw new WorkroomLaunchUnsupportedError(); }
       let status: WorkroomSubmissionReceipt | undefined;
@@ -502,8 +542,10 @@ export async function deliverWorkroomRoute(input: WorkroomRouteDeliveryInput): P
     if (lines && workroomScreenAwaitsAnswer(lines)) {
       // Typing there would answer that question. A new session gets the message instead, if the user agrees.
       assertNoPendingLaunch();
+      if (!carries) assertTypable();
       if ((await input.confirm(workroomRouteConfirmation('blocked', target.label, agentName, {sessionLabel, screen: workroomScreenExcerpt(lines), typed: !carries}))) !== true) return {status: 'cancelled'};
     } else {
+      assertTypable();
       if ((await input.confirm(workroomRouteConfirmation('deliver', target.label, agentName, {sessionLabel, screen: lines ? workroomScreenExcerpt(lines) : null}))) !== true) return {status: 'cancelled'};
       // The dialog may have stayed open while that session reached a question: look once more before typing.
       const again = await readScreen(receiver);
@@ -520,6 +562,7 @@ export async function deliverWorkroomRoute(input: WorkroomRouteDeliveryInput): P
     }
   } else {
     assertNoPendingLaunch();
+    if (!carries) assertTypable();
     if ((await input.confirm(workroomRouteConfirmation('start', target.label, agentName, {typed: !carries}))) !== true) return {status: 'cancelled'};
   }
 
@@ -569,6 +612,8 @@ export async function deliverWorkroomRoute(input: WorkroomRouteDeliveryInput): P
     if (session && legacy) forgetFailedLegacyStart(legacy.storage, legacy.scope, legacyAttempt);
   }
   const carried = !!session;
+  // The first request was refused and the handoff is typed after all: still nothing is opened for text that cannot be.
+  if (!carried) assertTypable();
   const receiver = session ?? startedSession(await input.request(startRequest(false, false)));
   input.onStarted?.(receiver);
   const sessionLabel = input.sessionLabel([...input.sessions.filter(item => item.id !== receiver.id), receiver], receiver.id);

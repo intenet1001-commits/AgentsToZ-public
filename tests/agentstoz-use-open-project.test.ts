@@ -64,9 +64,10 @@ describe('the app consumes one navigation request at a time', () => {
   });
 
   test('a project is selected in its sidebar section; an unknown one is reported', () => {
-    const ports = [{id: 'main-id'}, {id: 'tree-id', worktreePath: '/repo/worktrees/x'}];
+    const ports = [{id: 'main-id'}, {id: 'tree-id', worktreePath: '/repo/worktrees/x'}, {id: 'linked-id', worktreeParentId: 'main-id'}];
     expect(projectFocusSection(ports, 'main-id')).toBe('all');
     expect(projectFocusSection(ports, 'tree-id')).toBe('wt');
+    expect(projectFocusSection(ports, 'linked-id')).toBe('wt');
     expect(projectFocusSection(ports, 'missing')).toBeNull();
   });
 

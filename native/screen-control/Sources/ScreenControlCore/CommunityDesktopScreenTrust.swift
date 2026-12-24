@@ -35,7 +35,7 @@ public struct CommunityDesktopScreenTrust:Sendable,Equatable {
         let fresh=try Self.verified(authority:authority,controller:controller,receiver:receiver,channelId:channelId,now:now)
         func policy(_ body:CommunityAuthorization.Body)->CommunityAuthorization.Body {
             // Issuance/expiry alone may renew. Every identity, key and policy field remains exact.
-            var value=body;value = .init(version:body.version,communityId:body.communityId,profileId:body.profileId,enrollmentId:body.enrollmentId,deviceId:body.deviceId,deviceKind:body.deviceKind,name:body.name,hostPublicKey:body.hostPublicKey,publicKey:body.publicKey,biometricPublicKey:body.biometricPublicKey,controlKey:body.controlKey,agentDeviceId:body.agentDeviceId,capabilities:body.capabilities,revision:body.revision,keyEpoch:body.keyEpoch,issuedAt:0,expiresAt:0);return value
+            var value=body;value = .init(version:body.version,communityId:body.communityId,profileId:body.profileId,enrollmentId:body.enrollmentId,deviceId:body.deviceId,deviceKind:body.deviceKind,name:body.name,hostPublicKey:body.hostPublicKey,publicKey:body.publicKey,biometricPublicKey:body.biometricPublicKey,controlKey:body.controlKey,agentDeviceId:body.agentDeviceId,capabilities:body.capabilities,revision:body.revision,keyEpoch:body.keyEpoch,issuedAt:0,expiresAt:0,authenticationPolicy:body.authenticationPolicy);return value
         }
         guard policy(fresh.controller)==policy(self.controller),policy(fresh.receiver)==policy(self.receiver) else { throw ScreenCommunityError.staleRevision }
         return fresh
@@ -69,7 +69,7 @@ public struct CommunityDesktopReceiveTrust:Sendable {
     public func isCurrent(at:Date=Date())->Bool { body.expiresAt>Int64(at.timeIntervalSince1970*1000) }
     public func hasSamePolicy(as other:Self)->Bool {
         let a=body,b=other.body
-        return authority.origin==other.authority.origin && authority.issuer.x963Representation==other.authority.issuer.x963Representation && a.version==b.version && a.communityId==b.communityId && a.profileId==b.profileId && a.enrollmentId==b.enrollmentId && a.deviceId==b.deviceId && a.deviceKind==b.deviceKind && a.name==b.name && a.hostPublicKey==b.hostPublicKey && a.publicKey==b.publicKey && a.biometricPublicKey==b.biometricPublicKey && a.controlKey==b.controlKey && a.agentDeviceId==b.agentDeviceId && a.capabilities==b.capabilities && a.revision==b.revision && a.keyEpoch==b.keyEpoch
+        return authority.origin==other.authority.origin && authority.issuer.x963Representation==other.authority.issuer.x963Representation && a.version==b.version && a.authenticationPolicy==b.authenticationPolicy && a.communityId==b.communityId && a.profileId==b.profileId && a.enrollmentId==b.enrollmentId && a.deviceId==b.deviceId && a.deviceKind==b.deviceKind && a.name==b.name && a.hostPublicKey==b.hostPublicKey && a.publicKey==b.publicKey && a.biometricPublicKey==b.biometricPublicKey && a.controlKey==b.controlKey && a.agentDeviceId==b.agentDeviceId && a.capabilities==b.capabilities && a.revision==b.revision && a.keyEpoch==b.keyEpoch
     }
     public static func verified(authority:ScreenCommunityAuthority,authorization:CommunityAuthorization,deviceID:String,hostKey:String,now:Date=Date()) throws -> Self {
         let own=try CommunityAccessReply.verify(authorization.envelope,authority:authority,now:now).authorization(authority:authority,now:now)

@@ -100,7 +100,7 @@ describe('두 백엔드가 같은 방어를 한다', () => {
   });
 
   test('git 실행 파일을 PATH desert에서도 찾는다', () => {
-    expect(rustSource).toContain('let git_bin = resolve_bin("git");\n    let output = Command::new(&git_bin)');
+    expect(rustSource).toContain('let git_bin = mac_git::runnable(resolve_bin("git"))?;\n    let output = Command::new(&git_bin)');
     expect(rustSource).toContain('.arg(&clone_url)');
     expect(rustSource).toContain('.arg(&staging_path)');
   });

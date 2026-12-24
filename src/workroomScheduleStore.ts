@@ -3,8 +3,10 @@ import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypt
 import {closeSync,existsSync,lstatSync,openSync} from 'node:fs';
 import {join} from 'node:path';
 import {createProductionPromptGuideKeyProvider,promptGuideDirectory,type PromptGuideKeyProvider} from './promptGuideKeyProvider';
-import {WORKROOM_SCHEDULE_LIMITS,type WorkroomSchedule,type WorkroomScheduleRun} from './workroomScheduleProtocol';
+import {sameScheduleRemoteOrigin,WORKROOM_SCHEDULE_LIMITS,type WorkroomScheduleRemoteOrigin,type WorkroomSchedule,type WorkroomScheduleRun} from './workroomScheduleProtocol';
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
+export const workroomScheduleRunId=(scheduleId:string,occurrence:string|number)=>'schedule_run_'+hash(scheduleId+'\0'+occurrence).slice(0,48);
+const originDigest=(o:WorkroomScheduleRemoteOrigin)=>Buffer.from(hash(JSON.stringify([o.bindingId,o.targetId,o.grantRevision])),'hex');
 const LEASED=['dispatching','submitted','unknown'];
 type Row={id:string;kind:string;parent:string;state:string;lease:string;at:number;body:Uint8Array};
 /** Private encrypted task text; a FULL-sync SQLite transaction owns both the occurrence and conversation lease. */
@@ -17,7 +19,11 @@ export class WorkroomScheduleStore {
     this.keys=keys??createProductionPromptGuideKeyProvider({appDataDir:root,namespace:{keychainService:'com.portmanager.portmanager.workroom-schedules.v1',keychainAccount:'workroom-schedules-v1',dpapiFile:'workroom-schedules.v1.key.dpapi',dpapiEntropy:'agentstoz-workroom-schedules-v1'}});
   }
   private open(create=false){
-    if(!existsSync(this.file)){if(!create)return null;closeSync(openSync(this.file,'wx',0o600));}
+    if(!existsSync(this.file)){
+      if(!create)return null;
+      try{closeSync(openSync(this.file,'wx',0o600));}
+      catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+    }
     const s=lstatSync(this.file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||process.platform!=='win32'&&(s.uid!==process.getuid?.()||(s.mode&0o077)!==0))throw Error('예약 저장소 접근 권한을 확인하세요.');
     const db=new Database(this.file,{create:false,strict:true});
     try{
@@ -30,14 +36,27 @@ export class WorkroomScheduleStore {
     }catch(e){db.close();throw e;}
   }
   private async key(db:Database,create=false){
-    const rows=db.query('SELECT verifier FROM schedule_key LIMIT 2').all() as {verifier:string}[];
     let key=await this.keys.read();
-    if(!key){if(!create||rows.length||db.query('SELECT 1 FROM schedules LIMIT 1').get())throw Error('예약 암호화 키가 없습니다. 기존 예약은 보존했습니다.');key=await this.keys.create();}
+    if(!key&&create){
+      const initialized=db.query('SELECT 1 FROM schedule_key LIMIT 1').get()||db.query('SELECT 1 FROM schedules LIMIT 1').get();
+      key=initialized?await this.keys.read():await this.keys.create();
+    }
+    if(!key)throw Error('예약 암호화 키가 없습니다. 기존 예약은 보존했습니다.');
     if(key.length!==32){key.fill(0);throw Error('예약 암호화 키를 확인하세요.');}
-    const verifier=hash('workroom-schedules-v1\0'+key.toString('hex'));
-    if(rows.length>1||rows[0]&&rows[0].verifier!==verifier){key.fill(0);throw Error('기존 예약의 암호화 키와 다릅니다.');}
-    if(!rows.length){if(!create){key.fill(0);throw Error('예약 저장소 초기화가 완료되지 않았습니다.');}db.query('INSERT INTO schedule_key VALUES(?)').run(verifier);}
     return key;
+  }
+  /** Serialize verifier initialization and repair against other database connections. */
+  private verifyKey(db:Database,key:Buffer,create:boolean){
+    const verifier=hash('workroom-schedules-v1\0'+key.toString('hex'));
+    const [saved,conflict]=db.query('SELECT verifier, COUNT(*) AS copies FROM schedule_key GROUP BY verifier LIMIT 2').all() as {verifier:string;copies:number}[];
+    if(conflict||saved&&saved.verifier!==verifier)throw Error('기존 예약의 암호화 키와 다릅니다.');
+    if(saved){
+      // Some earlier simultaneous first saves wrote the same verifier more than once.
+      if(saved.copies>1)db.exec('DELETE FROM schedule_key WHERE rowid<>(SELECT MIN(rowid) FROM schedule_key)');
+      return;
+    }
+    if(!create||db.query('SELECT 1 FROM schedules LIMIT 1').get())throw Error('예약 저장소 초기화가 완료되지 않았습니다.');
+    db.query('INSERT INTO schedule_key VALUES(?)').run(verifier);
   }
   private decode<T extends WorkroomSchedule|WorkroomScheduleRun>(row:Row,key:Buffer):T {
     const bytes=Buffer.from(row.body);const c=createDecipheriv('aes-256-gcm',key,bytes.subarray(0,12));c.setAAD(Buffer.from('schedule-v1\0'+row.id));c.setAuthTag(bytes.subarray(12,28));
@@ -57,24 +76,83 @@ export class WorkroomScheduleStore {
   private row(db:Database,id:string){return db.query('SELECT * FROM schedules WHERE id=?').get(id) as Row|null;}
   private async use<T>(create:boolean,run:(db:Database,key:Buffer)=>T):Promise<T|null>{
     const db=this.open(create);if(!db)return null;let key:Buffer|undefined;
-    try{key=await this.key(db,create);if(this.loadedKey&&!this.loadedKey.equals(key))throw Error('예약 저장소의 키가 변경되었습니다.');this.loadedKey??=Buffer.from(key);return db.transaction(()=>run(db,key!)).immediate();}finally{key?.fill(0);db.close();}
+    try{
+      const activeKey=key=await this.key(db,create);
+      if(this.loadedKey&&!this.loadedKey.equals(activeKey))throw Error('예약 저장소의 키가 변경되었습니다.');
+      // Key preparation survives a rejected first save just as it does after a lost reply.
+      if(create)db.transaction(()=>this.verifyKey(db,activeKey,true)).immediate();
+      const result=db.transaction(()=>{
+        if(!create)this.verifyKey(db,activeKey,false);
+        return run(db,activeKey);
+      }).immediate();
+      this.loadedKey??=Buffer.from(activeKey);
+      return result;
+    }finally{key?.fill(0);db.close();}
   }
-  async list(sessionId?:string){return await this.use(false,(db,key)=>(db.query("SELECT * FROM schedules WHERE kind='schedule' ORDER BY at LIMIT 33").all() as Row[]).map(r=>this.decode<WorkroomSchedule>(r,key)).filter(r=>!sessionId||r.binding.sessionId===sessionId))??[];}
+  async list(sessionId?:string){return await this.use(false,(db,key)=>(db.query("SELECT * FROM schedules WHERE kind='schedule' ORDER BY at LIMIT 33").all() as Row[]).map(r=>this.decode<WorkroomSchedule>(r,key)).filter(r=>!sessionId||r.binding.sessionId===sessionId||r.currentSessionId===sessionId))??[];}
   async get(id:string){return await this.use(false,(db,key)=>{const row=this.row(db,id);return row?.kind==='schedule'?this.decode<WorkroomSchedule>(row,key):null;});}
   async runs(id?:string){return await this.use(false,(db,key)=>(db.query("SELECT * FROM schedules WHERE kind='run' AND (? IS NULL OR parent=?) ORDER BY at DESC LIMIT 2048").all(id??null,id??null) as Row[]).map(r=>this.decode<WorkroomScheduleRun>(r,key)))??[];}
-  async create(value:WorkroomSchedule){return this.use(true,(db,key)=>{
-    const row=this.row(db,value.id);if(row){if(row.kind!=='schedule')throw Error('예약 번호가 충돌했습니다.');const prior=this.decode<WorkroomSchedule>(row,key);if(prior.binding.identity!==value.binding.identity||prior.intentHash!==value.intentHash)throw Error('같은 예약 번호에 다른 작업을 저장할 수 없습니다.');return prior;}
+  async manualRunReceipt(id:string,sessionId:string,requestId:string){
+    return await this.use(false,(db,key)=>{
+      const run=this.row(db,workroomScheduleRunId(id,requestId));
+      if(run?.kind!=='run'||run.parent!==id)return null;
+      const owner=this.row(db,id);
+      if(owner?.kind==='removed'){
+        const sessionHash=hash(sessionId);
+        if(owner.lease!==sessionHash&&owner.parent!==sessionHash)return null;
+      }else{
+        if(owner?.kind!=='schedule')return null;
+        const schedule=this.decode<WorkroomSchedule>(owner,key);
+        if(schedule.binding.sessionId!==sessionId&&schedule.currentSessionId!==sessionId)return null;
+      }
+      return this.decode<WorkroomScheduleRun>(run,key);
+    })??null;
+  }
+  async sessionRuns(sessionId:string,visible:readonly WorkroomSchedule[],remote?:WorkroomScheduleRemoteOrigin){
+    const sessionHash=hash(sessionId);
+    const ids=JSON.stringify(visible.filter(s=>!remote||sameScheduleRemoteOrigin(remote,s.remoteOrigin)).map(s=>s.id));
+    const visibleRows='parent IN (SELECT value FROM json_each(?))';
+    const scope=remote
+      ? `${visibleRows} OR parent IN (SELECT id FROM schedules WHERE kind='removed' AND (lease=? OR parent=?) AND body=?)`
+      : `${visibleRows} OR lease=? OR parent IN (SELECT id FROM schedules WHERE kind='removed' AND parent=?)`;
+    const args=remote?[ids,sessionHash,sessionHash,originDigest(remote)]:[ids,sessionHash,sessionHash];
+    const sql=`SELECT * FROM schedules WHERE kind='run' AND (${scope})
+      ORDER BY CASE WHEN state IN ('unknown','dispatching','submitted') THEN 0 ELSE 1 END, at DESC LIMIT 100`;
+    return await this.use(false,(db,key)=>(db.query(sql).all(...args) as Row[]).map(row=>this.decode<WorkroomScheduleRun>(row,key)))??[];
+  }
+  async create(value:WorkroomSchedule,verify?:()=>void){return this.use(true,(db,key)=>{
+    verify?.();
+    const row=this.row(db,value.id);if(row){if(row.kind==='removed')throw Error('제거한 예약입니다.');if(row.kind!=='schedule')throw Error('예약 번호가 충돌했습니다.');const prior=this.decode<WorkroomSchedule>(row,key);if(!sameScheduleRemoteOrigin(prior.remoteOrigin,value.remoteOrigin)||prior.binding.identity!==value.binding.identity||prior.intentHash!==value.intentHash)throw Error('같은 예약 번호에 다른 작업을 저장할 수 없습니다.');return prior;}
     const count=db.query("SELECT COUNT(*) n FROM schedules WHERE kind='schedule'").get() as {n:number};if(count.n>=WORKROOM_SCHEDULE_LIMITS.schedules)throw Error('예약은 최대 32개입니다. 기존 기록은 보존했습니다.');
     this.write(db,key,'schedule',value);return value;
   });}
+  async remove(id:string,sessionId:string,revision:number,now:number,remote?:{origin:WorkroomScheduleRemoteOrigin;verify():void}){
+    const result=await this.use(false,(db,key)=>{
+      const row=this.row(db,id);
+      remote?.verify();
+      if(row?.kind==='removed'&&(row.lease===hash(sessionId)||row.parent===hash(sessionId))
+        &&(!remote||Buffer.from(row.body).equals(originDigest(remote.origin))))return true;
+      if(!row||row.kind!=='schedule')throw Error('이 워크룸에서 예약을 찾을 수 없습니다.');
+      const schedule=this.decode<WorkroomSchedule>(row,key);
+      if(remote&&!sameScheduleRemoteOrigin(schedule.remoteOrigin,remote.origin))throw Error('이 워크룸에서 예약을 찾을 수 없습니다.');
+      if(sessionId!==schedule.binding.sessionId&&sessionId!==schedule.currentSessionId)throw Error('이 워크룸에서 예약을 찾을 수 없습니다.');
+      if(schedule.revision!==revision)throw Error('예약이 변경되었습니다. 다시 확인하세요.');
+      // A retried create must never revive this id while its original time window or a run receipt survives.
+      db.query("DELETE FROM schedules AS old WHERE kind='removed' AND at<=? AND NOT EXISTS (SELECT 1 FROM schedules AS run WHERE run.kind='run' AND run.parent=old.id)").run(now);
+      db.query("UPDATE schedules SET kind='removed', state='stopped', parent=?, at=?, body=? WHERE id=?")
+        .run(schedule.currentSessionId?hash(schedule.currentSessionId):'',schedule.createdAt+WORKROOM_SCHEDULE_LIMITS.lifetimeMs,schedule.remoteOrigin?originDigest(schedule.remoteOrigin):Buffer.alloc(0),id);
+      return true;
+    });
+    if(!result)throw Error('이 워크룸에서 예약을 찾을 수 없습니다.');
+  }
   async change(id:string,revision:number,update:(s:WorkroomSchedule)=>void){return this.use(false,(db,key)=>{
     const row=this.row(db,id);if(!row||row.kind!=='schedule')throw Error('예약을 찾을 수 없습니다.');const s=this.decode<WorkroomSchedule>(row,key);
     if(s.revision!==revision)throw Error('예약이 변경되었습니다. 다시 확인하세요.');update(s);s.revision++;this.write(db,key,'schedule',s);return s;
   });}
   async claim(s:WorkroomSchedule,now:number,manualId?:string,owner?:string){return this.use(false,(db,key)=>{
-    const id='schedule_run_'+hash(s.id+'\0'+(manualId??String(s.nextAt))).slice(0,48),prior=this.row(db,id);
+    const id=workroomScheduleRunId(s.id,manualId??s.nextAt),prior=this.row(db,id);
     if(prior)return {run:this.decode<WorkroomScheduleRun>(prior,key),claimed:false};
-    const row=this.row(db,s.id);if(!row)return null;const current=this.decode<WorkroomSchedule>(row,key);
+    const row=this.row(db,s.id);if(!row||row.kind!=='schedule')return null;const current=this.decode<WorkroomSchedule>(row,key);
     if(current.revision!==s.revision||current.state!=='active'||current.expiresAt<=now||current.runCount>=current.maxRuns||!manualId&&current.nextAt>now)return null;
     if(db.query("SELECT 1 FROM schedules WHERE kind='run' AND lease=? AND state IN ('dispatching','submitted','unknown') LIMIT 1").get(hash(s.binding.sessionId)))return null;
     const rows=(db.query("SELECT * FROM schedules WHERE kind='run'").all() as Row[]);
@@ -95,6 +173,19 @@ export class WorkroomScheduleStore {
     run.state=state;run.reason=reason.slice(0,500);run.updatedAt=now;if(sessionId)run.sessionId=sessionId;if(inputRevision!==undefined)run.inputRevision=inputRevision;this.write(db,key,'run',run);
     if(owner&&state==='submitted')db.query('UPDATE schedule_run_owners SET expires=? WHERE run_id=? AND owner=?').run(now+60_000,id,owner);
     return run;
+  });}
+  /** The live owner observed no native effect. Only a newer, explicitly edited active schedule can supersede it. */
+  async settleSupersededBeforeWrite(run:WorkroomScheduleRun,owner:string,now:number){return this.use(false,(db,key)=>{
+    const runRow=this.row(db,run.id),scheduleRow=this.row(db,run.scheduleId);
+    if(!runRow||runRow.kind!=='run'||!scheduleRow||scheduleRow.kind!=='schedule')return null;
+    const lease=db.query('SELECT owner,expires FROM schedule_run_owners WHERE run_id=?').get(run.id) as {owner:string;expires:number}|null;
+    if(lease?.owner!==owner||lease.expires<=now)return null;
+    const current=this.decode<WorkroomScheduleRun>(runRow,key),schedule=this.decode<WorkroomSchedule>(scheduleRow,key);
+    if(current.state!=='dispatching'||current.consentRevision!==run.consentRevision||now<current.startedAt
+      ||schedule.state!=='active'||schedule.consentRevision<=run.consentRevision||schedule.lastEditedConsentRevision!==schedule.consentRevision)return null;
+    current.state='failed';current.updatedAt=now;current.reason='예약이 수정되어 이전 요청은 보내지 않았습니다.';
+    this.write(db,key,'run',current);
+    return current;
   });}
   /** The original host may renew a submitted run only while another host has not already marked it unknown. */
   async renewOwned(owner:string,now:number){return this.use(false,db=>{

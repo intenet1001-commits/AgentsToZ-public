@@ -453,6 +453,8 @@ async function test12_supabaseSettingsModal(page: Page) {
   if (!(await tools.evaluate(element=>(element as HTMLDetailsElement).open))) {
     await tools.locator(':scope > summary').click();
   }
+  const data = tools.getByTestId('workspace-tools-data');
+  if (!(await data.evaluate(element=>(element as HTMLDetailsElement).open))) await data.locator(':scope > summary').click();
   const settingsBtn = tools.locator('button[data-help-key="btn-settings"]');
   await settingsBtn.waitFor({state:'visible',timeout:10000});
   await settingsBtn.click();

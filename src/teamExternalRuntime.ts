@@ -5,7 +5,8 @@ import type {AiTerminalAgent} from './aiTerminalProtocol';
 import type {WorkroomEffortLevel} from './workroomEffortPolicy';
 import {normalizeWorkroomKeys, type WorkroomKey} from './workroomOrchestration';
 
-export type TeamExternalSurface = 'orca-floating' | 'orca-worktree' | 'cmux' | 'iterm' | 'terminal' | 'powershell' | 'wsl' | 'app';
+export type TeamExternalSurface = 'orca-floating' | 'orca-worktree' | 'cmux' | 'herdr' | 'iterm' | 'terminal' | 'powershell' | 'wsl' | 'app' | 'herdr-app' | 'paseo-app';
+const EXTERNAL_SURFACES: readonly TeamExternalSurface[] = ['orca-floating', 'orca-worktree', 'cmux', 'herdr', 'iterm', 'terminal', 'powershell', 'wsl', 'app', 'herdr-app', 'paseo-app'];
 export interface TeamExternalRequested {
   model?: string; provider?: string; accountId?: string; effort?: WorkroomEffortLevel; bypassPermissions?: boolean;
   launchOptions?: {bgMode?: boolean; tmuxMode?: boolean; reuse?: 'new' | 'reuse-or-new'; appMode?: 'new' | 'reopen' | 'open'};
@@ -34,7 +35,11 @@ interface PlanCommon {
 }
 export type TeamExternalPreparedPlan = PlanCommon & (
   | {kind: 'managed'; initialPrompt: 'launch' | 'submit'}
-  | {kind: 'manual'; readiness: 'ready' | 'needs-setup'}
+  /**
+   * `unavailable`: this host has no such launcher, so nothing is opened and nothing can be joined — the launch settles `failed`.
+   * `carriesBrief`: this launcher hands the brief over with the start it makes, so a launch that throws leaves it `unknown`.
+   */
+  | {kind: 'manual'; readiness: 'ready' | 'needs-setup' | 'unavailable'; carriesBrief?: true}
   | {kind: 'awaiting-connection'}
 );
 interface NativeCommon {
@@ -58,6 +63,8 @@ export interface TeamExternalReceipt {
   instruction: {status: 'not-sent' | 'sending' | 'written' | 'unknown' | 'prefill-requested' | 'manual-transfer-ready'; operationId?: string};
   /** Unknown lifetime and all borrowed windows keep the member checkout. Git safety is additionally enforced by TeamService. */
   retainWorktree: boolean; reason: string | null;
+  /** The launcher's own bounded words for a launch that did not open (or may not have). No path, command or environment. */
+  note?: string;
 }
 /** Identity can recover independently of an unconfirmed instruction; never clear that uncertainty. */
 function reasonAfterIdentityRecovery(receipt: TeamExternalReceipt): string | null {
@@ -73,7 +80,7 @@ export interface TeamExternalOperation {
   id: string; kind: TeamExternalOperationKind; fingerprint: string; status: 'reserved' | 'settled';
   /**
    * Settled also includes failures. Missing in old journals means unconfirmed, never performed.
-   * `not-sent` for keys or submit is positive evidence that nothing was typed.
+   * `not-sent` for keys or submit is positive evidence that nothing was typed; for a launch, that nothing was opened.
    */
   outcome?: 'performed' | 'unknown' | 'not-sent';
   /** The bounded reason belongs to this operation, not to whichever request last updated the receipt. */
@@ -131,6 +138,8 @@ export interface TeamExternalRuntimeDeps {
   /** Delegates the existing project launcher. Opening/prefill never proves a running team task. */
   launchManual(input: {scope: TeamExternalScope; planId: string; operationId: string; title: string; prompt: string}): Promise<{
     native?: TeamExternalNativeRef; opened: boolean; instruction: 'not-sent' | 'unknown' | 'prefill-requested' | 'manual-transfer-ready';
+    /** `not-opened`: the launcher is sure nothing was opened. `unknown`: it failed after it may have opened or handed over the brief. */
+    failed?: 'not-opened' | 'unknown'; note?: string;
   }>;
   probe(ref: TeamExternalRef): Promise<TeamExternalProbe>;
   read(plan: TeamExternalTargetPlan & {cursor?: string; limit: number}): Promise<{native: TeamExternalNativeRef; text: string; cursor?: string;question?:TeamQuestionObservation|null}>;
@@ -161,7 +170,7 @@ function requestedOptions(requested: TeamExternalRequested): TeamExternalOption[
 function validateInput(input: TeamExternalLaunchInput): TeamExternalLaunchInput {
   if (Object.keys(input).some(key => !['executionId', 'hostInstanceId', 'teamId', 'memberId', 'targetId', 'cwd', 'generation', 'agent', 'surface', 'operationId', 'requested', 'title', 'prompt'].includes(key))) fail('EXTERNAL_OPTIONS_INVALID');
   const scope = scopeOf(input);
-  if (!['orca-floating', 'orca-worktree', 'cmux', 'iterm', 'terminal', 'powershell', 'wsl', 'app'].includes(scope.surface)
+  if (!EXTERNAL_SURFACES.includes(scope.surface)
     || !['claude', 'codex', 'hermes', 'agy'].includes(scope.agent) || !Number.isSafeInteger(scope.generation) || scope.generation < 0) fail('EXTERNAL_SCOPE_INVALID');
   for (const value of [scope.executionId, scope.hostInstanceId, scope.teamId, scope.memberId, scope.targetId, scope.cwd, input.operationId, input.title]) {
     if (typeof value !== 'string' || !value || /[\x00-\x1f\x7f]/.test(value)) fail('EXTERNAL_SCOPE_INVALID');
@@ -232,11 +241,13 @@ export function createTeamExternalRuntime(deps: TeamExternalRuntimeDeps) {
     const next = copy(record); next.revision++;
     const operation = next.operations.find(item => item.id === operationId)!; operation.status = 'settled';
     if (operation.kind === 'reveal' || operation.kind === 'keys' || operation.kind === 'submit') operation.outcome = outcome ?? 'unknown';
+    if (operation.kind === 'launch' && outcome === 'not-sent') operation.outcome = 'not-sent';
     if (operation.kind === 'submit' && outcome === 'not-sent' && reason) operation.reason = reason;
     // Keep a late-created handle in this old execution's receipt for reconciliation; it cannot become the new generation.
     mutate(next.receipt);
     if (!current(next.receipt.executionRef)) {next.receipt.state = 'unknown'; next.receipt.reason = 'EXTERNAL_GENERATION_STALE'; next.receipt.retainWorktree = true;
       if (operation.kind === 'reveal' || operation.kind === 'keys' || operation.kind === 'submit') operation.outcome = 'unknown';
+      if (operation.kind === 'launch') delete operation.outcome;
       if (operation.kind === 'submit') delete operation.reason;
       if (next.receipt.instruction.status === 'sending') next.receipt.instruction.status = 'unknown';}
     // A concurrent update wins; never replay a side effect to repair a failed persistence write.
@@ -287,18 +298,30 @@ export function createTeamExternalRuntime(deps: TeamExternalRuntimeDeps) {
       const managed = plan.kind === 'managed' && surfaceManaged(scope.surface) && !manualOptions;
       record.receipt.management = plan.kind === 'awaiting-connection' ? 'awaiting-connection' : managed ? 'managed' : 'manual';
       if (!managed) record.receipt.capabilities.submit = false;
-      if (managed && plan.initialPrompt === 'launch') record.receipt.instruction = {status: 'sending', operationId: input.operationId};
+      if (managed && plan.initialPrompt === 'launch' || !managed && plan.kind === 'manual' && plan.readiness === 'ready' && plan.carriesBrief) record.receipt.instruction = {status: 'sending', operationId: input.operationId};
       if (!await deps.journal.compareAndSet(input.executionId, record.revision - 1, copy(record))) return receiptOf((await deps.journal.read(input.executionId))!);
       if (!current(scope)) return settle(record, input.operationId, () => {});
       if (plan.kind === 'awaiting-connection') return settle(record, input.operationId, value => {value.state = 'awaiting-connection'; value.reason = 'EXTERNAL_CONNECTION_REQUIRED';});
       // A managed callback must never silently launch a different account/model when its application is unverified.
+      // Nothing is opened on either path, and the launch operation says so (`not-sent`), so close need not keep waiting on it.
+      if (plan.kind === 'manual' && plan.readiness === 'unavailable')
+        return settle(record, input.operationId, value => {value.state = 'failed'; value.reason = plan.reason ?? 'EXTERNAL_LAUNCHER_CAPABILITY_REQUIRED';}, 'not-sent');
       if (plan.kind === 'managed' && !managed || plan.kind === 'manual' && plan.readiness === 'needs-setup') {
-        return settle(record, input.operationId, value => {value.state = 'awaiting-manual-join'; value.reason = plan.reason ?? (plan.kind === 'manual' ? 'EXTERNAL_SETUP_REQUIRED' : 'EXTERNAL_MANUAL_SETTINGS_REQUIRED');});
+        return settle(record, input.operationId, value => {value.state = 'awaiting-manual-join'; value.reason = plan.reason ?? (plan.kind === 'manual' ? 'EXTERNAL_SETUP_REQUIRED' : 'EXTERNAL_MANUAL_SETTINGS_REQUIRED');}, 'not-sent');
       }
       if (!managed) {
         const result = await deps.launchManual({scope, planId: plan.planId, operationId: input.operationId, title: input.title, prompt: input.prompt});
+        const note = typeof result.note === 'string' ? result.note.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 300) : '';
+        // A launcher that is sure nothing opened is a failed start with its reason; one that is not sure stays unknown.
+        if (result.failed === 'not-opened') return settle(record, input.operationId, value => {
+          value.state = 'failed'; value.reason = 'EXTERNAL_LAUNCH_FAILED'; value.instruction = {status: 'not-sent'}; if (note) value.note = note;
+        }, 'not-sent');
+        if (result.failed === 'unknown') return settle(record, input.operationId, value => {
+          value.state = 'unknown'; value.reason = 'EXTERNAL_OUTCOME_UNKNOWN'; if (note) value.note = note;
+          value.instruction = {status: value.instruction.status === 'sending' || result.instruction === 'unknown' ? 'unknown' : 'not-sent'};
+        });
         return settle(record, input.operationId, value => {
-          if (result.native && !nativeMatchesScope(result.native, scope)) {value.state = 'unknown'; value.reason = 'EXTERNAL_BINDING_MISMATCH'; return;}
+          if (result.native && !nativeMatchesScope(result.native, scope)) {value.state = 'unknown'; value.reason = 'EXTERNAL_BINDING_MISMATCH'; if (value.instruction.status === 'sending') value.instruction.status = 'unknown'; return;}
           value.executionRef.native = copy(result.native ?? null); value.state = 'awaiting-manual-join';
           value.instruction = {status: result.instruction}; value.reason = plan.reason ?? (result.opened ? 'EXTERNAL_MANUAL_JOIN_REQUIRED' : 'EXTERNAL_SETUP_REQUIRED');
         });

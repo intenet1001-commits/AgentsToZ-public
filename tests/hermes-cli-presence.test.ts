@@ -45,8 +45,28 @@ describe('Hermes 존재 판정은 실행 파일을 요구한다', () => {
   test('상태 조회와 설치 경로가 같은 리졸버 결과를 받는다', () => {
     expect(apiSource).toContain('function hermesCliPath(): string | null {');
     expect(apiSource).toContain("return hermesCliPathFromResolved(resolveAgentBin('hermes'));");
-    expect(apiSource).toContain('detectHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() })');
-    expect(apiSource).toContain('installHermesProjectMemoryAdapter({ hermesCliPath: hermesCliPath() })');
+    // Both go through one helper, which also carries the SOUL.md output-style choice (src/agentInstructionsConsent.ts).
+    // The CLI is resolved once per call and the consent read reuses it (a miss costs a login-shell lookup each time).
+    const helper = apiSource.slice(apiSource.indexOf('function hermesAdapterOptions() {'), apiSource.indexOf('function hermesAdapterOptions() {') + 400);
+    expect(helper).toContain('const hermes = hermesCliPath();');
+    expect(helper).toContain('hermesCliPath: hermes,');
+    expect(helper).toContain('agentInstructionHomes(hermes)');
+    expect(helper.match(/hermesCliPath\(\)/g)).toHaveLength(1);
+    expect(apiSource).toContain('detectHermesProjectMemoryAdapter(hermesAdapterOptions())');
+    expect(apiSource).toContain('installHermesProjectMemoryAdapter(hermesAdapterOptions())');
+    expect(apiSource).not.toMatch(/(?:detect|install)HermesProjectMemoryAdapter\(\{/);
+  });
+
+  // An agy launch and an AI connect only read the consent: they look at Hermes homes on disk and resolve no Hermes CLI,
+  // and an unreadable profile folder never stops them (2026-11-10 review).
+  test('the consent read on a launch or a connect resolves no Hermes CLI', () => {
+    const allowed = apiSource.slice(apiSource.indexOf('function agentInstructionsIntegrationAllowedHere(): boolean {'));
+    expect(allowed.slice(0, 200)).toContain('agentInstructionsIntegrationAllowed(APP_DATA_DIR, agentInstructionHomes(null))');
+    expect(apiSource).toContain('agentInstructionsAllowed:agentInstructionsIntegrationAllowedHere,');
+    expect(apiSource).toContain('invocationAllowed:agentInstructionsIntegrationAllowedHere,');
+    expect(apiSource).not.toMatch(/(?:agentInstructionsAllowed|invocationAllowed):\(\)=>agentInstructionsIntegrationAllowed\(/);
+    const homes = apiSource.slice(apiSource.indexOf('function agentInstructionHomes('), apiSource.indexOf('function agentInstructionsIntegrationAllowedHere('));
+    expect(homes).toContain('try { configured = configuredHermesInvocationHomes(home, process.env.HERMES_HOME); } catch');
   });
 });
 

@@ -1,4 +1,9 @@
-import { isTransientIndexedDbCode, withIndexedDbRetry } from './indexedDbRetry';
+import {
+  createIndexedDbRemoteControlRelaySessionStorage,
+  REMOTE_CONTROL_SECURE_STORAGE_ERROR,
+  REMOTE_CONTROL_SECURE_STORAGE_MESSAGE,
+  type RemoteControlRelaySessionStorage,
+} from './remoteControlRelaySessionVault';
 import {
   isRemoteControlRelayPairingExpired,
   parseRemoteControlRelayPairingUrl,
@@ -51,13 +56,7 @@ export interface RemoteControlRelayBootstrapVaultEntry {
   pairingUrl: string;
 }
 
-export interface RemoteControlRelayBootstrapStorage {
-  read(recordKey: string): Promise<unknown | null>;
-  write(recordKey: string, value: unknown): Promise<void>;
-  delete(recordKey: string): Promise<void>;
-  entries(): Promise<Array<{ recordKey: string; value: unknown }>>;
-  clear(): Promise<void>;
-}
+export type RemoteControlRelayBootstrapStorage = RemoteControlRelaySessionStorage;
 
 export interface RemoteControlRelayBootstrapVaultOptions {
   storage?: RemoteControlRelayBootstrapStorage;
@@ -68,7 +67,9 @@ export interface RemoteControlRelayBootstrapVaultOptions {
 export class RemoteControlRelayBootstrapVaultError extends Error {
   constructor(
     readonly code: string,
-    message = 'QR 연결 정보를 안전하게 보관하지 못했습니다. 새 QR을 스캔해 주세요.',
+    message = code === REMOTE_CONTROL_SECURE_STORAGE_ERROR
+      ? REMOTE_CONTROL_SECURE_STORAGE_MESSAGE
+      : 'QR 연결 정보를 안전하게 보관하지 못했습니다. 새 QR을 스캔해 주세요.',
   ) {
     super(message);
     this.name = 'RemoteControlRelayBootstrapVaultError';
@@ -157,100 +158,11 @@ function recordUpdatedAt(value: unknown): number {
   return typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : 0;
 }
 
-function openIndexedDb(): Promise<IDBDatabase> {
-  if (typeof indexedDB === 'undefined') return Promise.reject(new RemoteControlRelayBootstrapVaultError('INDEXED_DB_UNAVAILABLE'));
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, 1);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(OBJECT_STORE_NAME)) {
-        request.result.createObjectStore(OBJECT_STORE_NAME);
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(new RemoteControlRelayBootstrapVaultError('INDEXED_DB_UNAVAILABLE'));
-    request.onblocked = () => reject(new RemoteControlRelayBootstrapVaultError('INDEXED_DB_BLOCKED'));
-  });
-}
-
-function indexedDbRequest<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return openIndexedDb().then(database => new Promise<T>((resolve, reject) => {
-    let request: IDBRequest<T>;
-    try {
-      request = operation(database.transaction(OBJECT_STORE_NAME, mode).objectStore(OBJECT_STORE_NAME));
-    } catch {
-      database.close();
-      reject(new RemoteControlRelayBootstrapVaultError('INDEXED_DB_FAILED'));
-      return;
-    }
-    request.onsuccess = () => {
-      const result = request.result;
-      database.close();
-      resolve(result);
-    };
-    request.onerror = () => {
-      database.close();
-      reject(new RemoteControlRelayBootstrapVaultError('INDEXED_DB_FAILED'));
-    };
-  }));
-}
-
-/**
- * Keys and values are read through one cursor rather than a `getAllKeys` plus
- * a `getAll`: two transactions can disagree while another tab of the same
- * portal is sealing a host, which would pair a key with the wrong record.
- */
-function indexedDbEntries(): Promise<Array<{ recordKey: string; value: unknown }>> {
-  return openIndexedDb().then(database => new Promise((resolve, reject) => {
-    const entries: Array<{ recordKey: string; value: unknown }> = [];
-    let request: IDBRequest<IDBCursorWithValue | null>;
-    try {
-      request = database.transaction(OBJECT_STORE_NAME, 'readonly').objectStore(OBJECT_STORE_NAME).openCursor();
-    } catch {
-      database.close();
-      reject(new RemoteControlRelayBootstrapVaultError('INDEXED_DB_FAILED'));
-      return;
-    }
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) {
-        database.close();
-        resolve(entries);
-        return;
-      }
-      if (typeof cursor.key === 'string') entries.push({ recordKey: cursor.key, value: cursor.value });
-      cursor.continue();
-    };
-    request.onerror = () => {
-      database.close();
-      reject(new RemoteControlRelayBootstrapVaultError('INDEXED_DB_FAILED'));
-    };
-  }));
-}
-
-/** A transaction iOS aborted while suspending the app succeeds on a fresh connection (src/indexedDbRetry.ts). */
-function retried<T>(attempt: () => Promise<T>): Promise<T> {
-  return withIndexedDbRetry(attempt, { retryable: error => error instanceof RemoteControlRelayBootstrapVaultError && isTransientIndexedDbCode(error.code) });
-}
-
 export function createIndexedDbRemoteControlRelayBootstrapStorage(): RemoteControlRelayBootstrapStorage {
-  return {
-    async read(recordKey: string) {
-      const value = await retried(() => indexedDbRequest('readonly', store => store.get(recordKey)));
-      return value ?? null;
-    },
-    async write(recordKey: string, value: unknown) {
-      await retried(() => indexedDbRequest('readwrite', store => store.put(value, recordKey)));
-    },
-    async delete(recordKey: string) {
-      await retried(() => indexedDbRequest('readwrite', store => store.delete(recordKey)));
-    },
-    entries() {
-      return retried(indexedDbEntries);
-    },
-    async clear() {
-      await retried(() => indexedDbRequest('readwrite', store => store.clear()));
-    },
-  };
+  return createIndexedDbRemoteControlRelaySessionStorage(
+    { database: DATABASE_NAME, store: OBJECT_STORE_NAME },
+    { failure: code => new RemoteControlRelayBootstrapVaultError(code), retryWrites: true },
+  );
 }
 
 export class RemoteControlRelayBootstrapVault {
@@ -269,7 +181,6 @@ export class RemoteControlRelayBootstrapVault {
     const parsed = parseRemoteControlRelayPairingUrl(pairingUrl);
     const hostId = parsed.bootstrap.hostId;
     if (isRemoteControlRelayPairingExpired(parsed.bootstrap, this.#now())) {
-      await this.#storage.delete(hostId).catch(() => undefined);
       return fail('PAIRING_EXPIRED', 'QR 연결 시간이 만료되었습니다. 새 QR을 스캔해 주세요.');
     }
     const plaintext = encoder.encode(pairingUrl);
@@ -299,7 +210,8 @@ export class RemoteControlRelayBootstrapVault {
       nonce: arrayBuffer(nonce),
       ciphertext,
     } satisfies SealedBootstrapRecord);
-    await this.#evictLeastRecentlyWritten(hostId);
+    // A committed QR belongs to this Mac even if pruning has to wait for a later scan.
+    await this.#evictLeastRecentlyWritten(hostId).catch(() => undefined);
     return hostId;
   }
 

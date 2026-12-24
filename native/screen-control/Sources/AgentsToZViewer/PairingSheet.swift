@@ -41,11 +41,8 @@ struct PairingDiscoverySession {
 }
 
 enum ViewerMac {
-    /// This Mac's name for B's window and list: the computer name when B can show it, else 「Mac」.
-    static func name() -> String {
-        let name = Host.current().localizedName ?? "Mac"
-        return RegistrationInvite.isShowableName(name) ? name : "Mac"
-    }
+    /// This Mac's name for B's window and list: the AgentsToZ device name, else the computer name when B can show it, else 「Mac」.
+    static func name() -> String { AgentsToZDeviceName.preferred(over: Host.current().localizedName) }
 
     /// The hardware model (`hw.model`, such as 「Mac15,7」), at most 32 bytes.
     static func model() -> String {

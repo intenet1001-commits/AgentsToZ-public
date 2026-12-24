@@ -16,8 +16,12 @@ export interface ProjectCodexLaunchResult {
   selectionVerified: false;
 }
 
+/**
+ * 「이어 열기」 continues the latest existing project conversation (`prepare-or-reopen`); the result says so instead of
+ * reading as a new chat. A new conversation is the separate 「새 대화」 button (`mode: 'new'`).
+ */
 export function projectCodexLaunchMessage(result: ProjectCodexLaunchResult): string {
   return result.mode === 'prepared'
-    ? '프로젝트의 첫 대화를 준비하고 Mac의 Codex 앱에 열기 요청을 보냈습니다. Codex 앱에서 프로젝트를 확인한 뒤 작업하세요.'
-    : '확인된 프로젝트 대화를 Mac의 Codex 앱에 여는 요청을 보냈습니다. 앱에서 대화를 확인하세요.';
+    ? '프로젝트의 첫 대화를 새로 준비하고 Mac의 Codex 앱에 열기 요청을 보냈습니다. Codex 앱에서 프로젝트를 확인한 뒤 작업하세요.'
+    : '새 대화가 아니라 이 프로젝트의 기존(가장 최근) Codex 대화를 이어서 열도록 Mac의 Codex 앱에 요청했습니다. 새로 시작하려면 「새 대화」를 누르세요.';
 }

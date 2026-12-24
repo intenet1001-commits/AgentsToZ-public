@@ -14,7 +14,11 @@ describe('common-only Screen safety authority',()=>{
   const f=screenSafetyFixture(),first=f.subscribe(),second=f.subscribe();expect(first.value.subscriptionGeneration).toBe(second.value.subscriptionGeneration);
   expect(f.subscribe(f.mobile,'cd'.repeat(32)).value.subscriptionGeneration).not.toBe(first.value.subscriptionGeneration);
   expect(f.remove().value.subscriptionGeneration).toBeNull();expect(f.poll().value.watchers).toEqual([]);
-  const nonadmin=safetyPerson('Non-admin');f.enroll(nonadmin,['screen.view']);expect(f.subscribe(nonadmin).value.code).toBe('ADMIN_REQUIRED');
+  const nonadmin=safetyPerson('Non-admin');f.enroll(nonadmin,['screen.view']);
+  expect(f.subscribe(nonadmin).kind).toBe('safety-subscribed');
+  expect(f.poll().value.watchers).toEqual([]); // a legacy receiver still needs its existing watcher
+  const withoutScreen=safetyPerson('Without screen access');f.enroll(withoutScreen,['agent.communicate']);
+  expect(f.subscribe(withoutScreen).value.code).toBe('SAFETY_WATCHER_REQUIRED');
   expect(f.call('screen-safety-subscribe',[f.cid,null,f.observe(nonadmin,null)],nonadmin,'op').kind).toBe('safety-subscribed');
  });
  test('OS denied remove wins over delayed subscribe, and newer permission allow wins over a delayed older remove',()=>{

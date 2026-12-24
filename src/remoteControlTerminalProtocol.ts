@@ -1,5 +1,5 @@
 import {normalizeMobileWorkspaceRequest,normalizeMobileWorkspaceResult,type MobileWorkspaceRequest,type MobileWorkspaceResult} from './mobileWorkspaceProtocol';
-import {normalizeAiTerminalRequest, normalizeAiTerminalResponse, type AiTerminalRequest,type AiTerminalResponse} from './aiTerminalProtocol';
+import {AI_TERMINAL_REQUEST_INVALID_CODE,normalizeAiTerminalRequest, normalizeAiTerminalResponse, type AiTerminalRequest,type AiTerminalResponse} from './aiTerminalProtocol';
 import type {RemoteControlTaskTargetBinding} from './remoteControlCore';
 import {isCommunityDeviceRef} from './remoteCommunity';
 /**
@@ -11,11 +11,24 @@ import {isCommunityDeviceRef} from './remoteCommunity';
 export interface RemoteTerminalRequest {type:'terminal.request';sessionToken:string;request:AiTerminalRequest|MobileWorkspaceRequest;device?:string}
 export interface RemoteTerminalResult {type:'terminal.result';requestId:string;ok:boolean;body?:AiTerminalResponse|MobileWorkspaceResult;error?:string}
 /** `receiptOwner`: the transport's stable principal for submission receipts (host-only, never from the wire). */
-export type RemoteTerminalGateway = (r:AiTerminalRequest|MobileWorkspaceRequest,bindings:readonly RemoteControlTaskTargetBinding[],owner:string,transportActive?:()=>boolean,device?:string,receiptOwner?:string)=>Promise<AiTerminalResponse|MobileWorkspaceResult>;
+export type RemoteTerminalGateway = (r:AiTerminalRequest|MobileWorkspaceRequest,bindings:readonly RemoteControlTaskTargetBinding[],owner:string,transportActive?:()=>boolean,device?:string,receiptOwner?:string,relayProject?:string)=>Promise<AiTerminalResponse|MobileWorkspaceResult>;
 export function normalizeRemoteTerminalRequest(x:unknown):RemoteTerminalRequest {
  const r=x as RemoteTerminalRequest;
  if(!r||typeof r!=='object'||Array.isArray(r)||Object.keys(r).some(k=>!['type','sessionToken','request','device'].includes(k))||(r.device!==undefined&&!isCommunityDeviceRef(r.device))||r.type!=='terminal.request'||typeof r.sessionToken!=='string'||!/^[-\w]{43}$/.test(r.sessionToken))throw new Error('원격 터미널 요청이 올바르지 않습니다.');
  return {type:r.type,sessionToken:r.sessionToken,request:r.request?.operation==='workspace'?normalizeMobileWorkspaceRequest(r.request):normalizeAiTerminalRequest(r.request),...(r.device!==undefined?{device:r.device}:{})};
+}
+/**
+ * What this Mac sends back for a `terminal.request` it cannot read — an action it does not know among them. The phone reads
+ * it as «an older Mac» (`olderHostRefused`, `workroomEffortUnsupported`) and falls back once. The journey runner's fake Mac
+ * builds its C-old-mac refusal with this same function (tests/fixtures/remote-phone/index.mjs), so the two cannot drift.
+ */
+export interface RemoteTerminalRequestRefusal {type:'error';code:typeof AI_TERMINAL_REQUEST_INVALID_CODE;message:string}
+export function remoteTerminalRequestRefusal():RemoteTerminalRequestRefusal {
+ return {type:'error',code:AI_TERMINAL_REQUEST_INVALID_CODE,message:'터미널 요청 형식이 올바르지 않습니다.'};
+}
+/** The host's reading of a decoded `terminal.request`: the request, or the refusal it answers with. */
+export function readRemoteTerminalRequest(decoded:unknown):{request:RemoteTerminalRequest;refusal?:undefined}|{request?:undefined;refusal:RemoteTerminalRequestRefusal} {
+ try {return {request:normalizeRemoteTerminalRequest(decoded)};} catch {return {refusal:remoteTerminalRequestRefusal()};}
 }
 export function normalizeRemoteTerminalResult(x:unknown):RemoteTerminalResult {
  const r=x as RemoteTerminalResult;

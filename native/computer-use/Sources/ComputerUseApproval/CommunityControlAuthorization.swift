@@ -17,7 +17,8 @@ public struct CommunityControlAuthority: Sendable {
     public init(issuer: P256.Signing.PublicKey, profileID: String, origin: URL? = nil) {
         self.issuer = issuer; self.profileID = profileID; self.origin = origin
     }
-    /// Trust is sealed in the signed Control bundle; no request, runtime file or environment chooses it.
+    /// Trust is sealed in the signed Control bundle, or (a runtime-marked public build only) the shared anchor this Mac's
+    /// person confirmed in Control and pinned (CommunityControlTrust). No request, runtime file or environment chooses it.
     public static var configured: Self? {
 #if CONTROL_COMMUNITY_QA
         guard Bundle.main.infoDictionary?[CommunityControlBundleConfiguration.infoKey] == nil else { return nil }
@@ -25,7 +26,7 @@ public struct CommunityControlAuthority: Sendable {
               let key = try? P256.Signing.PublicKey(x963Representation: bytes) else { return nil }
         return Self(issuer: key, profileID: "51c574e8-2109-4065-92e0-66523c206fe8", origin: URL(string: "https://agentstoz-screen-community.agentstoz-screen-community.workers.dev"))
 #else
-        guard let config = CommunityControlBundleConfiguration.parse(info: Bundle.main.infoDictionary ?? [:]) else { return nil }
+        guard let config = CommunityControlTrust.configured(info: Bundle.main.infoDictionary ?? [:]) else { return nil }
         return Self(issuer: config.issuer, profileID: config.profileID, origin: config.origin)
 #endif
     }
@@ -38,6 +39,8 @@ public struct CommunityControlLease: Sendable {
     public let capabilities: Set<CommunityControlCapability>
     public let revision: Int64, keyEpoch: Int64, issuedAt: Int64, expiresAt: Int64
     public let policyDigest: String
+    public let version: Int64
+    public let authenticationPolicy: String?
     private init(body: [String: Any], capabilities: Set<CommunityControlCapability>, digest: String) {
         communityID = body["communityId"] as! String; profileID = body["profileId"] as! String
         enrollmentID = body["enrollmentId"] as! String; deviceID = body["deviceId"] as! String
@@ -45,7 +48,8 @@ public struct CommunityControlLease: Sendable {
         agentDeviceID = body["agentDeviceId"] as? String
         revision = Self.integer(body["revision"])!; keyEpoch = Self.integer(body["keyEpoch"])!
         issuedAt = Self.integer(body["issuedAt"])!; expiresAt = Self.integer(body["expiresAt"])!
-        policyDigest = digest
+        policyDigest = digest; version = Self.integer(body["version"])!
+        authenticationPolicy = body["authenticationPolicy"] as? String
     }
 
     public static func verify(envelope: [String: Any], requestID: String? = nil, deviceID: String? = nil, authority: CommunityControlAuthority,
@@ -61,10 +65,12 @@ public struct CommunityControlLease: Sendable {
               integer(fields[0]) == 2, let kind = fields[1] as? String, ["authorization", "directory"].contains(kind), let responseID = fields[2] as? String,
               validID(responseID), requestID == nil || responseID == requestID,
               let at = integer(fields[3]), at >= 0, at <= now + 60_000, at >= now - 60_000,
-              let body = selectedBody(fields[4], kind: kind, deviceID: deviceID), Set(body.keys) == ["version", "communityId", "profileId",
+              let body = selectedBody(fields[4], kind: kind, deviceID: deviceID), let version = integer(body["version"]),
+              Set(body.keys) == Set(["version", "communityId", "profileId",
                 "enrollmentId", "deviceId", "deviceKind", "name", "hostPublicKey", "publicKey", "biometricPublicKey",
-                "controlKey", "agentDeviceId", "capabilities", "revision", "keyEpoch", "issuedAt", "expiresAt"],
-              integer(body["version"]) == 1, body["deviceKind"] as? String == "desktop",
+                "controlKey", "agentDeviceId", "capabilities", "revision", "keyEpoch", "issuedAt", "expiresAt"] + (version == 2 ? ["authenticationPolicy"] : [])),
+              (version == 1 || version == 2 && body["authenticationPolicy"] as? String == "macos-owner-presence-v1"),
+              body["deviceKind"] as? String == "desktop",
               body["profileId"] as? String == authority.profileID,
               let name = body["name"] as? String, (1...120).contains(name.utf8.count), name == name.trimmingCharacters(in: .whitespacesAndNewlines),
               !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format }),
@@ -76,6 +82,7 @@ public struct CommunityControlLease: Sendable {
         for field in ["communityId", "profileId", "enrollmentId", "deviceId"] {
             guard let id = body[field] as? String, validID(id) else { throw ApprovalError.invalidPayload }
         }
+        // biometricPublicKey is a legacy wire alias for the V2 owner-verification key, not BIO evidence.
         let keys = try ["hostPublicKey", "publicKey", "biometricPublicKey", "controlKey"].map { field -> String in
             guard let text = body[field] as? String else { throw ApprovalError.invalidPayload }
             _ = try P256.Signing.PublicKey(x963Representation: decodeURL(text)); return text
@@ -91,9 +98,10 @@ public struct CommunityControlLease: Sendable {
         guard body["agentDeviceId"] is NSNull || agentDeviceID.map(validID) == true,
               !caps.contains("agent.communicate") && !caps.contains("teams.run") || agentDeviceID != nil else { throw ApprovalError.invalidPayload }
         // The policy fingerprint excludes renewable timestamps, but includes every identity and granted capability.
-        let values: [Any] = [1, body["communityId"]!, body["profileId"]!, body["enrollmentId"]!, body["deviceId"]!,
+        var values: [Any] = [version, body["communityId"]!, body["profileId"]!, body["enrollmentId"]!, body["deviceId"]!,
             body["agentDeviceId"]!, body["deviceKind"]!, body["name"]!, body["hostPublicKey"]!, body["publicKey"]!,
             body["biometricPublicKey"]!, body["controlKey"]!, caps, revision, epoch]
+        if version == 2 { values.append(body["authenticationPolicy"]!) }
         let data = try JSONSerialization.data(withJSONObject: values, options: [.withoutEscapingSlashes])
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         return Self(body: body, capabilities: Set(caps.compactMap(CommunityControlCapability.init(rawValue:))), digest: digest)

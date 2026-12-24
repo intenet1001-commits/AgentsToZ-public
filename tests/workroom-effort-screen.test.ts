@@ -10,6 +10,7 @@ import {join} from 'node:path';
 import {AiTerminalService} from '../src/aiTerminalService';
 import {WorkroomConversationJournal} from '../src/workroomConversationJournal';
 import {submissionDigest} from '../src/workroomSubmissionProtocol';
+import {HERMES_FIXTURE_READY} from './fixtures/hermes-ready-screen';
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const clean of cleanups.splice(0).reverse()) await clean(); });
@@ -39,6 +40,8 @@ function fixture(options: {auto?: boolean} = {}) {
         emit: (text: string) => spawnOptions.terminal.data(null, new TextEncoder().encode(text)),
         exit: (code: number) => { spawnOptions.terminal.exit?.(); settle(code); }};
       children.push(child);
+      // A Hermes request is typed into its composer once it is drawn (K-1): this fake shows the measured one.
+      if (_args.some(arg => arg.endsWith('/hermes'))) setTimeout(() => child.emit(HERMES_FIXTURE_READY), 5);
       return {pid: child.pid, exited, kill: () => child.exit(143), terminal: {write: (data: string) => { writes.push(data); return Buffer.byteLength(data); }, resize() {}, close() {}}} as any;
     },
   });

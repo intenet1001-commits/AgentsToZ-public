@@ -125,3 +125,18 @@ test('a tool-less member that reports for itself after all is taken as its own w
     .rejects.toThrow('직접 보고했습니다');
   expect((await service.read({op: 'read', teamId: team.id})).team!.members[0]!.report!.provenance).toBe('member');
 });
+
+test('only an AI whose connection reads as configured has its report pre-approved; missing, unknown and failed checks do not', async () => {
+  const h = host(status({codex: 'connected', claude: 'unknown', hermes: 'missing', agy: 'throws'}));
+  const inputs: Array<Parameters<WorkroomTeamHost['start']>[0]> = [];
+  const start = h.host.start;
+  h.host.start = async input => { inputs.push(input); return start(input); };
+  const service = new WorkroomTeamService(h.host, new WorkroomTeamStore(null));
+  await service.create(create([
+    {agent: 'codex', task: '코덱스 작업'},
+    {agent: 'claude', task: '클로드 작업'},
+    {agent: 'hermes', task: '헤르메스 작업'},
+    {agent: 'agy', task: 'agy 작업'},
+  ], 'team-request-toolless-preapproval'), leader);
+  expect(inputs.map(input => [input.agent, input.reportPreapproved ?? null])).toEqual([['codex', true], ['claude', null], ['hermes', null], ['agy', null]]);
+});

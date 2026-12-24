@@ -3,8 +3,10 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import {buildWorkroomStats,statsSince,STATS_MAX_ROWS,type WorkroomStats} from './workroomStats';
+import { isGenericAgentCliId } from './genericAgentCli';
 import { WorkroomConversationJournal, publicWorkroomConversation, WORKROOM_PROVIDER_BUSY, type StoredWorkroomConversation } from './workroomConversationJournal';
-import { normalizeWorkroomHistoryRequest, WORKROOM_HISTORY_VERSION, WORKROOM_RESUME_UNSETTLED_REASON, workroomHistoryErrorMessage, workroomRestartActionable,
+import { normalizeWorkroomHistoryRequest, WORKROOM_HISTORY_PAGE_SIZE, WORKROOM_HISTORY_VERSION, WORKROOM_RESUME_UNSETTLED_REASON, workroomHistoryErrorMessage, workroomRestartActionable,
   type WorkroomHistoryResult, type WorkroomRestartAvailability, type WorkroomRestartOffer, type WorkroomRestartRow } from './workroomConversationProtocol';
 import { codexRolloutCandidates } from './workroomRestartBinding';
 import { savedWorkroomConversation } from './workroomConversationIdentity';
@@ -12,6 +14,8 @@ import { processGroupOpenFiles, resolveAiTerminalResume } from './aiTerminalResu
 import type { WorkroomHistoryLaunch, WorkroomHistoryObserver, WorkroomSessionContext } from './workroomConversationHost';
 import type { AiTerminalResponse } from './aiTerminalProtocol';
 import type { AiTerminalLaunchModel } from './aiTerminalLaunchArgs';
+import { assembleWorkroomHistoryTurns, type WorkroomHistoryTurnsSources } from './workroomHistoryTurnsHost';
+import { WORKROOM_HISTORY_TURNS_DESKTOP_FIT, type WorkroomHistoryTurns, type WorkroomHistoryTurnsFit } from './workroomHistoryTurnsProtocol';
 
 type ScheduledHistoryLaunch = {
   launchModel: AiTerminalLaunchModel;
@@ -22,6 +26,7 @@ type ScheduledHistoryLaunch = {
 export interface WorkroomConversationDependencies {
   appDataDir: string;
   contexts(): WorkroomSessionContext[];
+  resolveProjectTargets?(targetId: string): Promise<readonly string[]>;
   prepare(record: StoredWorkroomConversation): Promise<WorkroomSessionContext>;
   launch(record: StoredWorkroomConversation, requestId: string, cols: number, rows: number, options: WorkroomHistoryLaunch): Promise<AiTerminalResponse>;
   assertNoWriter?(context: WorkroomSessionContext, providerId: string, savedPath: string): Promise<void>;
@@ -35,6 +40,8 @@ export interface WorkroomConversationDependencies {
   processAlive?: (pid: number) => boolean;
   /** The liveness tick (heartbeat, early verification). 0 disables the timer; tests call `tick()`. Default 60 s. */
   tickMs?: number;
+  /** M5: where a saved conversation's earlier turns come from — this boot's memory and, when present, the turn store. */
+  historyTurns?: WorkroomHistoryTurnsSources;
 }
 /** Probes (account preparation, transcript or rollout reads) one `restart.list` may spend on unproven rows. */
 const RESTART_PROBE_BUDGET = 8;
@@ -132,12 +139,25 @@ export class WorkroomConversationService implements WorkroomHistoryObserver {
   }
   /** Same protected, versioned journal; submission payloads never enter it. */
   submissionJournal(){return this.#store();}
+  /**
+   * The phone's 통계 (PLAN §11 M4): seven days of this Mac's workroom runs, counts only. No history yet is zero runs; a store
+   * that cannot be read answers partial instead of a made-up zero.
+   */
+  weekStats(now = this.#now()): WorkroomStats {
+    if (!this.#journal && !existsSync(join(this.deps.appDataDir, 'workroom-history-v1', 'history.sqlite'))) return buildWorkroomStats([], now);
+    try {
+      const rows = this.#store().segmentsSince(new Date(statsSince(now)).toISOString(), STATS_MAX_ROWS + 1);
+      return buildWorkroomStats(rows.slice(0, STATS_MAX_ROWS), now, rows.length > STATS_MAX_ROWS);
+    } catch { return buildWorkroomStats([], now, true); }
+  }
   correctionTaskSummary(targetId:string,memoryId:string){
     if(!this.#journal&&!existsSync(join(this.deps.appDataDir,'workroom-history-v1','history.sqlite')))return null;
     return this.#store().correctionTaskSummary(targetId,memoryId);
   }
   started(context: WorkroomSessionContext, logicalId?: string, previousSessionId?: string) {
     if(context.restricted){if(logicalId)throw new Error('제한 실행은 저장된 대화로 재개할 수 없습니다.');return;}
+    // A generic agent CLI (src/genericAgentCli.ts) keeps no history here: we know no transcript of it to resume.
+    if(isGenericAgentCliId(context.summary.agent)){if(logicalId)throw new Error('다른 에이전트 CLI는 저장된 대화로 재개하지 않습니다.');return;}
     try {
       const journal=this.#store(),prior=previousSessionId?journal.forSession(previousSessionId):null;
       const continued=prior?.providerConversationId&&prior.providerConversationId===context.providerConversationId
@@ -147,17 +167,32 @@ export class WorkroomConversationService implements WorkroomHistoryObserver {
     }
     catch (error) { if (logicalId) throw error; this.#storageError = true; }
   }
+  reattached(context:WorkroomSessionContext) {
+    if(this.#closed||this.#storageError)return;
+    try {if(this.#store().reattached(context))this.#startTicker();}
+    catch {this.#storageError=true;}
+  }
   async ended(context: WorkroomSessionContext) { await this.#capture(context,true); this.#captures.delete(context.summary.id); }
   /** The first input of a session (w14): a Codex row with none can never own a rollout (a joint derivation skips it). */
   input(sessionId: string) {
     if (this.#closed || this.#storageError || !this.#journal) return;
     try { this.#journal.markInput(sessionId); } catch { /* History is advisory; the terminal keeps running. */ }
   }
+  /** An entry of a session that no longer runs only throttles its next probe. A list re-probes exited sessions and
+   *  nothing else removes those entries, so without this they filled the table and every later capture (exit, liveness
+   *  tick, shutdown) was silently skipped until the app restarted. */
+  #dropIdleCaptures() {
+    const running = new Set(this.deps.contexts().filter(c => c.summary.state === 'running').map(c => c.summary.id));
+    const now = this.#now();
+    for (const [id, entry] of this.#captures) if (!running.has(id) && now - entry.at >= 15_000) this.#captures.delete(id);
+  }
   async #capture(context: WorkroomSessionContext, force = false) {
-    if (this.#closed || this.#storageError || context.restricted) return;
+    if (this.#closed || this.#storageError || context.restricted || isGenericAgentCliId(context.summary.agent)) return;
     const key = context.summary.id, old = this.#captures.get(key);
     if (old && !force && this.#now()-old.at < 15_000) return old.promise;
-    if (!old && this.#captures.size >= 32) return;
+    // The cap bounds probes in flight. An exit capture (`force`) is never refused: `ended` drops its own entry next.
+    if (!old && !force && this.#captures.size >= 32) this.#dropIdleCaptures();
+    if (!old && !force && this.#captures.size >= 32) return;
     const promise = (async() => {
       const journal = this.#store();
       if (!journal.forSession(key)) journal.started(context);
@@ -211,6 +246,16 @@ export class WorkroomConversationService implements WorkroomHistoryObserver {
   /** Host-only reads for the phone history surface (`workroomHistoryRemoteHost.ts`). */
   storeId() { return this.#store().storeInstanceId; }
   record(id: string): StoredWorkroomConversation | null { try { return this.#store().get(id); } catch { return null; } }
+  /** M5 (host-only): the conversation a session is a segment of, or null. A resumed session asks for the turns before it. */
+  sessionRecord(sessionId: string): StoredWorkroomConversation | null { try { return this.#store().forSession(sessionId); } catch { return null; } }
+  /** Logical identity of an active segment, retained when the journal resumes the conversation. */
+  managedConversation(sessionId:string,targetId:string):{id:string;title:string}|null {
+    try {
+      const record=this.#journal?.forSession(sessionId);
+      return record&&!record.restricted&&!record.archived&&record.targetId===targetId
+        &&record.sessionId===sessionId&&record.state==='running'?{id:record.id,title:record.title}:null;
+    } catch { return null; }
+  }
   /** Read an already verified host binding, without scanning files or guessing
    * from folder/time proximity. The same account and target must still own it. */
   verifiedProviderId(sessionId:string,targetId:string):string|null {
@@ -244,9 +289,13 @@ export class WorkroomConversationService implements WorkroomHistoryObserver {
    * (its revision moves), so the page is read again before it is answered.
    */
   async listTarget(targetId: string, before: string | undefined, limit: number) {
+    return this.listTargets([targetId], before, limit);
+  }
+  /** M5: the same page across several projects (the phone's recent ended conversations, `history.turns.v1 {}`). */
+  async listTargets(targetIds: readonly string[], before: string | undefined, limit: number) {
     const journal = this.#store();
     await this.#reconcile(journal);
-    const page = journal.listTarget(targetId, false, before, limit);
+    const page = journal.listTargets(targetIds, false, before, limit);
     let probes = REMOTE_LIST_PROBE_BUDGET, moved = false;
     for (const record of page.records) {
       if (probes <= 0) break;
@@ -264,7 +313,7 @@ export class WorkroomConversationService implements WorkroomHistoryObserver {
     return { state: offer.state, targetIds: offer.conversationIds.map(id => this.record(id)?.targetId).filter((id): id is string => !!id) };
   }
   async #reconcile(journal: WorkroomConversationJournal) {
-    const contexts = this.deps.contexts().filter(c=>!c.restricted);
+    const contexts = this.deps.contexts().filter(c=>!c.restricted&&!isGenericAgentCliId(c.summary.agent));
     // At most four provider probes per inventory, never all saved transcripts.
     let remaining = 4;
     for (const c of contexts) {
@@ -274,15 +323,60 @@ export class WorkroomConversationService implements WorkroomHistoryObserver {
       if (remaining > 0 && journal.forSession(c.summary.id)?.binding !== 'verified') { remaining--; await this.#capture(c); }
     }
   }
+  /**
+   * M5-6: where a session's turns go in the encrypted store — its conversation and the session (a segment of it) — or null
+   * when the session must not be written: unknown to the journal (a generic CLI, a session never bound), restricted (USE).
+   * Never the segment's place: that follows the segments' wall-clock order, which a clock set back can change.
+   */
+  turnSegment(sessionId: string): { conversationId: string; sessionId: string } | null {
+    if (this.#closed || this.#storageError || !this.#journal) return null;
+    try {
+      const record = this.#journal.forSession(sessionId);
+      if (!record || record.restricted || isGenericAgentCliId(record.agent)) return null;
+      return this.#journal.segmentsOf(record.id).some(segment => segment.sessionId === sessionId) ? { conversationId: record.id, sessionId } : null;
+    } catch { return null; }
+  }
+  /**
+   * M5: one page of a conversation's earlier turns (every segment, oldest first; src/workroomHistoryTurnsHost.ts). A
+   * restricted (USE) conversation is «not found», as in the list. `until`: only segments before this ordinal.
+   */
+  async historyTurns(conversationId: string, options: { fit?: WorkroomHistoryTurnsFit; before?: string; untilSession?: string } = {}): Promise<WorkroomHistoryTurns> {
+    const journal = this.#store();
+    let record: StoredWorkroomConversation;
+    try { record = journal.get(conversationId); } catch { throw new Error('원래 대화 기록을 찾지 못했습니다.'); }
+    if (record.restricted) throw new Error('원래 대화 기록을 찾지 못했습니다.');
+    const segments = journal.segmentsOf(record.id);
+    let until: number | undefined;
+    if (options.untilSession !== undefined) {
+      until = segments.findIndex(segment => segment.sessionId === options.untilSession);
+      if (until < 0) throw new Error('원래 대화 기록을 찾지 못했습니다.');
+    }
+    return assembleWorkroomHistoryTurns({conversation: record, segments, sources: this.deps.historyTurns ?? {}, fit: options.fit ?? WORKROOM_HISTORY_TURNS_DESKTOP_FIT,
+      now: this.#now(), ...(options.before !== undefined ? {before: options.before} : {}), ...(until !== undefined ? {until} : {})});
+  }
   /** `allowed` (host-only, never on the wire) is re-checked right before a resume launches: a remote grant revoked
    *  between review and launch refuses the launch, and the receipt says 'rejected'. */
   async perform(value: unknown, options: { allowed?: () => boolean; scheduled?: ScheduledHistoryLaunch } = {}): Promise<WorkroomHistoryResult> {
     const r = normalizeWorkroomHistoryRequest(value), journal = this.#store();
-    if (r.operation !== 'list' && r.operation !== 'restart.list' && r.storeInstanceId !== journal.storeInstanceId) throw new Error('대화 기록의 저장소가 달라졌습니다. 원래 기기의 기록을 다시 확인하세요.');
+    if (r.operation !== 'list' && r.operation !== 'sessions.get' && r.operation !== 'restart.list' && r.operation !== 'turns' && r.storeInstanceId !== journal.storeInstanceId) throw new Error('대화 기록의 저장소가 달라졌습니다. 원래 기기의 기록을 다시 확인하세요.');
     const base = {protocolVersion:WORKROOM_HISTORY_VERSION,storeInstanceId:journal.storeInstanceId};
+    if (r.operation === 'turns') return {...base,turns:await this.historyTurns(r.conversationId,{...(r.before!==undefined?{before:r.before}:{})})};
+    if (r.operation === 'sessions.get') {
+      // A resumed conversation can have several segments. Only its current segment owns the title here.
+      const records=r.sessions.flatMap(({sessionId,targetId})=>{
+        const record=journal.forSession(sessionId);
+        return record&&!record.restricted&&record.targetId===targetId&&record.sessionId===sessionId?[publicWorkroomConversation(record)]:[];
+      });
+      return {...base,records};
+    }
     if (r.operation === 'list') {
       await this.#reconcile(journal);
-      const page = journal.list(r.archived,r.before);
+      let targets: readonly string[] | undefined = r.targetId ? [r.targetId] : undefined;
+      if (r.includeWorktrees && r.targetId) {
+        targets = await this.deps.resolveProjectTargets?.(r.targetId);
+        if (!targets?.includes(r.targetId)) throw new Error('등록된 프로젝트와 작업 폴더를 다시 확인하세요.');
+      }
+      const page = targets ? journal.listTargets(targets, r.archived, r.before, WORKROOM_HISTORY_PAGE_SIZE) : journal.list(r.archived, r.before);
       // `detail` (w14 review): each row says whether it can be opened, from what this Mac already knows — no probe (the
       // panel lists every 15 s). A row nobody checked yet reads `check`; its review checks it and keeps a negative answer.
       const availability = r.detail ? Object.fromEntries(page.records.map(record => [record.id, this.availability(record)])) : undefined;

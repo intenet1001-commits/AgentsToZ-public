@@ -93,6 +93,7 @@ public final class CommunityRelayFrameTransport: ScreenFrameTransport, Sendable 
         var maxFrame = 16 * 1024, closed = false, queuedFrames = 0, queuedBytes = 0
         var tail: Task<Void, Never>?, sequence: UInt64 = 0
         var peerConnectionID: String?
+        var ending: CommunityRelayEnding?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let inbox = CommunityFrameInbox()
@@ -110,6 +111,8 @@ public final class CommunityRelayFrameTransport: ScreenFrameTransport, Sendable 
                               peerDeviceID: peerDeviceID, peerConnectionID: $0.peerConnectionID, channelID: channelID)
     } }
     public func setMaxFrame(_ value: Int) { state.withLock { $0.maxFrame = min(max(1, value), CommunityRelayFragment.maximumFrame) } }
+    /// Why this stream stopped, once it has. The first cause wins: a later local cancel does not hide the peer's close.
+    public var ending: CommunityRelayEnding? { state.withLock { $0.ending } }
     fileprivate var maxFrame: Int { state.withLock { $0.maxFrame } }
     fileprivate func bind(peerConnection: String) throws {
         try state.withLock { value in
@@ -123,7 +126,8 @@ public final class CommunityRelayFrameTransport: ScreenFrameTransport, Sendable 
     }
     public func send(_ payload: Data) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            enqueue(payload) { error in if let error { continuation.resume(throwing: error) } else { continuation.resume() } }
+            let once = RelayResumeOnce(continuation)
+            enqueue(payload) { error in once.resume(error) }
         }
     }
     public func enqueue(_ payload: Data, completion: @escaping @Sendable (TransportError?) -> Void) {
@@ -138,18 +142,36 @@ public final class CommunityRelayFrameTransport: ScreenFrameTransport, Sendable 
                 do {
                     guard !state.withLock({ $0.closed }) else { throw TransportError.closed }
                     try await hub.send(payload, on: self, sequence: sequence)
-                } catch { sendError = .closed; cancel() }
+                } catch {
+                    sendError = .closed
+                    ended(CommunityRelayRoute.ending(for: error)); cancel()
+                }
                 state.withLock { $0.queuedFrames -= 1; $0.queuedBytes -= payload.count }; completion(sendError)
             }
             return true
         }
         if !admitted { completion(.closed); cancel() }
     }
-    fileprivate func ended() {
-        let changed = state.withLock { value in guard !value.closed else { return false }; value.closed = true; return true }
+    fileprivate func ended(_ reason: CommunityRelayEnding) {
+        let changed = state.withLock { value in
+            if value.ending == nil { value.ending = reason }
+            guard !value.closed else { return false }; value.closed = true; return true
+        }
         if changed { Task { await inbox.close() } }
     }
-    public func cancel() { ended(); Task { await hub.remove(channelID, notify: true) } }
+    public func cancel() { ended(.local); Task { await hub.remove(channelID, notify: true, reason: .local) } }
+}
+
+/// Route failures that say more than 「closed」. Internal: callers read `CommunityRelayFrameTransport.ending`.
+enum CommunityRelayRoute: Error, Equatable {
+    case peerUnreachable, unacknowledged
+    static func ending(for error: Error) -> CommunityRelayEnding {
+        switch error {
+        case CommunityRelayRoute.peerUnreachable: return .peerUnreachable
+        case CommunityRelayRoute.unacknowledged: return .unacknowledged
+        default: return .relayClosed
+        }
+    }
 }
 
 private final class CommunityRelayNoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
@@ -192,7 +214,11 @@ public final class CommunityRelayMultiplexer: Sendable {
 
 private actor CommunityRelayHubConnection {
     private struct Stream { let transport: CommunityRelayFrameTransport; var assembly = CommunityRelayAssembly(); var timeout: Task<Void, Never>? }
-    private struct Pending { let continuation: CheckedContinuation<Void, Error>; let timeout: Task<Void, Never> }
+    private struct Pending { let settle: @Sendable (Error?) -> Void; let timeout: Task<Void, Never> }
+    /// Fragments sent but not yet acknowledged by the relay. A small window replaces one round trip per fragment
+    /// (which capped video at about one frame per relay RTT) while still bounding what sits in the socket.
+    static let ackWindow = 4
+    private var windowWaiters: [CheckedContinuation<Void, Never>] = []
     private let context: CommunityRelayContext, connectionID: String
     private let socket: URLSessionWebSocketTask, session: URLSession
     private let tickets: CommunityRelayMultiplexer.TicketProvider, incoming: CommunityRelayMultiplexer.Incoming
@@ -200,7 +226,7 @@ private actor CommunityRelayHubConnection {
     private var streams: [String: Stream] = [:], pending: [String: Pending] = [:]
     private var closed = false, nextSend: ContinuousClock.Instant = .now
     var isClosed: Bool { closed }
-    private var pump: Task<Void, Never>?, renewal: Task<Void, Never>?, expiry: Task<Void, Never>?
+    private var pump: Task<Void, Never>?, keepalive: Task<Void, Never>?, renewal: Task<Void, Never>?, expiry: Task<Void, Never>?
     private init(context: CommunityRelayContext, connection: String, socket: URLSessionWebSocketTask, session: URLSession,
                  ticket: CommunityRelayTicket, tickets: @escaping CommunityRelayMultiplexer.TicketProvider, incoming: @escaping CommunityRelayMultiplexer.Incoming) {
         self.context = context; self.connectionID = connection; self.socket = socket; self.session = session
@@ -263,16 +289,47 @@ private actor CommunityRelayHubConnection {
     }
     private func start() {
         armLease()
+        CommunityScreenDiagnostics.relay.notice("relay ready role=\(self.context.role.rawValue, privacy: .public)")
+        // UDP video can leave the WebSocket idle between lease renewals. Keep
+        // the existing TCP carrier warm without native records or a new lease.
+        keepalive = Task { [weak self, socket] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(15))
+                    try await withCheckedThrowingContinuation { (pong: CheckedContinuation<Void, any Error>) in
+                        let once = RelayResumeOnce(pong)
+                        socket.sendPing { error in once.resume(error) }
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    await self?.keepaliveFailed(error)
+                    return
+                }
+            }
+        }
         pump = Task { [self] in
             do { while !Task.isCancelled { try await handle(Self.object(socket)) } }
-            catch { close() }
+            catch {
+                // The worker's close codes are distinct: 4001 replaced by the same key, 4003 refused/expired, 1011 ended.
+                CommunityScreenDiagnostics.relay.error("relay ended role=\(self.context.role.rawValue, privacy: .public) code=\(CommunityScreenDiagnostics.code(error), privacy: .public) ws=\(self.socket.closeCode.rawValue, privacy: .public)")
+                close()
+            }
         }
+    }
+    private func keepaliveFailed(_ error: any Error) {
+        guard !closed else { return }
+        CommunityScreenDiagnostics.relay.error("relay keepalive failed role=\(self.context.role.rawValue, privacy: .public) code=\(CommunityScreenDiagnostics.code(error), privacy: .public)")
+        close()
     }
     private func armLease() {
         expiry?.cancel(); renewal?.cancel()
         let remaining = ticket.body.leaseExpiresAt - Int64(Date().timeIntervalSince1970 * 1000)
-        guard !closed, remaining > 0 else { close(); return }
-        expiry = Task { [weak self] in if (try? await Task.sleep(for: .milliseconds(remaining))) != nil { await self?.close() } }
+        guard !closed, remaining > 0 else { CommunityScreenDiagnostics.relay.error("relay lease already ended"); close(); return }
+        expiry = Task { [weak self] in
+            if (try? await Task.sleep(for: .milliseconds(remaining))) != nil {
+                CommunityScreenDiagnostics.relay.error("relay lease expired before renewal"); await self?.close()
+            }
+        }
         renewal = Task { [weak self] in
             guard (try? await Task.sleep(for: .milliseconds(min(60_000, max(1, remaining * 2 / 3))))) != nil else { return }
             await self?.renew()
@@ -285,7 +342,10 @@ private actor CommunityRelayHubConnection {
             renewing = next
             let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(next.envelope))
             try await Self.sendObject(["type": "authorize", "ticket": object], socket: socket)
-        } catch { close() }
+        } catch {
+            CommunityScreenDiagnostics.relay.error("relay renewal failed role=\(self.context.role.rawValue, privacy: .public) code=\(CommunityScreenDiagnostics.code(error), privacy: .public)")
+            close()
+        }
     }
     func channel(to peer: String) throws -> CommunityRelayFrameTransport {
         _ = try AccessValue.id(peer)
@@ -310,16 +370,16 @@ private actor CommunityRelayHubConnection {
                   let reachable = object["reachable"] as? Bool else { throw TransportError.badFrame }
             _ = try AccessValue.id(id)
             guard let result = pending.removeValue(forKey: id) else { return } // Late ACKs never restore uncertain requests.
-            result.timeout.cancel()
+            result.timeout.cancel(); releaseWindow()
             // Forwarding confirms only routing. Native protocol key confirmation and records prove peer receipt.
-            if reachable { result.continuation.resume() } else { result.continuation.resume(throwing: TransportError.closed) }; return
+            result.settle(reachable ? nil : CommunityRelayRoute.peerUnreachable); return
         }
         if object["type"] as? String == "peer-ended" {
             guard Set(object.keys) == ["type", "from", "fromConnection"], let peer = object["from"] as? String,
                   let connection = object["fromConnection"] as? String else { throw TransportError.badFrame }
             _ = try AccessValue.id(peer); _ = try AccessValue.id(connection)
             let ended = streams.filter { $0.value.transport.peerDeviceID == peer && $0.value.transport.binding.peerConnectionID == connection }.map(\.key)
-            for id in ended { remove(id) }; return
+            for id in ended { remove(id, reason: .peerClosed) }; return
         }
         guard Set(object.keys) == ["type", "from", "fromConnection", "id", "ciphertext"], object["type"] as? String == "data",
               let peer = object["from"] as? String, let peerConnection = object["fromConnection"] as? String,
@@ -337,30 +397,47 @@ private actor CommunityRelayHubConnection {
         guard var stream = streams[id], stream.transport.peerDeviceID == peer else { return }
         do {
             try stream.transport.bind(peerConnection: peerConnection)
-            if fragment.closed { remove(id); return }
+            if fragment.closed { remove(id, reason: .peerClosed); return }
             let frame = try stream.assembly.append(fragment, maxFrame: stream.transport.maxFrame)
             let aggregate = streams.filter { $0.key != id }.values.reduce(stream.assembly.bufferedBytes) { $0 + $1.assembly.bufferedBytes }
             guard aggregate <= 16 * 1024 * 1024 else { throw TransportError.badFrame }
             if let frame { stream.timeout?.cancel(); stream.timeout = nil; streams[id] = stream; try await stream.transport.accept(frame) }
             else {
                 if stream.timeout == nil { stream.timeout = Task { [weak self] in
-                    if (try? await Task.sleep(for: .seconds(10))) != nil { await self?.remove(id) }
+                    if (try? await Task.sleep(for: .seconds(10))) != nil { await self?.remove(id, reason: .malformed) }
                 } }
                 streams[id] = stream
             }
-        } catch { remove(id) }
+        } catch { remove(id, reason: .malformed) }
     }
     func send(_ payload: Data, on stream: CommunityRelayFrameTransport, sequence: UInt64) async throws {
         guard !closed, streams[stream.channelID]?.transport === stream, let channel = UUID(uuidString: stream.channelID) else { throw TransportError.closed }
         let count = (payload.count + CommunityRelayFragment.chunkSize - 1) / CommunityRelayFragment.chunkSize
         for index in 0..<count {
+            guard !closed, streams[stream.channelID]?.transport === stream else { throw TransportError.closed }
             let start = index * CommunityRelayFragment.chunkSize, end = min(payload.count, start + CommunityRelayFragment.chunkSize)
             let fragment = CommunityRelayFragment(channel: channel, sequence: sequence, index: index, count: count,
                                                    total: payload.count, payload: Data(payload[(payload.startIndex + start)..<(payload.startIndex + end)]), closed: false)
-            try await route(try fragment.encode(), to: stream.peerDeviceID)
+            // A stream's first frame waits for the relay to confirm the peer is there, so 「not listening」 is the
+            // sender's own error. After that, fragments are written in order (the assembly needs order) and the relay's
+            // acknowledgement is awaited in the background; a refused or missing one still ends this stream.
+            if sequence == 0 { try await route(try fragment.encode(), to: stream.peerDeviceID); continue }
+            try await route(try fragment.encode(), to: stream.peerDeviceID, window: true) { [weak stream] error in
+                guard let error, let stream else { return }
+                stream.ended(CommunityRelayRoute.ending(for: error)); stream.cancel()
+            }
         }
     }
     private func route(_ data: Data, to peer: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let once = RelayResumeOnce(continuation)
+            Task { do { try await self.route(data, to: peer, window: false) { error in once.resume(error) } }
+                catch { once.resume(error) } }
+        }
+    }
+    /// Sends one fragment in order and returns once it is written. Unless this throws, `settle` runs once with the relay's verdict.
+    private func route(_ data: Data, to peer: String, window: Bool, settle: @escaping @Sendable (Error?) -> Void) async throws {
+        if window { while !closed && pending.count >= Self.ackWindow { await withCheckedContinuation { windowWaiters.append($0) } } }
         guard !closed, pending.count < 32 else { throw TransportError.closed }
         let id = UUID().uuidString.lowercased(), text = ScreenCommunityRequest.base64(data)
         // Leaky pacing keeps large frames below the DO byte budget without a burst at a one-second boundary.
@@ -368,21 +445,22 @@ private actor CommunityRelayHubConnection {
         nextSend = scheduled.advanced(by: .nanoseconds(Int64((Double(text.utf8.count + 256) / 2_000_000) * 1_000_000_000)))
         if scheduled > now { try await Task.sleep(until: scheduled, clock: .continuous) }
         guard !closed, ticket.body.leaseExpiresAt > Int64(Date().timeIntervalSince1970 * 1000) else { throw TransportError.closed }
-        try await withCheckedThrowingContinuation { continuation in
-            let timeout = Task { [weak self] in if (try? await Task.sleep(for: .seconds(5))) != nil { await self?.fail(id) } }
-            pending[id] = Pending(continuation: continuation, timeout: timeout)
-            Task { [weak self, socket] in
-                do { try await Self.sendObject(["type": "data", "to": peer, "id": id, "ciphertext": text], socket: socket) }
-                catch { await self?.fail(id) }
-            }
+        let timeout = Task { [weak self] in if (try? await Task.sleep(for: .seconds(5))) != nil { await self?.fail(id) } }
+        pending[id] = Pending(settle: settle, timeout: timeout)
+        do { try await Self.sendObject(["type": "data", "to": peer, "id": id, "ciphertext": text], socket: socket) }
+        catch {
+            // Throwing reports this failure; `settle` is not also called for it.
+            if let entry = pending.removeValue(forKey: id) { entry.timeout.cancel(); releaseWindow() }
+            throw TransportError.closed
         }
     }
+    private func releaseWindow() { if !windowWaiters.isEmpty { windowWaiters.removeFirst().resume() } }
     private func fail(_ id: String) {
         guard let entry = pending.removeValue(forKey: id) else { return }
-        entry.timeout.cancel(); entry.continuation.resume(throwing: TransportError.timedOut)
+        entry.timeout.cancel(); releaseWindow(); entry.settle(CommunityRelayRoute.unacknowledged)
     }
-    func remove(_ id: String, notify: Bool = false) {
-        guard let stream = streams.removeValue(forKey: id) else { return }; stream.timeout?.cancel(); stream.transport.ended()
+    func remove(_ id: String, notify: Bool = false, reason: CommunityRelayEnding) {
+        guard let stream = streams.removeValue(forKey: id) else { return }; stream.timeout?.cancel(); stream.transport.ended(reason)
         if notify, !closed, let channel = UUID(uuidString: id) {
             Task { [weak self] in
                 let close = CommunityRelayFragment(channel: channel, sequence: 0, index: 0, count: 0, total: 0, payload: Data(), closed: true)
@@ -391,9 +469,27 @@ private actor CommunityRelayHubConnection {
         }
     }
     func close() {
-        guard !closed else { return }; closed = true; pump?.cancel(); renewal?.cancel(); expiry?.cancel()
+        guard !closed else { return }; closed = true; pump?.cancel(); keepalive?.cancel(); renewal?.cancel(); expiry?.cancel()
         socket.cancel(with: .goingAway, reason: nil); session.invalidateAndCancel()
-        for stream in streams.values { stream.timeout?.cancel(); stream.transport.ended() }; streams = [:]
-        for entry in pending.values { entry.timeout.cancel(); entry.continuation.resume(throwing: TransportError.closed) }; pending = [:]
+        for stream in streams.values { stream.timeout?.cancel(); stream.transport.ended(.relayClosed) }; streams = [:]
+        for entry in pending.values { entry.timeout.cancel(); entry.settle(TransportError.closed) }; pending = [:]
+        let waiters = windowWaiters; windowWaiters = []; for waiter in waiters { waiter.resume() }
+    }
+}
+
+/// Ends a wait at most once. URLSessionWebSocketTask can call `sendPing`'s handler a second time (with an error once the
+/// socket is cancelled), and a second resume of a checked continuation stops the process: Screen on 3호 quit that way at
+/// 12:28 and again at 18:03 on 2026-11-21 (EXC_BREAKPOINT in CheckedContinuation.resume(throwing:)), and the phone then
+/// read 「인터넷 연결을 받고 있지 않습니다」. A later call is ignored.
+final class RelayResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, any Error>?
+    init(_ continuation: CheckedContinuation<Void, any Error>) { self.continuation = continuation }
+    /// Whether this call ended the wait.
+    @discardableResult func resume(_ error: (any Error)?) -> Bool {
+        lock.lock(); let waiting = continuation; continuation = nil; lock.unlock()
+        guard let waiting else { return false }
+        if let error { waiting.resume(throwing: error) } else { waiting.resume() }
+        return true
     }
 }

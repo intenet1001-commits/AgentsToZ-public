@@ -6,6 +6,7 @@ import {
 import {
   createAgentRuntimeHealthProof,
   createLocalApiHealthProof,
+  createViewerWorkroomHealthProof,
 } from '../src/localApiHealthProof';
 
 const CAPABILITY = 'c'.repeat(64);
@@ -42,6 +43,13 @@ describe('local API sidecar health proof', () => {
     expect(createLocalApiHealthProof({ ...valid, nonce: null })).toBeNull();
     expect(createLocalApiHealthProof({ ...valid, nonce: '11'.repeat(31) })).toBeNull();
     expect(createLocalApiHealthProof({ ...valid, nonce: 'AA'.repeat(32) })).toBeNull();
+  });
+
+  test('uses the signed Viewer authority domain for its independent proof', () => {
+    const input = { bundled: true, capability: CAPABILITY, nonce: NONCE_A };
+    expect(createViewerWorkroomHealthProof(input))
+      .toBe('2480d5efa04756398e85334bf9113e1aad09b23aa1ec69413e383ae453ab7936');
+    expect(createViewerWorkroomHealthProof({ ...input, bundled: false })).toBeNull();
   });
 
   test('uses a distinct Agent Runtime authority field and domain', () => {

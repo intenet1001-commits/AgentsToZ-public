@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { InternetQrRemoteControlDialog } from '../src/InternetQrRemoteControlDialog';
+import { INTERNET_REMOTE_OFF_LABEL, INTERNET_REMOTE_OFF_NOTE, InternetQrRemoteControlDialog } from '../src/InternetQrRemoteControlDialog';
 import { DEFAULT_REMOTE_CONTROLLER_ORIGIN } from '../src/defaultRemoteControllerOrigin';
 import { isInternetRemotePairingClaimed } from '../src/internetRemoteControlPairingState';
 import { t } from '../src/i18n';
@@ -33,6 +33,21 @@ describe('external internet QR remote-control desktop dialog', () => {
     expect(t('ko','internetRemoteBeta')).toBe('외부 인터넷 QR 원격제어 · 베타');
     expect(appSource).toContain("t(lang,'internetRemoteBeta')");
     expect(appSource).toContain('data-testid="open-internet-qr-remote-control"');
+  });
+
+  // 2026-12-12: the relay host on 1호 had been off since 12-04 and the dialog only said 「꺼짐」. Off must read as the setting it is.
+  test('says plainly that external internet remote control is off, that it stays off, and what still works', () => {
+    expect(INTERNET_REMOTE_OFF_LABEL).toBe('외부 인터넷 원격제어 꺼짐');
+    expect(source).toContain('disabled: INTERNET_REMOTE_OFF_LABEL,');
+    expect(INTERNET_REMOTE_OFF_NOTE).toContain('외부 인터넷 원격제어가 꺼져 있어');
+    expect(INTERNET_REMOTE_OFF_NOTE).toContain('저절로 다시 켜지지 않으며');
+    expect(INTERNET_REMOTE_OFF_NOTE).toContain('같은 Wi‑Fi의 생체 인증 워크룸');
+    // The note sits in the disabled branch, before the enable heading, and is a status, not an error.
+    const offBranch = source.slice(source.indexOf('{!status.enabled ? ('), source.indexOf('외부 인터넷 원격제어 켜고 QR 발급'));
+    expect(offBranch).toContain('data-testid="internet-remote-off-note"');
+    expect(offBranch).toContain('role="status"');
+    expect(offBranch.indexOf('internet-remote-off-note')).toBeLessThan(offBranch.indexOf('원격제어 켜기 · 앱으로 원격제어'));
+    expect(offBranch.slice(offBranch.indexOf('internet-remote-off-note'), offBranch.indexOf('{INTERNET_REMOTE_OFF_NOTE}'))).not.toMatch(/red-|amber-/);
   });
 
   test('app-only by default: the web-portal address is optional and blank means app-only', () => {
@@ -117,7 +132,6 @@ describe('external internet QR remote-control desktop dialog', () => {
     expect(source).toContain('data-testid="approve-internet-remote-session"');
     expect(source).toContain('grantConversationScope,');
     expect(source).toContain('data-testid="grant-internet-remote-task-scope"');
-    expect(source).toContain('data-testid="grant-internet-remote-conversation-scope"');
     expect(source).toContain('data-testid="grant-internet-workroom-features"');
     expect(source).toContain('data-testid="approved-internet-workroom-permissions"');
     expect(source).toContain('data-testid="save-approved-internet-workroom-permissions"');
@@ -145,6 +159,31 @@ describe('external internet QR remote-control desktop dialog', () => {
     expect(source).toContain('QR 연결 식별자·비밀값과 호스트 키');
     expect(source).toContain('이 계정 전용 파일(권한 0600)에 저장합니다.');
     expect(source).not.toContain('링크 원문은 저장·복사·재조회하지 않습니다.');
+  });
+
+  // 2026-11-09: the phone's 「저장된 Codex 대화」 console — the only client of the conversations-v1 scope — was removed on
+  // 2026-11-08 (the portal, the same-Wi-Fi page and the iOS app send no conversation request; history uses its own
+  // workroom history scopes). Offering the box to a new phone granted an authority nothing uses. The host, the wire
+  // field and earlier grants are unchanged: an earlier grant is still shown so the person can turn it off.
+  test('a new phone is not offered the stored-Codex-conversation scope; an earlier grant can only be turned off', () => {
+    expect(source).not.toContain('data-testid="grant-internet-remote-conversation-scope"');
+    expect(source).not.toContain('conversationScopeApprovals');
+    expect(source).not.toContain('지속형 Codex 대화 및 대화 기록 열람 허용');
+    expect(source).toContain('const grantConversationScope = false;');
+    // A remembered tick from an earlier approval is neither pre-selected nor named in the card's summary: the preset has
+    // no conversation field since 2026-11-09 (tests/internet-approval-preset.test.ts reads an old stored one).
+    expect(source).toContain('const prefill = prefillFromPreset(preset, workroomOptions, AGENT_RUNTIME_MANAGED_EXECUTION_ENABLED);');
+    expect(source).toContain('if (!prefill || !(prefill.workroom || prefill.task)) return;');
+    expect(source).not.toMatch(/prefill\.conversation|conversation: false \}/);
+    // The approved card draws the box only for an earlier grant, and saving can keep or clear it, never add it.
+    expect(source).toContain('const showConversationScope = session.conversationScopeGranted;');
+    expect(source).toContain('{showConversationScope && <label');
+    expect(source).toContain('const nextConversationScope = session.conversationScopeGranted && draft.conversation;');
+    expect(source).toContain('nextConversationScope,\n      ));');
+    expect(source).toContain('과거 승인 권한 · 지금 휴대폰 화면은 쓰지 않음 · 해제만 가능');
+    // 2026-12-07: every remembered approval is also mirrored as a Screen-registered device's default (decisions 2 and 3).
+    expect(source).toContain("rememberAndMirrorInternetApproval({task:nextTaskScope});");
+    expect(source).not.toMatch(/\brememberInternetApproval\(/);
   });
 
   test('polls sanitized status without racing mutations and exposes revoke/disable controls', () => {

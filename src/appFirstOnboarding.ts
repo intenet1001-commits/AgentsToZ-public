@@ -56,12 +56,12 @@ export const IPHONE_APP_NEXT_NOTE =
 
 export const WEB_APP_OPTIONAL_TITLE = '웹앱으로도 쓰기 (선택)';
 export const WEB_APP_OPTIONAL_SUMMARY =
-  '대부분은 필요 없습니다. iPhone 앱 대신 브라우저에서 쓰고 싶을 때만 Google 로그인·Redirect URL·Vercel 배포를 준비합니다.';
+  'Mac·iPhone과 함께 브라우저에서도 쓰려면 보조 웹앱을 설정하세요. 같은 저장소로 Vercel 배포와 Google 로그인을 연결합니다.';
 
 export const LEGACY_NATIVE_CALLBACK_REDIRECT = 'http://127.0.0.1:3001/api/auth/native/callback/*';
 
 export const WEB_APP_OPTIONAL_STEPS = [
-  'Supabase Dashboard → Authentication → Providers → Google을 켜고 Client ID·Secret을 저장합니다.',
-  '웹앱 주소(예: https://<내 포털>.vercel.app/**)를 Authentication → URL Configuration → Redirect URLs에 추가합니다.',
-  '웹앱을 배포하려면 「웹앱으로도 쓰기 (선택)」의 개인 웹 포털 만들기를 따릅니다.',
+  'Google Auth Platform의 Web application 클라이언트에 Supabase 콜백을 등록하고, Supabase Dashboard → Authentication → Providers → Google에 연결합니다.',
+  '같은 Supabase의 프로젝트 URL과 공개 키로 Vercel에 배포합니다.',
+  '브라우저 포털의 정확한 홈 주소를 Supabase의 Redirect URLs에 추가하고, 허용된 이메일로 로그인해 프로젝트를 조회합니다.',
 ] as const;

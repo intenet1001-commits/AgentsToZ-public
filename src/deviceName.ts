@@ -2,6 +2,7 @@
  * Human-readable device names. These values are display metadata, never identity or authority.
  */
 import { runPortalDataWriteExclusive } from './portalLocalMetadata';
+import { deviceNameTwins } from './deviceNameKey';
 
 export const DEVICE_NAME_MAX_LENGTH = 40;
 export const DEFAULT_DEVICE_NAME = '이 Mac의 AgentsToZ';
@@ -21,6 +22,30 @@ export function validateDeviceName(raw: unknown): DeviceNameValidation {
   if (BIDI_CONTROL_CHARS.test(value)) return { ok: false, error: '기기 이름에 글자 방향 제어 문자를 쓸 수 없습니다.' };
   if ([...value].length > DEVICE_NAME_MAX_LENGTH) return { ok: false, error: `기기 이름은 ${DEVICE_NAME_MAX_LENGTH}자 이하로 입력하세요.` };
   return { ok: true, value };
+}
+
+export interface DeviceNameClash {
+  /** The other devices' names with the same comparison key, as they are written. */
+  others: string[];
+  /** The warning shown before the save is confirmed. */
+  message: string;
+}
+/**
+ * Naming or renaming this device to a name another known device already has under the comparison key
+ * (src/deviceNameKey.ts: 「아젠투지2호」 beside an existing 「아젠투지 2호」). A warning to confirm, never a block and never an
+ * automatic rename of anything: whether names must be unique is the owner's open decision (audit 2026-12-12, D-9).
+ * `others` are the names of the other devices only — the caller leaves this device's own current name out.
+ */
+export function deviceNameClash(name: string, others: Iterable<string | null | undefined>): DeviceNameClash | null {
+  const written: string[] = [];
+  for (const other of others) if (typeof other === 'string' && other.trim()) written.push(other.normalize('NFC').trim());
+  const twins = deviceNameTwins(name, written);
+  if (!twins.length) return null;
+  const mine = name.normalize('NFC').trim(), quoted = twins.map(twin => `「${twin}」`).join(' · ');
+  const message = twins.every(twin => twin === mine)
+    ? `이미 같은 이름의 기기가 있습니다(${quoted}). 기기 목록에서 두 기기를 가리기 어려워지고, 이름으로 부를 때 어느 기기인지 다시 물어봅니다.`
+    : `이미 ${quoted} 기기가 있습니다. 「${mine}」는 띄어쓰기·대소문자·전각 표기만 달라 같은 이름으로 취급됩니다. 기기 목록에서 두 기기를 가리기 어려워지고, 이름으로 부를 때 어느 기기인지 다시 물어봅니다.`;
+  return {others: twins, message};
 }
 
 /**

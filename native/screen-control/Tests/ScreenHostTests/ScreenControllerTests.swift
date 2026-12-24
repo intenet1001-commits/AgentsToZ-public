@@ -128,12 +128,15 @@ final class ScreenControllerTests: XCTestCase {
         XCTAssertEqual(SessionLimits.standard.idle, minute * 60)
     }
 
-    func testCaptureLeavesOutOnlyTheViewer() {
+    func testCaptureLeavesOutRemoteViewersButKeepsHostAndOtherApps() {
         let apps = ["com.apple.finder", "com.intenet.agentstozbycs.viewer", "COM.INTENET.AGENTSTOZBYCS.VIEWER",
                     "com.intenet.agentstozbycs.viewer.helper", "com.intenet.agentstozbycs.viewerx",
+                    "com.p5sys.jump.mac.viewer", "COM.P5SYS.JUMP.MAC.VIEWER.WEB",
+                    "com.p5sys.jump.connect", "com.p5sys.jump.mac.viewer.preview",
                     "com.intenet.agentstozbycs.screen", "com.intenet.agentstozbycs", "", nil]
         XCTAssertEqual(CaptureExclusion.excluded(apps) { $0 }, ["com.intenet.agentstozbycs.viewer", "COM.INTENET.AGENTSTOZBYCS.VIEWER",
-                                                                "com.intenet.agentstozbycs.viewer.helper"])
+                                                                "com.intenet.agentstozbycs.viewer.helper",
+                                                                "com.p5sys.jump.mac.viewer", "COM.P5SYS.JUMP.MAC.VIEWER.WEB"])
         XCTAssertFalse(CaptureExclusion.excludes(bundleIdentifier: nil))
         XCTAssertEqual(CaptureExclusion.viewerBundleIdentifier, "com.intenet.agentstozbycs.viewer")
     }

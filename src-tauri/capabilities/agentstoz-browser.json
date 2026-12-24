@@ -1,0 +1,7 @@
+{
+  "$schema":"../gen/schemas/desktop-schema.json",
+  "identifier":"agentstoz-browser",
+  "description":"The 「브라우저」 window. Rust creates, sizes and shows it; its page uses only app commands (the built-in browser, its runtime routes and the hand-offs to the main window), so no core permission is granted — no events, window size or window creation.",
+  "windows":["agentstoz-browser"],
+  "permissions":[]
+}

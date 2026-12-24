@@ -31,7 +31,7 @@ for (const [name, engine] of Object.entries({chromium,webkit})) {
    const context = await browser.newContext({viewport:{width:remote?390:1000,height:1050},serviceWorkers:'block'});
    try {
     const page = await context.newPage(); const errors=[]; page.on('pageerror',e=>errors.push(e.message));
-    const scenarioChunks=[...chunks],terminalRequests=[];const legacySnapshotHost=remote&&name==='webkit';
+    const scenarioChunks=[...chunks],terminalRequests=[],fontRequests=[];const legacySnapshotHost=remote&&name==='webkit';
     await context.route('**/*',async route=>{
      const request=route.request(),url=new URL(request.url());
      if(url.origin!==origin)return route.abort('blockedbyclient');
@@ -47,6 +47,7 @@ function Harness(){const [visible,setVisible]=React.useState(true);window.__visi
 const panel=React.createElement(AiTerminalPanel,{visible,remote:${remote},deviceName:${JSON.stringify(remote?'아젠투지 2호':'아젠투지 1호')},projects:${JSON.stringify(projects)},entry:{nonce:1,targetId:${JSON.stringify(session.targetId)},sessionId:${JSON.stringify(session.id)}},${remote?"transport:remoteTransport,workspaceTransport:remoteTransport,":''}sessionScope:'render-fixture'});
 return ${remote?"React.createElement('main',{className:'remote-panel remote-workroom-content'},React.createElement('div',{style:{height:'900px'}},'Mobile project controls'),panel)":"React.createElement('div',{className:'h-screen flex flex-col overflow-hidden'},React.createElement('div',{className:'workspace-shell flex-1 min-h-0','data-mobile':'false'},React.createElement('aside',{'data-testid':'top-toolbar',className:'shrink-0'},'AgentsToZ fixture'),React.createElement('div',{className:'workspace-content'},React.createElement('div',{id:'top-level-terminal-panel',role:'tabpanel',className:'flex-1 min-h-0 overflow-auto flex flex-col'},panel))))"};}
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Harness));</script>`});
+     if(url.pathname.includes('/workroom-hangul/'))fontRequests.push(url.pathname.split('/').pop().split('?')[0]);
      if(!url.pathname.startsWith('/api/'))return route.continue();
      const background=workroomBackgroundResponse(url.pathname,request.method(),request.postDataJSON());
      if(background)return route.fulfill({json:background});
@@ -76,11 +77,36 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
       if(legacySnapshotHost&&body.after===0)return route.fulfill({json:{session,chunks:[{seq:scenarioChunks.length,text:`\x1b[H\x1b[2J${marker}\r\n이전 Mac 폴백\r\n`}],nextCursor:scenarioChunks.length,hasMore:false,truncated:false}});
       const page=scenarioChunks.filter(c=>c.seq>body.after).slice(0,4);const next=page.at(-1)?.seq??body.after;return route.fulfill({json:{session,chunks:page,nextCursor:next,hasMore:next<scenarioChunks.length,truncated:false}});
      }
+     // r4 (wr-start-choice): a phone asks its Mac which Hermes launch items it can start while start controls show; this
+     // fixture's Mac offers none (the four AIs). Only the phone asks.
+     if(body.operation==='launch-choices'){assert.ok(remote,'only a phone asks launch-choices');return route.fulfill({json:{}});}
      assert.ok(['resize','input'].includes(body.operation));return route.fulfill({json:{session}});
     });
     await page.goto(`${origin}/__render-fixture`);
     const waitForOutput=()=>page.waitForFunction(marker=>document.querySelector('.xterm-rows')?.textContent?.includes(marker),marker,{timeout:8000});
     await waitForOutput();
+    // wr-font (2026-11-30): Hangul fills its two xterm cells. Before: the system fallback glyph was ~70% of the slot and
+    // xterm padded each syllable with ~4.4px (Chromium) / ~4.8px (WebKit) of trailing letter-spacing — 「실 제 출 력」.
+    const hangulFit=async label=>{
+     await page.waitForFunction(()=>window.__terminal?.options.fontFamily?.startsWith('"AgentsToZ Terminal Hangul"'),null,{timeout:8000});
+     await page.waitForFunction(()=>document.fonts.check('13px "AgentsToZ Terminal Hangul"','실'),null,{timeout:8000});
+     await page.waitForTimeout(150);
+     const fit=await page.evaluate(()=>{
+      const t=window.__terminal,cell=t._core._renderService.dimensions.css.cell.width,c=document.createElement('canvas').getContext('2d');
+      c.font=`${t.options.fontSize}px ${t.options.fontFamily}`;const glyph=c.measureText('실').width;
+      c.font=`${t.options.fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;const baseLatin=c.measureText('W'.repeat(10)).width/10;
+      const rows=[...document.querySelectorAll('.xterm-rows > div')].filter(row=>/[가-힣]/.test(row.textContent));
+      const spacings=rows.flatMap(row=>[...row.querySelectorAll('span')].filter(span=>/[가-힣]/.test(span.textContent)).map(span=>Math.abs(Number.parseFloat(span.style.letterSpacing||'0'))));
+      return {cell,ratio:glyph/(2*cell),baseLatin,hangulRows:rows.length,maxSpacing:Math.max(0,...spacings)};
+     });
+     console.log(JSON.stringify({hangulFit:label,name,remote,...fit}));
+     assert.ok(fit.hangulRows>0,`${label}: Hangul is on screen`);
+     assert.ok(Math.abs(fit.ratio-1)<=0.03,`${label}: a Hangul glyph is ${fit.ratio.toFixed(3)} of its two cells (want 1±0.03)`);
+     assert.ok(fit.maxSpacing<=0.6,`${label}: xterm pads Hangul by ${fit.maxSpacing}px (was ~4.4–4.8px)`);
+     assert.ok(Math.abs(fit.cell-fit.baseLatin)<=0.05,`${label}: the cell stays the base stack's Latin width (${fit.cell} vs ${fit.baseLatin}) so the PTY size is untouched`);
+    };
+    await hangulFit('first screen');
+    assert.deepEqual([...new Set(fontRequests)],['workroom-hangul.woff2'],'the one Hangul face loads with the terminal');
     const owner=`아젠투지 ${remote?'2':'1'}호`;
     assert.equal(await page.getByTestId('workroom-session-owner').textContent(),`${owner}의 세션`);
     assert.equal(await page.getByRole('tab',{name:new RegExp(owner.replace(/[()]/g,'\\$&'))}).count(),1);
@@ -109,8 +135,10 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
      const mutations=terminalRequests.filter(request=>['resize','input'].includes(request.operation));
      assert.deepEqual(mutations.slice(0,2).map(request=>request.operation),['resize','input'],'actual phone input claims the PTY immediately before input');
     }
-    await page.getByTestId('workroom-session-footer').getByRole('button',{name:'지금 저장',exact:true}).waitFor();
-    await page.waitForFunction(()=>!document.querySelector('[data-testid="workroom-session-footer"] button')?.disabled);
+    // ux-b: the memory actions sit in the one memory chip's popover.
+    await page.getByTestId('workroom-memory-chip').click();
+    await page.getByTestId('workroom-session-footer').getByRole('button',{name:'지금 기억하기',exact:true}).waitFor();
+    await page.waitForFunction(()=>!document.querySelector('[data-testid="workroom-save-now"]')?.disabled);
     assert.equal(await page.getByTestId('workroom-session-footer').getByRole('alert').count(),0);
     // Enabled save controls must remain legible in both app themes. A fixed
     // dark footer combined with light-theme button tokens previously failed.
@@ -126,8 +154,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
       assert.ok(ratio>=4.5,`${name}/${remote}/${theme}: save button contrast ${ratio}`);
      };
      await checkContrast('[data-testid="workroom-session-footer"]');
+     if(await page.getByTestId('workroom-memory-popover').isVisible())await page.getByTestId('workroom-memory-chip').click();
      await page.getByRole('button',{name:'세션 종료',exact:true}).click();
-     await page.getByRole('dialog',{name:'세션 종료 전 저장'}).waitFor();
+     await page.getByRole('dialog',{name:'세션 종료 전 저장'}).waitFor({timeout:5000}).catch(async e=>{throw new Error(theme+' '+name+' '+remote+' dialogs='+JSON.stringify(await page.evaluate(()=>[...document.querySelectorAll('dialog')].map(d=>[d.getAttribute('aria-label'),d.open,d.className]))) + ' closeBtns='+await page.getByRole('button',{name:'세션 종료',exact:true}).count());});
      await checkContrast('.workroom-exit-dialog');
      await page.getByRole('button',{name:'취소',exact:true}).click();
     }
@@ -149,6 +178,24 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     assert.ok(before.hostHeight>=100,`${name}: terminal host must have usable height`);
     assert.ok(before.rowHeight>0 && before.rowTop>=before.hostTop-1 && before.rowTop+before.rowHeight<=before.hostBottom+1,`${name}: output must be inside its visible host`);
     assert.ok(before.cols>=20 && before.rows>=5,`${name}: terminal has usable dimensions`);
+    if(!remote){
+     // T8 (2026-11-30): 「키·명령」 folds the key grid and slash chips, closed by default, and the inline terminal takes the window
+     // less the composer. Before: a 450px (Chromium) / 480px (WebKit) host with 24 rows at 1000×1050.
+     assert.ok(before.hostHeight>=585,`${name}: the desktop terminal host is ${before.hostHeight}px (≥585px, 30% over the 450px baseline)`);
+     assert.ok(before.rows>=30,`${name}: the desktop terminal shows ${before.rows} rows (≥30)`);
+     const toggle=page.getByTestId('workroom-keys-toggle');
+     assert.equal(await toggle.getAttribute('aria-expanded'),'false','the keys fold starts closed');
+     assert.equal(await page.getByRole('group',{name:'터미널 키'}).isVisible(),false,'folded keys are not drawn');
+     const resizesBefore=terminalRequests.filter(r=>r.operation==='resize').length;
+     await toggle.click();
+     await page.getByRole('group',{name:'터미널 키'}).waitFor();
+     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+     assert.equal(await page.evaluate(()=>localStorage.getItem('portmanager-workroom-keys-open')),'1','the open fold is remembered');
+     await toggle.click();
+     await page.getByRole('group',{name:'터미널 키'}).waitFor({state:'hidden'});
+     await page.waitForTimeout(300);
+     assert.equal(terminalRequests.filter(r=>r.operation==='resize').length,resizesBefore,'folding the keys sends no resize (the terminal size did not change)');
+    }
     await page.evaluate(()=>window.__visible(false)); await page.waitForTimeout(50); await page.evaluate(()=>window.__visible(true));
     await waitForOutput();
     assert.ok((await measure()).hostHeight>=100); assert.deepEqual(errors,[]);
@@ -164,6 +211,31 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await page.evaluate(()=>document.querySelector('.ai-terminal-screen').style.removeProperty('display'));
     await page.waitForFunction(marker=>document.querySelector('.xterm-rows')?.textContent?.includes(marker),restored,{timeout:8000});
     assert.equal(await page.evaluate(()=>window.__terminal===window.__retainedTerminal),true,'hidden output must restore without replacing the terminal');
+    // Syllables outside KS X 1001's common 2,350 are in the same face and also fill two cells.
+    const rare='RARE_HANGUL_뷁햏똠';const rareBase=scenarioChunks.length;scenarioChunks.push({seq:rareBase+1,text:`${rare}\r\n`});
+    await page.waitForFunction(marker=>document.querySelector('.xterm-rows')?.textContent?.includes(marker),rare,{timeout:8000});
+    await page.waitForFunction(()=>document.fonts.check('13px "AgentsToZ Terminal Hangul"','뷁'),null,{timeout:8000});
+    await hangulFit('rare syllables');
+    // Bold Hangul is drawn bold (the face declares weight 400 only, so the engine synthesizes bold from it) and still
+    // fills two cells per syllable. Before: `font-weight:100 900` made bold Hangul identical to regular Hangul.
+    const bold='BOLD_HANGUL_';const boldBase=scenarioChunks.length;scenarioChunks.push({seq:boldBase+1,text:`${bold}\x1b[1m굵은한글제목\x1b[0m 보통\r\n`});
+    await page.waitForFunction(marker=>document.querySelector('.xterm-rows')?.textContent?.includes(marker),bold,{timeout:8000});
+    await page.waitForTimeout(150);
+    const boldFit=await page.evaluate(()=>{
+     const t=window.__terminal,cell=t._core._renderService.dimensions.css.cell.width;
+     const ink=weight=>{const canvas=document.createElement('canvas');canvas.width=260;canvas.height=140;const c=canvas.getContext('2d');c.font=`${weight} 100px "AgentsToZ Terminal Hangul"`;c.fillText('한글',10,110);const data=c.getImageData(0,0,260,140).data;let sum=0;for(let i=3;i<data.length;i+=4)sum+=data[i];return sum;};
+     const span=[...document.querySelectorAll('.xterm-rows span')].find(node=>node.textContent.includes('굵은한글제목'));
+     if(!span)return {found:false};
+     // Screen pixels (the desktop harness is zoomed 1.25): 'BOLD_HANGUL_' is 12 cells from the row start to this span.
+     const row=span.closest('.xterm-rows > div'),rect=span.getBoundingClientRect(),cellPx=(rect.left-row.getBoundingClientRect().left)/12;
+     const text=span.textContent,expected=[...text].reduce((sum,ch)=>sum+(/[가-힣]/.test(ch)?2:1),0)*cellPx;
+     return {found:true,cell,cellPx,regularInk:ink('normal'),boldInk:ink('bold'),weight:getComputedStyle(span).fontWeight,width:rect.width,expected,spacing:span.style.letterSpacing||'0'};
+    });
+    console.log(JSON.stringify({boldHangul:name,remote,...boldFit}));
+    assert.ok(boldFit.found,'the bold Hangul span is on screen');
+    assert.ok(Number(boldFit.weight)>=600,`bold Hangul is rendered with a bold weight (${boldFit.weight})`);
+    assert.ok(boldFit.boldInk>boldFit.regularInk*1.15,`bold Hangul has more ink than regular (${boldFit.boldInk} vs ${boldFit.regularInk})`);
+    assert.ok(Math.abs(boldFit.width-boldFit.expected)<=1,`bold Hangul still fills two cells per syllable (${boldFit.width} vs ${boldFit.expected})`);
     assert.ok((await measure()).hostHeight>=100);
     await page.setViewportSize({width:remote?360:800,height:780});
     await page.locator('.ai-terminal-surface').scrollIntoViewIfNeeded();

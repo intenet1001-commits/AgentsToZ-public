@@ -10,6 +10,8 @@ import SwiftUI
 /// How this launch was asked for: `--show` (the main app's 「AgentsToZ Screen 열기」) opens the status window.
 enum ScreenLaunch {
     nonisolated(unsafe) static var showWindow = false
+    /// `--quiet`: the main app reopening a Screen that crashed (screen_helper.rs) opens no window over the person's work.
+    nonisolated(unsafe) static var quiet = false
 }
 
 /// The one service of this process, shared by the menu, the windows and the app delegate.
@@ -80,7 +82,7 @@ final class ScreenAppDelegate: NSObject, NSApplicationDelegate {
         ControllerSectionActions.connect(ScreenShared.service)
         ScreenSessionBar.shared.start() // the floating session bar follows the session by itself (ScreenSessionBar.swift)
         // A login item opens quietly in the menu bar; the main app, Finder or `open` show where things are.
-        if ScreenLaunch.showWindow || !Self.launchedAsLoginItem { PanelWindows.showStatus() }
+        if !ScreenLaunch.quiet, ScreenLaunch.showWindow || !Self.launchedAsLoginItem { PanelWindows.showStatus() }
         // Permissions change in System Settings without telling this app. The status is written only when it changed.
         refresh = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
             MainActor.assumeIsolated { ScreenShared.service.publishStatus() }
@@ -119,14 +121,19 @@ enum PanelWindows {
     private static var closers: [String: Closer] = [:]
 
     static func showStatus() {
-        show(id: "status", title: "AgentsToZ Screen") { StatusPanel(service: ScreenShared.service) }
+        show(id: "status", title: "Mac 연결") { StatusPanel(service: ScreenShared.service) }
     }
 
-    static func showRegistration() {
+    static func showRegistration(community: Bool = false) {
+        if let window = open["registration"] {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
         let service = ScreenShared.service
-        Task { await service.startRegistration() }
+        Task { await service.startRegistration(community: community) }
         show(id: "registration", title: "Mac 화면 기기 등록", onClose: {
-            if service.registration != nil { service.cancelRegistration() }
+            service.cancelRegistration()
         }) { RegistrationPanel(service: service) { close("registration") } }
     }
 
@@ -156,86 +163,108 @@ struct ScreenMenu: View {
     let service: ScreenService
 
     var body: some View {
+        Button("Mac 연결 열기…") { PanelWindows.showStatus() }
+        Divider()
         switch service.power {
         case .off(let reason):
-            Text("화면 제어: 꺼짐")
+            Text("이 Mac · 원격 허용 꺼짐")
             if let reason { Text(reason) }
-            if service.unifiedReceivingRegistered {
-                Button("화면 제어 켜기…") { PanelWindows.showStatus() }
-            } else { Button("켜기 (Touch ID)…") { Task { await service.turnOn() } } }
+            if service.unifiedReceivingRegistered { Button("원격 허용 켜기…") { PanelWindows.showStatus() } }
         case .starting:
-            Text("켜는 중…")
+            Text("이 Mac · 켜는 중…")
         case .on(let address):
-            Text("화면 제어: 켜짐 · \(address)")
-            if let network = service.listeningNetwork { Text("승인된 네트워크: \(network.label)") }
+            Text("이 Mac · 원격 허용 켜짐 · \(address)")
+            if service.keepsTrustedReceiving { Text("끌 때까지 켜 둠") }
             Button("끄기") { service.turnOff() }
+                .accessibilityIdentifier(ScreenReducingControl.menuOff)
         case .waiting(let waiting):
             let text = NetworkText(waiting)
-            Text("화면 제어: \(text.title)")
+            Text("이 Mac · \(text.title)")
             Text(text.detail)
             if text.canApprove {
                 Button("이 네트워크 승인 (Touch ID)…") { Task { await service.approveCurrentNetwork() } }
             }
             Button("끄기") { service.turnOff() }
+                .accessibilityIdentifier(ScreenReducingControl.menuOff)
+        }
+        // One click from the menu bar to another community desktop; choosing another switches to it (2026-11-07).
+        if !service.communityDesktops.isEmpty {
+            Menu("다른 Mac 열기") {
+                ForEach(service.communityDesktops) { mac in
+                    if mac.ready { Button(mac.name) { Task { await service.openCommunityDesktop(mac.id) } } }
+                    else { Text("\(mac.name) · 아직 열 수 없음") }
+                }
+            }
         }
         // A Mac controller's session is in 「다른 Mac에서 이 Mac 보기」 below.
         if let session = service.session, session.peerClass == .phone {
             Divider()
             Text("보는 기기: \(session.deviceName)\(session.canControl ? "" : " (보기만)")")
             Button("연결 끊기 (\(EndSessionHotKey.label))") { service.disconnect() }
+                .accessibilityIdentifier(ScreenReducingControl.menuDisconnect)
         } else if service.session == nil, let ended = service.lastEnded {
             Divider()
             Text(ended)
         }
         Divider()
-        Button("기기 등록…") { PanelWindows.showRegistration() }
+        // Connecting a phone or tablet is one step from the menu bar icon (2026-12-21): it was 「고급」 › 「iPhone·iPad 직접 등록 ·
+        // QR…」, three levels down. The same window as before; the 「고급」 entry stays for people who learned it.
+        Button("휴대폰·태블릿 연결 (QR)…") { PanelWindows.showRegistration() }
             .disabled(!service.isOn || service.session != nil)
-        Menu("등록된 기기 (\(service.devices.count))") {
-            if service.devices.isEmpty { Text("없음") }
-            ForEach(service.devices) { device in
-                // SR-13: 90 days without use. The key exchange refuses an expired device whatever this shows.
-                let expired = device.isExpired()
-                Menu("\(device.displayName) · \(device.model)\(expired ? " · 만료됨" : "")") {
-                    Text("등록 \(device.registeredAt.formatted(date: .abbreviated, time: .omitted))")
-                    if let last = device.lastConnectedAt {
-                        Text("마지막 연결 \(last.formatted(date: .abbreviated, time: .shortened))")
+        if !service.isOn, !service.isWaiting { Text(CommunityApprovalGuide.phoneConnectNeedsOn) }
+        Divider()
+        // Everything a first-time person does not need, in one submenu (2026-11-07).
+        Menu("고급") {
+            if !service.unifiedReceivingRegistered, case .off = service.power {
+                Button("직접 등록으로 켜기 (Touch ID)…") { Task { await service.turnOn() } }
+            }
+            Button("iPhone·iPad 직접 등록 · QR…") { PanelWindows.showRegistration() }
+                .disabled(!service.isOn || service.session != nil)
+            if service.offersCommunityInvite {
+                Button("iPhone 커뮤니티 연결 확인 · QR…") { PanelWindows.showRegistration(community: true) }
+                    .disabled(!service.isOn || service.session != nil)
+            }
+            Menu("등록된 기기 (\(service.devices.count))") {
+                if service.devices.isEmpty { Text("없음") }
+                ForEach(service.devices) { device in
+                    // D11: a registration lasts until 「등록 해지」 here; no age ends it.
+                    Menu("\(device.displayName) · \(device.model)") {
+                        Text("등록 \(device.registeredAt.formatted(date: .abbreviated, time: .omitted))")
+                        if let last = device.lastConnectedAt {
+                            Text("마지막 연결 \(last.formatted(date: .abbreviated, time: .shortened))")
+                        }
+                        Text("해지할 때까지 유지")
+                        Button("등록 해지") { service.revoke(device) }
                     }
-                    if expired {
-                        Text("90일 동안 쓰지 않아 만료되었습니다. 이 Mac 앞에서 다시 등록하세요.")
-                    } else {
-                        Text("\(device.expiresAt.formatted(date: .abbreviated, time: .omitted))까지 연결하지 않으면 만료")
-                    }
-                    Button(expired ? "목록에서 지우기" : "등록 해지") { service.revoke(device) }
                 }
             }
-        }
-        // The self-hosted relay's state, only where one is saved: 「꺼짐」 here read as if remote use were off.
-        if service.internetRoute != nil { Text(service.internetConnection.label) }
-        Divider()
-        Menu("고급 · 이전 직접 등록 관리") {ControllerMenuSection(service: service)}
-        Divider()
-        if ScreenRecordingPermission.current == .granted {
-            Text("화면 기록 권한: 허용됨")
-        } else {
-            Button("화면 기록 권한 허용하기…") {
-                ScreenRecordingPermission.request()
-                Self.openSettings("Privacy_ScreenCapture")
+            // The self-hosted relay's state, only where one is saved: 「꺼짐」 here read as if remote use were off.
+            if service.internetRoute != nil { Text(service.internetConnection.label) }
+            Menu("이전 직접 등록 관리") {ControllerMenuSection(service: service)}
+            Divider()
+            if ScreenRecordingPermission.current == .granted {
+                Text("화면 기록 권한: 허용됨")
+            } else {
+                Button("화면 기록 권한 허용하기…") {
+                    ScreenRecordingPermission.request()
+                    Self.openSettings("Privacy_ScreenCapture")
+                }
             }
-        }
-        if InputInjector.canPostEvents {
-            Text("손쉬운 사용 권한: 허용됨")
-        } else {
-            Button("손쉬운 사용 권한 허용하기 (조작에 필요)…") {
-                InputInjector.request()
-                Self.openSettings("Privacy_Accessibility")
+            if InputInjector.canPostEvents {
+                Text("손쉬운 사용 권한: 허용됨")
+            } else {
+                Button("손쉬운 사용 권한 허용하기 (조작에 필요)…") {
+                    InputInjector.request()
+                    Self.openSettings("Privacy_Accessibility")
+                }
             }
-        }
-        if LocalInputMonitor.isAllowed {
-            Text("Mac 입력 우선 보호: 준비됨")
-        } else {
-            Button("Mac 입력 우선 보호 허용하기…") {
-                LocalInputMonitor.request()
-                Self.openSettings("Privacy_ListenEvent")
+            if LocalInputMonitor.isAllowed {
+                Text("Mac 입력 우선 보호: 준비됨")
+            } else {
+                Button("Mac 입력 우선 보호 허용하기…") {
+                    LocalInputMonitor.request()
+                    Self.openSettings("Privacy_ListenEvent")
+                }
             }
         }
         if let problem = service.problem {
@@ -243,7 +272,6 @@ struct ScreenMenu: View {
             Text(problem)
         }
         Divider()
-        Button("상태 창 열기…") { PanelWindows.showStatus() }
         LoginItemToggle(service: service)
         // While kept on (SR-27), 「끄고 끝내기」 is the default and lets it go; 「켜 둔 채 끝내기」 says it turns on again.
         let quit = ControllerSectionModel(service.controllerSectionState()).quit
@@ -348,66 +376,166 @@ struct StatusPanel: View {
     /// saves the name and must never open a Touch ID prompt.
     private var touchIDReturnKey: KeyboardShortcut? { renaming == nil ? .defaultAction : nil }
 
+    /// One status line, one button and at most one next sentence for this Mac (2026-11-07, the person: 「이런것도 너무
+    /// 지저분하고 복잡한거 보이지?」). The same service calls as before; only what the person reads first changed.
+    @ViewBuilder private var receivingSection: some View {
+        if service.unifiedReceivingRegistered {
+            switch service.power {
+            case .off(let reason):
+                Label("이 Mac · 원격 허용 꺼짐", systemImage: "display.and.arrow.down").font(.headline)
+                if service.offersTrustedCommunityTurnOn {
+                    // Revision 5: one owner confirmation here keeps it on until 끄기, and Screen opens at login to keep it.
+                    Button("원격 허용 켜기") {
+                        Task {
+                            let first = !service.keepsTrustedReceiving
+                            if await service.allowTrustedReceiving(), first { service.openAtLoginForKeptReceiving() }
+                        }
+                    }
+                    .disabled(!service.canTurnOnFromTrustedCommunity)
+                    if !service.keepsTrustedReceiving {
+                        Text("한 번 확인하면 끌 때까지 재시작 뒤에도 켜져 있습니다. 메뉴 막대의 화면 아이콘에서 언제든 끌 수 있습니다.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                } else { HardwareButton(title: "원격 허용 켜기") { click in Task { await service.turnOnFromCommunity(click: click) } } }
+                if let sentence = reason ?? service.trustedCommunityTurnOnNotice { Text(sentence).font(.callout).foregroundStyle(.secondary) }
+            default:
+                powerState
+                // 2026-11-08: 3호 looked 「켜짐」 while every Mac request was closed before the key exchange, because the
+                // safety channel was not confirmed. Green alone must not mean another device can connect.
+                // 2026-11-08: a Screen built without a phone-alert relay says so instead of sending the person to 「알림 받기」.
+                if !service.unifiedSafetyOpen {
+                    Label(service.unifiedSafetyLine, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                } else if !service.unifiedSafetyReady {
+                    // 2026-11-08: this Mac's own QR phone watches it; no management phone is needed for that.
+                    Text(CommunityApprovalGuide.phoneWatchingLine)
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if service.keepsTrustedReceiving {
+                    Text("끌 때까지 켜 둡니다. 재시작·업데이트 뒤에도 다시 켜집니다.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if service.communityEntered, !service.communityEntryComplete {
+                Text("일부 기능이 빠졌습니다. 「커뮤니티 등록·권한…」에서 「모든 기능으로 등록 요청」을 누르세요.").font(.caption).foregroundStyle(.secondary)
+            }
+        } else if case .off = service.power {
+            if service.communityEntered {
+                Label("이 Mac · 원격 허용 승인 안 됨", systemImage: "display.and.arrow.down").font(.headline)
+                Button("모든 기능으로 등록 요청…") { Task { await service.openCommunityApprovals() } }
+                Text("다른 Mac은 아래에서 엽니다. 이 Mac도 다른 기기에서 열려면 Viewer에서 「모든 기능으로 등록 요청」을 한 번 승인받으세요.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                // Unknown is not 「not enrolled」: the Viewer holds the registration and this window has not heard from it yet.
+                Label("이 Mac · 커뮤니티 상태 확인 전", systemImage: "person.3").font(.headline)
+                Button("커뮤니티 열기…") { Task { await service.openCommunityApprovals() } }
+                Text("처음이면 Viewer에서 「모든 기능으로 등록 요청」을 누르고 관리 기기에서 한 번 승인하면 끝납니다.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        } else { powerState }
+        if service.needsTrustedInputOwnerConfirmation {
+            Button("입력 보류 · 계정 소유자 확인…") { Task { await service.confirmTrustedInputOwner() } }
+            Text("보기는 계속됩니다. 일반 연결마다 다시 묻지 않습니다.").font(.caption).foregroundStyle(.secondary)
+        } else if let notice = service.inputProtectionNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
+        if let session = service.session, session.peerClass == .phone {
+            Divider()
+            Text("보는 기기: \(session.deviceName)\(session.canControl ? "" : " (보기만)")")
+            Button("연결 끊기") { service.disconnect() }
+                .accessibilityIdentifier(ScreenReducingControl.statusDisconnect)
+            Text("Mac 키보드에서 \(EndSessionHotKey.label)를 눌러도 바로 끊깁니다.").font(.caption).foregroundStyle(.secondary)
+        } else if service.session == nil, let ended = service.lastEnded {
+            Text(ended).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    /// Starting, on and waiting read the same whichever registration turned receiving on.
+    @ViewBuilder private var powerState: some View {
+        switch service.power {
+        case .off:
+            Label("이 Mac · 원격 허용 꺼짐", systemImage: "display.and.arrow.down").font(.headline)
+        case .starting:
+            Label("이 Mac · 켜는 중…", systemImage: "hourglass").font(.headline)
+        case .on(let address):
+            Label("이 Mac · 원격 허용 켜짐", systemImage: "display").foregroundStyle(.green).font(.headline)
+            Button("끄기") { service.turnOff() }
+                .accessibilityIdentifier(ScreenReducingControl.statusOff)
+            Text(service.listeningNetwork.map { "\($0.label) · \(address)" } ?? address).font(.caption).foregroundStyle(.secondary)
+        case .waiting(let waiting):
+            let text = NetworkText(waiting)
+            Label(text.title, systemImage: "wifi.exclamationmark").foregroundStyle(.orange).font(.headline)
+            HStack {
+                if text.canApprove {
+                    Button("이 네트워크 승인 (Touch ID)") { Task { await service.approveCurrentNetwork() } }
+                        .keyboardShortcut(touchIDReturnKey)
+                }
+                Button("끄기") { service.turnOff() }
+                    .accessibilityIdentifier(ScreenReducingControl.statusOff)
+            }
+            Text(text.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     var body: some View {
         ScrollView {
         VStack(alignment: .leading, spacing: 14) {
-            Text("이 Mac 화면 수신 · 커뮤니티 Mac 연결").font(.title3.bold())
+            Text("Mac 연결").font(.title2.bold())
+            if let offer = service.communityAnchorOffer {
+                // Phase 1 C3: only a runtime Screen whose record waits for Screen's own confirmation shows this. It writes
+                // Screen's pin and nothing else; remote allow stays as it is.
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("내 커뮤니티 연결 확인", systemImage: "checkmark.shield").font(.headline)
+                        Text("커뮤니티 \(offer.host) · 확인 코드 \(offer.fingerprint)").font(.callout.monospaced()).textSelection(.enabled)
+                        Text("헬프데스크에 보이는 확인 코드와 같을 때만 누르세요. 원격 허용은 켜지지 않습니다.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Button("내 커뮤니티 연결 확인") { Task { await service.confirmCommunityAnchor() } }
+                            .disabled(service.communityAnchorConfirming)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if let notice = service.communityAnchorNotice {
+                Text(notice).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
-                    switch service.power {
-                    case .off(let reason):
-                        Label("화면 제어 꺼짐", systemImage: "display.and.arrow.down")
-                        if let reason { Text(reason).font(.callout).foregroundStyle(.secondary) }
-                        if service.unifiedReceivingRegistered {
-                            if service.offersTrustedCommunityTurnOn {
-                                Button("기기 신뢰로 화면 수신 켜기") { Task { await service.turnOnFromTrustedCommunity() } }
-                                    .disabled(!service.canTurnOnFromTrustedCommunity)
-                                Text(service.trustedCommunityTurnOnNotice ?? "수신·입력 보류는 유지합니다. 최초 입력 보호 이행과 명시적 보류 해제 때만 이 Mac의 계정 소유자 확인이 필요합니다.").font(.caption)
-                            } else { HardwareButton(title: "커뮤니티 화면 제어 켜기") { click in Task { await service.turnOnFromCommunity(click: click) } } }
-                        } else { Button("켜기 (Touch ID)") { Task { await service.turnOn() } }.keyboardShortcut(touchIDReturnKey) }
-                    case .starting:
-                        Label("켜는 중…", systemImage: "hourglass")
-                    case .on(let address):
-                        Label("화면 제어 켜짐 · \(address)", systemImage: "display").foregroundStyle(.green)
-                        if service.unifiedReceivingRegistered { Text(service.unifiedSafetyNotice).font(.caption).foregroundStyle(.secondary) }
-                        if let network = service.listeningNetwork {
-                            Text("승인된 네트워크: \(network.label)").font(.callout).foregroundStyle(.secondary)
-                        }
-                        Button("끄기") { service.turnOff() }
-                    case .waiting(let waiting):
-                        let text = NetworkText(waiting)
-                        Label(text.title, systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
-                        Text(text.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        HStack {
-                            if text.canApprove {
-                                Button("이 네트워크 승인 (Touch ID)") { Task { await service.approveCurrentNetwork() } }
-                                    .keyboardShortcut(touchIDReturnKey)
-                            }
-                            Button("끄기") { service.turnOff() }
-                        }
-                    }
-                    if let notice=service.inputProtectionNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
-                    if service.needsTrustedInputOwnerConfirmation {
-                        Button("입력 보류 · 계정 소유자 확인…") { Task { await service.confirmTrustedInputOwner() } }
-                        Text("보기는 계속 가능합니다. 생체·Apple Watch 또는 macOS 암호로 OS가 계정 소유자를 확인합니다. 일반 연결마다 다시 묻지 않습니다.").font(.caption)
-                    }
-                    if let session = service.session, session.peerClass == .phone {
-                        Divider()
-                        Text("보는 기기: \(session.deviceName)\(session.canControl ? "" : " (보기만)")")
-                        Button("연결 끊기") { service.disconnect() }
-                        Text("Mac 키보드에서 \(EndSessionHotKey.label)를 눌러도 바로 끊깁니다.").font(.callout).foregroundStyle(.secondary)
-                    } else if service.session == nil, let ended = service.lastEnded {
-                        Text(ended).font(.callout).foregroundStyle(.secondary)
-                    }
+                VStack(alignment: .leading, spacing: 8) { receivingSection }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // 2026-12-21: connecting a phone or tablet is one plainly named button here, above 「고급」, opening the same QR window
+            // as before. The registered devices, their switches and 「등록 해지」 stay in 「고급」 › 「iPhone·iPad 직접 등록 · QR」.
+            GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("휴대폰·태블릿", systemImage: "iphone").font(.headline)
+                    Button("휴대폰·태블릿 연결 (QR)…") { PanelWindows.showRegistration() }
+                        .disabled(!service.isOn || service.session != nil)
+                    Text(CommunityApprovalGuide.phoneConnectCaption(isOn: service.isOn, isWaiting: service.isWaiting, connected: service.session != nil,
+                                                            turnOnAbove: service.unifiedReceivingRegistered))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             GroupBox {
+                ScreenMacConnectionHub(snapshot: .init(notice: service.communityDesktopNotice,
+                    macs: service.communityDesktops.map { .init(id: $0.id, name: $0.name, ready: $0.ready, hint: $0.hint) }),
+                    actions: .init(registration: { Task { await service.openCommunityApprovals() } },
+                                   reload: { Task { await service.prepareCommunityDesktopList() } },
+                                   open: { id in Task { await service.openCommunityDesktop(id) } }))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // Everything a first-time person does not need, folded once (it was five separate folded rows).
+            DisclosureGroup("고급") {
+            VStack(alignment: .leading, spacing: 10) {
+            DisclosureGroup("iPhone·iPad 직접 등록 · QR") {
                 VStack(alignment: .leading, spacing: 8) {
-                    let usable = service.devices.filter { !$0.isExpired() }.count
-                    Text("등록된 기기 \(usable)대 · 현재 연결 \(service.session?.peerClass == .phone ? 1 : 0)대")
-                    Button("기기 등록…") { PanelWindows.showRegistration() }
+                    Text("이 Mac에 QR로 등록한 모바일 \(service.devices.count)대 · 현재 연결 \(service.session?.peerClass == .phone ? 1 : 0)대")
+                    if !service.unifiedReceivingRegistered, case .off = service.power {
+                        Button("직접 등록으로 켜기 (Touch ID)") { Task { await service.turnOn() } }.keyboardShortcut(touchIDReturnKey)
+                    }
+                    Button("이 Mac의 QR 열기…") { PanelWindows.showRegistration() }
                         .disabled(!service.isOn || service.session != nil)
+                    if service.offersCommunityInvite {
+                        Button("iPhone 커뮤니티 연결 확인 · QR…") { PanelWindows.showRegistration(community: true) }
+                            .disabled(!service.isOn || service.session != nil)
+                    }
                     Text(service.isOn ? "기기마다 한 번, 이 Mac 앞에서 QR을 찍고 Touch ID로 승인합니다."
                          : service.isWaiting ? "기기 등록은 Mac 화면 제어를 켠 뒤에 합니다."
                          : "기기 등록은 화면 제어를 켠 뒤에 합니다.")
@@ -424,8 +552,6 @@ struct StatusPanel: View {
                                         }
                                         if service.session?.deviceID == device.id {
                                             Text("현재 연결 중").font(.caption).foregroundStyle(.green)
-                                        } else if device.isExpired() {
-                                            Text("등록 만료됨").font(.caption).foregroundStyle(.secondary)
                                         }
                                     }
                                     Spacer()
@@ -433,7 +559,7 @@ struct StatusPanel: View {
                                         Button("이름 변경") { renaming = device.id; newName = device.displayName; renameProblem = nil }
                                             .accessibilityLabel("\(device.displayName) 이름 변경")
                                     }
-                                    Button(device.isExpired() ? "목록에서 지우기" : "등록 해지", role: .destructive) {
+                                    Button("등록 해지", role: .destructive) {
                                         service.revoke(device)
                                     }
                                     .accessibilityLabel("\(device.displayName) 등록 해지")
@@ -457,8 +583,14 @@ struct StatusPanel: View {
                                     Text("마지막 연결 \(last.formatted(date: .abbreviated, time: .shortened))")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
+                                WorkroomSwitchRow(service: service, device: device)
                             }
                             .padding(.vertical, 4)
+                        }
+                        Text(ScreenWorkroomText.switchCaption)
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if let notice = service.workroomNotice {
+                            Text(notice).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                         }
                         Text("iPad 목록에서 지운 기기도 Mac 등록은 남습니다. 쓰지 않는 등록을 여기서 해지하면 다시 연결할 수 없습니다. 현재 연결 중인 기기를 해지하면 즉시 끊깁니다.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -466,19 +598,7 @@ struct StatusPanel: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            GroupBox("커뮤니티의 다른 Mac") {
-                VStack(alignment:.leading,spacing:8) {
-                    Text(service.communityDesktopNotice).font(.caption)
-                    Button("커뮤니티 Mac 목록 불러오기"){Task{await service.prepareCommunityDesktopList()}}
-                    Button("커뮤니티 등록·기능·위임 관리…"){Task{await service.openCommunityApprovals()}}
-                    ForEach(service.communityDesktops) {target in
-                        if target.ready {Button("\(target.name) 데스크톱 열기"){Task{await service.openCommunityDesktop(target.id)}}}
-                        else {Text("\(target.name) · 양쪽 기기 신뢰·화면 기능 승인을 확인해 주세요.").font(.caption)}
-                    }
-                    Text("Mac은 커뮤니티에서 한 번 등록·기능 승인하면 목록을 함께 씁니다. iPhone·iPad QR 등록은 각 대상 Mac에서 진행합니다.").font(.caption)
-                }.frame(maxWidth:.infinity,alignment:.leading)
-            }
-            GroupBox("이 Mac의 입력 보류 해제 위임") {
+            DisclosureGroup("이 Mac의 입력 보류 해제 위임") {
                 VStack(alignment:.leading,spacing:8) {
                     Text(service.ownerDelegationNotice).font(.caption)
                     Text("최초 기능 계획에 별도 선택하면 같은 관리 승인 한 번으로 준비합니다. 실제 해제는 다른 현재 승인 Mac의 요청별 생체 확인이며 대상 OS 인증을 대신하지 않습니다.").font(.caption)
@@ -486,8 +606,8 @@ struct StatusPanel: View {
                     Button("이 Mac의 위임 끄기"){Task{await service.disableOwnerDelegation()}}
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
-            DisclosureGroup("고급 · 이전 직접 등록 관리") {ControllerStatusSection(service: service)}
-            GroupBox {
+            DisclosureGroup("이전 직접 등록 관리") {ControllerStatusSection(service: service)}
+            DisclosureGroup("모바일 직접 연결 · 중계 설정") {
                 VStack(alignment: .leading, spacing: 8) {
                     // One listener (TCP 52741) serves both: near-field directly, and Cloudflare's private tunnel from outside.
                     Text("연결 — 근거리·인터넷(Cloudflare)").font(.headline)
@@ -524,7 +644,7 @@ struct StatusPanel: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            GroupBox {
+            DisclosureGroup("화면 공유 권한 · 자동 열기") {
                 VStack(alignment: .leading, spacing: 8) {
                     let _ = permissions
                     if ScreenRecordingPermission.current == .granted {
@@ -557,17 +677,24 @@ struct StatusPanel: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            }
+            .padding(.top, 6)
+            }
             if let problem = service.problem { Text(problem).font(.callout).foregroundStyle(.red) }
-            Text("아이폰·아이패드: AgentsToZ 앱 홈의 「Mac 화면」에서 이 Mac을 누르고 Touch ID 또는 Face ID로 승인합니다. 이 창을 닫아도 메뉴 막대의 화면 아이콘에서 계속 쓸 수 있습니다.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("메뉴 막대의 화면 아이콘에서 언제든 다시 열고 끌 수 있습니다.")
+                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(20)
         }
-        .frame(width: 440, height: 660)
+        .frame(width: 520, height: 740)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             permissions += 1
             service.publishStatus()
+            // The Mac list below catches up when the window comes to the front, stale-OK only (2026-11-09).
+            Task { await service.refreshCommunityDesktopsIfStale() }
         }
+        // The list is what this window is for: fetch it once when it opens empty (the Viewer stays in the background).
+        .task { if service.communityDesktops.isEmpty { await service.prepareCommunityDesktopList() } }
     }
 }
 
@@ -581,12 +708,18 @@ struct RegistrationPanel: View {
             case .showing(let invite, let until):
                 // Wrapped, never cut: the window takes its height from this view, and a Text without a fixed vertical
                 // size was laid out on one line and ended in 「…」 (2026-11-01).
-                Text("iPhone·iPad 카메라나 AgentsToZ 앱 홈의 「Mac 화면 등록 · QR 스캔」으로 이 QR을 찍으세요.")
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                Text("카메라에 「사용 가능한 데이터가 없음」이 뜨면 iPhone·iPad의 AgentsToZ 앱을 업데이트하거나 앱 안의 스캐너로 찍으세요.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                if let image = Self.qrImage(invite.text) {
+                if service.communityInvite == nil {
+                    Text("iPhone·iPad 카메라나 AgentsToZ 앱 홈의 「QR 스캔」으로 이 QR을 찍으세요.")
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    Text("카메라에 「사용 가능한 데이터가 없음」이 뜨면 iPhone·iPad의 AgentsToZ 앱을 업데이트하거나 앱 안의 스캐너로 찍으세요.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("iPhone에서 이 Mac의 승인된 인터넷 워크룸을 여세요. 「내 커뮤니티 등록 → 커뮤니티 등록 QR 스캔」에서 이 QR을 찍으세요.")
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
+                communityDetails
+                if let image = Self.qrImage(service.communityInvite?.text ?? invite.text) {
                     Image(nsImage: image).interpolation(.none).resizable().frame(width: 260, height: 260)
                 }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -599,6 +732,20 @@ struct RegistrationPanel: View {
                 Text(sas.prefix(3) + " " + sas.suffix(3)).font(.system(size: 44, weight: .semibold, design: .monospaced))
                 Text("기기 화면의 숫자와 같을 때만 승인하세요. 다르면 거절하세요.")
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                if service.communityInvite != nil {
+                    communityDetails
+                    Text("이 확인은 iPhone에 커뮤니티의 주소와 확인 키를 전달합니다.").font(.callout)
+                } else {
+                    Label(ScreenWorkroomText.approvalLine, systemImage: "terminal")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if service.communityEntered {
+                        // On by default (2026-11-08): the QR phone becomes this Mac's safety watch for Cloudflare connections.
+                        // A build without a phone-alert relay does not promise the watch it cannot give.
+                        Label(CommunityApprovalGuide.qrApprovalLine(phoneWatchAvailable: service.phoneWatchAvailable),
+                              systemImage: service.phoneWatchAvailable ? "bell.badge" : "bell.slash")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 HStack {
                     Button("거절", role: .destructive) { Task { await service.refusePending() } }
                     Button("승인 (Touch ID)") { Task { await service.approvePending() } }.keyboardShortcut(.defaultAction)
@@ -623,6 +770,14 @@ struct RegistrationPanel: View {
         .frame(width: 380)
     }
 
+    @ViewBuilder private var communityDetails: some View {
+        if let anchor = service.proposedCommunity {
+            Text(anchor.origin).font(.headline)
+            Text(ScreenCommunityTrustAnchor.fingerprint(digest: ScreenCommunityTrustAnchor.digest(anchor)) ?? "")
+                .font(.system(.callout, design: .monospaced))
+        }
+    }
+
     /// The QR as crisp pixels; shown on this screen only.
     static func qrImage(_ text: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()
@@ -631,6 +786,33 @@ struct RegistrationPanel: View {
         guard let output = filter.outputImage,
               let cgImage = CIContext().createCGImage(output, from: output.extent) else { return nil }
         return NSImage(cgImage: cgImage, size: output.extent.size)
+    }
+}
+/// 「워크룸에도 쓰기」 for one registered phone (docs/claude/screen-workroom.md, decision 2). On by default. 끄기 asks nothing
+/// and ends every Workroom session of this Mac; 다시 켜기 is a `HardwareButton`, so the service hears whether a person at this
+/// Mac clicked it, and then asks for Touch ID or a paired Watch (never the password).
+struct WorkroomSwitchRow: View {
+    let service: ScreenService
+    let device: RegisteredDevice
+
+    var body: some View {
+        let enabled = service.workroomEnabled(device)
+        HStack(alignment: .firstTextBaseline) {
+            Text("\(ScreenWorkroomText.switchTitle): \(enabled == true ? ScreenWorkroomText.on : enabled == false ? ScreenWorkroomText.off : ScreenWorkroomText.unknown)")
+                .font(.caption).foregroundStyle(enabled == true ? Color.primary : Color.secondary)
+            Spacer()
+            if enabled == false {
+                HardwareButton(title: ScreenWorkroomText.turnOn) { click in
+                    Task { await service.enableWorkroom(device, click: click) }
+                }
+                .fixedSize()
+                .accessibilityLabel("\(device.displayName) \(ScreenWorkroomText.switchTitle) \(ScreenWorkroomText.turnOn)")
+            } else {
+                Button(ScreenWorkroomText.turnOff) { service.disableWorkroom(device) }
+                    .accessibilityLabel("\(device.displayName) \(ScreenWorkroomText.switchTitle) \(ScreenWorkroomText.turnOff)")
+                    .accessibilityIdentifier(ScreenReducingControl.workroomOff(deviceID: device.id))
+            }
+        }
     }
 }
 #endif

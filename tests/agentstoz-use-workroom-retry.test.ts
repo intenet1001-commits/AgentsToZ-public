@@ -39,7 +39,10 @@ printf 'LAST-WORDS\\n'
 let f: Awaited<ReturnType<typeof fixture>>;
 beforeAll(async () => { f = await fixture(); }, 60_000);
 afterAll(async () => {
-  f?.child.kill(); await f?.child.exited;
+  // A server with an open terminal can outlive SIGTERM. Past this hook's own limit it would be left running.
+  f?.child.kill();
+  await Promise.race([f?.child.exited, Bun.sleep(20_000)]);
+  f?.child.kill('SIGKILL'); await f?.child.exited;
   if (f) rmSync(f.home, {recursive: true, force: true});
 }, 30_000); // The API's graceful shutdown with many PTYs can take longer than the 5 s hook default.
 

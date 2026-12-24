@@ -70,7 +70,7 @@ export function MethodologyOverview({ repositoryUrl }: { repositoryUrl: string }
             <h3 className="mt-4 text-2xl font-bold">내 기기들이 모이는 작은 업무 커뮤니티</h3>
             <p className="mt-4 text-sm leading-7 text-zinc-400">집의 Mac과 사무실의 Mac을 승인해 연결하면 기기별 채널에서 프로젝트를 골라 일을 맡길 수 있습니다. 공개 SNS가 아니라, 같은 운영 프로필에 참여한 기기들의 업무 공간입니다.</p>
             <div className="mt-5 rounded-xl border border-zinc-700 bg-zinc-950/50 p-4 text-sm leading-7 text-zinc-300"><p><span className="text-teal-300">#사무실Mac</span> <ArrowRight aria-hidden="true" className="mx-1 inline h-4 w-4" /> 실행할 기기</p><p><span className="text-sky-300">@홈페이지</span> <ArrowRight aria-hidden="true" className="mx-1 inline h-4 w-4" /> 실제 일할 프로젝트</p><p className="mt-2">한 업무에 여러 프로젝트를 선택하면 각자의 워크룸에서 처리하고 질문·결과를 같은 스레드로 모읍니다.</p></div>
-            <p className="mt-4 text-sm leading-7 text-zinc-400">일반 단톡방 대화는 AI에게 자동 전달되지 않습니다. 업무 대상을 선택해 명시적으로 맡겨야 실행됩니다. 기기·프로젝트별 허용 범위도 그대로 적용됩니다.</p>
+            <p className="mt-4 text-sm leading-7 text-zinc-400">「아젠투지 대화」에 남긴 글은 AI에게 자동 전달되지 않습니다. 업무 대상을 선택해 명시적으로 맡겨야 실행됩니다. 기기·프로젝트별 허용 범위도 그대로 적용됩니다.</p>
           </article>
           <article className="rounded-3xl border border-zinc-800 bg-[var(--bg-card)] p-5 sm:p-8">
             <Smartphone aria-hidden="true" className="h-7 w-7 text-sky-300" />

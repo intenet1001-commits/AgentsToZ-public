@@ -167,7 +167,9 @@ public typealias LocalInputProbe = @Sendable (LocalInputKind) -> Double?
 /// A passive native monitor excludes this session's explicitly tagged events. It retains no typed text.
 /// Unavailable observation and a held physical key/button both keep remote input paused.
 public enum ScreenInputAvailability: UInt8, CaseIterable, Sendable {
-    case ready = 0, permissionsRequired, secureInput, monitorUnavailable, localActivity
+    case ready = 0, permissionsRequired, secureInput, monitorUnavailable
+    /// Local input has priority until the monitor's quiet window ends, including at startup and after resync.
+    case localActivity
     /// Version 5: the Mac controller's registration grants viewing only; the Mac drops its input. An older session hears
     /// `permissionsRequired`, as before.
     ///

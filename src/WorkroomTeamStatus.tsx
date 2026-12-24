@@ -3,10 +3,10 @@ import {ChevronDown,ChevronUp,RefreshCw,Users,X} from 'lucide-react';
 import {requestWorkroomTeamPanel,requestWorkroomTeamPanelAction,requestWorkroomTeamMemberBrief} from './aiTerminalClient';
 import type {TeamPanelAction} from './workroomTeamPanelActions';
 import {teamMemberAwaiting,teamMemberDisplay,type TeamMemberDisplay,type TeamPanelMember,type TeamPanelTeam} from './workroomTeamPanel';
-import {workroomTeamSurfaceCopy} from './workroomTeamSurfaceCopy';
+import {workroomTeamLocalInputCopy,workroomTeamSurfaceCopy} from './workroomTeamSurfaceCopy';
 import {TEAM_AGENT_LABEL,teamEffortSupported} from './workroomTeamInstruction';
 import {TEAM_SURFACE_NAME,type TeamLaunchSurface} from './teamLaunchOptions';
-import {teamEffortIsRequest} from './teamEffortCatalog';
+import {teamEffortDefaultLabel,teamEffortIsRequest} from './teamEffortCatalog';
 import type {WorkroomEffortLevel} from './workroomEffortPolicy';
 import {workroomTeamCopy,workroomTeamStatusCopy} from './i18n';
 import {useAppLanguage} from './useAppLanguage';
@@ -21,7 +21,7 @@ const copy_brief_label=(copied:string,team:TeamPanelTeam,member:TeamPanelMember,
   const key=team.id+'/'+member.id;
   return copied===key?copy.copyBriefDone:copied===key+':failed'?copy.copyBriefFailedShort:copy.copyBrief;
 };
-const APP_PRODUCT={codex:'Codex',claude:'Claude',hermes:'Hermes',agy:'Antigravity'} as const;
+const APP_PRODUCT:Partial<Record<string,string>>={codex:'Codex',claude:'Claude',hermes:'Hermes',agy:'Antigravity'};
 type ActionError={operation:TeamPanelAction['operation'];message:string};
 const selectBrief=(node:HTMLTextAreaElement|null)=>{if(node){node.focus();node.select();node.setSelectionRange(0,node.value.length);}};
 const shapeOf=(teams:TeamPanelTeam[])=>teams.map(team=>team.id+':'+team.state+':'+team.members.map(member=>member.id+'='+teamMemberDisplay(member)+'@'+(member.report?.at??'')).join(',')).join('|');
@@ -116,7 +116,9 @@ export function WorkroomTeamStatus({sessionId,visible,openable,onOpen,onConfirm,
   const stateLabel:Record<TeamMemberDisplay,string>={starting:copy.stateStarting,working:copy.stateWorking,reported:copy.stateReported,blocked:copy.stateBlocked,failed:copy.stateFailed,unknown:copy.stateUnknown,closed:copy.stateClosed,ended:copy.stateEnded,
     'awaiting-connection':surfaceCopy.stateAwaitingConnection,'awaiting-manual-join':surfaceCopy.stateAwaitingManualJoin,'awaiting-ack':surfaceCopy.stateAwaitingAck};
   const deliveryLabel=(member:TeamPanelMember)=>member.delivery==='verified'?surfaceCopy.deliveryVerified:member.delivery==='manual'?surfaceCopy.deliveryManual
-    :member.delivery==='unknown'?surfaceCopy.deliveryUnknown:member.delivery==='not-sent'?surfaceCopy.deliveryNotSent:'';
+    :member.delivery==='unknown'?surfaceCopy.deliveryUnknown
+    // A member outside the Workroom whose brief never arrived waits on a person: say 「직접 보내기 필요」, not just 「not sent」.
+    :member.delivery==='not-sent'?(member.surface&&member.surface!=='internal'&&member.state==='awaiting-manual-join'?surfaceCopy.deliveryManualSend:surfaceCopy.deliveryNotSent):'';
   // Explicit local copy includes the exact member checkout and shared team rules; no credentials or launch environment.
   const copyBrief=async(team:TeamPanelTeam,member:TeamPanelMember)=>{
     const key=team.id+'/'+member.id;
@@ -127,7 +129,7 @@ export function WorkroomTeamStatus({sessionId,visible,openable,onOpen,onConfirm,
     catch(cause){if(epoch===actionEpoch.current){if(brief!==undefined){setBriefFallback({key,text:brief});setCopied(key+':failed');}else setActionErrors(current=>({...current,[key]:{operation:'copy-brief',message:cause instanceof Error?cause.message:String(cause)}}));}}
   };
   const surfaceLabel=(surface:TeamLaunchSurface,member:TeamPanelMember)=>surface==='internal'?teamCopy.surfaceWorkroom:surface==='orca-floating'?`Orca · ${teamCopy.surfaceFloating}`
-    :surface==='orca-worktree'?`Orca · ${teamCopy.surfaceSidebar}`:surface==='app'?fill(teamCopy.surfaceApp,{app:APP_PRODUCT[member.agent]}):TEAM_SURFACE_NAME[surface];
+    :surface==='orca-worktree'?`Orca · ${teamCopy.surfaceSidebar}`:surface==='app'?fill(teamCopy.surfaceApp,{app:APP_PRODUCT[member.agent]??member.agent}):TEAM_SURFACE_NAME[surface];
   const launchLabel=(member:TeamPanelMember)=>{
     const options=member.launchOptions??{},off=(option:string)=>fill(surfaceCopy.optionOff,{option});
     return [surfaceLabel(member.surface!,member),...(options.bgMode!==undefined?[options.bgMode?'Claude --bg':off('Claude --bg')]:[]),
@@ -140,9 +142,13 @@ export function WorkroomTeamStatus({sessionId,visible,openable,onOpen,onConfirm,
   // A Workroom start refuses a Claude or Codex pin it cannot apply, so those read as fixed. Claude on Orca (its shell environment
   // is not observed) and Hermes everywhere (its provider adapter may move or drop the level) say it is a request (teamEffortIsRequest).
   const effortText=(member:TeamPanelMember,level:WorkroomEffortLevel)=>`${teamCopy.effort} ${effortLabel[level]}${teamEffortIsRequest(member.agent,member.surface) ? ` · ${teamCopy.effortRequested}` : ''}`;
+  // No pin: the builder's words (teamEffortDefaultLabel). A desktop app member says whether the leader's host hands its
+  // conversation to the desktop effort helper each phase (desktopEffort 'auto', src/teamDesktopEffort.ts) or not 「앱에서 직접」.
+  const unpinnedEffort=(member:TeamPanelMember)=>member.surface==='app'?(member.desktopEffort==='auto'?teamCopy.effortDesktopAuto:teamCopy.effortAppDirect)
+    :teamCopy[teamEffortDefaultLabel(member.agent,member.surface??'internal',member.model,true)];
   // A member that joined from an open session keeps whatever it runs with; the strip does not guess its model.
   const modelLine=(member:TeamPanelMember)=>member.attached?`${TEAM_AGENT_LABEL[member.agent]} · ${copy.attachedModel}`:[TEAM_AGENT_LABEL[member.agent],member.model?(member.provider?`${member.provider}/${member.model}`:member.model):teamCopy.modelPlaceholder,
-    ...(teamEffortSupported(member.agent) && (member.agent !== 'agy' || member.effort)?[member.effort?effortText(member,member.effort):member.surface && member.surface !== 'internal' ? teamCopy.effortDefault : teamCopy.effortAuto]:[])].join(' · ');
+    ...(teamEffortSupported(member.agent) && (member.agent !== 'agy' || member.effort || member.surface === 'app')?[member.effort?effortText(member,member.effort):unpinnedEffort(member)]:[])].join(' · ');
   return <div className="workroom-team-status" data-testid="workroom-team-status">
    {shown.map(team=>{
     const folded=collapsed[team.id]??team.state==='closed',own=team.members.find(member=>member.id===team.memberId);
@@ -203,6 +209,7 @@ export function WorkroomTeamStatus({sessionId,visible,openable,onOpen,onConfirm,
          <button className="workroom-team-status__btn" type="button" disabled={actionBusy} onClick={()=>{clearActionError(key);setReportDraft(null);}}>{surfaceCopy.cancelReport}</button>
         </form>}
         {actionError&&<p className="workroom-team-status__error" role="alert" data-testid="workroom-team-status-action-error">{fill(actionError.operation==='report-member'?surfaceCopy.reportError:actionError.operation==='confirm-member'?surfaceCopy.confirmError:surfaceCopy.briefError,{error:actionError.message})}</p>}
+        {member.awaitingLocalInput&&<p className="workroom-team-status__note" role="status">{workroomTeamLocalInputCopy(lang)}</p>}
         {member.note&&<p className="workroom-team-status__note" data-testid="workroom-team-status-note">{member.note}</p>}
         {member.report&&<p className="workroom-team-status__report" data-status={member.report.status} data-provenance={member.report.provenance} title={member.report.summary}>
          <b>{member.report.status==='done'?copy.reportLabel:copy.blockedLabel}</b>

@@ -32,8 +32,7 @@ describe('provider-neutral hosted remote controller', () => {
       headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
     };
     expect(vite).toContain("remote: 'remote/index.html'");
-    expect(config.rewrites.slice(0, 3)).toEqual([
-      { source: '/setup', destination: '/setup.html' },
+    expect(config.rewrites.slice(0, 2)).toEqual([
       { source: '/remote', destination: '/remote/index.html' },
       { source: '/remote/', destination: '/remote/index.html' },
     ]);
@@ -78,19 +77,32 @@ describe('provider-neutral hosted remote controller', () => {
     );
   });
 
-  test('shows missing-QR guidance before login and handles manual refresh failures', () => {
+  test('reaches missing-QR guidance before the sign-in chain, draws 원격 작업 sign-in first, and handles manual refresh failures', () => {
     const source = rootFile('src/remote-control-portal-main.tsx');
-    expect(source.indexOf(") : missingPairing ? (")).toBeLessThan(
-      source.indexOf(") : authState === 'signed-out' ? ("),
-    );
-    expect(source).toContain('const manualRefresh = async () =>');
+    // The missing-QR guidance is never replaced by the sign-in: with no direct Mac the render chain reaches the guide before
+    // the sign-in screens. Since 2026-12-06 (package E) 원격 작업 draws the sign-in first and the same guide right after it.
+    expect(source.indexOf(") : missingPairing ? (")).toBeGreaterThan(0);
+    expect(source.indexOf(") : missingPairing ? (")).toBeLessThan(source.indexOf(") : signInGate ? ("));
+    // Without a Screen-registered Mac the order is unchanged (sign-in, then the guide). With one, its card comes first: it
+    // opens with Face ID and needs no member sign-in (owner decision 2026-12-07).
+    expect(source).toContain('const noPairingScreen=screenWorkroomGuide?<>{screenWorkroomGuide}{signInGate}</>:<>{signInGate}{viewOnlyGuide}</>;');
+    expect(source).toContain(':<>{signInGate}{viewOnlyGuide}</>;');
+    expect(source).toContain('screenWorkroomGuide?<>{screenWorkroomGuide}{signInGate}</>');
+    const refresh = source.slice(source.indexOf('const manualRefresh = async ('), source.indexOf('const manualRefreshRef='));
+    expect(refresh).toContain('checkConnection = false');
+    expect(refresh).toContain('if (checkConnection) {');
+    expect(refresh.indexOf('controller.refresh({ forceStatus: true })')).toBeGreaterThan(0);
+    expect(refresh.indexOf('controller.refresh({ forceStatus: true })')).toBeLessThan(refresh.indexOf("controller.sendAction('projects.list'"));
     // `reportError` is `setError(userFacingError(...))` plus the machine token,
     // so an unmapped failure no longer collapses into "check your internet"
     // with the real code discarded.
-    expect(source).toContain('reportError(refreshError)');
+    expect(refresh).toContain('reportError(refreshError)');
     expect(source).toContain('onClick={() => void manualRefresh()}');
-    expect(source).toContain("closed: '종료됨'");
-    expect(source).toContain("error: '연결 오류'");
+    // The state words moved with the chip rules to src/remoteConnectionState.ts (2026-12-07); the portal imports them.
+    const chip = rootFile('src/remoteConnectionState.ts');
+    expect(source).toContain("from './remoteConnectionState';");
+    expect(chip).toContain("closed: '종료됨'");
+    expect(chip).toContain("error: '연결 오류'");
     expect(source).not.toContain("status.state === 'online' ? '연결됨' : '보안 연결'");
   });
 
@@ -153,10 +165,10 @@ describe('provider-neutral hosted remote controller', () => {
     expect(api).toContain('error instanceof ClaudeRemoteConversationError');
     expect(api).toContain('spawn: spawnContainedClaudeRemoteControl');
     expect(api).not.toContain('terminateProcessTree: pid => killProcessTree(pid)');
-    expect(api).toContain("process.once('SIGINT', () => {");
-    expect(api).toContain("process.once('SIGTERM', () => {");
+    expect(api).toContain('installLocalApiShutdownSignals({');
+    expect(api).not.toContain("process.once('SIGTERM'");
     expect(api).toContain('remoteClaudeConversationManager.shutdown(),');
-    expect(api).toContain('void shutdownRemoteControlApi(0);');
+    expect(api).toContain("void shutdownRemoteControlApi(0, 'parent exit');");
     expect(api).toContain('throw new RemoteControlError(error.code, error.message, 502)');
   });
 

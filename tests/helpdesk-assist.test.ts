@@ -1,10 +1,11 @@
 import {describe,test,expect,afterEach} from 'bun:test';
 import {mkdtempSync,rmSync,writeFileSync,chmodSync,mkdirSync,readFileSync,existsSync} from 'node:fs';
 import {spawn,spawnSync,type ChildProcess} from 'node:child_process';
+import {PassThrough} from 'node:stream';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {parseAssistRequest,parseAssistIntent,type AssistIntent} from '../src/helpdeskAssistProtocol';
-import {GWS_TARGETS,validateRecipes,assistRecipe,assistAllowed,assistSignInPage,googleProjectFromUrl,ASSIST_SECRET_TEXT} from '../src/helpdeskAssistRecipes';
+import {assistOutcomeText,parseAssistRequest,parseAssistIntent,type AssistIntent,type AssistRun} from '../src/helpdeskAssistProtocol';
+import {GWS_TARGETS,githubSignupHint,validateRecipes,assistRecipe,assistAllowed,assistKnownSignInPage,assistSignInPage,googleProjectFromUrl,ASSIST_SECRET_TEXT} from '../src/helpdeskAssistRecipes';
 import {HelpdeskAssistStore,ASSIST_UNFINISHED_LIMIT} from '../src/helpdeskAssistStore';
 import {plannerPrompt,parsePlannerReply,plannerSupport} from '../src/helpdeskAssistPlanner';
 import {AssistHumanControl,assistReadable,sanitizeObservation,type AssistBrowserDriver,type AssistControl,type AssistDispatch,type AssistElement} from '../src/helpdeskAssistBrowser';
@@ -12,6 +13,7 @@ import {EgoAssistDriver,createEgoRunner,parseEgoSnapshot} from '../src/helpdeskA
 import {OwnedAssistDriver} from '../src/helpdeskAssistOwnedBrowser';
 import {HelpdeskAssistHost,type AssistCheckResult} from '../src/helpdeskAssistHost';
 import {WorkroomBrowserHost} from '../src/workroomBrowserHost';
+import {NativeDevToolsLink} from '../src/workroomNativeDevTools';
 import type {BrowserCdp} from '../src/workroomCdpTransport';
 
 const dirs:string[]=[];afterEach(()=>{for(const d of dirs.splice(0))rmSync(d,{recursive:true,force:true});});
@@ -45,6 +47,10 @@ describe('protocol and recipes',()=>{
   expect(assistAllowed('https://user:pw@console.cloud.google.com/auth/clients/create',allow)).toBe(false);
   expect(assistSignInPage('https://accounts.google.com/v3/signin/identifier?continue=x')).toBe(true);
   expect(assistSignInPage('https://example.test/o/oauth2/auth?client_id=1')).toBe(true);
+  expect(assistKnownSignInPage('https://example.test/o/oauth2/auth?client_id=1')).toBe(false);
+  expect(assistKnownSignInPage('https://accounts.google.com.example.test/v3/signin')).toBe(false);
+  expect(assistKnownSignInPage('http://accounts.google.com/v3/signin')).toBe(false);
+  expect(assistKnownSignInPage('https://accounts.google.com/v3/signin')).toBe(true);
   expect(googleProjectFromUrl(CONSOLE+'/home/dashboard?project=my-project-123&authuser=0')).toBe('my-project-123');
   expect(googleProjectFromUrl(CONSOLE+'/home/dashboard?project=Bad%20Id')).toBeNull();
   expect(ASSIST_SECRET_TEXT.test('GOCSPX-abc')).toBe(true);
@@ -80,8 +86,9 @@ describe('planner',()=>{
   expect(parsePlannerReply('```json\n{"choice":"none","reason":"unclear"}\n```',2).choice).toBeNull();
   for(const bad of ['{"choice":3}','{"choice":1,"url":"x"}','click @1','{"choice":"@1"}'])expect(()=>parsePlannerReply(bad,2)).toThrow();
  });
- test('Codex is not used as a tool-free helper; Claude needs a ready CLI',()=>{
-  expect(plannerSupport('codex','ready').supported).toBe(false);
+ test('both helpers require verified readiness',()=>{
+  expect(plannerSupport('codex','ready').supported).toBe(true);
+  expect(plannerSupport('codex','unknown').supported).toBe(false);
   expect(plannerSupport('claude','signed-out').supported).toBe(false);
   expect(plannerSupport('claude','ready').supported).toBe(true);
   expect(plannerSupport('none','missing').supported).toBe(true);
@@ -117,9 +124,9 @@ describe('ego driver',()=>{
  const alive=(pid:number)=>{for(let i=0;i<40;i++){try{process.kill(pid,0);}catch{return false;}Bun.sleepSync(25);}return true;};
  // A fresh executable's first launch can take a moment on macOS (policy check), so the descendant sleeps far longer
  // than any bound here: waiting for it would take 20 s, the fix takes timeout + grace.
+ const quote=(value:string)=>"'"+value.replaceAll("'","'\\''")+"'";
  const descendant=(dir:string,tail:string)=>{
   const file=join(dir,'ego-browser'),marker=join(dir,'child.pid');
-  const quote=(value:string)=>"'"+value.replaceAll("'","'\\''")+"'";
   writeFileSync(file,`#!/bin/sh\n/bin/sleep 20 &\ndescendant=$!\nprintf '{"leader":%s,"descendant":%s}\\n' "$$" "$descendant" > ${quote(marker+'.tmp')}\n/bin/mv ${quote(marker+'.tmp')} ${quote(marker)}\n${tail}\n`);chmodSync(file,0o755);
   const read=()=>{
    const value=JSON.parse(readFileSync(marker,'utf8')) as {leader:number;descendant:number};
@@ -163,10 +170,31 @@ describe('ego driver',()=>{
   // The command itself printed its result and exited; its background child still held stdout.
   const c=temp(),cChild=descendant(c,'echo \'ATZ_RESULT {"ok":true}\'\nexit 0');
   t=Date.now();r=await createEgoRunner({searchPaths:[c],graceMs:100})('ended',15_000);expect(r.code).toBe(0);expect(r.stdout).toContain('ATZ_RESULT {"ok":true}');expect(Date.now()-t).toBeLessThan(8000);expect(alive(cChild.pid())).toBe(false);
-  // Overflow while a descendant writes as well.
-  const d=temp(),file=join(d,'ego-browser');writeFileSync(file,`#!/bin/sh\n(while :; do echo child; done; /bin/sleep 20) &\necho $! > ${join(d,'child.pid')}\nwhile :; do echo parent; done\n`);chmodSync(file,0o755);
-  t=Date.now();r=await createEgoRunner({searchPaths:[d],cap:4096,graceMs:100})('big',15_000);expect(r.code).toBe(-1);expect(r.stdout.length).toBeLessThan(5000);expect(Date.now()-t).toBeLessThan(8000);
-  await appeared(join(d,'child.pid'));expect(alive(Number(readFileSync(join(d,'child.pid'),'utf8').trim()))).toBe(false);
+  // Publish the writer's PID before it can overflow the pipe and stop the group.
+  const d=temp(),file=join(d,'ego-browser'),marker=join(d,'child.pid'),start=join(d,'write-output');
+  const waitForStart=`while [ ! -f ${quote(start)} ]; do /bin/sleep 0.01; done`;
+  writeFileSync(file,`#!/bin/sh\n(${waitForStart}; while :; do echo child; done) &\nprintf '%s\\n' "$!" > ${quote(marker+'.tmp')}\n/bin/mv ${quote(marker+'.tmp')} ${quote(marker)}\nwait\n`);
+  chmodSync(file,0o755);
+
+  const overflowAbort=new AbortController();
+  t=Date.now();
+  const overflow=createEgoRunner({searchPaths:[d],cap:4096,graceMs:100})('big',15_000,overflowAbort.signal);
+  try {
+   await appeared(marker);
+   const writer=Number(readFileSync(marker,'utf8').trim());
+   expect(positivePid(writer)).toBe(true);
+   process.kill(writer,0);
+   writeFileSync(start,'');
+   r=await overflow;
+   expect(r.code).toBe(-1);
+   expect(r.stdout.startsWith('child\n')).toBe(true);
+   expect(r.stdout.length).toBe(4096);
+   expect(Date.now()-t).toBeLessThan(8000);
+   expect(alive(writer)).toBe(false);
+  } finally {
+   overflowAbort.abort();
+   await overflow;
+  }
  },35_000); // Existing 30s body budget plus the bounded 5s fixture preparation; runtime deadlines above are unchanged.
 });
 
@@ -180,10 +208,22 @@ class Cdp implements BrowserCdp{
  onEvent(fn:(m:string,p:any,s?:string)=>void){this.events.add(fn);return()=>{this.events.delete(fn);};}onClose(){}close(){}
 }
 describe('built-in browser driver',()=>{
+ test('availability requires an open native bridge from the installed app',async()=>{
+  const runningSession=()=>null;
+  const ordinaryInstall=new OwnedAssistDriver(new WorkroomBrowserHost({runningSession}));
+  expect(await ordinaryInstall.ready()).toMatchObject({available:false});
+
+  const stream=new PassThrough();
+  const native=new NativeDevToolsLink(stream);
+  const embeddedInstall=new OwnedAssistDriver(new WorkroomBrowserHost({runningSession,native}));
+  expect(await embeddedInstall.ready()).toEqual({available:true});
+  stream.emit('end');
+  expect(await embeddedInstall.ready()).toMatchObject({available:false});
+ });
  const allow=[{origin:CONSOLE,path:/^\/auth\/clients\/create$/}];
  const fakeHost=()=>{
   const state:any={owner:'human',epoch:1,connection:'connected',targetId:'run-00000001',url:CONSOLE+'/auth/clients/create',inputs:0,verified:true,observationId:null,receipts:{}};const n={resume:0,clicks:0};
-  const host:any={trustedWorkspace:()=>'space',trustedState:()=>state,
+  const host:any={trustedWorkspace:()=>'space',trustedState:()=>state,dismissAssistPointer:()=>{},
    async perform(r:any){if(r.operation==='resume'){n.resume++;state.owner='agent';state.observationId='obs-'+n.resume;return {success:true};}if(r.operation==='grant')return {success:true,grant:'a'.repeat(64)};if(r.operation==='take'){state.owner='human';state.epoch++;}return {success:true};},
    async agent(r:any){if(r.operation==='observe')return {success:true,workspace:{epoch:state.epoch,observation:{id:state.observationId,title:'T',text:'',elements:[{selector:'#same',role:'button',name:'Application type'}]}}};if(r.operation==='click'){n.clicks++;state.receipts[r.requestId]='completed';return {success:true};}throw Error('unexpected');}};
   return {host,state,n};
@@ -229,17 +269,18 @@ class Driver implements AssistBrowserDriver{
  async click(ref:string){this.calls.push('click '+ref);if(this.hold)await this.hold;return {state:this.next};}
  async fill(ref:string,_l:string,value:string){this.calls.push(`fill ${ref} ${value}`);return {state:this.next};}
  async reviewed(id:string){this.calls.push('reviewed');}async settle(){return this.control;}
- async handOff(){this.calls.push('handoff');}async takeBack(){return 'agent' as const;}async finish(){this.calls.push('finish');}
+ async handOff(point?:{ref:string}){this.calls.push('handoff');if(point)this.calls.push('point '+point.ref);}async takeBack(){return 'agent' as const;}async finish(){this.calls.push('finish');}
 }
-function setup(o:{verify?:(id:string)=>Promise<AssistCheckResult>;planner?:(p:string)=>Promise<string>;now?:()=>number;dir?:string;pid?:number;driver?:Driver}={}){
+function setup(o:{verify?:(id:string)=>Promise<AssistCheckResult>;planner?:(p:string)=>Promise<string>;codex?:(p:string)=>Promise<string>;now?:()=>number;dir?:string;pid?:number;driver?:Driver}={}){
  const dir=o.dir??temp(),driver=o.driver??new Driver(),verified:string[]=[],prompts:string[]=[];
  const host=new HelpdeskAssistHost({store:new HelpdeskAssistStore(dir),drivers:{ego:()=>driver,agentstoz:()=>driver},platform:'darwin',now:o.now,pid:o.pid??4242,alive:()=>false,
   verify:async(id)=>{verified.push(id);return o.verify?o.verify(id):{state:'unknown'};},
-  planner:{claudeState:async()=>'ready',claude:async p=>{prompts.push(p);return o.planner?o.planner(p):'{"choice":"none","reason":"x"}';}}});
+  planner:{claudeState:async()=>'ready',claude:async p=>{prompts.push(p);return o.planner?o.planner(p):'{"choice":"none","reason":"x"}';},
+   ...(o.codex?{codexState:async()=> 'ready' as const,codex:async p=>{prompts.push(p);return o.codex!(p);}}:{})}});
  let rev=0,runId='';
  const call=async(op:string,extra:Record<string,unknown>={})=>{const v=await host.handle({operation:op,runId,expectedRevision:rev,...extra});rev=v.revision;return v.run!;};
  const prepare=async(intent=gws())=>{const v=await host.handle({operation:'assist-prepare',requestId:'request-'+Math.random().toString(36).slice(2,12),intent});runId=v.run!.id;rev=v.revision;return v.run!;};
- const start=(decisions:Record<string,unknown>={project:{mode:'existing',id:'my-project-123'},appName:'My App',audience:'external'},ai='none')=>call('assist-start',{browser:'ego',ai,scopeConfirmed:true,decisions});
+ const start=(decisions:Record<string,unknown>={project:{mode:'existing',id:'my-project-123'},appName:'My App',audience:'external'},ai='none',browser='ego')=>call('assist-start',{browser,ai,scopeConfirmed:true,decisions});
  /** Advances to the given step id, answering each browser step's page from `pages`. */
  const to=async(step:string)=>{for(let i=0;i<30;i++){const v=await host.handle({operation:'assist-status',runId});rev=v.revision;if(v.run!.step===step)return v.run!;await call('assist-advance');}throw Error('never reached '+step);};
  return {host,driver,verified,prompts,call,prepare,start,to,dir,get rev(){return rev;},set rev(v){rev=v;},get runId(){return runId;}};
@@ -251,6 +292,131 @@ class HeldDriver extends Driver{
  override async location(){if(this.held)throw new AssistHumanControl();this.calls.push('location');return this.url;}
 }
 describe('assist host',()=>{
+ test('Cloudflare hands off both official pages before observing them and leaves the connection unverified',async()=>{
+  const t=setup({driver:new HeldDriver()});
+  try{
+   await t.prepare({service:'cloudflare',goal:'connect',stage:'screen',scope:{kind:'first-setup'},origin:'helpdesk-services'});
+   await t.start({},'claude');
+   await t.call('assist-advance');
+   expect(t.driver.url).toBe('https://dash.cloudflare.com/sign-up');
+   t.driver.url='https://accounts.google.com/v3/signin';
+   let run=await t.call('assist-advance');
+   expect(run.waiting?.reason).toBe('unverified-page');
+   await expect(t.call('assist-human-done')).rejects.toThrow('현재 화면 다시 확인');
+   await t.call('assist-resume');
+   t.driver.url='https://dash.cloudflare.com/sign-up';
+   run=await t.call('assist-advance');
+   expect(run.waiting?.reason).toBe('sign-in');
+   await t.call('assist-human-done');
+   await t.call('assist-advance');
+   expect(t.driver.url).toBe('https://one.dash.cloudflare.com/');
+   t.driver.url='https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/one/overview';
+   run=await t.call('assist-advance');
+   expect(run.waiting?.reason).toBe('policy');
+   expect(run.waiting?.note).toContain('결제정보');
+   await t.call('assist-human-done');
+   run=await t.call('assist-advance');
+   expect(assistOutcomeText(run)).toBe('안내를 마쳤습니다 · 실제 연결은 확인하지 않았습니다');
+   expect(t.driver.calls.filter(call=>/^(observe|click |fill )/.test(call))).toEqual([]);
+   expect(t.prompts).toEqual([]);
+   expect(t.verified).toEqual([]);
+  }finally{t.host.shutdown();}
+ });
+ test('Codex guides a renamed API control live, waits for the user, and verifies the resulting page',async()=>{
+  const t=setup({codex:async()=> '{"choice":1}'});
+  try{
+   await t.prepare();
+   await t.start(undefined,'codex');
+   await t.to('api');
+   await t.call('assist-advance');
+   t.driver.elements=[el('@changed','button','Activate service'),el('@excluded','button','Approve billing'),el('@email','button',EMAIL)];
+   let r=await t.call('assist-advance');
+   for(let i=0;i<4&&r.state==='assisting';i++)r=await t.call('assist-advance');
+   expect(r.waiting?.clickGuide).toContain('Activate service');
+   expect(t.prompts).toHaveLength(1);
+   expect(t.prompts[0]).toContain('Enable the Drive API');
+   expect(t.prompts[0]).not.toContain(EMAIL);
+   expect(t.prompts[0]).not.toContain('Approve billing');
+   expect(t.driver.calls).not.toContain('click @changed');
+   expect(t.driver.calls).toContain('point @changed');
+   expect((await t.call('assist-human-done')).step).toBe('api');
+   t.driver.elements=[el('@manage','button','Manage')];
+   r=await t.call('assist-advance');
+   expect(r.step).toBe('branding');
+   expect(r.checks.find(c=>c.id==='console')?.state).toBe('ok');
+  }finally{t.host.shutdown();}
+ });
+ test('a renamed button that vanished during AI guidance is never shown as a current target',async()=>{
+  const driver=new Driver(),t=setup({driver,planner:async()=>{
+   driver.elements=[el('@2','button','Settings')];
+   return '{"choice":1}';
+  }});
+  try{
+   await t.prepare();
+   await t.start(undefined,'claude');
+   await t.to('api');
+   await t.call('assist-advance');
+   driver.elements=[el('@1','button','Activate service')];
+   let r=await t.call('assist-advance');
+   for(let i=0;i<4&&r.state==='assisting';i++)r=await t.call('assist-advance');
+   expect(r.waiting?.reason).toBe('unexpected-page');
+   expect(r.waiting?.clickGuide).toBeUndefined();
+   expect(driver.calls.some(c=>c.startsWith('click '))).toBe(false);
+  }finally{t.host.shutdown();}
+ });
+ test('project creation dispatches only for the reviewed button and a fresh explicit approval',async()=>{
+  const t=setup();
+  try{
+   await t.prepare();
+   await t.start({project:{mode:'new',name:'My Project'},appName:'My App'},'none','agentstoz');
+   await t.to('project');
+   await t.call('assist-advance');
+   t.driver.elements=[el('@1','textbox','Project name'),el('@2','button','Create')];
+   await t.call('assist-advance');
+   const waiting=await t.call('assist-advance');
+   expect(waiting.waiting?.reason).toBe('approval');
+   await expect(t.call('assist-advance')).rejects.toThrow();
+   expect(t.driver.calls).not.toContain('click @2');
+   await t.call('assist-approve-action');
+   await expect(t.call('assist-approve-action')).rejects.toThrow();
+   expect(t.driver.calls.filter(c=>c==='click @2')).toHaveLength(1);
+   expect((await t.call('assist-human-done')).links.projectId).toBeUndefined();
+   t.driver.url=CONSOLE+'/home/dashboard?project=my-project-424242';
+   expect((await t.call('assist-human-done')).links.projectId).toBe('my-project-424242');
+  }finally{t.host.shutdown();}
+ });
+ test('taking control, a blocked policy screen, and an expired confirmation require manual progress',async()=>{
+  for(const condition of ['takeover','policy','billing','ambiguous','expired'] as const){
+   let now=Date.now();
+   const t=setup({now:()=>now});
+   try{
+    await t.prepare();
+    await t.start({project:{mode:'new',name:'My Project'},appName:'My App'},'none','agentstoz');
+    await t.to('project');
+    await t.call('assist-advance');
+    t.driver.elements=condition==='policy'
+     ?[el('@3','button','Agree and continue')]
+     :[el('@1','textbox','Project name'),el('@2','button','Create')];
+    if(condition==='billing')t.driver.elements.push(el('@4','combobox','Billing account'));
+    if(condition==='ambiguous')t.driver.elements.push(el('@5','button','Create'));
+    const result=await t.call('assist-advance');
+    if(condition==='policy'){
+     expect(result.waiting?.clickGuide).toContain('Agree and continue');
+     await expect(t.call('assist-approve-action')).rejects.toThrow();
+    }else if(condition==='billing'||condition==='ambiguous'){
+     expect((await t.call('assist-advance')).waiting?.reason).toBe('decision');
+     await expect(t.call('assist-approve-action')).rejects.toThrow();
+    }else{
+     expect((await t.call('assist-advance')).waiting?.reason).toBe('approval');
+     if(condition==='takeover')await t.call('assist-take');
+     else now+=121_000;
+     if(condition==='takeover')await expect(t.call('assist-approve-action')).rejects.toThrow();
+     else expect((await t.call('assist-approve-action')).waiting?.reason).toBe('decision');
+    }
+    expect(t.driver.calls.some(c=>c.startsWith('click '))).toBe(false);
+   }finally{t.host.shutdown();}
+  }
+ });
  // Codex R9: after the person created a new project, 이어서 진행 read the address before taking the space back, Ego refused
  // the read, and the help stayed on the project step with no project.
  test('a new project the person created is read from the address after taking the page back, and nothing else is read',async()=>{
@@ -283,6 +449,20 @@ describe('assist host',()=>{
   const t=setup();const r=await t.prepare();expect(r.state).toBe('prepared');expect(t.driver.calls).toEqual([]);expect(t.verified).toEqual([]);
   await expect(t.call('assist-advance')).rejects.toThrow();expect(t.driver.calls).toEqual([]);t.host.shutdown();
  });
+ test('Workspace help offers only the chosen APIs on the confirmed project and keeps the chosen account',async()=>{
+  const t=setup();await t.prepare(gws({email:undefined}));
+  const r=await t.start({project:{mode:'existing',id:'my-project-123'},email:' Person@Example.com ',workspaceApis:['gmail.googleapis.com','sheets.googleapis.com']});
+  expect(r.decisions.email).toBe(EMAIL);
+  expect(r.recipeVersion).toBe(3);
+  expect(r.steps.filter(step=>step.id.startsWith('api')).map(step=>step.title)).toEqual(['Drive API 사용 설정','Sheets API 사용 설정','Gmail API 사용 설정']);
+  t.driver.url=CONSOLE+'/home/dashboard?project=my-project-123';await t.to('api');await t.call('assist-advance');
+  t.driver.elements=[el('@2','button','관리')];await t.call('assist-advance');await t.call('assist-advance');
+  t.driver.url=CONSOLE+'/apis/library/sheets.googleapis.com?project=other-project-456';
+  expect((await t.call('assist-advance')).waiting?.reason).toBe('decision');
+  expect(t.driver.calls).not.toContain('click @2');
+  expect(()=>parseAssistRequest({operation:'assist-start',runId:r.id,expectedRevision:1,browser:'ego',ai:'none',scopeConfirmed:true,decisions:{workspaceApis:['billing.googleapis.com']}})).toThrow();
+  t.host.shutdown();
+ });
  test('the client step prepares Desktop while Create is on screen, and never presses Create',async()=>{
   const t=setup();await t.prepare();await t.start();
   t.driver.url=CONSOLE+'/home/dashboard?project=my-project-123';await t.to('api');
@@ -307,7 +487,22 @@ describe('assist host',()=>{
   const t=setup();await t.prepare();await t.start();t.driver.url=CONSOLE+'/home/dashboard?project=my-project-123';await t.to('api');await t.call('assist-advance');
   t.driver.url='https://accounts.google.com/v3/signin/identifier';const before=t.driver.calls.filter(c=>c==='observe').length;
   let r=await t.call('assist-advance');expect(r.waiting?.reason).toBe('sign-in');expect(t.driver.calls.filter(c=>c==='observe').length).toBe(before);
-  t.driver.url=CONSOLE+'/apis/library/drive.googleapis.com';await t.call('assist-resume');t.driver.secret=true;r=await t.call('assist-advance');expect(r.waiting?.reason).toBe('secret');t.host.shutdown();
+  t.driver.url=CONSOLE+'/apis/library/drive.googleapis.com?project=my-project-123';await t.call('assist-resume');t.driver.secret=true;r=await t.call('assist-advance');expect(r.waiting?.reason).toBe('secret');t.host.shutdown();
+ });
+ test('a sign-in looking redirect does not get a request for sign-in information',async()=>{
+  const t=setup();await t.prepare();await t.start();t.driver.url=CONSOLE+'/home/dashboard?project=my-project-123';await t.to('api');await t.call('assist-advance');
+  const before=t.driver.calls.filter(call=>call==='observe').length;
+  t.driver.url='https://accounts.google.com.example.test/v3/signin?challenge=synthetic';
+  const waiting=await t.call('assist-advance');
+  expect(waiting.waiting?.reason).toBe('unverified-page');
+  expect(waiting.waiting?.note).toContain('입력하지 마세요');
+  expect(JSON.stringify(waiting)).not.toContain('challenge=synthetic');
+  expect(t.driver.calls.filter(call=>call==='observe')).toHaveLength(before);
+  expect(t.driver.calls.at(-1)).toBe('handoff');
+  await expect(t.call('assist-human-done')).rejects.toThrow('현재 화면 다시 확인');
+  await t.call('assist-resume');t.driver.url='https://accounts.google.com/v3/signin';
+  expect((await t.call('assist-advance')).waiting?.reason).toBe('sign-in');
+  t.host.shutdown();
  });
  test('ambiguous choices go to the tool-free planner with names only; an instruction in a name is just a name',async()=>{
   const t=setup({planner:async()=>'{"choice":2,"reason":"second"}'});await t.prepare();await t.start(undefined,'claude');t.driver.url=CONSOLE+'/home/dashboard?project=my-project-123';await t.to('api');await t.call('assist-advance');
@@ -360,13 +555,12 @@ describe('assist host',()=>{
 });
 
 import {createAssistVerifier,createAssistAiStatus} from '../src/helpdeskAssistVerifiers';
-import {assistOutcomeText,type AssistRun} from '../src/helpdeskAssistProtocol';
 describe('verifiers bind the service and scope to the real account check',()=>{
- const run=(scope:any,service:any='google-workspace',links:any={}):any=>({intent:{...gws(),service,scope},links,checks:[],state:'assisting',support:'assisted'});
- const platform=(o:{identity?:string;binding?:string;defaultId?:string;login?:any}={})=>{const calls:any[]=[];return {calls,fn:async(v:any)=>{calls.push(v);
+ const run=(scope:any,service:any='google-workspace',links:any={}):any=>({intent:{...gws(),service,scope},links,checks:[],decisions:{},state:'assisting',support:'assisted'});
+ const platform=(o:{identity?:string;binding?:string;defaultId?:string;login?:any;projectVerified?:boolean}={})=>{const calls:any[]=[];return {calls,fn:async(v:any)=>{calls.push(v);
   if(v.operation==='list')return {accounts:[{id:'acct-gws',provider:v.provider,identity:EMAIL,state:'ready',source:'managed',verifiedEmail:EMAIL},{id:'acct-other',provider:'github',identity:'octo',state:'ready',source:'managed'}].filter(a=>a.provider===v.provider),deviceDefaults:{[v.provider]:o.defaultId?{accountId:o.defaultId,email:EMAIL}:undefined}};
   if(v.operation==='check')return {account:{id:v.accountId,provider:'google-workspace',state:'ready',identity:o.identity??EMAIL,verifiedEmail:EMAIL}};
-  if(v.operation==='project')return {bindings:{'google-workspace':o.binding?{accountId:o.binding}:null}};
+  if(v.operation==='google-project-check')return {verified:o.binding===v.accountId&&o.projectVerified!==false};
   if(v.operation==='login-status')return {login:o.login};
   if(v.operation==='google-client-status')return {googleClient:{ready:false,source:'missing'}};
   throw Error('unexpected '+v.operation);}};};
@@ -379,7 +573,11 @@ describe('verifiers bind the service and scope to the real account check',()=>{
  test('a different Drive email, a missing project binding or an unchanged Mac default fails',async()=>{
   expect((await createAssistVerifier({platform:platform({identity:'other@example.com'}).fn,ai})('connection',run({kind:'account-add'}))).state).toBe('failed');
   expect((await createAssistVerifier({platform:platform({binding:'acct-x'}).fn,ai})('connection',run({kind:'project',projectId:'project_12345678'}))).detail).toContain('프로젝트');
-  expect((await createAssistVerifier({platform:platform({binding:'acct-gws'}).fn,ai})('connection',run({kind:'project',projectId:'project_12345678'}))).state).toBe('ok');
+  const scope={kind:'project',projectId:'project_12345678'};
+  const p=platform({binding:'acct-gws'});
+  expect((await createAssistVerifier({platform:p.fn,ai})('connection',run(scope))).state).toBe('ok');
+  expect(p.calls).toEqual([{operation:'list',provider:'google-workspace'},{operation:'google-project-check',targetId:scope.projectId,accountId:'acct-gws'}]);
+  expect((await createAssistVerifier({platform:platform({binding:'acct-gws',projectVerified:false}).fn,ai})('connection',run(scope))).state).toBe('failed');
   expect((await createAssistVerifier({platform:platform({defaultId:'acct-x'}).fn,ai})('connection',run({kind:'mac-wide'}))).detail).toContain('Mac');
  });
  test('a sign-in of another service or another email is not this run\'s sign-in; a stored client is its own result',async()=>{
@@ -401,7 +599,7 @@ describe('verifier follows each service\'s real check contract',()=>{
  const host=(provider:string,checked:Record<string,unknown>,verifiedEmail?:string)=>async(v:any)=>{
   if(v.operation==='list')return {accounts:[{id:'acct-1',provider,identity:null,state:'ready',source:'managed',...(verifiedEmail?{verifiedEmail}:{})}],deviceDefaults:{}};
   if(v.operation==='check')return {account:{id:'acct-1',provider,state:'ready',...(verifiedEmail?{verifiedEmail}:{}),...checked}};throw Error(v.operation);};
- const run=(service:string,links:any={accountId:'acct-1'}):any=>({intent:{...gws(),service,scope:{kind:'account-add'}},links,checks:[],state:'assisting',support:'guided'});
+ const run=(service:string,links:any={accountId:'acct-1'}):any=>({intent:{...gws(),service,scope:{kind:'account-add'}},links,checks:[],decisions:{},state:'assisting',support:'guided'});
  const ai=async()=>'signed-in' as const;
  test('Supabase: a project list without an identity passes as project access, not as a newly read identity',async()=>{
   const r=await createAssistVerifier({platform:host('supabase',{identity:null},EMAIL),ai})('connection',run('supabase'));
@@ -445,6 +643,102 @@ describe('AI CLI sign-in evidence',()=>{
  });
  test('the app wires the assist AI status to the official sign-in checks, not the runtime compatibility probe',()=>{
   const src=readFileSync(join(import.meta.dir,'../api-server.ts'),'utf8');const block=src.slice(src.indexOf('helpdeskAssist=new HelpdeskAssistHost'),src.indexOf('helpdeskAssist=new HelpdeskAssistHost')+1500);
-  expect(block).toContain('createAssistAiStatus');expect(block).toContain('resolveCodexLoginExecutable');expect(block).not.toContain('resolveReadOnlyVerifiedAgentRuntime');
+  expect(block).toContain('ai:helpdeskAiAuth');expect(block).toContain("const auth=await helpdeskAiAuth('codex')");
+ });
+});
+
+describe('GitHub onboarding from signup to project access',()=>{
+ const intent:AssistIntent={service:'github',goal:'signup',stage:'services',scope:{kind:'project',projectId:'fixture-project'},origin:'helpdesk-services'};
+ test('signup redirects can hand over official identity pages but do not vouch for unknown pages',async()=>{
+  for(const [url,reason] of [['https://accounts.google.com/v3/signin','sign-in'],['https://accounts.example.test/login','unverified-page']] as const){
+   const t=setup();await t.prepare(intent);await t.start({},'none','agentstoz');
+   await t.call('assist-advance');await t.call('assist-advance');t.driver.url=url;
+   expect((await t.call('assist-advance')).waiting?.reason).toBe(reason);
+   expect(t.driver.calls).not.toContain('observe');
+   expect(t.driver.calls.at(-1)).toBe('handoff');t.host.shutdown();
+  }
+ });
+ test('an accountless user receives address-only help, then verification gates completion',async()=>{
+  let verified=false;
+  const t=setup({verify:async check=>check==='connection'?(verified?{state:'ok',detail:'정확한 저장소 읽기 확인'}:{state:'failed',detail:'조직 승인 필요'}):{state:'ok',accountId:'pcli_fixture'}});
+  await t.prepare(intent);
+  await t.call('assist-start',{browser:'agentstoz',ai:'none',scopeConfirmed:true});
+  await t.call('assist-advance');
+  await t.call('assist-advance');
+  expect(t.driver.url).toBe('https://github.com/signup');
+  t.driver.url='https://github.com/account_verifications?private=synthetic';
+  const waiting=await t.call('assist-advance');
+  expect(waiting.waiting?.note).toContain('받은편지함');
+  expect(t.driver.calls).not.toContain('observe');
+  expect(JSON.stringify(waiting)).not.toContain('private=synthetic');
+  await t.call('assist-human-done');
+  await t.call('assist-advance');
+  expect((await t.call('assist-advance')).step).toBe('bind-github');
+  await t.call('assist-human-done');
+  expect((await t.call('assist-advance')).state).toBe('needs-review');
+  verified=true;
+  await t.call('assist-verify');
+  expect((await t.call('assist-advance')).state).toBe('completed');
+  t.host.shutdown();
+ });
+ test('a managed account can be reused before opening the signup tab',async()=>{
+  const t=setup({verify:async()=>({state:'ok',accountId:'pcli_fixture'})});
+  await t.prepare(intent);
+  await t.call('assist-start',{browser:'agentstoz',ai:'none',scopeConfirmed:true});
+  await t.call('assist-advance');
+  const selected=await t.call('assist-link',{accountId:'pcli_fixture'});
+  expect(selected.links.accountId).toBe('pcli_fixture');
+  expect(selected.step).toBe('login');
+  expect((await t.call('assist-advance')).step).toBe('bind-github');
+  expect(t.driver.calls.some(call=>call.startsWith('navigate'))).toBe(false);
+  expect(githubSignupHint('https://evil.test/account_verifications')).not.toContain('받은편지함');
+  t.host.shutdown();
+ });
+});
+
+/** 「탭 빌려주기」 stage 0 (비평 M6): native lets Input.* reach a person's (human) view only while no lease exists in that
+ * session and the channel is not a lease's own. The helpdesk never lends a tab, so its whole flow must keep working:
+ * it sends no key events at all, and a rich-editor fill uses Input.insertText and completes on the person's view. */
+class AssistPage implements BrowserCdp{
+ calls:{method:string;params:any}[]=[];listeners=new Set<(m:string,p:any,s?:string)=>void>();url=CONSOLE+'/auth/clients/create';kind='plain';
+ async send(method:string,params:any={}){this.calls.push({method,params});
+  if(method==='Target.getTargets')return {targetInfos:[{targetId:'page_test',type:'page',title:'T',url:this.url}]};if(method==='Target.attachToTarget')return {sessionId:'cdp-session'};
+  if(method==='Page.getFrameTree')return {frameTree:{frame:{id:'frame_test'}}};if(method==='Page.createIsolatedWorld')return {executionContextId:42};
+  if(method==='Page.addScriptToEvaluateOnNewDocument')return {identifier:'script-1'};
+  if(method==='Runtime.evaluate'){const x=String(params.expression);
+   if(x.includes('const elements=[]'))return {result:{value:JSON.stringify({url:this.url,title:'T',text:'',elements:[{selector:'#type',role:'combobox',name:'Application type'},{selector:'#name',role:'textbox',name:'Name'}]})}};
+   if(x.includes("return 'editable'"))return {result:{value:this.kind}};
+   return {result:{value:true}};}
+  return {};}
+ onEvent(fn:(m:string,p:any,s?:string)=>void){this.listeners.add(fn);return()=>{this.listeners.delete(fn);};}onClose(){}close(){}
+ methods(){return this.calls.map(c=>c.method);}
+}
+describe('built-in browser driver without a lent tab (stage 0)',()=>{
+ const allow=[{origin:CONSOLE,path:/^\/auth\/clients\/create$/}];
+ async function owned(kind:string){
+  const page=new AssistPage();page.kind=kind;
+  const host=new WorkroomBrowserHost({runningSession:id=>id==='helpdesk-assist-browser'?{targetId:'run-00000001'}:null,profiles:()=>[{id:'chrome:Default',browserId:'chrome',browserName:'Chrome',profileDirectory:'Default',profileName:'P',accountLabel:null}],endpoint:async()=>'test',connect:async()=>page,sleep:async()=>{}});
+  const c=await host.perform({operation:'connect',sessionId:'helpdesk-assist-browser',targetId:'run-00000001',profileId:'chrome:Default'});const id=(c as any).workspace.id;
+  await host.perform({operation:'select',workspaceId:id,pageId:'page_test',confirmProfile:true});
+  const d=new OwnedAssistDriver(host);await d.attach('run-00000001');return {page,host,d};
+ }
+ test('resume, grant, observe, click, a plain fill, take and settle send no key event',async()=>{
+  const {page,host,d}=await owned('plain');
+  try{
+   const o=await d.observe(allow);expect((await d.click(o.elements.find(e=>e.name==='Application type')!.ref,'x','request-00001')).state).toBe('dispatched-unverified');
+   await d.reviewed('request-00001');expect(await d.settle(()=>true)).toBe('agent');
+   const p=await d.observe(allow);expect((await d.fill(p.elements.find(e=>e.name==='Name')!.ref,'Name','My App','request-00002')).state).toBe('dispatched-unverified');
+   await d.reviewed('request-00002');expect(await d.settle(()=>true)).toBe('agent');
+   expect(page.methods()).not.toContain('Input.dispatchKeyEvent');expect(page.methods()).not.toContain('Input.insertText');
+  }finally{host.dispose();}
+ });
+ test('a fill into a contenteditable sends Input.insertText to the person\'s view and completes',async()=>{
+  const {page,host,d}=await owned('editable');
+  try{
+   const o=await d.observe(allow);
+   expect((await d.fill(o.elements.find(e=>e.name==='Name')!.ref,'Name','My App','request-00003')).state).toBe('dispatched-unverified');
+   expect(page.calls.filter(c=>c.method==='Input.insertText').map(c=>c.params.text)).toEqual(['My App']);
+   expect(page.methods()).not.toContain('Input.dispatchKeyEvent');
+  }finally{host.dispose();}
  });
 });

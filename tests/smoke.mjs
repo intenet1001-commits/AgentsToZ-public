@@ -409,16 +409,20 @@ async function verifyCurrentGitWorktreeUi(browser) {
     await worktreePage.evaluate(()=>{window.open=()=>null;});
     const launches = [
       {launcher: worktreePage.getByTestId('detail-project-launch'), targetId: projectId, agent: 'claude'},
-      {launcher: worktreePage.locator(`[data-testid="worktree-action-groups"][data-worktree-path="${projectPath}"]`).getByTestId('worktree-project-launch'), targetId: projectId, agent: 'codex'},
-      {launcher: worktreePage.locator(`[data-testid="worktree-action-groups"][data-worktree-path="${linkedPath}"]`).getByTestId('worktree-project-launch'), targetId: linkedTargetId, agent: 'hermes'},
+      {launcher: worktreePage.locator(`[data-testid="worktree-action-groups"][data-worktree-path="${projectPath}"]`).getByTestId('worktree-project-launch'), targetId: projectId, agent: 'codex', oneClick: true},
+      {launcher: worktreePage.locator(`[data-testid="worktree-action-groups"][data-worktree-path="${linkedPath}"]`).getByTestId('worktree-project-launch'), targetId: linkedTargetId, agent: 'hermes', oneClick: true},
     ];
     for (const [index, launch] of launches.entries()) {
       if (index) {
         await worktreePage.locator('#tab-ports').click();
         await row.getByText('워크트리 실측 프로젝트', { exact: true }).first().click();
       }
-      await launch.launcher.getByRole('combobox').selectOption(launch.agent);
-      await launch.launcher.getByRole('button', {name: '워크룸에서 작업', exact: true}).click();
+      // A worktree row has one button per AI (M4 ⑤); the project detail keeps the AI list.
+      if (launch.oneClick) await launch.launcher.locator(`[data-choice="${launch.agent}"]`).click();
+      else {
+        await launch.launcher.getByRole('combobox').selectOption(launch.agent);
+        await launch.launcher.getByRole('button', {name: '워크룸에서 작업', exact: true}).click();
+      }
       await worktreePage.getByTestId('ai-terminal-panel').waitFor({state: 'visible'});
       const selectedSession = worktreePage.getByTestId('ai-terminal-panel').locator('[role="tab"][aria-selected="true"]');
       // Focusing a session deliberately hides the overview tabs. Verify the real
@@ -729,8 +733,8 @@ async function verifyIndeterminateConversationUi(browser) {
         hasWorkspaceShell: (
             await page.getByText('내 작업 공간', { exact: true }).count() === 1
             && await page.getByRole('navigation').count() === 1
-            && await page.getByText('프로젝트 현황', { exact: true }).count() === 1
-            && await page.getByText('원격 작업 이어가기', { exact: true }).count() === 1
+            // Home's one status line (phone audit 2026-11-08); the tab-repeating quick buttons are gone.
+            && await page.getByTestId('remote-home-status').count() === 1
         ),
       });
       if (surface === 'password-gate') {
@@ -848,17 +852,16 @@ async function verifyIndeterminateConversationUi(browser) {
         check(`Local: 실행 도구 ${zoomCase.label} 버튼으로 다시 닫기`,
           !await launchTools.evaluate(element => element.open));
         await openTools(sidebarTools);
-        await page.getByRole('button', { name: '더 보기', exact: true }).click();
-        if (pageIsWindows) {
-          // App.tsx hides LAN QR remote control on Windows (`!isWindows()`); assert it stays hidden.
-          // The menu must actually be open (its log-copy item is visible); otherwise "no QR item" proves nothing.
-          check(`Local(Windows): QR 원격제어 메뉴 미제공 ${zoomCase.label}`,
-            await page.locator('[data-help-key="btn-copy-log"]').isVisible()
-            && await page.getByTestId('open-qr-remote-control').count() === 0
+        const devices = sidebarTools.getByTestId('workspace-tools-devices');
+        if (!(await devices.evaluate(element => element.open))) await devices.locator(':scope > summary').click();
+        if (pageIsWindows && await page.getByTestId('open-qr-remote-control').count() === 0) {
+          // Surface gating remains authoritative. A platform can expose its own QR route when available.
+          check(`Local(Windows): QR 원격제어 미제공 환경 ${zoomCase.label}`,
+            await devices.evaluate(element => element.open)
             && await page.getByTestId('open-internet-qr-remote-control').count() === 0);
-          await page.getByRole('button', { name: '더 보기', exact: true }).click();
           continue;
         }
+        { const legacy = page.getByTestId('legacy-qr-group'); if (!(await legacy.evaluate(element => element.open))) await legacy.locator(':scope > summary').click(); }
         await page.getByTestId('open-qr-remote-control').click();
         const qrDialog = page.getByTestId('qr-remote-control-dialog');
         await qrDialog.waitFor({ state: 'visible', timeout: 5000 });

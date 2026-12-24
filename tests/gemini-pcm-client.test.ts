@@ -26,9 +26,9 @@ test('late Gemini media after close cannot publish transcripts or audio',async()
 });
 
 test('microphone end drains buffered Gemini input in order before media.end',async()=>{
-  const sent:string[]=[];let release!:(value:VoiceResponse)=>void;
-  const client=new GeminiPcmClient(action=>{
-    if(action==='media.read')return pendingRead();sent.push(action);
+  const sent:string[]=[],audio:string[]=[];let release!:(value:VoiceResponse)=>void;
+  const client=new GeminiPcmClient((action,chunk)=>{
+    if(action==='media.read')return pendingRead();sent.push(action);if(chunk)audio.push(chunk);
     if(sent.length===1)return new Promise(resolve=>{release=resolve;});return Promise.resolve({media:[]});
   },()=>{},()=>{});
   await client.start(stream);
@@ -36,16 +36,82 @@ test('microphone end drains buffered Gemini input in order before media.end',asy
   const end=client.finishInput();
   expect(sent).toEqual(['media.append']);
   release({media:[]});await end;await client.close();
-  expect(sent).toEqual(['media.append','media.append','media.append','media.end']);
+  expect(sent).toEqual(['media.append','media.append','media.end']);
+  const {PcmStreamResampler}=require('../src/geminiPcmClient');
+  expect(Buffer.concat(audio.map(part=>Buffer.from(part,'base64')))).toEqual(Buffer.from(new PcmStreamResampler(48_000).processToPcm16Base64(new Float32Array(2048*3).fill(.1)),'base64'));
+});
+
+test('closing while WebKit audio resume is pending releases the old start without capturing or sending',async()=>{
+  class SuspendedAudio extends AudioFixture {override resume(){return new Promise<void>(()=>{});}}
+  Object.defineProperty(globalThis,'AudioContext',{value:SuspendedAudio,configurable:true});
+  const requests:string[]=[],client=new GeminiPcmClient(async action=>{requests.push(action);return {media:[]};},()=>{},()=>{});
+  const starting=client.start(stream);await Bun.sleep(0);await client.close();
+  await expect(starting).rejects.toThrow('종료');expect(processor).toBeNull();expect(requests).toEqual([]);
 });
 
 test('a saturated Gemini audio queue reports loss once instead of silently dropping speech',async()=>{
   const errors:Error[]=[];let release!:(value:VoiceResponse)=>void;
   const client=new GeminiPcmClient(action=>action==='media.read'?pendingRead():new Promise(resolve=>{release=resolve;}),()=>{},e=>errors.push(e));
   await client.start(stream);
-  for(let i=0;i<12;i++)processor!.onaudioprocess!(frame);
+  for(let i=0;i<30;i++)processor!.onaudioprocess!(frame);
   await client.close();release({media:[]});await Bun.sleep(0);
   expect(errors).toHaveLength(1);expect(errors[0]?.message).toContain('음성');
+});
+
+test('Gemini keeps every PCM sample when acknowledgements are slower than microphone frames',async()=>{
+  const errors:Error[]=[],appended:string[]=[];
+  const client=new GeminiPcmClient(async(action,audio)=>{
+    if(action==='media.read')return pendingRead();
+    if(audio){appended.push(audio);await Bun.sleep(90);}
+    return {media:[]};
+  },()=>{},e=>errors.push(e));
+  await client.start(stream);
+  const signal=sine(2048*36,48_000);
+  for(let i=0;i<36;i++){
+    processor!.onaudioprocess!({inputBuffer:{getChannelData:()=>signal.subarray(i*2048,(i+1)*2048)}});
+    await Bun.sleep(43);
+  }
+  await client.finishInput();await client.close();
+  expect(errors).toEqual([]);
+  const actual=Buffer.concat(appended.map(part=>Buffer.from(part,'base64')));
+  const {PcmStreamResampler}=require('../src/geminiPcmClient');
+  const expected=Buffer.from(new PcmStreamResampler(48_000).processToPcm16Base64(signal),'base64');
+  expect(actual).toEqual(expected);
+  expect(appended.every(part=>Buffer.from(part,'base64').length<=4000)).toBe(true);
+  expect(appended.length).toBeLessThan(36);
+});
+
+test('a native 16 kHz microphone frame is split at the unchanged wire byte limit without losing samples',async()=>{
+  class NativeRateAudio extends AudioFixture {override sampleRate=16_000;}
+  Object.defineProperty(globalThis,'AudioContext',{value:NativeRateAudio,configurable:true});
+  const appended:string[]=[],errors:Error[]=[];
+  const client=new GeminiPcmClient(async(action,audio)=>{if(action==='media.read')return pendingRead();if(audio)appended.push(audio);return {media:[]};},()=>{},e=>errors.push(e));
+  await client.start(stream);processor!.onaudioprocess!(frame);await client.finishInput();await client.close();
+  expect(errors).toEqual([]);expect(appended.map(part=>Buffer.from(part,'base64').length)).toEqual([4000,94]);
+  const {PcmStreamResampler}=require('../src/geminiPcmClient');
+  expect(Buffer.concat(appended.map(part=>Buffer.from(part,'base64')))).toEqual(Buffer.from(new PcmStreamResampler(16_000).processToPcm16Base64(new Float32Array(2048).fill(.1)),'base64'));
+});
+
+test('a brief host scheduling stall preserves speech while the following packets catch up',async()=>{
+  const errors:Error[]=[],appended:string[]=[];
+  const client=new GeminiPcmClient(async(action,audio)=>{
+    if(action==='media.read')return pendingRead();
+    if(audio){appended.push(audio);await Bun.sleep(appended.length===1?900:15);}
+    return {media:[]};
+  },()=>{},e=>errors.push(e));
+  const signal=sine(2048*32,48_000);
+  try{
+    await client.start(stream);
+    for(let i=0;i<32;i++){
+      processor!.onaudioprocess!({inputBuffer:{getChannelData:()=>signal.subarray(i*2048,(i+1)*2048)}});
+      await Bun.sleep(43);
+    }
+    await client.finishInput();
+  }finally{await client.close();}
+  expect(errors).toEqual([]);
+  const {PcmStreamResampler}=require('../src/geminiPcmClient');
+  expect(Buffer.concat(appended.map(part=>Buffer.from(part,'base64')))).toEqual(Buffer.from(new PcmStreamResampler(48_000).processToPcm16Base64(signal),'base64'));
+  expect(appended.every(part=>Buffer.from(part,'base64').length<=4000)).toBe(true);
 });
 
 test('browser PCM conversion downsamples to signed 16-bit little endian',()=>{

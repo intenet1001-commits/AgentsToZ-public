@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {mkdtemp, mkdir, readFile, rm, symlink, writeFile} from 'node:fs/promises';
+import {copyFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -11,6 +11,7 @@ test('filtered Bun discovery stays inside tests and ignores release application 
     const applications = join(root, 'application-fixture');
     await Promise.all([mkdir(tests), mkdir(stage, {recursive: true}), mkdir(applications)]);
     await writeFile(join(root, 'bunfig.toml'), await readFile(new URL('../bunfig.toml', import.meta.url)));
+    await copyFile(new URL('./preload-isolate-agent-homes.ts', import.meta.url), join(tests, 'preload-isolate-agent-homes.ts'));
     await writeFile(join(tests, 'discovery-sentinel.test.ts'),
       "import {test,expect} from 'bun:test';test('allowed sentinel',()=>expect(1).toBe(1));\n");
     await writeFile(join(applications, 'discovery-sentinel.test.ts'),
@@ -23,7 +24,7 @@ test('filtered Bun discovery stays inside tests and ignores release application 
         const [stdout, stderr, exit] = await Promise.all([
           new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
         ]);
-        expect(exit).toBe(0);
+        expect({exit, stdout, stderr}).toMatchObject({exit: 0});
         expect(stdout + stderr).toContain('1 pass');
         expect(stdout + stderr).not.toContain('UNWANTED_APPLICATION_TRAVERSAL');
       } finally { clearTimeout(deadline); }

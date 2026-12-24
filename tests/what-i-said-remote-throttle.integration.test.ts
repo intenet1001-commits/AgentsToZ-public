@@ -26,11 +26,12 @@ interface CloudCalls {
   exclusionReads: number;
   scopeReads: number;
   listRpcs: number;
+  agentRpcs: number;
 }
 
 /** A tiny PostgREST stand-in: only what the What-I-said paths touch. */
-function fakeCloud(options: { listFails?: boolean } = {}) {
-  const calls: CloudCalls = { cursorReads: 0, upserts: [], cleanups: 0, exclusionReads: 0, scopeReads: 0, listRpcs: 0 };
+function fakeCloud(options: { listFails?: boolean; agents?: string[] | 'missing' } = {}) {
+  const calls: CloudCalls = { cursorReads: 0, upserts: [], cleanups: 0, exclusionReads: 0, scopeReads: 0, listRpcs: 0, agentRpcs: 0 };
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(request) {
     const url = new URL(request.url);
     const select = url.searchParams.get('select') ?? '';
@@ -59,6 +60,14 @@ function fakeCloud(options: { listFails?: boolean } = {}) {
     if (url.pathname.endsWith('/rpc/portmgr_what_i_said_cleanup')) {
       calls.cleanups += 1;
       return Response.json(0);
+    }
+    if (url.pathname.endsWith('/rpc/portmgr_what_i_said_agents')) {
+      calls.agentRpcs += 1;
+      const agents = options.agents ?? 'missing';
+      if (agents === 'missing') {
+        return Response.json({ code: 'PGRST202', message: 'Could not find the function public.portmgr_what_i_said_agents without parameters in the schema cache' }, { status: 404 });
+      }
+      return Response.json(agents);
     }
     if (url.pathname.endsWith('/rpc/portmgr_list_what_i_said_prompts')) {
       calls.listRpcs += 1;
@@ -102,11 +111,11 @@ async function setup(input: { cloudUrl: string; uploadEnabled: boolean; globalCa
     analysisAllowed: false,
     now: '2026-09-01T00:00:00.000Z',
   });
-  const addPrompt = (event: string, text: string) => {
+  const addPrompt = (event: string, text: string, agent: 'codex' | 'antigravity' = 'codex') => {
     const result = captureWhatISaidPrompt({
       ...location,
       key: KEY,
-      agent: 'codex',
+      agent,
       sourceIdentity: 'fixture.jsonl',
       sourceEventIdentity: event,
       recordedAt: '2026-09-02T00:00:00.000Z',
@@ -253,4 +262,52 @@ test('fixing the Supabase connection closes the breaker right away', async () =>
   expect(healthy.calls.listRpcs).toBe(1);
   // The old target's cached metadata is not reused for the new one.
   expect(healthy.calls.exclusionReads + healthy.calls.scopeReads).toBeGreaterThan(0);
+}, 40_000);
+
+/**
+ * 2026-11-06: the upload cursor is the highest local_seq the cloud holds. Before the cloud accepts `antigravity`,
+ * uploading the rows after an Antigravity row would carry the cursor past it for good, so the upload stops in front
+ * of it — without calling Supabase unhealthy.
+ */
+test('an Antigravity row waits for the cloud schema instead of being skipped past', async () => {
+  const cloud = fakeCloud({ agents: 'missing' });
+  const { projectPath, request, addPrompt } = await setup({ cloudUrl: cloud.server.url.origin, uploadEnabled: false, globalCapture: false });
+  addPrompt('2', 'agy prompt', 'antigravity');
+  addPrompt('3', 'later codex prompt');
+
+  const sync = await request('sync', { folderPaths: [projectPath] });
+  // Partial: the person has a step to take (apply the SQL), so the item carries a message.
+  expect(sync.status).toBe(207);
+  const item = sync.body.items[0];
+  expect(item.error).toContain('Antigravity');
+  expect(item).toMatchObject({ pushed: 1, code: 'WHAT_I_SAID_REMOTE_AGENT_UNSUPPORTED' });
+  expect(item.uploadIncomplete).toBeUndefined();
+  expect(item.remoteError).toBeUndefined();
+  expect(cloud.calls.upserts.map(row => [row.local_seq, row.agent])).toEqual([[1, 'codex']]);
+  expect(cloud.calls.agentRpcs).toBe(1);
+  // Not a remote outage: the library still asks the cloud.
+  const list = await request('list', { source: 'remote', limit: 50 });
+  expect(list.body.remoteDegraded).not.toBe(true);
+  // The old list RPC refuses an Antigravity filter, and that cloud holds no such rows: an empty page, not a failure.
+  const listRpcsBefore = cloud.calls.listRpcs;
+  const agy = await request('list', { source: 'remote', agent: 'antigravity', limit: 50 });
+  expect(agy.status).toBe(200);
+  expect(agy.body.items).toEqual([]);
+  expect(cloud.calls.listRpcs).toBe(listRpcsBefore);
+  const local = await request('list', { source: 'local', agent: 'antigravity', limit: 50 });
+  expect(local.status).toBe(200);
+  expect(local.body.items.map((item: any) => [item.text, item.agent])).toEqual([['agy prompt', 'antigravity']]);
+  expect((await request('list', { source: 'local', agent: 'hermes', limit: 50 })).status).toBe(400);
+}, 40_000);
+
+test('once the cloud accepts Antigravity every row goes up in order', async () => {
+  const cloud = fakeCloud({ agents: ['antigravity', 'claude', 'codex'] });
+  const { projectPath, request, addPrompt } = await setup({ cloudUrl: cloud.server.url.origin, uploadEnabled: false, globalCapture: false });
+  addPrompt('2', 'agy prompt', 'antigravity');
+  addPrompt('3', 'later codex prompt');
+  const sync = await request('sync', { folderPaths: [projectPath] });
+  expect(sync.status).toBe(200);
+  expect(sync.body.items[0]).toMatchObject({ pushed: 3 });
+  expect(sync.body.items[0].code).toBeUndefined();
+  expect(cloud.calls.upserts.map(row => [row.local_seq, row.agent])).toEqual([[1, 'codex'], [2, 'antigravity'], [3, 'codex']]);
 }, 40_000);

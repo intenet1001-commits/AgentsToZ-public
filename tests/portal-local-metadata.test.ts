@@ -274,10 +274,12 @@ describe("portal-local metadata storage contract", () => {
     expect(localWriter).not.toContain("invoke('save_portal',");
 
     const fullWriter = portalManagerSource.slice(
-      portalManagerSource.indexOf("async save(data: PortalData)"),
-      portalManagerSource.indexOf("async save(data: PortalData)") + 2_000,
+      portalManagerSource.indexOf("async save(data: PortalData"),
+      portalManagerSource.indexOf("async save(data: PortalData") + 2_000,
     );
     expect(fullWriter).toContain("runPortalDataWriteExclusive");
-    expect(fullWriter).toContain("preservePortalLocalMetadata(data, authoritative)");
+    // `kept` is `data` with this Mac's Supabase project kept (src/portalMacSupabaseProject.ts, 2026-11-23).
+    expect(fullWriter).toContain("keepStoredSupabaseProject(data, authoritative");
+    expect(fullWriter).toContain("preservePortalLocalMetadata(kept, authoritative)");
   });
 });

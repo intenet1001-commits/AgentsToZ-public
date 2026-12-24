@@ -7,7 +7,7 @@
  * process this team did not start is never ended.
  */
 import {expect, test} from 'bun:test';
-import {mkdtempSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {normalizeTeamLaunch, TEAM_LAUNCH_SURFACES, type TeamExternalLaunch, type TeamExternalRuntime, type TeamExternalStarted} from '../src/teamLaunchPlan';
@@ -138,16 +138,20 @@ test('a managed checkout replaces the planned path and branch durably before tar
 });
 
 test('an actual managed checkout stays in the ledger when target derivation fails and close never deletes it without a ref', async () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'team-managed-failed-')), 'teams.json');
+  const dir = mkdtempSync(join(tmpdir(), 'team-managed-failed-')), file = join(dir, 'teams.json'), managed = join(dir, 'kept');
+  mkdirSync(managed);
   const h = host({start: async () => { throw new Error('must not start'); }});
-  h.host.addWorktree = async () => ({path: '/orca/managed/kept', branch: 'orca/kept'});
+  h.host.addWorktree = async () => ({path: managed, branch: 'orca/kept'});
   h.host.worktreeTargetId = () => { throw new Error('target inventory unavailable'); };
   const service = new WorkroomTeamService(h.host, new WorkroomTeamStore(file));
   const {team} = await service.create(create([{agent: 'claude', task: 'Orca', surface: 'orca-worktree'}]), leader);
-  expect(new WorkroomTeamStore(file).get(team.id)!.members[0]).toMatchObject({worktreePath: '/orca/managed/kept', branch: 'orca/kept', targetId: null, state: 'failed'});
+  expect(new WorkroomTeamStore(file).get(team.id)!.members[0]).toMatchObject({worktreePath: managed, branch: 'orca/kept', targetId: null, state: 'failed', neverLaunched: 'checkout'});
   const closed = await service.close({op: 'close', teamId: team.id, deleteMergedBranches: true}, leader);
-  expect(closed.outcomes[0]).toMatchObject({session: 'kept', worktree: 'kept', branch: 'kept'});
-  expect(h.started).toHaveLength(0); expect(h.removed).toHaveLength(0);
+  // Nothing was launched, so nothing holds the team open; the checkout Orca made is kept and said so.
+  expect(closed.team.state).toBe('closed');
+  expect(closed.outcomes[0]).toMatchObject({session: 'not-running', worktree: 'kept', branch: 'kept'});
+  expect(closed.outcomes[0]!.error).toContain(managed);
+  expect(h.started).toHaveLength(0); expect(h.removed).toHaveLength(0); expect(existsSync(managed)).toBe(true);
 });
 
 test('opening or prefilling is not working: each awaiting state is kept, never settles a wait, and is never resent', async () => {
@@ -298,10 +302,13 @@ test('external start failure without a persisted ref never removes its possibly 
   const service = new WorkroomTeamService(h.host, new WorkroomTeamStore(null));
   const {team} = await service.create(create([{agent: 'codex', task: '작업', surface: 'orca-worktree'}]), leader);
   expect(team.members[0]!.execution).toBeUndefined();
+  expect(team.members[0]!.neverLaunched).toBeUndefined();
   const closed = await service.close({op: 'close', teamId: team.id, deleteMergedBranches: true}, leader);
-  expect(closed.team.state).toBe('active');
+  // Nothing will ever say more about that launch: the team closes, ends nothing, removes nothing and says why (F3).
+  expect(closed.team.state).toBe('closed');
   expect(closed.team.members[0]!.state).toBe('unknown');
-  expect(closed.outcomes[0]).toMatchObject({session: 'kept', worktree: 'kept', branch: 'kept'});
+  expect(closed.outcomes[0]).toMatchObject({session: 'kept', branch: 'kept'});
+  expect(closed.outcomes[0]!.error).toContain('직접 끝내세요');
   expect(h.removed).toEqual([]); expect(h.closed).toEqual([]);
 });
 
@@ -352,4 +359,123 @@ test('external workers and reviewers report in their own terminal for the leader
     expect(launch.prompt).not.toContain('agentstoz_use_report_team_task');
     expect(launch.prompt).toContain(launch.cwd);
   }
+});
+
+// Review fix (2026-12-01): a launch that opened nothing is a failed member with its reason, and close does not wait on it.
+test('a member whose launcher opened nothing fails with the reason, cannot be confirmed as started, and does not hold close_team open', async () => {
+  const asked: string[] = [];
+  const never = (opened: boolean): TeamExternalRuntime => ({
+    start: async () => ({ref: {kind: 'external', surface: 'herdr-app', runtime: 'agentstoz-team-external-v1', handle: 'team:m1', owned: false},
+      state: 'failed', delivery: 'not-sent', note: '이 Mac에서 Herdr 앱을 찾지 못해 아무것도 열지 않았습니다.'}),
+    neverOpened: async ref => { asked.push(ref.handle); return !opened; },
+  });
+  const fake = host(never(false));
+  const service = new WorkroomTeamService(fake.host, new WorkroomTeamStore(null));
+  const team = (await service.create(create([{agent: 'claude', task: '작업', surface: 'herdr-app'}], 'team-request-never-1'), leader)).team;
+  expect(team.members[0]).toMatchObject({state: 'failed', delivery: 'not-sent', error: '이 Mac에서 Herdr 앱을 찾지 못해 아무것도 열지 않았습니다.'});
+  expect(teamMemberAwaiting(team.members[0]!)).toBe(false);
+  await expect(service.confirm({op: 'confirm', teamId: team.id, memberId: 'm1', confirm: 'started'}, leader)).rejects.toThrow('failed');
+  const closed = await service.close({op: 'close', teamId: team.id, deleteMergedBranches: true}, leader);
+  expect(asked).toEqual(['team:m1']);
+  expect(closed.outcomes).toEqual([{memberId: 'm1', session: 'not-running', worktree: 'kept', branch: 'kept'}]);
+  expect(closed.team.state).toBe('closed');
+  expect(closed.team.members[0]!.state).toBe('failed');
+  // Without that evidence a window this team does not own still keeps the team open.
+  const unsure = host(never(true));
+  const unsureService = new WorkroomTeamService(unsure.host, new WorkroomTeamStore(null));
+  const kept = (await unsureService.create(create([{agent: 'claude', task: '작업', surface: 'herdr-app'}], 'team-request-never-2'), leader)).team;
+  const keptClose = await unsureService.close({op: 'close', teamId: kept.id, deleteMergedBranches: true}, leader);
+  expect(keptClose.outcomes[0]).toMatchObject({session: 'kept', worktree: 'kept'});
+  expect(keptClose.team.state).toBe('active');
+});
+
+// 2026-12-01: a desktop app member's conversation is handed to the desktop effort helper once, through the host's path only.
+test('a working desktop app member is handed to the desktop effort helper once, and says 「앱에서 직접」 otherwise', async () => {
+  const queued: unknown[] = [], found: string[] = [];
+  let ready: 'no-grant' | null = 'no-grant', name: string | null = null;
+  const h = host({start: async () => orca({ref: {kind: 'external', surface: 'app', runtime: 'app', handle: 'app_1', owned: false}, state: 'awaiting-manual-join', delivery: 'not-sent'}),
+    observe: async () => ({state: 'working', delivery: 'manual'})});
+  h.host.desktopEffort = {host: {readiness: () => ready, queue: (owner, input) => { queued.push({owner, ...input}); return {}; }},
+    find: (agent, cwd) => { found.push(`${agent}:${cwd}`); return name; }};
+  const service = new WorkroomTeamService(h.host, new WorkroomTeamStore(null));
+  const {team} = await service.create(create([{agent: 'codex', task: '앱에서 구현', surface: 'app'}]), leader);
+  await service.confirm({op: 'confirm', teamId: team.id, memberId: 'm1', confirm: 'delivered'}, leader);
+  const member = async () => (await service.wait({op: 'wait', teamId: team.id, timeoutMs: 1, until: 'any'})).team.members[0]!;
+  expect((await member()).desktopEffort).toEqual({state: 'app-direct', reason: 'no-conversation'});
+  name = '팀원 대화';
+  expect((await member()).desktopEffort).toEqual({state: 'app-direct', reason: 'no-grant', conversation: '팀원 대화'});
+  const lookups = found.length;
+  ready = null;
+  expect((await member()).desktopEffort).toMatchObject({state: 'auto', conversation: '팀원 대화', sent: '팀원 대화'});
+  await member();
+  expect(queued).toHaveLength(1);
+  expect(queued[0]).toMatchObject({phase: 'implementation', context: '앱에서 구현', bundleId: 'com.openai.codex', conversation: '팀원 대화'});
+  // Once a name is known it is never looked up again.
+  expect(found.length).toBe(lookups);
+  expect(teamPanelView((await service.read({op: 'read', teamId: team.id})).team! as never, 'leader-1').members[0]!.desktopEffort).toBe('auto');
+});
+
+test('an Orca member whose checkout Orca refused fails with the reason, records no path, and never blocks close', async () => {
+  const launched: TeamExternalLaunch[] = [];
+  const h = host({start: async input => { launched.push(input); return orca(); }});
+  const refusal = Object.assign(new Error('Orca에 이 저장소(/repo)가 추가되어 있지 않아 Orca가 워크트리를 만들지 않았습니다. orca repo add --path "/repo"'),
+    {code: 'ORCA_TEAM_CHECKOUT_REPO_NOT_ADDED', checkout: {created: 'none'}});
+  h.host.addWorktree = async (...args) => { if (args[4] === 'orca-worktree') throw refusal; };
+  const service = new WorkroomTeamService(h.host, new WorkroomTeamStore(null));
+  const {team} = await service.create(create([{agent: 'claude', task: 'Orca', surface: 'orca-worktree'}], 'team-request-orca-refused'), leader);
+  const m1 = team.members[0]!;
+  expect(launched).toEqual([]);
+  expect(m1).toMatchObject({state: 'failed', neverLaunched: 'no-checkout', worktreePath: '', branch: ''});
+  expect(m1.error).toContain('orca repo add');
+  const closed = await service.close({op: 'close', teamId: team.id, deleteMergedBranches: true}, leader);
+  expect(closed.team.state).toBe('closed');
+  expect(closed.outcomes).toEqual([{memberId: 'm1', session: 'not-running', worktree: 'missing', branch: 'missing'}]);
+  expect(h.removed).toEqual([]);
+});
+
+test('an Orca checkout of unknown outcome keeps what Orca named, and close keeps it and says so instead of staying open', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'team-orca-unsure-')), named = join(dir, 'atz-member');
+  mkdirSync(named);
+  const h = host({start: async () => orca()});
+  h.host.addWorktree = async (...args) => {
+    if (args[4] === 'orca-worktree') throw Object.assign(new Error('Orca가 워크트리(atz-x)를 만들었는지 확인하지 못했습니다.'), {checkout: {created: 'unknown', path: named, branch: 'atz-member'}});
+  };
+  const service = new WorkroomTeamService(h.host, new WorkroomTeamStore(null));
+  const {team} = await service.create(create([{agent: 'claude', task: 'Orca', surface: 'orca-worktree'}], 'team-request-orca-unsure'), leader);
+  expect(team.members[0]).toMatchObject({state: 'failed', neverLaunched: 'checkout-unknown', worktreePath: named, branch: 'atz-member'});
+  const closed = await service.close({op: 'close', teamId: team.id, deleteMergedBranches: true}, leader);
+  expect(closed.team.state).toBe('closed');
+  expect(closed.outcomes[0]).toMatchObject({memberId: 'm1', session: 'not-running', worktree: 'kept', branch: 'kept'});
+  expect(closed.outcomes[0]!.error).toContain(named);
+  expect(h.removed).toEqual([]); expect(existsSync(named)).toBe(true);
+  // Unknown and named nowhere: nothing on disk to keep, and the close says where to look.
+  const none = host({start: async () => orca()});
+  none.host.addWorktree = async () => { throw new Error('transport lost'); };
+  const noneService = new WorkroomTeamService(none.host, new WorkroomTeamStore(null));
+  const lost = (await noneService.create(create([{agent: 'claude', task: 'Orca', surface: 'orca-worktree'}], 'team-request-orca-lost'), leader)).team;
+  expect(lost.members[0]).toMatchObject({neverLaunched: 'checkout-unknown', worktreePath: '', branch: ''});
+  const lostClose = await noneService.close({op: 'close', teamId: lost.id, deleteMergedBranches: true}, leader);
+  expect(lostClose.team.state).toBe('closed');
+  expect(lostClose.outcomes[0]).toMatchObject({session: 'not-running', worktree: 'missing', branch: 'missing'});
+  expect(lostClose.outcomes[0]!.error).toContain(`atz-${lost.id}-m1`);
+});
+
+test('a ledger row from before this fix (failed Orca start, no launch record) no longer keeps the team open', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'team-orca-legacy-')), file = join(dir, 'teams.json');
+  const h = host({start: async () => orca()});
+  h.host.addWorktree = async () => { throw new Error('ORCA_TEAM_CHECKOUT_UNKNOWN'); };
+  const first = new WorkroomTeamService(h.host, new WorkroomTeamStore(file));
+  const {team} = await first.create(create([{agent: 'claude', task: 'Orca', surface: 'orca-worktree'}], 'team-request-orca-legacy'), leader);
+  // As the 2026-12-20 build wrote it: the planned path, no neverLaunched.
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  const row = saved.teams.find((item: {id: string}) => item.id === team.id).members[0];
+  delete row.neverLaunched; row.worktreePath = '/repo/worktrees/team-never-made'; row.branch = 'team/never/made'; row.error = 'ORCA_TEAM_CHECKOUT_UNKNOWN';
+  writeFileSync(file, JSON.stringify(saved));
+  const service = new WorkroomTeamService(h.host, new WorkroomTeamStore(file));
+  const closed = await service.close({op: 'close', teamId: team.id, deleteMergedBranches: true}, leader);
+  expect(closed.team.state).toBe('closed');
+  expect(closed.outcomes[0]).toMatchObject({session: 'kept', worktree: 'missing'});
+  expect(closed.team.members[0]!.state).toBe('unknown');
+  expect(closed.outcomes[0]!.error).toContain('직접 끝내세요');
+  expect(h.removed).toEqual([]);
 });

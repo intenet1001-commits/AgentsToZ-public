@@ -1,0 +1,132 @@
+{
+  "popout-gray-1280": {
+    "viewport": [
+      1280,
+      820
+    ],
+    "terminal": {
+      "top": 152,
+      "height": 395,
+      "width": 956,
+      "share": 36
+    },
+    "visibleButtons": 55,
+    "fontSizes": [
+      10,
+      10.5,
+      11.5,
+      12,
+      13
+    ],
+    "textColors": 5,
+    "scrollWidth": 1280,
+    "panelOverflow": 0
+  },
+  "popout-gray-900": {
+    "viewport": [
+      900,
+      760
+    ],
+    "terminal": {
+      "top": 152,
+      "height": 283,
+      "width": 616,
+      "share": 26
+    },
+    "visibleButtons": 55,
+    "fontSizes": [
+      10,
+      10.5,
+      11.5,
+      12,
+      13
+    ],
+    "textColors": 5,
+    "scrollWidth": 900,
+    "panelOverflow": 0
+  },
+  "directory-gray-1440": {
+    "rows": [
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "firstRowTop": 547
+  },
+  "popout-dark-1280": {
+    "viewport": [
+      1280,
+      820
+    ],
+    "terminal": {
+      "top": 152,
+      "height": 395,
+      "width": 956,
+      "share": 36
+    },
+    "visibleButtons": 55,
+    "fontSizes": [
+      10,
+      10.5,
+      11.5,
+      12,
+      13
+    ],
+    "textColors": 5,
+    "scrollWidth": 1280,
+    "panelOverflow": 0
+  },
+  "popout-dark-900": {
+    "viewport": [
+      900,
+      760
+    ],
+    "terminal": {
+      "top": 152,
+      "height": 283,
+      "width": 616,
+      "share": 26
+    },
+    "visibleButtons": 55,
+    "fontSizes": [
+      10,
+      10.5,
+      11.5,
+      12,
+      13
+    ],
+    "textColors": 5,
+    "scrollWidth": 900,
+    "panelOverflow": 0
+  },
+  "directory-dark-1440": {
+    "rows": [
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "firstRowTop": 547
+  },
+  "unmocked": [
+    "GET /api/agentstoz-use/workroom-navigation",
+    "GET /api/context-usage",
+    "GET /api/control-profile/status",
+    "GET /api/project-memory/auto-checkpoint/status",
+    "GET /api/project-memory/hermes-adapter",
+    "GET /api/sdk-project/catalog",
+    "GET /api/workspace-leases/orphans",
+    "POST /api/agent-dialogue/manage",
+    "POST /api/agent-runtime/beeper",
+    "POST /api/agent-runtime/tester",
+    "POST /api/common-memory/project-names",
+    "POST /api/common-memory/updates",
+    "POST /api/ports/merge",
+    "POST /api/remote-control/status",
+    "POST /api/upgrade-status",
+    "POST /api/what-i-said/guides/list"
+  ]
+}

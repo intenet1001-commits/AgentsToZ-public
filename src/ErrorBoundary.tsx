@@ -1,4 +1,5 @@
 import React from 'react';
+import { reportAutomaticError } from './automaticErrorReportClient';
 
 interface Props { children: React.ReactNode; }
 interface State { hasError: boolean; error: Error | null; }
@@ -12,6 +13,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   override componentDidCatch(error: Error, info: React.ErrorInfo) {
     if (import.meta.env.DEV) console.error('[ErrorBoundary]', error, info);
+    reportAutomaticError('react-render', error);
   }
 
   override render() {

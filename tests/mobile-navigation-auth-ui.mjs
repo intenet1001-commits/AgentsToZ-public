@@ -43,7 +43,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   await page.getByText('공통 자료',{exact:true}).waitFor();await page.getByText('예전 자료',{exact:true}).waitFor();
   assert.equal(await page.locator('.portal-catalog-toolbar').getByText('조회 기기',{exact:true}).count(),0);
   assert.equal(await page.locator('.remote-state').count(),0);
-  await nav.getByRole('button',{name:'프로젝트',exact:true}).click();
+  await nav.getByRole('button',{name:'프로젝트·폴더',exact:true}).click();
   await page.locator('.portal-catalog-toolbar').getByRole('button',{name:/조회 Mac A/}).click();
   await page.getByRole('button',{name:/조회 Mac B 프로젝트/}).click();
   await page.getByText('프로젝트 B',{exact:true}).waitFor();

@@ -72,19 +72,44 @@ test('known agents never let an execution tool name supply a missing surface', (
     for (const secret of ['SECRET_VALUE', 'PRIVATE_TASK', 'target', 'requestId']) expect(JSON.stringify(result)).not.toContain(secret);
   }
   expect(agentstozMcpAgentChoice(open, {agent: 'claude'})).toMatchObject({effect: 'surface-selection-required'}); // Real QA P1.
+  const mac = agentstozMcpAgentChoice(open, {agent: 'claude'});
   const windows = agentstozMcpAgentChoice(open, {agent: 'claude'}, true);
-  expect(windows && 'choices' in windows && windows.choices.map(choice => 'surface' in choice ? choice.surface : null)).toEqual(teamLaunchSurfacesFor(true));
+  const workroom = agentstozMcpAgentChoice(start, {agent: 'claude'});
+  if (!mac?.selectionRequired || mac.stage !== 'surface' || !windows?.selectionRequired || windows.stage !== 'surface'
+    || !workroom?.selectionRequired || workroom.stage !== 'surface') {
+    throw new Error('Expected an explicit surface choice');
+  }
+  expect(mac.choices.map(choice => choice.surface)).toEqual(['paseo-app', 'orca-chat', 'app', 'orca-floating', 'orca-worktree']);
+  expect(windows.choices.map(choice => choice.surface)).toEqual(['orca-chat', 'app', 'orca-floating', 'orca-worktree']);
+  expect(workroom.choices.map(choice => choice.surface)).toEqual(['internal']);
+  expect(mac.choices.filter(choice => ['orca-floating', 'orca-worktree'].includes(choice.surface))
+    .every(choice => choice.label.includes('터미널'))).toBe(true);
+});
+
+test('an explicitly selected Orca chat asks only for an AI that can open that chat', () => {
+  const preflight = agentstozMcpAgentChoice(open, {surface:'orca-chat'});
+  const prepared = prepareMcpAgentLaunch({surface:'orca-chat'});
+  const choices = [{agent:'codex',label:launchChoiceLabel('codex')}, {agent:'claude',label:launchChoiceLabel('claude')}];
+  expect(preflight).toMatchObject({stage:'agent',agents:choices});
+  expect(prepared).toMatchObject({stage:'agent',choices,draft:{surface:'orca-chat'}});
+  expect(agentstozMcpAgentChoice(open,{surface:'orca-chat',hermesVariant:'default'}))
+    .toMatchObject({effect:'agent-launch-refused',performed:false});
 });
 
 test('single execution routes reject explicit surface mismatches and external Hermes pins without a fallback', () => {
   for (const toolName of [start, open]) for (const surface of teamLaunchSurfacesFor(false)) {
     const result = agentstozMcpAgentChoice(toolName, {agent: 'claude', surface});
-    const supported = toolName === start ? surface === 'internal' : ['app', 'orca-floating', 'orca-worktree'].includes(surface);
+    const supported = toolName === start ? surface === 'internal' : ['app', 'orca-floating', 'orca-worktree', 'paseo-app'].includes(surface);
     if (supported) expect(result).toBeNull();
     else expect(result).toMatchObject({success: false, performed: false, selectionRequired: false, effect: 'agent-launch-refused', scope: 'launch', toolName});
   }
-  for (const surface of ['app', 'orca-floating', 'orca-worktree']) for (const hermesVariant of ['claude', 'codex']) {
-    expect(agentstozMcpAgentChoice(open, {agent: 'hermes', surface, hermesVariant})).toMatchObject({effect: 'agent-launch-refused', performed: false, selectionRequired: false});
+  // 1.163.0: an Orca terminal runs the Workroom's Hermes preset; the app (and Windows Orca) still refuses it.
+  for (const hermesVariant of ['claude', 'codex']) {
+    expect(agentstozMcpAgentChoice(open, {agent: 'hermes', surface: 'app', hermesVariant})).toMatchObject({effect: 'agent-launch-refused', performed: false, selectionRequired: false});
+    for (const surface of ['orca-floating', 'orca-worktree']) {
+      expect(agentstozMcpAgentChoice(open, {agent: 'hermes', surface, hermesVariant})).toBeNull();
+      expect(agentstozMcpAgentChoice(open, {agent: 'hermes', surface, hermesVariant}, true)).toMatchObject({effect: 'agent-launch-refused', performed: false, selectionRequired: false});
+    }
   }
   for (const raw of [{agent: 'claude', surface: null}, {agent: 'hermes', surface: 'app', hermesVariant: null}, {agent: 'hermes', surface: 'app', hermesVariant: 'invalid'}, {agent: 'claude', surface: 'app', hermesVariant: 'default'}, {agent: 'claude', surface: 'unknown'}]) {
     expect(agentstozMcpAgentChoice(open, raw)).toBeNull();
@@ -151,17 +176,22 @@ test('prepare surface choices use the project-open platform catalog and capabili
   for (const windows of [false, true]) for (const agent of AI_TERMINAL_AGENTS) {
     const result = prepareMcpAgentLaunch({agent}, windows);
     if (!result.selectionRequired || result.stage !== 'surface') throw new Error('Expected surface choices');
-    expect(result.choices.map(choice => choice.surface)).toEqual(teamLaunchSurfacesFor(windows));
+    const orcaChat = agent === 'claude' || agent === 'codex';
+    expect(result.choices.map(choice => choice.surface)).toEqual([...teamLaunchSurfacesFor(windows), ...(orcaChat ? ['orca-chat' as const] : [])]);
     for (const choice of result.choices) {
-      expect(choice.label).toBe(teamSurfaceName(choice.surface, agent));
+      if (choice.surface === 'orca-chat') {
+        expect(choice).toMatchObject({label: 'Orca 채팅', executionRoutes: [open], singleLaunch: true});
+        continue;
+      }
+      expect(choice.label).toBe(choice.surface === 'paseo-app' ? 'Paseo 채팅' : teamSurfaceName(choice.surface, agent));
       expect(choice.support).toEqual(teamLaunchSupport(choice.surface, agent));
       expect(choice.supportScope).toBe('team');
       if (agent === 'claude' && choice.surface.startsWith('orca-')) expect(choice.supportNote).toContain('단독 open_code_app에는 적용되지 않습니다');
       else expect(choice.supportNote).toBeUndefined();
       expect(choice.executionRoutes).toContain(team);
-      expect(choice.singleLaunch).toBe(['internal', 'app', 'orca-floating', 'orca-worktree'].includes(choice.surface));
+      expect(choice.singleLaunch).toBe(['internal', 'app', 'orca-floating', 'orca-worktree', 'paseo-app'].includes(choice.surface));
       if (choice.surface === 'internal') expect(choice.executionRoutes).toEqual([start, team]);
-      else if (choice.surface === 'app' || choice.surface.startsWith('orca-')) expect(choice.executionRoutes).toEqual([open, team]);
+      else if (choice.surface === 'app' || choice.surface === 'paseo-app' || choice.surface.startsWith('orca-')) expect(choice.executionRoutes).toEqual([open, team]);
       else expect(choice.executionRoutes).toEqual([team]);
     }
     expect(result.installation).toBe('not-checked'); expect(result.credentials).toBe('not-checked');
@@ -185,8 +215,8 @@ test('every explicit supported ordinary launch is a nonexecuting ready draft, in
       expect(result.note).toContain('실제 적용은 별도로 확인');
     }
     expect(result.executionRoutes).toContain(team);
-    expect(result.singleLaunch).toBe(['internal', 'app', 'orca-floating', 'orca-worktree'].includes(surface));
-    if (!['internal', 'app', 'orca-floating', 'orca-worktree'].includes(surface)) expect(result.executionRoutes).toEqual([team]);
+    expect(result.singleLaunch).toBe(['internal', 'app', 'orca-floating', 'orca-worktree', 'paseo-app'].includes(surface));
+    if (!['internal', 'app', 'orca-floating', 'orca-worktree', 'paseo-app'].includes(surface)) expect(result.executionRoutes).toEqual([team]);
   }
 });
 
@@ -207,20 +237,21 @@ test('Hermes questions reuse canonical variants and advertise unsupported extern
   for (const surface of teamLaunchSurfacesFor(false)) {
     const result = prepareMcpAgentLaunch({agent: 'hermes', surface});
     if (!result.selectionRequired || result.stage !== 'variant') throw new Error('Expected Hermes variant choices');
-    expect(result.choices.map(choice => choice.hermesVariant)).toEqual(['default', 'claude', 'codex']);
-    expect(result.choices.map(choice => choice.supported)).toEqual(surface === 'internal' ? [true, true, true] : [true, false, false]);
+    expect(result.choices.map(choice => choice.hermesVariant)).toEqual(['default', 'claude', 'codex', 'antigravity']);
+    const presets = surface === 'internal' || surface === 'orca-floating' || surface === 'orca-worktree';
+    expect(result.choices.map(choice => choice.supported)).toEqual(presets ? [true, true, true, false] : [true, false, false, false]);
     expect(result.choices[0]!.label).toContain('현재 CLI·앱 설정 그대로');
-    expect(result.choices.slice(1).map(choice => choice.label)).toEqual(workroomLaunchChoices(['hermes']).slice(1).map(launchChoiceLabel));
-    for (const choice of result.choices.filter(choice => !choice.supported)) expect(choice.unsupportedReason).toContain('지원하지 않습니다');
+    expect(result.choices.slice(1, 3).map(choice => choice.label)).toEqual(workroomLaunchChoices(['hermes']).slice(1).map(launchChoiceLabel));
+    for (const choice of result.choices.filter(choice => !choice.supported)) expect(choice.unsupportedReason).toMatch(/지원하지 않습니다|받지 않습니다|provider가 없습니다/);
     expect('launchModel' in result).toBe(false);
   }
 });
 
-test('Hermes Claude/Codex presets are exact Workroom-only host models, with no external or app fallback', () => {
+test('Hermes Claude/Codex presets are exact Workroom or Orca-terminal host models, with no other external or app fallback', () => {
   for (const hermesVariant of ['claude', 'codex'] as const) {
     const internal = prepareMcpAgentLaunch({agent: 'hermes', surface: 'internal', hermesVariant});
     expect(internal).toMatchObject({success: true, ready: true, performed: false, draft: {agent: 'hermes', surface: 'internal', hermesVariant}, launchModel: hermesVariantModel(hermesVariant)});
-    for (const windows of [false, true]) for (const surface of teamLaunchSurfacesFor(windows).filter(surface => surface !== 'internal')) {
+    for (const windows of [false, true]) for (const surface of teamLaunchSurfacesFor(windows).filter(surface => surface !== 'internal' && (windows || !surface.startsWith('orca-')))) {
       const external = prepareMcpAgentLaunch({agent: 'hermes', surface, hermesVariant}, windows);
       expect(external).toMatchObject({success: false, ready: false, performed: false, selectionRequired: false, effect: 'agent-launch-refused', installation: 'not-checked', credentials: 'not-checked'});
       expect('draft' in external).toBe(false); expect('launchModel' in external).toBe(false);
@@ -228,7 +259,12 @@ test('Hermes Claude/Codex presets are exact Workroom-only host models, with no e
   }
   const choices = prepareMcpAgentLaunch({agent: 'hermes', hermesVariant: 'claude'});
   if (!choices.selectionRequired || choices.stage !== 'surface') throw new Error('Expected surface choices');
-  expect(choices.choices.map(choice => [choice.surface, choice.hermesVariantSupported])).toEqual(teamLaunchSurfacesFor(false).map(surface => [surface, surface === 'internal']));
+  expect(choices.choices.map(choice => [choice.surface, choice.hermesVariantSupported])).toEqual(teamLaunchSurfacesFor(false).map(surface => [surface, surface === 'internal' || surface.startsWith('orca-')]));
+  for (const surface of ['orca-floating', 'orca-worktree'] as const) {
+    expect(prepareMcpAgentLaunch({agent: 'hermes', surface, hermesVariant: 'claude'})).toMatchObject({ready: true, executionRoutes: ['agentstoz_use_open_code_app'], launchModel: hermesVariantModel('claude')});
+    // A team member never takes it there.
+    expect(prepareMcpAgentLaunch({agent: 'hermes', surface, hermesVariant: 'claude'}, false, true)).toMatchObject({effect: 'agent-launch-refused'});
+  }
 });
 
 test('prepare refuses malformed, unsupported and non-string selections without coercion or leaking private fields', () => {

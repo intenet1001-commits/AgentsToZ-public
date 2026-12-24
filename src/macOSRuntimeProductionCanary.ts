@@ -147,7 +147,7 @@ function boundedOutput(result: MacOSRuntimeProductionCanaryCommandResult): strin
 
 async function codesign(
   args: readonly string[],
-  dependencies: MacOSRuntimeProductionCanaryDependencies,
+  dependencies: Pick<MacOSRuntimeProductionCanaryDependencies, 'runCodesign'>,
   failureReason: MacOSRuntimeProductionCanaryReason,
 ): Promise<string> {
   let result: MacOSRuntimeProductionCanaryCommandResult;
@@ -318,27 +318,38 @@ async function inspectSnapshot(
     || !validIdentity(identityResolution.identity)) {
     return unavailable('production-identity-unavailable');
   }
+  const identity = identityResolution.identity;
+  const result = diagnostic(await withCanary(dependencies, stage => verifyCanary(stage, identity, dependencies)));
+  return Object.freeze({
+    diagnostic: result,
+    identity: result.result === 'snapshot-verified' ? identity : null,
+  });
+}
+
+type CanarySigningDependencies = Omit<MacOSRuntimeProductionCanaryDependencies, 'resolveIdentity'>;
+
+async function withCanary(
+  dependencies: CanarySigningDependencies,
+  verify: (stage: Readonly<MacOSRuntimeProductionCanaryStage>) => Promise<void>,
+): Promise<MacOSRuntimeProductionCanaryReason> {
   let stage: Readonly<MacOSRuntimeProductionCanaryStage> | null = null;
-  let result: Readonly<MacOSRuntimeProductionCanaryDiagnostic>;
+  let result: MacOSRuntimeProductionCanaryReason;
   try {
     stage = await dependencies.createCanary();
     if (!validStage(stage)) return fail('canary-stage-failed');
-    await verifyCanary(stage, identityResolution.identity, dependencies);
-    result = diagnostic('canary-snapshot-verified');
+    await verify(stage);
+    result = 'canary-snapshot-verified';
   } catch (cause) {
-    result = diagnostic(cause instanceof CanaryFailure ? cause.reason : 'canary-stage-failed');
+    result = cause instanceof CanaryFailure ? cause.reason : 'canary-stage-failed';
   }
   if (stage !== null) {
     try {
       await dependencies.removeCanary(stage);
     } catch {
-      return unavailable('canary-cleanup-failed');
+      return 'canary-cleanup-failed';
     }
   }
-  return Object.freeze({
-    diagnostic: result,
-    identity: result.result === 'snapshot-verified' ? identityResolution.identity : null,
-  });
+  return result;
 }
 
 function assertContained(parent: string, candidate: string): void {
@@ -458,6 +469,31 @@ const defaultDependencies: MacOSRuntimeProductionCanaryDependencies = Object.fre
   removeCanary: removeDefaultCanary,
   runCodesign: defaultRunCodesign,
 });
+
+/** Check that codesign can use the build's already-selected private key. The scratch signature has no timestamp. */
+export async function assertMacOSDeveloperIdSigningAccess(
+  certificateFingerprint: string,
+  dependencies: CanarySigningDependencies = defaultDependencies,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  if (platform !== 'darwin') throw new Error('Developer ID signing access requires macOS');
+  if (!/^[0-9A-F]{40}$/u.test(certificateFingerprint)) {
+    throw new Error('Developer ID signing access needs an exact certificate fingerprint');
+  }
+  const result = await withCanary(dependencies, async stage => {
+    await codesign([
+      '--force', '--sign', certificateFingerprint, '--identifier', MACOS_RUNTIME_PRODUCTION_CANARY_IDENTIFIER,
+      '--options', 'runtime', '--timestamp=none', stage.executablePath,
+    ], dependencies, 'canary-sign-failed');
+    await codesign([
+      '--verify', '--strict', '--all-architectures', stage.executablePath,
+    ], dependencies, 'canary-signature-output-rejected');
+  });
+  if (result === 'canary-sign-failed') {
+    throw new Error('Developer ID signing preflight failed (canary-sign-failed). Check that codesign can use the selected key in this macOS login session.');
+  }
+  if (result !== 'canary-snapshot-verified') throw new Error(`Developer ID signing preflight failed (${result}).`);
+}
 
 export async function inspectMacOSRuntimeProductionSigningCanary(): Promise<
   Readonly<MacOSRuntimeProductionCanaryDiagnostic>

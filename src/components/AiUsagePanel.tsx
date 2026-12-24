@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {useContextDismissals,withoutDismissedContextSessions} from '../contextSessionCleanup';
+import {contextSessionApiBase as apiBase,navigateContextSession} from '../contextSessionClient';
 import { ArrowUpRight, FolderOpen, Gauge, Loader2, RefreshCw, X } from 'lucide-react';
 import { isTauri } from '../lib/env';
 import { projectMemoryApi } from '../ProjectMemoryPanel';
@@ -54,7 +55,6 @@ export { contextSessionMemoryPath, contextSessionProjectPath, voiceProjectMemory
  *    rollout snapshot and makes that lower-freshness source explicit.
  */
 
-const apiBase = () => (isTauri() ? 'http://127.0.0.1:3001' : '');
 
 interface CodexRateLimits {
   primary?: { used_percent?: number; window_minutes?: number; resets_at?: number } | null;
@@ -426,15 +426,7 @@ export function AiUsagePanel({
         setFocusResult({ sessionId: session.sessionId, success: true, message: message || 'Agent View를 열었습니다.' });
         return;
       }
-      const res = await fetch(`${apiBase()}/api/context-sessions/navigate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // The server resolves the target again from this ID. Do not send cwd,
-        // terminal handles, deep links, or raw surface identifiers from the UI.
-        body: JSON.stringify({ sessionId: session.sessionId, sourceAgent: session.sourceAgent }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || `이동 요청 실패 (${res.status})`);
+      const json = await navigateContextSession(session);
       setFocusResult({ sessionId: session.sessionId, success: true, message: json.message || '해당 창으로 이동했습니다.' });
       void loadCtx();
     } catch (e: any) {
@@ -930,23 +922,15 @@ export function AiUsagePanel({
                             {isFocusing ? '이동 중…' : navigation.actionLabel}
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            disabled
+                          // Not a button (Q7, 2026-12-12): a disabled 「이동 미지원」 looked pressable and said nothing. Plain dim text
+                          // says why; every unavailable case is a missing window identifier (src/contextSessionNavigation.ts).
+                          <span
                             data-testid={`context-session-unsupported-${s.sessionId}`}
                             title={navigation?.detail ?? '이 세션의 창 식별자를 확인하지 못했습니다.'}
-                            aria-label={`${conversationName} 창 이동 미지원`}
-                            style={{
-                              border: 0,
-                              background: 'transparent',
-                              padding: 0,
-                              fontSize: 9.5,
-                              color:'var(--text-dim)',
-                              cursor: 'not-allowed',
-                            }}
+                            style={{ fontSize: 9.5, color:'var(--text-dim)' }}
                           >
-                            이동 미지원
-                          </button>
+                            창을 찾을 정보가 없어 이동할 수 없음
+                          </span>
                         )}
                       </div>
                       {rowFocusResult && (

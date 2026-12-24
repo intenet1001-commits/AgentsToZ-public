@@ -1,3 +1,5 @@
+import type { Database } from 'bun:sqlite';
+
 const HERMES_SESSION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
 export interface HermesProjectSessionCandidate {
@@ -10,6 +12,22 @@ export interface HermesProjectSessionCandidate {
   profileName: string | null | undefined;
   archived: boolean | number | null | undefined;
   hidden: boolean | number | null | undefined;
+}
+
+export function hermesDesktopOrigin(db: Database): string {
+  // Newer gateways store the transport and the client that created the conversation separately.
+  return db.query("SELECT 1 FROM pragma_table_info('sessions') WHERE name='created_source'").get()
+    ? "(source='desktop' OR (source='local' AND created_source='desktop'))"
+    : "source='desktop'";
+}
+
+export function readHermesDesktopProjectSessions(db: Database): HermesProjectSessionCandidate[] {
+  return db.query(`
+    SELECT id, 'desktop' AS source, started_at AS startedAt, last_activity_at AS lastActivityAt,
+           cwd, git_repo_root AS gitRepoRoot, profile_name AS profileName, archived, hidden
+      FROM sessions
+     WHERE ${hermesDesktopOrigin(db)}
+  `).all() as HermesProjectSessionCandidate[];
 }
 
 const normalizedWorkspacePath = (value: string | null | undefined): string | null => {

@@ -27,7 +27,9 @@ import { redactWhatISaidForFeed, type WhatISaidRedactionReason } from "./whatISa
  * the project tree.
  */
 
-export type WhatISaidAgent = "claude" | "codex";
+/** Where a prompt was typed. Antigravity (agy) joined on 2026-11-06 (store schema 8). */
+export const WHAT_I_SAID_AGENTS = ["claude", "codex", "antigravity"] as const;
+export type WhatISaidAgent = (typeof WHAT_I_SAID_AGENTS)[number];
 export type WhatISaidRetention = 30 | 90 | 365 | "forever";
 export type WhatISaidPromptOrigin = "human" | "agentstoz" | "unknown";
 
@@ -147,7 +149,7 @@ export interface WhatISaidFeedPage {
   };
 }
 
-const STORE_SCHEMA_VERSION = 7;
+const STORE_SCHEMA_VERSION = 8;
 const ENCRYPTED_FEED_KEY_SENTINEL = "encrypted-v3";
 const STORAGE_DIRECTORY = "what-i-said";
 const MAX_MEMORY_ID_BYTES = 512;
@@ -341,7 +343,7 @@ export function whatISaidFeedRegistrationReadOnly(input: WhatISaidLocation): str
     if (!identity) return null;
     db = new Database(identity.databasePath, { readonly: true, create: false });
     const version = Number((db.query("PRAGMA user_version").get() as { user_version?: unknown } | null)?.user_version ?? 0);
-    if (version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== STORE_SCHEMA_VERSION) fail("WHAT_I_SAID_SCHEMA_UNSUPPORTED");
+    if (version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== STORE_SCHEMA_VERSION) fail("WHAT_I_SAID_SCHEMA_UNSUPPORTED");
     const row = db.query(`
       SELECT schema_version, identity_hash, memory_id, key_version, key_verifier,
              feed_enabled, feed_token_hash, feed_key_nonce, feed_key_ciphertext,
@@ -484,7 +486,7 @@ export function whatISaidStoreAllowsInitialKey(input: WhatISaidLocation): boolea
     if (!identity) return true;
     db = new Database(identity.databasePath, { readonly: true, create: false });
     const version = Number((db.query("PRAGMA user_version").get() as { user_version?: unknown } | null)?.user_version ?? 0);
-    if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== STORE_SCHEMA_VERSION) return false;
+    if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== STORE_SCHEMA_VERSION) return false;
     const row = db.query(`SELECT * FROM what_i_said_settings WHERE singleton = 1`).get() as Record<string, unknown> | null;
     if (!row
       || row.schema_version !== version
@@ -630,7 +632,7 @@ function initialSchema(db: Database, identity: StoreIdentity, memoryId: string):
       CREATE TABLE what_i_said_events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         event_id TEXT NOT NULL UNIQUE,
-        source_agent TEXT NOT NULL CHECK(source_agent IN ('claude', 'codex')),
+        source_agent TEXT NOT NULL CHECK(source_agent IN ('claude', 'codex', 'antigravity')),
         recorded_at TEXT NOT NULL,
         captured_at TEXT NOT NULL,
         content_hash TEXT NOT NULL,
@@ -660,7 +662,7 @@ function initialSchema(db: Database, identity: StoreIdentity, memoryId: string):
         ON what_i_said_events(replay_hash) WHERE replay_hash IS NOT NULL;
       CREATE TABLE what_i_said_transcript_cursors (
         source_id TEXT PRIMARY KEY CHECK(length(source_id) = 69 AND source_id GLOB 'wisc_[0-9a-f]*'),
-        source_agent TEXT NOT NULL CHECK(source_agent IN ('claude', 'codex')),
+        source_agent TEXT NOT NULL CHECK(source_agent IN ('claude', 'codex', 'antigravity')),
         generation INTEGER NOT NULL CHECK(generation >= 0),
         file_identity TEXT NOT NULL,
         byte_offset INTEGER NOT NULL CHECK(byte_offset >= 0),
@@ -877,6 +879,89 @@ function migrateSchema6To7(db: Database): void {
   });
 }
 
+/**
+ * Antigravity (agy) joins Claude and Codex as a prompt source (2026-11-06). SQLite cannot widen a CHECK in place —
+ * Bun opens databases in defensive mode, so `writable_schema` is refused — so the two tables that name the agent are
+ * rebuilt with the same columns, rows and indexes inside one transaction. Columns are copied by name: a migrated
+ * store appended its later columns in migration order, a fresh one did not. `seq` keeps its values and its
+ * AUTOINCREMENT high-water mark — the cloud copy's upload cursor is the highest local seq it holds, so a seq reused
+ * after a hard delete would hide every later prompt from it.
+ */
+function migrateSchema7To8(db: Database): void {
+  runTransaction(db, () => {
+    const before = db.query(`SELECT seq FROM sqlite_sequence WHERE name = 'what_i_said_events'`).get() as { seq?: unknown } | null;
+    const highWater = typeof before?.seq === "number" && Number.isSafeInteger(before.seq) && before.seq > 0 ? before.seq : 0;
+    const eventColumns = `seq, event_id, source_agent, recorded_at, captured_at, content_hash, replay_hash, nonce,
+      ciphertext, auth_tag, retention_until, deleted_at, purged_at, withheld_reason, device_id, device_name, prompt_origin`;
+    const cursorColumns = `source_id, source_agent, generation, file_identity, byte_offset, line_number, anchor_length,
+      anchor_hash, discard_until_newline, updated_at`;
+    db.exec(`
+      CREATE TABLE what_i_said_events_v8 (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        source_agent TEXT NOT NULL CHECK(source_agent IN ('claude', 'codex', 'antigravity')),
+        recorded_at TEXT NOT NULL,
+        captured_at TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        replay_hash TEXT,
+        nonce BLOB,
+        ciphertext BLOB,
+        auth_tag BLOB,
+        retention_until TEXT,
+        deleted_at TEXT,
+        purged_at TEXT,
+        withheld_reason TEXT,
+        device_id TEXT,
+        device_name TEXT,
+        prompt_origin TEXT NOT NULL DEFAULT 'unknown'
+          CHECK(prompt_origin IN ('human', 'agentstoz', 'unknown')),
+        CHECK(
+          (purged_at IS NULL AND nonce IS NOT NULL AND ciphertext IS NOT NULL AND auth_tag IS NOT NULL)
+          OR
+          (purged_at IS NOT NULL AND deleted_at IS NOT NULL AND nonce IS NULL AND ciphertext IS NULL AND auth_tag IS NULL)
+        )
+      );
+      INSERT INTO what_i_said_events_v8 (${eventColumns}) SELECT ${eventColumns} FROM what_i_said_events;
+      DROP TABLE what_i_said_events;
+      ALTER TABLE what_i_said_events_v8 RENAME TO what_i_said_events;
+      CREATE INDEX what_i_said_events_active_seq
+        ON what_i_said_events(seq) WHERE deleted_at IS NULL;
+      CREATE INDEX what_i_said_events_retention
+        ON what_i_said_events(retention_until) WHERE purged_at IS NULL;
+      CREATE UNIQUE INDEX what_i_said_events_replay_hash
+        ON what_i_said_events(replay_hash) WHERE replay_hash IS NOT NULL;
+      CREATE TABLE what_i_said_transcript_cursors_v8 (
+        source_id TEXT PRIMARY KEY CHECK(length(source_id) = 69 AND source_id GLOB 'wisc_[0-9a-f]*'),
+        source_agent TEXT NOT NULL CHECK(source_agent IN ('claude', 'codex', 'antigravity')),
+        generation INTEGER NOT NULL CHECK(generation >= 0),
+        file_identity TEXT NOT NULL,
+        byte_offset INTEGER NOT NULL CHECK(byte_offset >= 0),
+        line_number INTEGER NOT NULL CHECK(line_number >= 0),
+        anchor_length INTEGER NOT NULL CHECK(anchor_length >= 0 AND anchor_length <= 256 AND anchor_length <= byte_offset),
+        anchor_hash TEXT,
+        discard_until_newline INTEGER NOT NULL DEFAULT 0 CHECK(discard_until_newline IN (0, 1)),
+        updated_at TEXT NOT NULL,
+        CHECK((anchor_length = 0 AND anchor_hash IS NULL)
+           OR (anchor_length > 0 AND length(anchor_hash) = 64))
+      );
+      INSERT INTO what_i_said_transcript_cursors_v8 (${cursorColumns}) SELECT ${cursorColumns} FROM what_i_said_transcript_cursors;
+      DROP TABLE what_i_said_transcript_cursors;
+      ALTER TABLE what_i_said_transcript_cursors_v8 RENAME TO what_i_said_transcript_cursors;
+    `);
+    // Never lower the high-water mark: copying explicit seq values sets it to the largest row still present.
+    const after = db.query(`SELECT seq FROM sqlite_sequence WHERE name = 'what_i_said_events'`).get() as { seq?: unknown } | null;
+    if (!after) {
+      if (highWater > 0) db.query(`INSERT INTO sqlite_sequence(name, seq) VALUES ('what_i_said_events', ?)`).run(highWater);
+    } else if (typeof after.seq !== "number" || after.seq < highWater) {
+      db.query(`UPDATE sqlite_sequence SET seq = ? WHERE name = 'what_i_said_events'`).run(highWater);
+    }
+    db.exec(`
+      UPDATE what_i_said_settings SET schema_version = 8, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
+      PRAGMA user_version = 8;
+    `);
+  });
+}
+
 function ensureSchema(db: Database, identity: StoreIdentity, memoryId: string): void {
   let version = Number((db.query("PRAGMA user_version").get() as { user_version?: unknown } | null)?.user_version ?? 0);
   if (version === 0) initialSchema(db, identity, memoryId);
@@ -904,6 +989,10 @@ function ensureSchema(db: Database, identity: StoreIdentity, memoryId: string): 
     if (version === 6) {
       migrateSchema6To7(db);
       version = 7;
+    }
+    if (version === 7) {
+      migrateSchema7To8(db);
+      version = 8;
     }
     if (version !== STORE_SCHEMA_VERSION) fail("WHAT_I_SAID_SCHEMA_UNSUPPORTED");
   }
@@ -940,8 +1029,8 @@ function keyBuffer(key: Uint8Array): Buffer {
 }
 
 function agent(value: unknown): WhatISaidAgent {
-  if (value !== "claude" && value !== "codex") fail("WHAT_I_SAID_INPUT_INVALID");
-  return value;
+  if (!(WHAT_I_SAID_AGENTS as readonly unknown[]).includes(value)) fail("WHAT_I_SAID_INPUT_INVALID");
+  return value as WhatISaidAgent;
 }
 
 function promptOrigin(value: unknown): WhatISaidPromptOrigin {
@@ -1044,7 +1133,7 @@ function bytes(value: unknown): Buffer {
 function decryptRow(key: Buffer, memoryId: string, row: EventRow): string {
   try {
     if (!EVENT_ID.test(String(row.event_id))
-      || (row.source_agent !== "claude" && row.source_agent !== "codex")
+      || !(WHAT_I_SAID_AGENTS as readonly unknown[]).includes(row.source_agent)
       || typeof row.recorded_at !== "string"
       || !SHA256.test(String(row.content_hash))) {
       fail("WHAT_I_SAID_DECRYPT_FAILED");
@@ -1053,7 +1142,7 @@ function decryptRow(key: Buffer, memoryId: string, row: EventRow): string {
     decipher.setAAD(aad({
       memoryId,
       eventId: String(row.event_id),
-      agent: row.source_agent,
+      agent: row.source_agent as WhatISaidAgent,
       recordedAt: row.recorded_at,
       contentHash: String(row.content_hash),
     }));
@@ -2308,7 +2397,8 @@ export function purgeExpiredWhatISaidDatabases(input: {
         SELECT schema_version, key_verifier FROM what_i_said_settings WHERE singleton = 1
       `).get() as { schema_version?: unknown; key_verifier?: unknown } | null;
       if (settings?.schema_version !== 3 && settings?.schema_version !== 4
-        && settings?.schema_version !== 5 && settings?.schema_version !== 6 && settings?.schema_version !== STORE_SCHEMA_VERSION) {
+        && settings?.schema_version !== 5 && settings?.schema_version !== 6 && settings?.schema_version !== 7
+        && settings?.schema_version !== STORE_SCHEMA_VERSION) {
         unavailable += 1;
         continue;
       }
@@ -2587,7 +2677,7 @@ export function revokeWhatISaidFeedByRegistrationId(input: {
       assertRegularDatabaseFiles(path);
       db = new Database(path, { readonly: true, create: false });
       const version = Number((db.query("PRAGMA user_version").get() as { user_version?: unknown } | null)?.user_version ?? 0);
-      if (version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== STORE_SCHEMA_VERSION) {
+      if (version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== STORE_SCHEMA_VERSION) {
         const legacy = db.query(`SELECT feed_enabled FROM what_i_said_settings WHERE singleton = 1`)
           .get() as { feed_enabled?: unknown } | null;
         if (legacy?.feed_enabled === 1) ambiguous = true;

@@ -8,6 +8,10 @@ const semanticHues = {
 const channels = hex => [1,3,5].map(i => parseInt(hex.slice(i,i+2),16)).join(' ');
 /** @type {import('tailwindcss').Config} */
 export default {
+  // iOS keeps :hover on the last element a finger touched, so a row where a scroll drag began stayed
+  // lit (TestFlight 3921 HT-09). Gate every hover: utility behind (hover: hover) and (pointer: fine);
+  // a mouse or trackpad on the Mac app still gets hover styles.
+  future: { hoverOnlyWhenSupported: true },
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",

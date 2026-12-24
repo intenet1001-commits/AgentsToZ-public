@@ -1,5 +1,7 @@
 import {createHash} from 'node:crypto';
 import {isCommunityDeviceRef} from './remoteCommunity';
+import {communityDevicePlatform,type CommunityDevicePlatform} from './communityDevicePlatform';
+import type {RouterDevice} from './agentstozRoomRouter';
 /**
  * 휴대폰이 다른 아젠투지를 가리킬 때 쓰는 불투명 참조.
  *
@@ -25,6 +27,15 @@ export function resolveCommunityDeviceRef(ref:unknown,devices:readonly {endpoint
   return null;
 }
 
+/** A device room is bound to one OPS endpoint. A display name can change or be used by a replacement device. */
+export function phoneRoomTaskTarget(ref:string,devices:readonly RouterDevice[]):RouterDevice|null{
+  const matches=devices.filter(device=>device.endpointId&&communityDeviceRef(device.endpointId)===ref);
+  const [target]=matches;
+  return matches.length===1&&target?.canAsk?target:null;
+}
+
+// The OS helpers live in a browser-safe module so the window can share them; re-exported for the existing importers.
+export {communityDevicePlatform,communityDeviceNotMac,type CommunityDevicePlatform} from './communityDevicePlatform';
 /** One row per community device, as `community-status` members describe them. */
 export interface CommunityDeviceRow {
   endpointId:string;
@@ -32,6 +43,8 @@ export interface CommunityDeviceRow {
   displayName:string;
   kind:'ops'|'project';
   lastSeenAt:string|null;
+  /** `null` until that device runs an app that reports it (older apps, or before its first heartbeat). */
+  platform?:CommunityDevicePlatform|null;
 }
 /**
  * 커뮤니티 참여자 목록 → **기기 한 대에 한 줄**. 한 기기가 OPS와 프로젝트 끝점을 모두 공개하고
@@ -46,9 +59,12 @@ export function communityDeviceRows(members:unknown,selfDeviceId:string):Communi
     const device:CommunityDeviceRow={endpointId:member.endpointId,deviceId:member.deviceId,
       displayName:typeof member.displayName==='string'&&member.displayName.trim()?member.displayName:member.deviceId,
       kind:member.kind==='project'?'project':'ops',
-      lastSeenAt:typeof member.lastSeenAt==='string'?member.lastSeenAt:null};
+      lastSeenAt:typeof member.lastSeenAt==='string'?member.lastSeenAt:null,
+      platform:communityDevicePlatform(member.platform)};
     const prior=byDevice.get(device.deviceId);
-    if(!prior||prior.kind!=='ops'&&device.kind==='ops')byDevice.set(device.deviceId,device);
+    // The OS belongs to the device, not to one endpoint: keep whichever endpoint already reported it.
+    if(!prior||prior.kind!=='ops'&&device.kind==='ops')byDevice.set(device.deviceId,{...device,platform:device.platform??prior?.platform??null});
+    else if(!prior.platform&&device.platform)byDevice.set(device.deviceId,{...prior,platform:device.platform});
   }
   return [...byDevice.values()].sort((a,b)=>a.displayName.localeCompare(b.displayName,'ko'));
 }

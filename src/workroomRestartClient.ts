@@ -1,5 +1,5 @@
 import { AiTerminalServerResponseError } from './aiTerminalClient';
-import { requestWorkroomHistory, pendingWorkroomResumes, savePendingWorkroomResume, clearPendingWorkroomResume, type PendingWorkroomResume } from './workroomConversationClient';
+import { requestWorkroomHistory, pendingWorkroomResumes, workroomResumeStorage, savePendingWorkroomResume, clearPendingWorkroomResume, type PendingWorkroomResume } from './workroomConversationClient';
 import { WORKROOM_HISTORY_VERSION, type WorkroomRestartOffer, type WorkroomRestartRow } from './workroomConversationProtocol';
 import type { RestartBatchAdapter } from './workroomRestartBatch';
 
@@ -13,11 +13,11 @@ export interface WorkroomRestartSource {
   dismiss(storeInstanceId: string, offer: WorkroomRestartOffer): Promise<WorkroomRestartOffer | null>;
   settle(storeInstanceId: string, row: WorkroomRestartRow): Promise<void>;
   batch(storeInstanceId: string): RestartBatchAdapter;
-  /** A resume request this page kept before sending (sessionStorage), still waiting for its outcome. */
+  /** A resume receipt kept before sending, available after the window closes. */
   pending(storeInstanceId: string, conversationId: string): PendingWorkroomResume | null;
   status(receipt: PendingWorkroomResume): Promise<'completed' | 'unknown' | 'rejected' | 'not-recorded'>;
 }
-const storage = () => { try { return typeof sessionStorage === 'undefined' ? null : sessionStorage; } catch { return null; } };
+const storage = () => { try { return typeof localStorage === 'undefined' ? null : workroomResumeStorage(); } catch { return null; } };
 const forget = (receipt: PendingWorkroomResume) => { const s = storage(); if (s) try { clearPendingWorkroomResume(s, receipt); } catch { /* the saved list keeps showing it */ } };
 
 export const localWorkroomRestart: WorkroomRestartSource = {
@@ -53,8 +53,8 @@ export const localWorkroomRestart: WorkroomRestartSource = {
         return result.review;
       },
       remember(row, requestId) {
-        // Kept before sending, like the saved list: a lost answer is checked with status after a reload, never resent.
-        const s = storage(); if (!s) throw new Error('이 창에 재개 요청을 기록하지 못했습니다. 저장된 대화에서 하나씩 이어 여세요.');
+        // Kept before sending, like the saved list: a lost answer is checked with status after reopening, never resent.
+        const s = storage(); if (!s) throw new Error('이 기기에 재개 요청을 보관하지 못했습니다. 현재 터미널과 저장된 대화를 먼저 확인하세요.');
         savePendingWorkroomResume(s, { storeInstanceId, conversationId: row.id, requestId });
       },
       async execute(row, review, requestId) {

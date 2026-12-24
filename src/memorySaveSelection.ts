@@ -11,6 +11,8 @@ export async function selectAutomaticMemorySources(input:{
  store:MemorySaveStore;memoryId:string;policyEpoch:number;revision:number;after?:number;
  instanceId:string;cwd:string;candidates:readonly MemoryObservationCandidate[];
  voiceSource?:(source:MemorySaveSource)=>MemoryInputSource;
+ hermesSource?:(source:MemorySaveSource)=>MemoryInputSource;
+ agySource?:(source:MemorySaveSource)=>MemoryInputSource;
  validateRegistrationAndLease:()=>Promise<boolean>;
 }) {
  const page=input.store.automaticPending(input.memoryId,input.policyEpoch,input.revision,input.after??0);
@@ -19,7 +21,8 @@ export async function selectAutomaticMemorySources(input:{
  for(const {source} of page.items){
   if(source.instanceId!==input.instanceId){unavailable++;continue;}
   const matches=input.candidates.filter(c=>c.agent===source.agent&&c.sessionId===source.sessionId);
-  if(source.agent!=='voice'&&matches.length!==1||source.agent==='voice'&&!input.voiceSource){unavailable++;continue;}
+  const external=source.agent==='voice'?input.voiceSource:source.agent==='hermes'?input.hermesSource:source.agent==='agy'?input.agySource:undefined;
+  if(!external&&matches.length!==1){unavailable++;continue;}
   const length=source.endByte-source.startByte;
   // Two reads (admission then execution) share an 8 MiB worst-case budget.
   // Charge failures too; the header allowance covers the exact seek proof.
@@ -27,8 +30,8 @@ export async function selectAutomaticMemorySources(input:{
   if(readCharge>4*1024*1024){oversized++;continue;}
   if(sources.length>=8||readBudget+readCharge>4*1024*1024){remaining++;continue;}
   const candidate=matches[0];
-  if(source.agent!=='voice'&&candidate?.agent!=='codex'&&candidate?.agent!=='claude')throw new MemorySaveError('INVALID_INPUT');
-  const item:MemoryInputSource=source.agent==='voice'?input.voiceSource!(source):{source,binding:{agent:candidate!.agent,instanceId:input.instanceId,sessionId:source.sessionId,
+  if(!external&&candidate?.agent!=='codex'&&candidate?.agent!=='claude')throw new MemorySaveError('INVALID_INPUT');
+  const item:MemoryInputSource=external?external(source):{source,binding:{agent:candidate!.agent,instanceId:input.instanceId,sessionId:source.sessionId,
    cwd:input.cwd,memoryId:input.memoryId,policyEpoch:input.policyEpoch},path:candidate!.path,transcriptRoot:candidate!.transcriptRoot};
   readBudget+=readCharge;
   try{

@@ -1,0 +1,55 @@
+/* 「찾기」 command palette (src/CommandPalette.tsx). Tokens only (src/appearanceTokens.css). z 9500 is the tool dialogs'
+   layer (the shortcut sheet); toasts (z 10000) stay above it. */
+.command-palette-scrim {
+  position: fixed; inset: 0; z-index: 9500; display: flex; align-items: flex-start; justify-content: center;
+  padding: max(16px, 12vh) 16px 16px; background: var(--dialog-scrim); backdrop-filter: blur(4px);
+}
+.command-palette {
+  display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 600px;
+  max-height: calc(var(--ui-viewport-height, 100dvh) - max(32px, 12vh + 16px)); padding: 14px;
+  border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-card); color: var(--ink);
+  box-shadow: var(--dialog-shadow);
+}
+.command-palette__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.command-palette__head h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--ink); }
+.command-palette__close { padding: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); cursor: pointer; }
+.command-palette__close:hover { color: var(--ink); }
+.command-palette__input {
+  width: 100%; min-height: 38px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 8px;
+  background: var(--surface); color: var(--ink); font: inherit; font-size: 14px;
+}
+.command-palette__input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.command-palette__tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.command-palette__tabs [role="tab"] {
+  min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 999px; background: transparent;
+  color: var(--ink-2); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.command-palette__tabs [role="tab"]:hover { background: var(--hover); color: var(--ink); }
+.command-palette__tabs [role="tab"][aria-selected="true"] { background: var(--selected); border-color: var(--line-2); color: var(--ink); }
+.command-palette__tabs [role="tab"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.command-palette__list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.command-palette__group { padding: 8px 8px 3px; font-size: 11px; font-weight: 700; color: var(--ink-3); }
+.command-palette__row {
+  display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 5px 8px; border-radius: 8px; cursor: pointer;
+}
+.command-palette__row[aria-selected="true"] { background: var(--selected); }
+.command-palette__row[aria-disabled="true"] { cursor: default; }
+.command-palette__row[aria-disabled="true"] .command-palette__title { color: var(--ink-3); }
+.command-palette__row[aria-disabled="true"] .command-palette__meta { color: var(--warn); }
+.command-palette__main { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+.command-palette__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.command-palette__meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink-3); }
+.command-palette__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); }
+.command-palette__dot[data-running="true"] { background: var(--ok); }
+.command-palette__dot--action { border-radius: 2px; background: var(--accent); opacity: .7; }
+.command-palette__empty { padding: 14px 8px; font-size: 12.5px; color: var(--ink-3); }
+.command-palette__notes { margin: 0; padding: 0 8px; list-style: none; font-size: 11.5px; color: var(--ink-3); }
+.command-palette__hint { margin: 0; padding: 0 2px; font-size: 11px; color: var(--ink-3); }
+/* Phone widths and touch: 16px text keeps iOS from zooming the field; rows and tabs reach 44px. */
+@media (max-width: 640px), (pointer: coarse) {
+  .command-palette-scrim { padding-top: 16px; }
+  .command-palette { max-height: calc(var(--ui-viewport-height, 100dvh) - 32px); }
+  .command-palette__input { min-height: 44px; font-size: 16px; }
+  .command-palette__tabs [role="tab"], .command-palette__row { min-height: 44px; }
+}
+

@@ -58,6 +58,7 @@ describe('phone Workroom history layout contract', () => {
     expect(html).toContain('data-testid="remote-workroom-history-load"');
     expect(source).toContain('className="ai-terminal-hint ai-terminal-history-message"');
     expect(source).toContain('className="ai-terminal-history-warning"');
-    expect(source.match(/className="ai-terminal-history-title"/g)?.length).toBe(2);
+    // The pending list, a project's list and (M5-4) the recent list across projects: every title wraps.
+    expect(source.match(/className="ai-terminal-history-title"/g)?.length).toBe(3);
   });
 });

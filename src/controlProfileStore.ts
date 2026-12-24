@@ -24,6 +24,7 @@ export type ControlProfileDependencies = {
   restore(seed:ControlProfileSeed, currentRoot?:string):Promise<ControlProfileCandidate>;
   initialize(root:string,memoryId:string):Promise<void>;
   snapshot(root:string):ControlMemorySnapshot;
+  snapshotAsync?(root:string):Promise<ControlMemorySnapshot>;
   save(root:string, expectedRevision:string, entry:{id:string;title:string;body:string}):Promise<void>;
   synchronize?(root:string):Promise<ControlProfileSync>;
   register?(candidate:ControlProfileCandidate):Promise<string>;
@@ -64,6 +65,7 @@ export class ControlProfileStore {
   private running:Promise<ControlProfileStatus>|null=null;
   private lastProblem:string|null=null;
   private syncing:Promise<ControlProfileStatus>|null=null;
+  private streamingSnapshot:{root:string;promise:Promise<ControlMemorySnapshot>}|null=null;
   constructor(readonly appData:string,private deps:ControlProfileDependencies){this.directory=join(appData,'control-profile');}
   private ensureDirectory(){
     mkdirSync(this.directory,{recursive:true,mode:0o700});
@@ -83,6 +85,44 @@ export class ControlProfileStore {
     const value=JSON.parse(raw);
     if(value.schemaVersion!==1||!Array.isArray(value.items)||value.items.length>500)throw new ControlProfileError('CONTROL_PROFILE_PROPOSALS_INVALID','운영 기억 후보 기록을 확인하세요.');
     return value.items;
+  }
+  private receiptPath(kind: 'request' | 'proposal', value: string) {
+    const directory = this.path('proposal-receipts');
+    return join(directory, `${kind}-${createHash('sha256').update(value).digest('hex')}.json`);
+  }
+  private receipt(kind: 'request' | 'proposal', value: string): ControlMemoryProposal | null {
+    const directory = this.path('proposal-receipts');
+    if (!existsSync(directory)) return null;
+    const stats = lstatSync(directory);
+    if (!stats.isDirectory() || stats.isSymbolicLink()
+      || (process.platform !== 'win32' && stats.uid !== process.getuid?.())) {
+      throw new ControlProfileError('CONTROL_PROFILE_PROPOSALS_INVALID', '운영 기억 영수증 저장 위치를 확인하세요.');
+    }
+    const raw = safeFile(this.receiptPath(kind, value), 64 * 1024);
+    if (!raw) return null;
+    const item = JSON.parse(raw) as ControlMemoryProposal;
+    if ((kind === 'request' ? item.requestId : item.id) !== value
+      || (item.state !== 'saved' && item.state !== 'rejected')) {
+      throw new ControlProfileError('CONTROL_PROFILE_PROPOSALS_INVALID', '운영 기억 영수증을 확인하세요.');
+    }
+    return item;
+  }
+  private archiveCompleted(items: ControlMemoryProposal[]) {
+    const completed = items.filter(item => item.state === 'saved' || item.state === 'rejected');
+    if (!completed.length) return items;
+    mkdirSync(this.path('proposal-receipts'), { recursive: true, mode: 0o700 });
+    for (const item of completed) {
+      for (const [kind, value] of [['request', item.requestId], ['proposal', item.id]] as const) {
+        const prior = this.receipt(kind, value);
+        if (!prior) writeJson(this.receiptPath(kind, value), item);
+        else if (JSON.stringify(prior) !== JSON.stringify(item)) {
+          throw new ControlProfileError('CONTROL_PROFILE_PROPOSALS_INVALID', '운영 기억 후보와 완료 영수증이 다릅니다.');
+        }
+      }
+    }
+    // The old queue survives until the next atomic queue write. A retry can reuse every completed receipt.
+    fsyncProjectMemoryDirectory(this.directory);
+    return items.filter(item => item.state !== 'saved' && item.state !== 'rejected');
   }
   private snapshot(b:Binding){
     const value=this.deps.snapshot(b.root);
@@ -185,6 +225,34 @@ export class ControlProfileStore {
     try{const access=readControlProfileAccess(this.appData),b=this.binding();return !!access&&b?.state==='ready'&&access.profileId===b.profileId&&!!token&&token.length===64&&timingSafeEqual(Buffer.from(token),Buffer.from(access.token));}catch{return false;}
   }
   read(){const {status,binding,snapshot}=this.inspect();if(status.state!=='ready'||!binding||!snapshot)throw new ControlProfileError('CONTROL_PROFILE_NOT_READY',status.problem??'먼저 AgentsToZ 프로필을 준비하세요.');return {binding,snapshot,status};}
+  private readStreamingSnapshot(root:string):Promise<ControlMemorySnapshot>{
+    if(this.streamingSnapshot){
+      if(this.streamingSnapshot.root!==root)throw new ControlProfileError('CONTROL_PROFILE_BINDING_CHANGED','조회 중 OPS 연결이 변경되었습니다. 다시 확인하세요.');
+      return this.streamingSnapshot.promise;
+    }
+    const pending={root,promise:Promise.resolve().then(()=>this.deps.snapshotAsync!(root))};this.streamingSnapshot=pending;
+    const release=()=>{if(this.streamingSnapshot===pending)this.streamingSnapshot=null;};void pending.promise.then(release,release);
+    return pending.promise;
+  }
+  /** Fresh streaming validation, with no cached authority and a fence across the asynchronous Git lookup. */
+  async readAsync(){
+    if(!this.deps.snapshotAsync)return this.read();
+    try{
+      const binding=this.binding();
+      if(!binding||binding.state!=='ready')throw new ControlProfileError('CONTROL_PROFILE_NOT_READY','먼저 AgentsToZ 프로필을 준비하세요.');
+      const before=readControlProfileAccess(this.appData);
+      if(!before||before.profileId!==binding.profileId)throw new ControlProfileError('CONTROL_PROFILE_ACCESS_MISSING','프로필 연결 키가 없습니다. 연결 상태를 확인하세요.');
+      // The read and append lanes may overlap. Share their pending Git lookup, never a completed result or authority.
+      const snapshot={...await this.readStreamingSnapshot(binding.root)};
+      if(snapshot.memoryId!==binding.memoryId||realpathSync(snapshot.root)!==realpathSync(binding.root))throw new ControlProfileError('CONTROL_PROFILE_MEMORY_MISMATCH','연결된 OPS 운영 기억이 변경되었습니다. 기존 연결을 확인하세요.');
+      if(Buffer.byteLength(snapshot.document)>1024*1024)throw new ControlProfileError('CONTROL_PROFILE_MEMORY_TOO_LARGE','운영 기억 크기를 검토하세요.');
+      const current=this.binding(),access=readControlProfileAccess(this.appData);
+      // Backup status is bookkeeping; every other binding field and the access key remain fenced.
+      if(!current||!access||JSON.stringify({...current,sync:undefined})!==JSON.stringify({...binding,sync:undefined})||access.profileId!==before.profileId||access.token!==before.token)throw new ControlProfileError('CONTROL_PROFILE_BINDING_CHANGED','조회 중 OPS 연결 또는 권한이 변경되었습니다. 다시 확인하세요.');
+      const status:ControlProfileStatus={state:'ready',profileId:binding.profileId,memoryId:binding.memoryId,displayName:'AgentsToZ',aliases:CONTROL_PROFILE_ALIASES,projectId:binding.projectId,revision:revisionOf(snapshot.document),lastSavedAt:snapshot.savedAt,problem:this.lastProblem??binding.lastProblem,pendingCount:this.proposals().filter(p=>p.state==='pending').length,backend:binding.backend,coordinationPolicy:'agentstoz',sync:current.sync};
+      return {binding:current,snapshot,status};
+    }catch(error){if(error instanceof ControlProfileError)throw error;throw new ControlProfileError('CONTROL_PROFILE_NOT_READY','프로필 상태를 읽지 못했습니다. 기존 파일을 확인하세요.');}
+  }
   /** The stored location for startup maintenance. Read-only; null when absent or unreadable (never throws). */
   boundLocation():ControlProfileLocation|null{
     try{const b=this.binding();return b?{state:b.state,backend:b.backend,root:b.root,projectId:b.projectId,profileId:b.profileId,memoryId:b.memoryId,legacyRoots:[...(b.legacyRoots??[])]}:null;}catch{return null;}
@@ -240,7 +308,7 @@ export class ControlProfileStore {
       return child===''||(!isAbsolute(child)&&child!=='..'&&!child.startsWith(`..${sep}`));
     }catch{return false;}
   }
-  proposalByRequest(requestId:string){return this.proposals().find(p=>p.requestId===requestId)??null;}
+  proposalByRequest(requestId:string){return this.proposals().find(p=>p.requestId===requestId)??this.receipt('request',requestId);}
   pending(){return this.proposals().filter(p=>p.state==='pending');}
   private async saveProposal(binding:Binding,snapshot:ControlMemorySnapshot,status:ControlProfileStatus,proposal:ControlMemoryProposal,expectedRevision:string){
     const entryId=createHash('sha256').update(`${binding.profileId}:${proposal.id}`).digest('hex').slice(0,24);
@@ -259,25 +327,31 @@ export class ControlProfileStore {
   async propose(input:{requestId:unknown;title:unknown;body:unknown;evidence:unknown;expectedRevision:unknown}){
     const requestId=controlProfileText(input.requestId,200),title=controlProfileText(input.title,200),body=controlProfileText(input.body,4000),evidence=controlProfileText(input.evidence,1000);
     return withOwnedPortalFileLock(this.path('prepare.lock'),async()=>{
-      const {binding,snapshot,status}=this.read(),items=this.proposals(),old=items.find(p=>p.requestId===requestId);
+      const {binding,snapshot,status}=this.read(),items=this.proposals(),old=items.find(p=>p.requestId===requestId)??this.receipt('request',requestId);
       if(old){
         if(old.title!==title||old.body!==body||old.evidence!==evidence||old.baseRevision!==input.expectedRevision)throw new ControlProfileError('CONTROL_PROFILE_REQUEST_CONFLICT','같은 요청 ID에 다른 기억을 제출할 수 없습니다.');
-        if(old.state==='pending'&&binding.backend==='app-data'){await this.saveProposal(binding,snapshot,status,old,status.revision!);writeJson(this.path('proposals.json'),{schemaVersion:1,items});}
+        if(old.state==='pending'&&binding.backend==='app-data'){await this.saveProposal(binding,snapshot,status,old,old.baseRevision);writeJson(this.path('proposals.json'),{schemaVersion:1,items});}
         return old;
       }
       if(input.expectedRevision!==status.revision)throw new ControlProfileError('CONTROL_PROFILE_REVISION_CHANGED','운영 기억이 변경되었습니다. 다시 회상한 뒤 제안하세요.');
-      if(items.length>=500||items.filter(p=>p.state==='pending').length>=100)throw new ControlProfileError('CONTROL_PROFILE_QUEUE_FULL','기존 운영 기억 후보를 먼저 검토하세요.');
+      if(items.filter(p=>p.state==='pending').length>=100)throw new ControlProfileError('CONTROL_PROFILE_QUEUE_FULL','기존 운영 기억 후보를 먼저 검토하세요.');
       const proposal:ControlMemoryProposal={id:randomUUID(),requestId,title,body,evidence,baseRevision:status.revision!,state:'pending',createdAt:new Date().toISOString()};
       // A local-only app-data profile is not a shared document. It therefore has
       // no second human/backup boundary and can commit the user's explicit memory
       // request immediately. A connected Control folder always remains pending.
-      if(binding.backend==='app-data')await this.saveProposal(binding,snapshot,status,proposal,status.revision!);
-      writeJson(this.path('proposals.json'),{schemaVersion:1,items:[...items,proposal]});return proposal;
+      const nextItems = [...this.archiveCompleted(items), proposal];
+      // Persist the request and its stable entry ID before the document commit.
+      writeJson(this.path('proposals.json'), { schemaVersion: 1, items: nextItems });
+      if (binding.backend === 'app-data') {
+        await this.saveProposal(binding, snapshot, status, proposal, status.revision!);
+        writeJson(this.path('proposals.json'), { schemaVersion: 1, items: nextItems });
+      }
+      return proposal;
     },{attempts:1});
   }
   async review(id:string,accept:boolean,expectedRevision:string){
     return withOwnedPortalFileLock(this.path('prepare.lock'),async()=>{
-      const {binding,snapshot,status}=this.read(),items=this.proposals(),proposal=items.find(p=>p.id===id);
+      const {binding,snapshot,status}=this.read(),items=this.proposals(),proposal=items.find(p=>p.id===id)??this.receipt('proposal',id);
       if(!proposal)throw new ControlProfileError('CONTROL_PROFILE_PROPOSAL_MISSING','운영 기억 후보를 다시 조회하세요.');
       if(proposal.state!=='pending')return proposal;
       if(accept)await this.saveProposal(binding,snapshot,status,proposal,expectedRevision);
@@ -291,7 +365,7 @@ export class ControlProfileStore {
       const {binding:old,status,snapshot}=this.read();
       if(old.profileId!==expectedProfileId)throw new ControlProfileError('CONTROL_PROFILE_CHANGED','현재 프로필을 다시 확인하세요.');
       if(old.projectId===projectId)return status;
-      if(old.backend!=='app-data'||old.initialRevision!==revisionOf(snapshot.document)||this.proposals().length>0)
+      if(old.backend!=='app-data'||old.initialRevision!==revisionOf(snapshot.document)||this.proposals().length>0||existsSync(this.path('proposal-receipts')))
         throw new ControlProfileError('CONTROL_PROFILE_HAS_MEMORY','현재 운영 기억이 있습니다. 기존 기억을 합칠지 먼저 검토해야 하므로 연결을 바꾸지 않았습니다.');
       const matches=(await this.deps.candidates()).filter(c=>c.projectId===projectId);
       if(matches.length!==1)throw new ControlProfileError('CONTROL_PROFILE_CANDIDATE_MISSING','등록된 OPS 운영 폴더를 다시 확인하세요.');

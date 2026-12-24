@@ -273,6 +273,9 @@ mod tests {
             .replace("/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0 >/dev/null", &format!("echo restore >> '{}'", log.display()))
             .replace("/usr/sbin/ioreg -r -k AppleClamshellState -d 1", "echo '\"AppleClamshellState\" = Yes \"AppleClamshellCausesSleep\" = Yes'")
             .replace("/usr/bin/pmset sleepnow >/dev/null", &format!("echo sleep >> '{}'", log.display()));
+        // The fixture reads mtime with GNU stat on Linux. The macOS LaunchAgent retains BSD stat.
+        #[cfg(target_os = "linux")]
+        let script = script.replace("/usr/bin/stat -f %m", "/usr/bin/stat -c %Y");
         assert!(!script.contains("sudo") && !script.contains("pmset"), "test script must not reach real power commands");
         let run = || std::process::Command::new("/bin/sh").arg("-c").arg(&script).arg("guard").arg(&marker).status().unwrap();
         let logged = || std::fs::read_to_string(&log).unwrap_or_default();

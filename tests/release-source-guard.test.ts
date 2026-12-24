@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { assertMacosInstallableReleaseSource, writeMacosReleaseSourceStatus } from '../src/macosBuildProvenance';
 import {
   parseRemoteDefaultHead,
   verifyReleaseSource,
@@ -10,6 +11,23 @@ import {
 
 const localSha = '1111111111111111111111111111111111111111';
 const otherSha = '2222222222222222222222222222222222222222';
+
+test.skipIf(process.platform !== 'darwin')('the macOS install guard reads the source status written into a bundle', () => {
+  const app = mkdtempSync(join(tmpdir(), 'atz-release-source-plist-'));
+  try {
+    const contents = join(app, 'Contents');
+    mkdirSync(contents);
+    const info = join(contents, 'Info.plist');
+    const writeFreshInfo = () => writeFileSync(info, '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.intenet.agentstozbycs</string></dict></plist>');
+    writeFreshInfo();
+    expect(() => assertMacosInstallableReleaseSource(app)).not.toThrow();
+    writeMacosReleaseSourceStatus(app, 'unpublished');
+    expect(() => assertMacosInstallableReleaseSource(app)).toThrow('검증용');
+    writeFreshInfo();
+    writeMacosReleaseSourceStatus(app, 'published');
+    expect(() => assertMacosInstallableReleaseSource(app)).not.toThrow();
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
 
 function runner(overrides: Record<string, GitCommandResult> = {}) {
   return (args: string[]): GitCommandResult => {

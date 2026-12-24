@@ -40,15 +40,15 @@ const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).di
 const unknownOutcome = (): ServiceUseOutcome => ({ state: 'unknown', message: '앱 실행 결과를 확인해야 합니다. 원래 요청 ID로 조회하고 같은 작업을 자동 재실행하지 마세요.' });
 export const SHADOWLOOP_USE_DRAFT = Object.freeze({
   app: 'ShadowLoop', revision: 'shadowloop-use-v1-draft', state: 'draft' as const, tools: SERVICE_USE_TOOLS,
-  problem: 'ShadowLoop 앱의 ‘AI 운영 연결’에서 코드를 발급해 Mac의 작업 세션 → USE 준비에 입력하세요.',
+  problem: 'ShadowLoop 앱의 ‘AI 운영 연결’에서 코드를 발급해 Mac의 장기기억 → 제품 사용·운영 → USE 활성화·준비에 입력하세요.',
 });
 export const SERVICE_USE_ENVIRONMENT_PROBLEM = '앱 로그인·보관함·설치·운영 권한을 확인하세요.';
 /** The refusal for every new USE request while it is off. It says nothing was lost and how to turn it back on. */
-export const SERVICE_USE_OFF_PROBLEM = 'USE가 꺼져 있습니다. 운영기억·앱 연결·이전 결과는 그대로 있습니다. 다시 쓰려면 Mac의 작업 세션 → USE 준비에서 「USE 다시 켜기」를 누르세요.';
+export const SERVICE_USE_OFF_PROBLEM = 'USE가 꺼져 있습니다. 운영기억·앱 연결·이전 결과는 그대로 있습니다. 다시 쓰려면 Mac의 장기기억 → 제품 사용·운영 → USE 활성화·준비에서 「USE 다시 켜기」를 누르세요.';
 /** Off, and the app connection is not there either: the off line must not claim a connection it did not check. */
 export const serviceUseOffConnectionProblem = (connectionProblem: string) =>
   `USE가 꺼져 있습니다. 운영기억과 이전 결과는 그대로 있지만 앱 연결은 확인이 필요합니다. ${connectionProblem}`;
-export const SERVICE_USE_UNCONNECTED_PROBLEM = '앱이 아직 연결되지 않았습니다. Mac의 작업 세션 → USE 준비에서 앱 연결 코드를 입력하세요. 앱에 연결 기능이 없으면 같은 화면의 ‘워크룸에서 USE 연결 준비’로 먼저 만드세요.';
+export const SERVICE_USE_UNCONNECTED_PROBLEM = '앱이 아직 연결되지 않았습니다. Mac의 장기기억 → 제품 사용·운영 → USE 활성화·준비에서 앱 연결 코드를 입력하세요. 앱에 연결 기능이 없으면 같은 화면의 ‘워크룸에서 USE 연결 준비’로 먼저 만드세요.';
 // Exact texts thrown by the installed connectors (appUseConnector.ts, shadowLoopUseAdapter.ts).
 // tests/app-use.test.ts and tests/shadowloop-use-adapter.test.ts produce them from the real connectors.
 const CONNECTOR_UNREACHABLE = new Set(['앱의 USE 연결 응답을 확인하지 못했습니다. 앱을 열고 원래 요청 ID로 결과를 확인하세요.', 'ShadowLoop 앱을 열고 AI 운영 연결을 확인하세요. 응답이 유실된 작업은 원래 요청 ID로 조회하세요.']);
@@ -65,7 +65,7 @@ export function serviceUseEnvironmentProblem(error: unknown, appName: string, ow
   const text = errorText(error);
   if (owner !== 'local' && CONNECTOR_LOCAL_ONLY.has(text)) return 'USE 실행은 지금 이 Mac에서만 할 수 있습니다. Mac의 작업 세션이나 커뮤니티에서 요청하세요.';
   if (CONNECTOR_UNREACHABLE.has(text)) return `${appName} 앱이 응답하지 않습니다. 이 Mac에서 앱이 실행 중인지 확인한 뒤 다시 확인하세요.`;
-  if (CONNECTOR_CHANGED.has(text)) return '앱의 동작 목록이나 사용자가 바뀌었습니다. 앱에서 연결 코드를 다시 발급해 Mac의 작업 세션 → USE 준비에 입력하세요.';
+  if (CONNECTOR_CHANGED.has(text)) return '앱의 동작 목록이나 사용자가 바뀌었습니다. 앱에서 연결 코드를 다시 발급해 Mac의 장기기억 → 제품 사용·운영 → USE 활성화·준비에 입력하세요.';
   return SERVICE_USE_ENVIRONMENT_PROBLEM;
 }
 /** Connecting is a Mac-local step: the request ID wording of execute/receipt does not apply yet. */

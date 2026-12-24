@@ -18,6 +18,12 @@ for(const [engineName,engine]of engines)for(const viewport of [{width:390,height
     // This Mac: one picker per CLI; choosing switches the Mac's own login at once.
     const mac=page.getByTestId('fixture-mac'),macGithub=mac.getByLabel('GitHub 이 Mac 계정',{exact:true});
     await mac.getByTestId('cli-everywhere').getByText('프로젝트에 계정을 고르면 그 폴더에서는 터미널·VS Code·git 어디서든 그 계정을 씁니다.',{exact:true}).waitFor();
+    // Typed AI CLIs (review 2026-12-13): their own offer, said before anything is on; 「어디서든 쓰기」 is not offered while pending.
+    const aiLine=mac.getByTestId('cli-everywhere-ai-effort');
+    assert.match(await aiLine.textContent(),/터미널에 직접 친 Claude·Codex·Antigravity·Hermes도 에포트 자동을 받게 할 수 있습니다/);
+    await aiLine.getByRole('button',{name:'직접 친 AI CLI에도 켜기',exact:true}).waitFor();
+    assert.equal(await mac.getByTestId('cli-everywhere').getByRole('button',{name:'어디서든 쓰기',exact:true}).count(),0);
+    await page.screenshot({path:new URL(id+'-0-pending.png',output).pathname,fullPage:true});
     await macGithub.locator('option').filter({hasText:'company'}).waitFor({state:'attached'});
     assert.equal(await macGithub.inputValue(),'pcli_gh_personal');
     assert.match(await macGithub.locator('option:checked').textContent(),/personal \(사용 중\)/);
@@ -37,11 +43,16 @@ for(const [engineName,engine]of engines)for(const viewport of [{width:390,height
 
     // One project: an account already signed in on this Mac applies at once — no sign-in, no copied secret.
     const project=page.getByTestId('fixture-project'),projectGithub=project.getByLabel('GitHub 프로젝트 계정',{exact:true});
+    // A folded row (2026-11-06): the summary names only accounts that differ from this Mac's.
+    const projectFold=project.getByTestId('project-cli-accounts'),projectToggle=projectFold.getByTestId('project-cli-accounts-toggle');
+    await projectToggle.getByText('모두 이 Mac 기본을 따릅니다',{exact:true}).waitFor();
+    if(!await projectFold.evaluate(e=>e.open))await projectToggle.click();
     await projectGithub.locator('option[value=pcli_gh_personal]').waitFor({state:'attached'});
     assert.equal(await projectGithub.inputValue(),'pcli_default');
     const before=(await state()).accounts.length;
     await projectGithub.selectOption('pcli_gh_personal');
     await project.getByText('✓ 이 프로젝트는 이제 personal을(를) 씁니다.',{exact:true}).waitFor();
+    await projectToggle.getByText('GitHub personal · 나머지는 이 Mac 기본',{exact:true}).waitFor();
     let s=await state();assert.equal(s.bindings.github.accountId,'pcli_gh_personal');
     // The first project account turns on its use in every terminal and in git, not only Workrooms.
     assert.match(s.zshrc,/^# mine\n\n# >>> AgentsToZ CLI accounts >>>/);assert.match(s.gitconfig,/include/);
@@ -64,7 +75,7 @@ for(const [engineName,engine]of engines)for(const viewport of [{width:390,height
     assert.equal(s.defaults.github,undefined,'Adding an account for a project leaves this Mac’s account alone');
     assert.equal(await project.getByTestId('cli-quick-login').count(),0,'The sign-in panel closes once added');
     // Back to following this Mac, in one pick.
-    await projectGithub.selectOption('pcli_default');await project.getByText('✓ 이 프로젝트는 이 Mac 계정을 따릅니다.',{exact:true}).waitFor();
+    await projectGithub.selectOption('pcli_default');await project.getByText('✓ 이 프로젝트는 이 Mac 기본을 따릅니다.',{exact:true}).waitFor();
     assert.equal((await state()).bindings.github?.accountId??'pcli_default','pcli_default','Following this Mac keeps no account of its own');
 
     // Workrooms only, and back, from this Mac's section; startup files and git config return to what they were.
@@ -74,18 +85,32 @@ for(const [engineName,engine]of engines)for(const viewport of [{width:390,height
     await page.screenshot({path:new URL(id+'-5-everywhere.png',output).pathname,fullPage:true});
     await row.getByRole('button',{name:'워크룸에서만 쓰기',exact:true}).click();await row.getByText('프로젝트 계정은 아젠투지 워크룸에서만 씁니다.',{exact:true}).waitFor();
     s=await state();assert.equal(s.zshrc,'# mine\n');assert.doesNotMatch(s.gitconfig,/include/);
+    // Turned off, the typed AI CLIs say so and offer nothing to turn on.
+    assert.match(await row.getByTestId('cli-everywhere-ai-effort').textContent(),/에포트 자동 꺼짐 — 「워크룸에서만 쓰기」입니다/);
+    assert.equal(await row.getByTestId('cli-everywhere-ai-effort').getByRole('button').count(),0);
     await row.getByRole('button',{name:'어디서든 쓰기',exact:true}).click();await row.getByText('✓ 켰습니다. git은 바로, 터미널은 새로 여는 창부터 적용됩니다.',{exact:true}).waitFor();
     assert.match((await state()).zshrc,/AgentsToZ CLI accounts/);
+    // 「어디서든 쓰기」 never brings the AI CLIs by itself; their own button does, and the line then says it is on.
+    assert.doesNotMatch((await state()).zshrc,/AGENTSTOZ_AI_SHIM_DIR/);
+    const aiRow=row.getByTestId('cli-everywhere-ai-effort');
+    await aiRow.getByRole('button',{name:'직접 친 AI CLI에도 켜기',exact:true}).click();
+    await aiRow.getByText('✓ 터미널에 직접 친 Claude·Codex·Antigravity·Hermes: 에포트 자동 적용 중 — 새로 여는 터미널부터.',{exact:true}).waitFor();
+    await row.getByText('✓ 켰습니다. 새로 여는 터미널부터 적용됩니다.',{exact:true}).waitFor();
+    assert.match((await state()).zshrc,/AGENTSTOZ_AI_SHIM_DIR/);
+    await page.screenshot({path:new URL(id+'-6-ai-effort.png',output).pathname,fullPage:true});
+    await aiRow.getByRole('button',{name:'AI CLI는 끄기',exact:true}).click();
+    await aiRow.getByRole('button',{name:'직접 친 AI CLI에도 켜기',exact:true}).waitFor();
+    s=await state();assert.doesNotMatch(s.zshrc,/AGENTSTOZ_AI_SHIM_DIR/);assert.match(s.zshrc,/AgentsToZ CLI accounts/);
 
     // A project being created: the same accounts, chosen before it exists.
     const fresh=page.getByTestId('fixture-new'),details=fresh.getByTestId('new-project-cli-accounts');
-    assert.match(await details.locator('summary').textContent(),/GitHub 이 Mac 계정 · Supabase 이 Mac 계정 · Vercel 이 Mac 계정/);
+    assert.match(await details.locator('summary').textContent(),/GitHub 이 Mac 기본 · Supabase 이 Mac 기본 · Vercel 이 Mac 기본/);
     await details.locator('summary').click();
     await fresh.getByLabel('새 프로젝트 Supabase 계정',{exact:true}).locator(`option[value="${work}"]`).waitFor({state:'attached'});
     await fresh.getByLabel('새 프로젝트 Supabase 계정',{exact:true}).selectOption(work);
     await fresh.getByLabel('새 프로젝트 GitHub 계정',{exact:true}).selectOption('pcli_gh_company');
     assert.deepEqual(JSON.parse(await fresh.getByTestId('new-choice').textContent()),{supabase:work,github:'pcli_gh_company'});
-    assert.match(await details.locator('summary').textContent(),/GitHub company · Supabase work@example\.test · Vercel 이 Mac 계정/);
+    assert.match(await details.locator('summary').textContent(),/GitHub company · Supabase work@example\.test · Vercel 이 Mac 기본/);
     await page.screenshot({path:new URL(id+'-4-new-project.png',output).pathname,fullPage:true});
 
     // Nothing overflows sideways on a phone-width screen.

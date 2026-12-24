@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { describeSupabaseError, getSupabaseClient, type SupabaseClientFactory } from './lib/supabaseClient';
 import { isTauri } from './lib/env';
+import { openPreferredBrowser } from './openPreferredBrowser';
+import { normalizeGitHubRepositoryUrl } from './githubUrls';
 import { copyAgentsToZPrompt } from './whatISaidPromptOriginClient';
 import { portalOAuthRedirectUrl } from './portalOAuthRedirect';
 import {
@@ -81,6 +83,7 @@ interface Props {
   onPrepareUseWorkroom?:(targetId:string,title:string,prompt:string)=>void;
   /** Opens the common memory tab; with a memoryId it opens on the group that links that long-term memory. */
   onOpenCommonMemory?:(memoryId?:string)=>void;
+  onImportProject?:(memory:{memoryId:string;name:string})=>void;
   visible?: boolean;
   supabaseUrl: string;
   supabaseKey: string;
@@ -202,7 +205,7 @@ const choiceClass = (selected: boolean): string => `block cursor-pointer rounded
   ? 'border-[color:var(--accent-line)] bg-[var(--accent-soft)] text-[color:var(--accent)]'
   : 'border-[color:var(--line)] text-[color:var(--ink-2)] hover:border-[color:var(--line-2)]'}`;
 
-export default function PortalMemoryDirectory({ supabaseUrl, supabaseKey, deviceName, deviceId, showToast, supabaseClientFactory = getSupabaseClient, requiresUserSession, visible: panelVisible=true, onOpenCommonMemory, onRenameDevice, onPrepareUseWorkroom }: Props) {
+export default function PortalMemoryDirectory({ supabaseUrl, supabaseKey, deviceName, deviceId, showToast, supabaseClientFactory = getSupabaseClient, requiresUserSession, visible: panelVisible=true, onOpenCommonMemory, onImportProject, onRenameDevice, onPrepareUseWorkroom }: Props) {
   const [loadedDirectory, setLoaded] = useState<MemoryDirectoryLoad | null>(null);
   // `useEffect(load)` runs after the first paint. Starting at false briefly presents a
   // authoritative-looking "0 memories / 0 devices" dashboard on a cold start even
@@ -1249,7 +1252,8 @@ export default function PortalMemoryDirectory({ supabaseUrl, supabaseKey, device
             <span className="shrink-0">현재 앱 기기 ·</span>
             <DeviceNameEditor className="min-w-0" value={deviceName??''} emptyLabel="이름 미등록" editLabel="이 기기 이름 바꾸기"
               placeholder="예: 회사 MacBook Pro" hint="이 기기 이름만 바꿉니다. 다른 기기 이름은 그 기기에서 바꾸세요. Enter 저장 · Esc 취소"
-              testIdPrefix="portal-memory-device-name" onSave={async name=>{await onRenameDevice(name);void load(true);}}/>
+              testIdPrefix="portal-memory-device-name" onSave={async name=>{await onRenameDevice(name);void load(true);}}
+              otherDeviceNames={deviceFilters.filter(device=>device.deviceId!==deviceId&&!device.legacyDeviceIds.includes(deviceId)).map(device=>device.deviceName)}/>
           </div>:<b className="text-[color:var(--info)]">현재 앱 기기 · {deviceName || '이름 미등록'}</b>}
           {' '}Hermes profile·Gateway·로컬 경로 상태는 이 기기 기준입니다. 장기기억 목록과 기기 필터는 연결된 전체 기기를 통합해 보여줍니다.
         </div>
@@ -1362,6 +1366,9 @@ export default function PortalMemoryDirectory({ supabaseUrl, supabaseKey, device
           const purpose = memoryDirectoryPurpose(entry);
           const identity = githubRepositoryIdentity(entry.githubUrl);
           const roles = repositoryRolesFor(entry.githubUrl, identity ? repositoryRoles[identity.repositoryUrl] : null);
+          const savedRepositoryUrl = entry.githubUrl ?? '';
+          const repositoryUrl = normalizeGitHubRepositoryUrl(savedRepositoryUrl)
+            ?? (/^https?:\/\//i.test(savedRepositoryUrl) ? savedRepositoryUrl : null);
           const localProject = localProjects[entry.memoryId];
           const historyOnlyStaleCount = entry.devices.filter(device => !device.retiredAt && !device.inSync && device.statusSource === 'revision').length;
           const confirmedStaleCount = entry.staleDeviceCount - historyOnlyStaleCount;
@@ -1395,10 +1402,17 @@ export default function PortalMemoryDirectory({ supabaseUrl, supabaseKey, device
               {mentionAliases[entry.memoryId] && <code className={`${MONO} text-[color:var(--accent)]`}>#{mentionAliases[entry.memoryId]}</code>}
               {entry.githubUrl ? (
                 <div data-testid="portal-memory-repository-roles" className="flex flex-wrap items-center gap-1.5">
-                  <a href={entry.githubUrl} target="_blank" rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[color:var(--ink-3)] transition-colors hover:text-[color:var(--ink)]">
-                    <Github className="h-3 w-3" />저장소
-                  </a>
+                  {repositoryUrl ? (
+                    <a href={repositoryUrl} target="_blank" rel="noreferrer"
+                      onClick={event => {
+                        if (!isTauri()) return;
+                        event.preventDefault();
+                        void openPreferredBrowser(repositoryUrl).catch(() => showToast('저장소를 브라우저에서 열지 못했습니다.', 'error'));
+                      }}
+                      className="inline-flex items-center gap-1 text-[color:var(--ink-3)] transition-colors hover:text-[color:var(--ink)]">
+                      <Github className="h-3 w-3" />저장소
+                    </a>
+                  ) : <span>저장소 주소 확인 필요</span>}
                   {roles && <span>소유자 <span className="text-[color:var(--ink-2)]">@{roles.ownerLogin}</span></span>}
                   {roles && roles.collaborators.length > 0 && (
                     <span>협업자 <span className="text-[color:var(--ink-2)]">{roles.collaborators.map(login => `@${login}`).join(', ')}</span></span>
@@ -1472,6 +1486,12 @@ export default function PortalMemoryDirectory({ supabaseUrl, supabaseKey, device
                 <RefreshCw className={`h-3 w-3 ${refreshingLocalState === entry.memoryId ? 'animate-spin' : ''}`} />
                 이 기기 상태 갱신
               </button>
+              {onImportProject && memoryView === 'active' && repositoryUrl && localProject?.status !== 'found' && (
+                <button type="button" data-testid="portal-memory-import-project" className={BTN_CARD}
+                  onClick={() => onImportProject({memoryId:entry.memoryId,name:entry.displayName??entry.projectName})}>
+                  이 기기에 프로젝트 가져오기
+                </button>
+              )}
               {onOpenCommonMemory && memoryView === 'active' && (
                 <button data-testid="portal-memory-open-common"
                   onClick={() => onOpenCommonMemory(entry.memoryId)}

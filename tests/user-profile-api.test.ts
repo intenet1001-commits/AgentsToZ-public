@@ -262,13 +262,25 @@ test('real isolated API keeps local management and authenticated MCP read separa
   expect(refused.status).toBe(400); expect(refused.body.code).toBe('USER_PROFILE_CONFIRMATION_REQUIRED');
   const action = { action: 'recall-user-profile', controllerPortId: CONTROL_PROFILE_CONTROLLER, portId: 'managed', query: '검증' };
   const { query: _query, ...withoutQuery } = action;
-  const malformedRecall = await call('/api/agentstoz-use/action', withoutQuery);
+  const malformedRecall = await call('/api/agentstoz-use/action', {...withoutQuery, cursor:'malformed'});
   expect(malformedRecall.status).toBe(400); expect(malformedRecall.body.code).toBe('USER_PROFILE_INVALID_INPUT');
   expect(JSON.stringify(malformedRecall.body)).not.toContain(root);
   expect(malformedRecall.body).not.toHaveProperty('userProfile');
   expect((await call('/api/agentstoz-use/action', action)).status).toBe(403);
   expect((await call('/api/control-profile/prepare', {})).status).toBe(200);
   const token = readControlProfileAccess(data)!.token;
+  const globalRead=await call('/api/agentstoz-use/action',{action:'recall-user-profile',controllerPortId:CONTROL_PROFILE_CONTROLLER},{[CONTROL_PROFILE_HEADER]:token});
+  expect(globalRead.status).toBe(200);expect(globalRead.body.userProfile.entries).toEqual([]);
+  const startup = await call('/api/agentstoz-use/action', withoutQuery, {[CONTROL_PROFILE_HEADER]:token});
+  expect(startup.status).toBe(200);expect(startup.body.userProfile).toMatchObject({entries:[],truncated:false});
+  const update={action:'update-user-profile',controllerPortId:CONTROL_PROFILE_CONTROLLER,portId:'managed',update:{operation:'prepare',ruleKey:'writing',title:'작성법',body:'간결하게',scope:'project',lifetime:'persistent'}};
+  expect((await call('/api/agentstoz-use/action',update)).status).toBe(403);
+  expect((await call('/api/agentstoz-use/action',update,{[CONTROL_PROFILE_HEADER]:token,Origin:origin})).status).toBe(403);
+  expect((await call('/api/agentstoz-use/action',update,{[CONTROL_PROFILE_HEADER]:token})).status).toBe(403);
+  const globalPrepare=await call('/api/agentstoz-use/action',{action:'update-user-profile',controllerPortId:CONTROL_PROFILE_CONTROLLER,update:{...update.update,scope:'all-projects'}},{[CONTROL_PROFILE_HEADER]:token,'X-AgentsToZ-Profile-Instance':'a'.repeat(64)});
+  expect(globalPrepare.status).toBe(200);expect(globalPrepare.body).toMatchObject({saved:false,reviewRequired:true,after:{scope:'all-projects',projectMemoryId:null}});
+  const review=await call('/api/agentstoz-use/action',update,{[CONTROL_PROFILE_HEADER]:token,'X-AgentsToZ-Profile-Instance':'a'.repeat(64)});
+  expect(review.status).toBe(200);expect(review.body).toMatchObject({saved:false,reviewRequired:true,after:{projectMemoryId:managed.memoryId}});
   const recalled = await call('/api/agentstoz-use/action', action, { [CONTROL_PROFILE_HEADER]: token });
   expect(recalled.status).toBe(200);
   expect(recalled.body).toMatchObject({ success: true, performed: true, action: 'recall-user-profile', effect: 'read-only', userProfile: { revision: '0', entries: [], truncated: false }, userProfilePolicy: USER_PROFILE_POLICY });
@@ -284,6 +296,22 @@ test('real isolated API keeps local management and authenticated MCP read separa
   expect((await call('/api/agentstoz-use/action', { ...action, portId: 'ops-clone' }, { [CONTROL_PROFILE_HEADER]: token })).status).toBe(409);
   expect((await call('/api/agentstoz-use/action', { ...action, portId: 'uninitialized' }, { [CONTROL_PROFILE_HEADER]: token })).status).toBe(409);
   expect((await call('/api/agentstoz-use/action', action, { [CONTROL_PROFILE_HEADER]: 'bad-token' })).status).toBe(403);
+  const ceoStatus = {action:'ceo-profile',controllerPortId:CONTROL_PROFILE_CONTROLLER,ceoProfile:{operation:'status'}};
+  expect((await call('/api/agentstoz-use/action',ceoStatus)).status).toBe(403);
+  expect((await call('/api/agentstoz-use/action',ceoStatus,{[CONTROL_PROFILE_HEADER]:token,Origin:origin})).status).toBe(403);
+  // Outside a community the CEO profile is this Mac's own: status is ready with nothing to set up.
+  const outside = await call('/api/agentstoz-use/action',ceoStatus,{[CONTROL_PROFILE_HEADER]:token});
+  expect(outside.status).toBe(200);
+  expect(outside.body.ceoProfile).toEqual({state:'ready',storage:'local'});
+  const recalledCeo = await call('/api/agentstoz-use/action',{...ceoStatus,ceoProfile:{operation:'recall'}},{[CONTROL_PROFILE_HEADER]:token});
+  expect(recalledCeo.status).toBe(200);
+  expect(recalledCeo.body.ceoProfile).toMatchObject({entries:[],truncated:false});
+  // A connection bound to one community's CEO still needs that community.
+  const bound = await call('/api/agentstoz-use/action',{...ceoStatus,ceoProfile:{operation:'status',profileRef:'a'.repeat(64)}},{[CONTROL_PROFILE_HEADER]:token});
+  expect(bound.status).toBe(409);
+  expect(bound.body.code).toBe('USER_PROFILE_COMMUNITY_REQUIRED');
+  expect(bound.body).not.toHaveProperty('ceoProfile');
+  expect(existsSync(join(data, 'ceo-profile', USER_PROFILE_FILE))).toBe(false);
   expect(existsSync(join(data, USER_PROFILE_FILE))).toBe(false);
   expect(existsSync(join(data, USER_PROFILE_EVIDENCE))).toBe(false);
   // Confirmed encryption/write uses the injected fake-key host tests above. This

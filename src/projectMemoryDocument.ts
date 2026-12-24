@@ -209,10 +209,10 @@ export function renderMemoryIndex(manifest: MemoryNoteManifest, headerText: stri
 }
 
 /** True when the section is large enough that the next save should compact it. */
-export function selectMemoryNoteToCompact(manifest: MemoryNoteManifest): MemoryNotePart | null {
+export function selectMemoryNoteToCompact(manifest: MemoryNoteManifest, options: {exclude?: readonly string[]} = {}): MemoryNotePart | null {
   let worst: MemoryNotePart | null = null;
   for (const part of manifest.parts) {
-    if (part.title === null) continue;
+    if (part.title === null || options.exclude?.includes(part.title)) continue;
     if (part.bytes <= MEMORY_NOTE_BUDGET_BYTES) continue;
     if (!worst || part.bytes > worst.bytes) worst = part;
   }

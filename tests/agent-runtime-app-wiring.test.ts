@@ -6,7 +6,11 @@ const appSource=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
 
 describe('Workroom-first App wiring',()=>{
   test('removes the redundant AI Work tab while retaining OPS memory entry points',()=>{
-    expect(appSource).toContain("const TOP_LEVEL_TABS: readonly TopLevelTab[] = ['ports', 'terminal', 'portal', 'memory', 'common-memory', 'what-i-said'];");
+    expect(appSource).toContain("const TOP_LEVEL_TABS: readonly TopLevelTab[] = ['ports', 'terminal', 'browser', 'portal', 'memory', 'common-memory', 'what-i-said'];");
+    // 「브라우저」 (B-P0): reachable from the sidebar as well as inside a Workroom.
+    expect(appSource).toContain('id="tab-browser" data-help-key="tab-browser" data-testid="top-level-browser-tab" data-top-level-tab="browser" role="tab"');
+    expect(appSource).toContain('id="top-level-browser-panel" role="tabpanel" aria-labelledby="tab-browser"');
+    expect(appSource).toContain('<BrowserHubPanel');
     expect(appSource).not.toContain('id="tab-runtime"');
     expect(appSource).not.toContain('id="top-level-runtime-panel"');
     expect(appSource).not.toContain('<AiWorkRequestPanel');
@@ -17,7 +21,11 @@ describe('Workroom-first App wiring',()=>{
 
   test('preserves opaque target discovery for the Workroom',()=>{
     // The projection lives in src/workroomProjects.ts so Workroom pop-out windows list the same targets.
-    expect(appSource).toContain('const agentRuntimeProjects = useMemo(() => workroomProjectsFromPorts(ports), [ports]);');
+    expect(appSource).toContain('const agentRuntimeProjects = useMemo(() => workroomProjectsFromPorts(profilePorts), [profilePorts]);');
+    // Local account combinations apply to all registered projects. Shared profiles retain their target allowlist.
+    expect(appSource).toContain('if(!programProfile.view.selected||activeProgramProfile?.local)return ports;');
+    expect(appSource).toContain('new Set(programProfile.view.projectIds)');
+    expect(appSource).toContain('return ports.filter(port=>allowed.has(port.id)||(port.worktreeParentId&&allowed.has(port.worktreeParentId)));');
     // Behavioural, not a source grep: the list carries opaque ids only and needs a usable local path.
     const rows=workroomProjectsFromPorts([
       {id:'good-project-1',name:'Good',folderPath:'/Users/me/good'},

@@ -49,9 +49,9 @@ test("a loginless additional app must establish its own local admin path", () =>
 });
 
 test("every desktop Supabase onboarding path finishes its local admin connection in the wizard", () => {
-  expect((setup.match(/const \[localAdminReady, setLocalAdminReady\]/g) ?? [])).toHaveLength(3);
+  expect((setup.match(/const \[localAdminReady, setLocalAdminReady\]/g) ?? [])).toHaveLength(2);
   expect(setup).toContain("setupKind: 'first', localAdminReady: !isTauri() || localAdminReady");
-  expect(setup).toContain("await configureLocalAdminFromCli(sbUrl)");
+  expect((setup.match(/await configureLocalAdminFromCli\(supabaseUrl/g) ?? [])).toHaveLength(2);
   expect(app).toContain("(setupKind === 'first' || setupKind === 'additional') && isTauri() && !localAdminReady");
 });
 

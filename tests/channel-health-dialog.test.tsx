@@ -48,7 +48,8 @@ describe('채널 연동 상태 panel', () => {
 
   test('is reachable from 「도구 및 설정」 and uses no hex color literals', () => {
     const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-    const start=app.indexOf("<WorkspaceTools label={t(lang,'tools')}>");
+    // The tag carries more props since 2026-11-06 (the orphan-lock badge); anchor on its start.
+    const start=app.indexOf("<WorkspaceTools label={t(lang,'tools')}");
     expect(start).toBeGreaterThan(0);
     const tools = app.slice(start, app.indexOf('</WorkspaceTools>',start));
     expect(tools).toContain('data-testid="btn-channel-health"');

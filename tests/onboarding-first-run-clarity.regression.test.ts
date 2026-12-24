@@ -62,12 +62,22 @@ describe('first-run onboarding clarity', () => {
     expect(manual).toContain('이 경로는 DMG 설치가 아니라 로컬 웹 모드');
   });
 
+  test('the Mac device links copy packaged instructions and the download links stay with the publisher', () => {
+    const deviceSetup = guide.slice(guide.indexOf('<section id="first-device"'), guide.indexOf('<section id="aws"'));
+    const macPrompts = [...deviceSetup.matchAll(/platform: 'mac',\s+runtimeMode: '([^']+)'/g)];
+    expect(macPrompts.map(match => match[1])).toEqual(['packaged', 'packaged']);
+    expect(guide).toContain('const OFFICIAL_DOWNLOADS_REPOSITORY_URL = publicGitHubRepositoryUrl(undefined);');
+    expect(guide).toContain('const MAC_DMG_URL = `${OFFICIAL_DOWNLOADS_REPOSITORY_URL}/releases/download/');
+    expect(guide).toContain('href={MAC_SCREEN_RELEASE_URL}');
+    expect(source('docs/user-guide/MAC-INSTALL.md')).toContain('v1165 DMG에는 Screen이 포함되지 않습니다.');
+  });
+
   test('keeps technical inventory collapsed and places handoff after the choices', () => {
     const toolPlan = guide.slice(guide.indexOf('function ToolPlan()'), guide.indexOf('function GuideApp()'));
     expect(toolPlan).toContain('<details data-testid="advanced-tool-plan"');
     expect(toolPlan).not.toContain('<details open');
     expect(toolPlan).toContain("useState<OnboardingScenarioId>('local')");
-    expect(toolPlan).toContain("useState<OnboardingRuntimeMode>('source')");
+    expect(toolPlan).toContain("useState<OnboardingRuntimeMode>('packaged')");
     expect(toolPlan.indexOf('ONBOARDING_SCENARIOS.map')).toBeLessThan(toolPlan.indexOf('선택한 과정 AI에게 맡기기'));
     expect(toolPlan).toContain('이 목록은 앱 설치 전 공통 체크리스트가 아닙니다.');
     expect(toolPlan).toContain('<fieldset>');

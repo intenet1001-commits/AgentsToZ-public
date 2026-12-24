@@ -1,0 +1,46 @@
+/* 「+ 워크트리」 popover (src/ProjectQuickWorktreeStart.tsx). Tokens only (src/index.css). */
+.quick-worktree {
+  z-index:60; box-sizing:border-box; max-height:calc(100vh - 16px); overflow:auto;
+  display:flex; flex-direction:column; gap:8px; padding:12px;
+  border:1px solid var(--border-mild); border-radius:10px; background:var(--bg-card); box-shadow:var(--shadow);
+  color:var(--text-primary); font-size:13px;
+}
+/* The dialog takes the focus only when no control in it can act (tabIndex -1): a keyboard user still sees where it is. */
+.quick-worktree:focus { outline:none; }
+.quick-worktree:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.quick-worktree-head { display:flex; align-items:baseline; gap:8px; min-width:0; }
+.quick-worktree-head strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.quick-worktree-head span { color:var(--text-secondary); font-size:12px; white-space:nowrap; }
+.quick-worktree-branch { display:flex; align-items:center; gap:8px; }
+.quick-worktree-branch > span { color:var(--text-secondary); font-size:12px; white-space:nowrap; }
+.quick-worktree-branch input {
+  flex:1 1 auto; min-width:0; min-height:32px; box-sizing:border-box; padding:4px 8px;
+  border:1px solid var(--border-mild); border-radius:7px; background:var(--sunken); color:var(--text-primary);
+  font:inherit; font-size:13px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.quick-worktree-branch input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.quick-worktree-note { margin:0; color:var(--text-secondary); font-size:12px; line-height:1.5; }
+.quick-worktree-note code { font-size:12px; }
+.quick-worktree-note--warn { color:var(--warn); }
+.quick-worktree-note--error { color:var(--danger); }
+.quick-worktree-ais { display:flex; flex-wrap:wrap; gap:6px; }
+.quick-worktree-ai, .quick-worktree-existing-item {
+  min-height:32px; padding:4px 12px; border:1px solid var(--border-mild); border-radius:8px; background:transparent;
+  color:var(--text-primary); font:inherit; font-size:13px; cursor:pointer;
+}
+.quick-worktree-ai--primary { border-color:var(--accent); background:var(--accent); color:var(--on-accent); font-weight:600; }
+.quick-worktree-ai--more { min-width:40px; color:var(--text-secondary); }
+.quick-worktree-default { font-weight:400; }
+.quick-worktree-ai:hover:not(:disabled), .quick-worktree-existing-item:hover:not(:disabled) { background:var(--sunken); }
+.quick-worktree-ai--primary:hover:not(:disabled) { background:var(--accent); filter:brightness(1.08); }
+.quick-worktree-ai:disabled, .quick-worktree-existing-item:disabled { opacity:0.5; cursor:not-allowed; }
+.quick-worktree-ai:focus-visible, .quick-worktree-existing-item:focus-visible, .quick-worktree-link:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.quick-worktree-link { margin-left:6px; padding:0; border:none; background:transparent; color:var(--accent); font:inherit; font-size:12px; cursor:pointer; white-space:nowrap; }
+.quick-worktree-existing { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding-top:8px; border-top:1px solid var(--border-mild); }
+.quick-worktree-caption { flex-basis:100%; color:var(--text-secondary); font-size:12px; }
+.quick-worktree-existing-item { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; }
+.quick-worktree-existing-item[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+@media (max-width:640px), (pointer:coarse) {
+  .quick-worktree-branch input { font-size:16px; min-height:44px; }
+  .quick-worktree-ai, .quick-worktree-existing-item { min-height:44px; }
+}

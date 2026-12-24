@@ -3,13 +3,20 @@ import {constants,openSync,closeSync,writeFileSync,fsyncSync,renameSync,unlinkSy
 import {join} from 'node:path';
 import {createProductionPromptGuideKeyProvider,promptGuideDirectory,readPromptGuideFile,type PromptGuideKeyProvider} from './promptGuideKeyProvider';
 import {DEFAULT_GEMINI_LIVE_MODEL,parseGeminiVoiceSettingsRequest,validGeminiModel,type GeminiVoiceSettingsStatus} from './geminiVoiceSettings';
+import {geminiLiveFailureMessage} from './geminiLiveProvider';
 const AAD=Buffer.from('agentstoz-gemini-voice-settings-v1');
 interface Stored {version:1;model:string;iv:string;tag:string;ciphertext:string;checkedAt:string|null;checkedModel:string|null}
-export async function probeGeminiLive(apiKey:string,model:string,connect:(url:string)=>WebSocket=url=>new WebSocket(url),timeoutMs=15000):Promise<void>{
+/** Only fixed application copy from this probe may pass through the settings boundary. */
+class GeminiLiveProbeError extends Error {}
+export async function probeGeminiLive(apiKey:string,model:string,connect:(url:string)=>WebSocket=url=>new WebSocket(url),timeoutMs=15000,signal?:AbortSignal):Promise<void>{
  return new Promise((resolve,reject)=>{
   let socket:WebSocket|undefined;let done=false;
-  const finish=(error?:string)=>{if(done)return;done=true;clearTimeout(timer);if(socket){socket.onopen=null;socket.onmessage=null;socket.onerror=null;socket.onclose=null;try{socket.close()}catch{}}error?reject(Error(error)):resolve();};
+  // A cancelled check (the dial was refused for another reason) closes its socket at once instead of at the deadline.
+  const cancel=()=>finish('Live 연결 검사를 취소했습니다.');
+  const finish=(error?:string)=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);if(socket){socket.onopen=null;socket.onmessage=null;socket.onerror=null;socket.onclose=null;try{socket.close()}catch{}}error?reject(new GeminiLiveProbeError(error)):resolve();};
   const timer=setTimeout(()=>finish('Live 연결 검사 시간이 초과됐습니다. 네트워크와 모델 이용 권한을 확인하세요.'),timeoutMs);
+  if(signal?.aborted){cancel();return;}
+  signal?.addEventListener('abort',cancel,{once:true});
   try{
    // The long-lived key exists only in this host connection, never in UI responses/logs.
    socket=connect('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key='+encodeURIComponent(apiKey));
@@ -21,15 +28,19 @@ export async function probeGeminiLive(apiKey:string,model:string,connect:(url:st
     else if(raw instanceof ArrayBuffer&&raw.byteLength<=65536)text=new TextDecoder().decode(raw);
     else if(raw instanceof Blob&&raw.size<=65536)text=await raw.text();
     else {finish('Live 응답 형식을 확인하지 못했습니다.');return;}
-    if(done)return;const value=JSON.parse(text);if(value.error)finish('키·모델 이용 권한 또는 API 할당량을 확인하세요.');else if(value.setupComplete)finish();
+    if(done)return;const value=JSON.parse(text);if(value.error)finish(geminiLiveFailureMessage(typeof value.error.code==='number'?value.error.code:undefined,[value.error.status,value.error.message].filter(v=>typeof v==='string').join(' ')));else if(value.setupComplete)finish();
    }catch{finish('Live 응답을 확인하지 못했습니다.');}};
-   socket.onerror=()=>finish('Live 연결에 실패했습니다. 키·네트워크·모델 이용 권한을 확인하세요.');
-   socket.onclose=()=>finish('Live 세션 준비 전에 연결이 종료됐습니다. 키·모델·API 할당량을 확인하세요.');
+   // WebSocket reports transport failure in close too; its code/reason distinguishes key rejection.
+   // Keep the existing deadline for a peer that never delivers close instead of masking that detail.
+   socket.onerror=()=>{};
+   socket.onclose=event=>finish(geminiLiveFailureMessage(event.code,event.reason));
   }catch{finish('Live 연결을 시작하지 못했습니다.');}
  });
 }
-export function createGeminiVoiceSettingsHost(input:{appDataDir:string;supported:boolean;keyProvider?:PromptGuideKeyProvider;probe?:(key:string,model:string)=>Promise<void>}){
- const keyProvider=input.keyProvider??createProductionPromptGuideKeyProvider({appDataDir:input.appDataDir,namespace:{keychainService:'com.portmanager.portmanager.gemini-voice.v1',keychainAccount:'voice-settings-v1',dpapiFile:'gemini-voice.v1.key.dpapi',dpapiEntropy:'agentstoz-gemini-voice-v1'}});
+/** The keychain item holding the AES key that opens the saved Gemini key (macOS). 기기 이전 reads its attributes only. */
+export const GEMINI_VOICE_AES_KEYCHAIN={service:'com.portmanager.portmanager.gemini-voice.v1',account:'voice-settings-v1'} as const;
+export function createGeminiVoiceSettingsHost(input:{appDataDir:string;supported:boolean;keyProvider?:PromptGuideKeyProvider;probe?:(key:string,model:string,signal?:AbortSignal)=>Promise<void>}){
+ const keyProvider=input.keyProvider??createProductionPromptGuideKeyProvider({appDataDir:input.appDataDir,namespace:{keychainService:GEMINI_VOICE_AES_KEYCHAIN.service,keychainAccount:GEMINI_VOICE_AES_KEYCHAIN.account,dpapiFile:'gemini-voice.v1.key.dpapi',dpapiEntropy:'agentstoz-gemini-voice-v1'}});
  const path=join(input.appDataDir,'gemini-voice-settings.v1.json');let busy=false;
  function read():Stored|null{
   const bytes=readPromptGuideFile(path,4096);if(!bytes)return null;
@@ -46,7 +57,27 @@ export function createGeminiVoiceSettingsHost(input:{appDataDir:string;supported
   try{key=await keyProvider.read();if(!key)throw Error('저장된 키가 없거나 Keychain 복원이 필요합니다.');const cipher=createDecipheriv('aes-256-gcm',key,Buffer.from(old.iv,'base64'));cipher.setAAD(AAD);cipher.setAuthTag(Buffer.from(old.tag,'base64'));plaintext=Buffer.concat([cipher.update(Buffer.from(old.ciphertext,'base64')),cipher.final()]);return plaintext.toString();}
   finally{key?.fill(0);plaintext?.fill(0);}
  }
- return {status:()=>status(read()),runtimeKey,async updateModel(model:string){
+ /** Pre-call Live check: reads the stored key, writes nothing and never takes `busy`, so a Settings save cannot block a call. */
+ async function probe(timeoutMs=8000,signal?:AbortSignal):Promise<void>{
+  signal?.throwIfAborted();
+  const old=read();if(!input.supported||!old)throw Error('먼저 Gemini API 키를 저장하세요.');
+  let key:string;
+  try{key=await runtimeKey();}catch{throw Error('Gemini API 키를 읽지 못했습니다. Keychain 접근 상태를 확인하세요.');}
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{
+   await Promise.race([
+    input.probe?input.probe(key,old.model,signal):probeGeminiLive(key,old.model,undefined,timeoutMs,signal),
+    new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new GeminiLiveProbeError('Live 연결 검사 시간이 초과됐습니다. 네트워크와 모델 이용 권한을 확인하세요.')),timeoutMs);}),
+   ]);
+  }catch(error){
+   if(error instanceof GeminiLiveProbeError)throw Error(error.message);
+   throw Error('Gemini Live 연결을 확인하지 못했습니다.');
+  }finally{clearTimeout(timer);}
+ }
+ /** A non-secret marker that changes on every key save (the settings' random nonce; a model change keeps it) — for 기기 이전's
+  *  「값이 바뀌었는지」 check (src/deviceKeyBackupSources.ts). Null without a stored key or an unreadable file. */
+ function keyMarker():string|null{try{const v=read();return v?`iv:${v.iv}`:null;}catch{return null;}}
+ return {status:()=>status(read()),runtimeKey,probe,keyMarker,async updateModel(model:string){
   if(!validGeminiModel(model))throw Error('Gemini 모델 ID를 확인하세요.');
   if(busy)throw Error('음성 설정 작업이 진행 중입니다. 완료 후 다시 시도하세요.');busy=true;
   try{const old=read();if(!input.supported||!old)throw Error('먼저 Gemini API 키를 저장하세요.');const value={...old,model,checkedAt:null,checkedModel:null};write(value);return status(value);}finally{busy=false;}
@@ -71,7 +102,7 @@ export function createGeminiVoiceSettingsHost(input:{appDataDir:string;supported
    const value={...old,model:request.model,checkedAt:new Date().toISOString(),checkedModel:request.model};write(value);return status(value);
   }catch(error){
    // Never forward credential command/provider errors. Probe messages are fixed application copy.
-   if(error instanceof Error&&/^(Live |키·|먼저 Gemini|저장된 키가)/.test(error.message))throw error;
+   if(error instanceof GeminiLiveProbeError||error instanceof Error&&/^(Live |키·|먼저 Gemini|저장된 키가)/.test(error.message))throw error;
    throw Error('음성 설정 작업을 완료하지 못했습니다. Keychain 접근 상태를 확인하세요.');
   }finally{key?.fill(0);plaintext?.fill(0);busy=false;}
  }};

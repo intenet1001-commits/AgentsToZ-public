@@ -26,8 +26,8 @@ test('the unfinished-work skill names only tools, values and error codes the hos
   expect(example).toBeDefined();
   const later = new Date(Date.parse(example!) + 86_400_000).toISOString();
   expect(userMemoryRange(example, later).start).toBe(new Date(example!).toISOString());
-  // What I Said captures only these two agents (its store schema allows no other source).
-  expect(UNFINISHED_WORK_SKILL).toContain('only prompts captured from Claude and Codex conversations');
+  // What I Said captures only these agents (its store schema allows no other source).
+  expect(UNFINISHED_WORK_SKILL).toContain('only prompts captured from Claude, Codex and Antigravity conversations');
   expect(UNFINISHED_WORK_SKILL).toContain('collection-outdated means');
   expect(UNFINISHED_WORK_SKILL).toContain('even if an older host says complete:true');
   expect(UNFINISHED_WORK_SKILL).toContain('never trigger capture automatically');
@@ -36,7 +36,7 @@ test('the unfinished-work skill names only tools, values and error codes the hos
   expect(UNFINISHED_WORK_SKILL).toContain('older host omits clockGuard');
   expect(UNFINISHED_WORK_SKILL).toContain('clock-reversed means');
   expect(UNFINISHED_WORK_SKILL).toContain('Human-delivery evidence is not proof that every record is an independent user request');
-  expect(readFileSync(join(import.meta.dir, '..', 'src', 'whatISaidStore.ts'), 'utf8')).toContain('export type WhatISaidAgent = "claude" | "codex";');
+  expect(readFileSync(join(import.meta.dir, '..', 'src', 'whatISaidStore.ts'), 'utf8')).toContain('export const WHAT_I_SAID_AGENTS = ["claude", "codex", "antigravity"] as const;');
 });
 
 test('the tool description and skill name exactly the incomplete reasons a page can give', () => {

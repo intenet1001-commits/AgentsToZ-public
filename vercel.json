@@ -2,7 +2,6 @@
   "buildCommand": "npx vite build --config vite.portal.config.ts",
   "outputDirectory": "dist-portal",
   "rewrites": [
-    { "source": "/setup", "destination": "/setup.html" },
     { "source": "/remote", "destination": "/remote/index.html" },
     { "source": "/remote/", "destination": "/remote/index.html" },
     { "source": "/(.*)", "destination": "/portal.html" }

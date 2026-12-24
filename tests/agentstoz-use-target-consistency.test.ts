@@ -75,3 +75,29 @@ test('two registrations of one folder resolve for neither text nor voice; other 
   const start=await f.post({action:'start-workroom-session',portId:'twin-a',agent:'codex',requestId:'twin_start_12345',foreground:false});
   expect(start.body.success).toBe(false);
 },30_000);
+
+test('a bot thread without a name resolves by its topic binding, else its work folder, and asks when they differ',async()=>{
+  // docs/plans/hermes-bot-connect-2026-12-21/PLAN.md §4
+  const ops=join(f.home,'운영센터'),inside=join(f.home,'projects','plain-app','src','deep');mkdirSync(inside,{recursive:true});
+  expect(await f.post({action:'resolve-target',thread:{cwd:inside}})).toMatchObject({status:200,body:{resolution:{kind:'project',projectId:'plain-project',source:'thread-cwd'}}});
+  const outside=await f.post({action:'resolve-target',thread:{cwd:join(f.home,'projects')}});
+  expect(outside).toMatchObject({status:400,body:{success:false,code:'TARGET_ALIAS_NOT_FOUND'}});
+  // Two registrations of one folder are not in the text inventory: never one of the copies.
+  const twin=await f.post({action:'resolve-target',thread:{cwd:join(f.home,'projects','twin')}});
+  expect(twin).toMatchObject({status:400,body:{code:'TARGET_ALIAS_NOT_FOUND'}});
+  const at='2026-12-21T00:00:00.000Z';
+  writeFileSync(join(f.data,'project-memory-thread-bindings.json'),JSON.stringify({version:1,bindings:{'telegram:-1001:7':{
+    platform:'telegram',chatId:'-1001',threadId:'7',projectId:'ops-project',projectName:'운영센터',memoryId:'fixture-memory',canonicalPath:ops,boundAt:at,updatedAt:at}}}));
+  const topic={platform:'telegram',chatId:'-1001',threadId:'7'};
+  expect(await f.post({action:'resolve-target',thread:topic})).toMatchObject({status:200,body:{resolution:{projectId:'ops-project',role:'ops',source:'thread-binding'}}});
+  expect(await f.post({action:'resolve-target',thread:{...topic,cwd:ops}})).toMatchObject({status:200,body:{resolution:{projectId:'ops-project'}}});
+  // The topic says one project and the folder another: ask, choose neither.
+  const conflict=await f.post({action:'resolve-target',thread:{...topic,cwd:inside}});
+  expect(conflict).toMatchObject({status:400,body:{code:'TARGET_ALIAS_AMBIGUOUS'}});
+  expect(conflict.body.candidates.map((candidate:{id:string})=>candidate.id)).toEqual(['ops-project','plain-project']);
+  // Another topic of the same chat is not bound; a name still decides as before.
+  expect(await f.post({action:'resolve-target',thread:{...topic,threadId:'8'}})).toMatchObject({status:400,body:{code:'TARGET_ALIAS_PROJECT_REQUIRED'}});
+  expect(await f.post({action:'resolve-target',targetAlias:'plain-app',thread:topic})).toMatchObject({status:200,body:{resolution:{projectId:'plain-project'}}});
+  expect(await f.post({action:'resolve-target',thread:{cwd:'relative/path'}})).toMatchObject({status:400,body:{code:'AGENTSTOZ_USE_TARGET_THREAD_INVALID'}});
+  expect(await f.post({action:'resolve-target'})).toMatchObject({status:400,body:{code:'AGENTSTOZ_USE_TARGET_ALIAS_INVALID'}});
+},30_000);

@@ -23,8 +23,9 @@ describe('reading the lists', () => {
     const asked: string[] = [];
     const result = await readTeamAccountChoices(async agent => {
       asked.push(agent);
-      return agent === 'codex' ? selection('codex', summary('codex', ACCOUNT, '회사 계정')) : selection('claude');
+      return agent === 'codex' ? selection('codex', summary('codex', ACCOUNT, '회사 계정')) : selection(agent);
     });
+    // Antigravity accounts (2026-11-14) stay on this Mac's own screens: a team member is never offered one.
     expect(asked.sort()).toEqual(['claude', 'codex']);
     expect(result).toEqual({
       codex: [{id: HOST_CLI_ACCOUNT_ID, label: '현재 CLI 계정'}, {id: ACCOUNT, label: '회사 계정'}],

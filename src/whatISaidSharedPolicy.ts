@@ -1,5 +1,5 @@
 import type { WhatISaidRetention } from './whatISaidStore';
-import type { WhatISaidPromptOrigin } from './whatISaidStore';
+import type { WhatISaidAgent, WhatISaidPromptOrigin } from './whatISaidStore';
 
 export interface WhatISaidSharedCapturePolicy {
   memoryId: string;
@@ -18,7 +18,7 @@ export interface WhatISaidRemotePromptRow {
   device_id: string;
   device_name: string | null;
   feed_seq: string;
-  agent: 'claude' | 'codex';
+  agent: WhatISaidAgent;
   prompt_origin: WhatISaidPromptOrigin;
   recorded_at: string;
   body: string | null;
@@ -111,7 +111,7 @@ export function normalizeWhatISaidRemotePromptRow(value: unknown): WhatISaidRemo
     || typeof row.memory_id !== 'string' || !row.memory_id
     || typeof row.device_id !== 'string' || !row.device_id
     || !/^(?:0|[1-9][0-9]*)$/.test(feedSeq)
-    || (row.agent !== 'claude' && row.agent !== 'codex')
+    || (row.agent !== 'claude' && row.agent !== 'codex' && row.agent !== 'antigravity')
     || typeof row.recorded_at !== 'string' || !Number.isFinite(Date.parse(row.recorded_at))
     || (row.redaction_state !== 'clean' && row.redaction_state !== 'redacted' && row.redaction_state !== 'withheld')) {
     return null;

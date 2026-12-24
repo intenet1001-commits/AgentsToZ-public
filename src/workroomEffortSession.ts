@@ -4,12 +4,15 @@ import type {EffortRefusal} from './workroomEffortRuntime';
 import {cliInfoFromScreen} from './workroomCliCommands';
 import {teamHermesEffortLevels} from './teamEffortCatalog';
 import {releaseWorkroomEffortChoice, type WorkroomEffortChosen} from './workroomEffortChoice';
+import {resolveWorkroomEffortRaise, type WorkroomEffortRaiseState} from './workroomEffortRaise';
 import {
   WORKROOM_EFFORT_SUPPORT,
   classifyWorkroomEffort,
+  workroomEffortBoost,
   workroomEffortLevel,
   workroomEffortRank,
   workroomEffortRequestText,
+  type WorkroomEffortBoost,
   type WorkroomEffortLevel,
   type WorkroomEffortReason,
   type WorkroomEffortTier,
@@ -26,7 +29,7 @@ export type WorkroomEffortSkip =
   | 'off' // the Mac setting is off
   | 'no-request' // started without a first request (「새 터미널」), or a restart of such a session
   | 'unclassified' // the first request was a CLI command, a skill or a shell escape
-  | 'unsupported' // Antigravity: effort is coupled to its model choice
+  | 'unsupported' // Antigravity launched with a model variant it chose: that variant carries its own level
   | 'restricted' // a restricted (CS duty) launch keeps its own rules
   | 'history-resume' // a conversation reopened from history
   | 'env-override' // CLAUDE_CODE_EFFORT_LEVEL in the launch environment wins over the flag
@@ -69,8 +72,17 @@ export interface WorkroomEffortState {
    * of the CLI process ends it. Never reported — the record shows it as a level without a tier, like a pin.
    */
   chosen?: WorkroomEffortChosen;
+  /**
+   * Host-only: the boost of the latest classified request while 「어려운 작업은 '높음'보다 더 올리기」 is on
+   * (src/workroomEffortRaise.ts) — what it wanted, why, and why it stayed at high when it did. Absent with the option off,
+   * so everything then reads exactly as before. Never part of the record: a screen gets it only through the opt-in
+   * `effortRaise` answer (src/workroomEffortView.ts).
+   */
+  raise?: WorkroomEffortRaiseState;
 }
-export type WorkroomEffortRecord = Omit<WorkroomEffortState, 'phraseLines' | 'automaticPending' | 'pinned' | 'effortRefusal' | 'chosen'> & {sessionId: string; agent: AiTerminalAgent};
+export type WorkroomEffortRecord = Omit<WorkroomEffortState, 'phraseLines' | 'automaticPending' | 'pinned' | 'effortRefusal' | 'chosen' | 'raise'> & {sessionId: string; agent: AiTerminalAgent};
+/** What a boosted request resolves to for one session: the level (high when held) and what to remember. */
+export type WorkroomEffortRaiseResolver = (boost: WorkroomEffortBoost) => WorkroomEffortRaiseState;
 /** A host-only launch choice (team members): a pinned level, or the text auto classifies instead of the launch prompt. */
 export type WorkroomLaunchEffort = {pinned: WorkroomEffortLevel} | {requestText: string};
 
@@ -96,8 +108,22 @@ export interface WorkroomEffortPlanInput {
   hermesModel?: {model: string; provider?: string};
   /** A level the person chose for this launch. It is their explicit choice, so the off/recommend modes do not hold it back. */
   pinned?: WorkroomEffortLevel;
+  /** Antigravity: this launch picks a model variant (`--model`), which names its own level; auto adds no `--effort`. */
+  agyModelChosen?: boolean;
   /** What auto classifies instead of `prompt` (a team member's task, without the brief's shared rules). */
   requestText?: string;
+  /** Optional app-level decision for a request the local rules classify as standard. */
+  routedTier?: WorkroomEffortTier;
+  /**
+   * 「어려운 작업은 '높음'보다 더 올리기」 is on, read by the caller for this decision. Omitted or false: the launch is exactly
+   * what it was (never above high). A pin still wins, and off/recommend still pass no flag.
+   */
+  raise?: boolean;
+  /**
+   * Claude only, for a raise: the model this launch chose (never the person's unknown default) and whether the launch
+   * environment disables thinking. Without a model proven to keep thinking on, Claude stays at high.
+   */
+  claudeRaise?: {model?: string; thinkingOff: boolean};
 }
 
 /** The levels the launch's model is known to carry: Codex proven lazily (null = unproven), Hermes from a model it chose. */
@@ -114,7 +140,7 @@ export function planWorkroomEffort(input: WorkroomEffortPlanInput): WorkroomEffo
   const restart = !!input.previous;
   const pinned = input.pinned ?? input.previous?.pinned;
   if (input.agent === 'agy' && pinned) return {manual: false, pinned, level: pinned, origin: restart ? 'restart' : 'launch'};
-  if (WORKROOM_EFFORT_SUPPORT[input.agent] !== 'launch') return {manual: false, skipped: 'unsupported'};
+  if (WORKROOM_EFFORT_SUPPORT[input.agent] !== 'launch' || input.agent === 'agy' && input.agyModelChosen) return {manual: false, skipped: 'unsupported'};
   if (pinned) {
     const kept = {manual: false, pinned} as WorkroomEffortState;
     if (input.agent === 'claude' && input.envOverride) return {...kept, skipped: 'env-override'};
@@ -125,25 +151,50 @@ export function planWorkroomEffort(input: WorkroomEffortPlanInput): WorkroomEffo
   }
   if ((input.mode ?? (input.auto ? 'auto' : 'off')) === 'off') return {manual: false, skipped: 'off'};
   let decision: {tier: WorkroomEffortTier; reason: WorkroomEffortReason} | null;
+  // What the request wanted beyond high, only while the option is on. A restart keeps the raised level the replaced
+  // launch ran at; whether it is passed is proven again below, like every other CLI-side check.
+  let boost: Pick<WorkroomEffortBoost, 'level' | 'reasons'> | null = null;
   if (restart) {
     // The tier of the replaced launch; the CLI-side checks below run again (the environment or config may have changed).
     const previous = input.previous!;
     decision = previous.tier && previous.reason ? {tier: previous.tier, reason: previous.reason} : null;
     if (!decision) return {manual: false, skipped: previous.skipped === 'unclassified' ? 'unclassified' : 'no-request'};
+    // Only a raise the replaced launch actually ran at, and at that level (review 2026-12-12): what it merely wanted — held,
+    // refused by the CLI, never applied — or a level the person has since changed themselves is not started again.
+    const ran = previous.raise && !previous.raise.held && previous.level === previous.raise.level && !previous.manual
+      && (previous.seen === undefined || previous.seen === previous.level) ? previous.raise : null;
+    if (input.raise && decision.tier === 'high' && ran && (ran.level === 'xhigh' || ran.level === 'max')) boost = {level: ran.level, reasons: ran.reasons};
   } else {
     const text = input.requestText ?? input.prompt;
     if (text === undefined) return {manual: false, skipped: 'no-request'};
-    decision = classifyWorkroomEffort(workroomEffortRequestText(text));
+    const requestText = workroomEffortRequestText(text);
+    decision = classifyWorkroomEffort(requestText);
     if (!decision) return {manual: false, skipped: 'unclassified'};
+    if (input.mode === 'auto' && decision.tier === 'medium' && input.routedTier)
+      decision = {...decision, tier: input.routedTier};
+    if (input.raise && decision.tier === 'high') boost = workroomEffortBoost(requestText);
   }
   const chosen = {...decision, manual: false} as WorkroomEffortState;
-  if (input.mode === 'recommend') return {...chosen, skipped: 'recommend', advice: {...decision, at: new Date().toISOString()}};
+  // The ladder (src/workroomEffortRaise.ts): never a level the launch's model is not proven to offer. A restart remembers
+  // what the request first wanted (`want`), not only the level it ran at.
+  const wanted = restart && boost && input.previous?.raise ? input.previous.raise.want : undefined;
+  const raised = (allowed: readonly string[] | null | undefined) => {
+    if (!boost) return null;
+    const resolved = resolveWorkroomEffortRaise(boost, {agent: input.agent, offered: allowed, ...(input.agent === 'claude' && input.claudeRaise ? {claude: input.claudeRaise} : {})});
+    return wanted ? {...resolved, want: wanted} : resolved;
+  };
+  if (input.mode === 'recommend') {
+    const advised = raised(launchAllowed(input));
+    return {...chosen, skipped: 'recommend', advice: {...decision, at: new Date().toISOString()}, ...(advised ? {raise: advised} : {})};
+  }
   if (input.agent === 'claude' && input.envOverride) return {...chosen, skipped: 'env-override'};
   const allowed = launchAllowed(input);
   if (allowed === null) return {...chosen, skipped: 'model-unknown'};
-  const level = workroomEffortLevel(input.agent, decision.tier, allowed);
-  if (!level) return {...chosen, skipped: 'model-unknown'};
-  return {...chosen, level, origin: restart ? 'restart' : 'launch'};
+  const target = raised(allowed);
+  const kept = target ? {raise: target} : {};
+  const level = workroomEffortLevel(input.agent, target?.level ?? decision.tier, allowed);
+  if (!level) return {...chosen, ...kept, skipped: 'model-unknown'};
+  return {...chosen, ...kept, level, origin: restart ? 'restart' : 'launch'};
 }
 
 /** The CLI's own effort or model picker, typed by the person (or a composer/footer button). */
@@ -199,20 +250,29 @@ export function observeWorkroomEffortScreen(state: WorkroomEffortState, agent: A
  * Advice on a whole-request submission: record the tier this request seems to need when it differs from what the
  * session runs at (`seen`, else the launch level). A CLI command keeps the advice as it was; a request that fits
  * clears it. Auto ON also re-evaluates a previous manual or higher level. Unknown current level: advise only low/high.
+ *
+ * `raise` (only while 「어려운 작업은 '높음'보다 더 올리기」 is on): resolves a boosted request to its level for this session.
+ * A request raised above high needs at least that level — a level already at or above it is never lowered by the option.
+ * Without `raise`, and for a boost that stays at high, everything is as before.
  */
-export function noteWorkroomEffortRequest(state: WorkroomEffortState, agent: AiTerminalAgent, text: string, auto: boolean, at: string): void {
+export function noteWorkroomEffortRequest(state: WorkroomEffortState, agent: AiTerminalAgent, text: string, auto: boolean, at: string, raise?: WorkroomEffortRaiseResolver): void {
   if (WORKROOM_EFFORT_SUPPORT[agent] !== 'launch' || state.pinned || state.chosen) return;
-  if (!auto) { state.advice = undefined; return; }
-  const decision = classifyWorkroomEffort(workroomEffortRequestText(text));
+  if (!auto) { state.advice = undefined; delete state.raise; return; }
+  const requestText = workroomEffortRequestText(text);
+  const decision = classifyWorkroomEffort(requestText);
   if (!decision) return;
   state.manual = false;
+  const boost = raise && decision.tier === 'high' ? workroomEffortBoost(requestText) : null;
+  const raised = boost ? raise!(boost) : null;
+  if (raised) state.raise = raised; else delete state.raise;
   const current = workroomEffortRank(state.seen ?? state.level);
-  const need = workroomEffortRank(decision.tier)!;
-  const differs = current === null ? decision.tier !== 'medium' : need !== current;
+  const above = raised && raised.level !== 'high' ? raised.level : null;
+  const need = workroomEffortRank(above ?? decision.tier)!;
+  const differs = current === null ? decision.tier !== 'medium' : above ? current < need : need !== current;
   state.advice = differs ? {tier: decision.tier, reason: decision.reason, at} : undefined;
 }
 
 export function workroomEffortRecord(sessionId: string, agent: AiTerminalAgent, state: WorkroomEffortState | undefined): WorkroomEffortRecord {
-  const {phraseLines: _baseline, automaticPending: _pending, pinned: _pinned, effortRefusal: _refused, chosen: _chosen, ...rest} = state ?? {manual: false};
+  const {phraseLines: _baseline, automaticPending: _pending, pinned: _pinned, effortRefusal: _refused, chosen: _chosen, raise: _raise, ...rest} = state ?? {manual: false};
   return {sessionId, agent, ...rest, ...(rest.advice ? {advice: {...rest.advice}} : {})};
 }

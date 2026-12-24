@@ -12,6 +12,9 @@ test.skipIf(process.platform==='win32')('Control builds only new owned artifacts
   expect(()=>assertComputerUseBuildOutput(join(outside,'AgentsToZ Control.app'),pkg,[temporary])).toThrow('build directory');
   expect(()=>assertComputerUseBuildOutput(join(temporary,'Wrong.app'),pkg,[temporary])).toThrow();
   const link=join(temporary,'linked');symlinkSync(outside,link,'dir');expect(()=>assertComputerUseBuildOutput(join(link,'AgentsToZ Control.app'),pkg,[temporary])).toThrow();
+  // A missing output folder is named with the fix, not a raw ENOENT stack (v2350 build, 2026-11-06).
+  const missing=join(temporary,'control-2350');
+  expect(()=>assertComputerUseBuildOutput(join(missing,'AgentsToZ Control.app'),pkg,[temporary])).toThrow(`mkdir "${missing}"`);
   chmodSync(temporary,0o777);expect(()=>assertComputerUseBuildOutput(join(temporary,'AgentsToZ Control.app'),pkg,[temporary])).toThrow('private');
  }finally{rmSync(root,{recursive:true,force:true});}
 });

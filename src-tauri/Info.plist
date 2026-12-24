@@ -2,9 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>아젠투지 브라우저에서 웹사이트에 로그인할 때 가까운 기기의 패스키를 찾는 데 Bluetooth를 사용합니다.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>시작한 OPS 또는 워크룸 음성 대화를 위해 마이크를 사용합니다. 음성은 선택한 음성 제공자로 전송됩니다.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>사용자가 시작하고 동의한 대신 전화에서 전화 앱의 상대방 음성을 실시간 필사와 AI 응답에 사용합니다.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>사용자가 명시적으로 요청할 때 ChatGPT Voice 시작을 위해 ChatGPT를 제어합니다.</string>
+  <string>사용자가 요청한 Antigravity 공식 로그인은 터미널에서 열고, ChatGPT Voice 시작은 ChatGPT 앱에서 실행합니다.</string>
 </dict>
 </plist>

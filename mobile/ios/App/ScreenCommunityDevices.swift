@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import OSLog
 import ScreenControlCore
 import Security
 import SwiftUI
@@ -53,6 +54,11 @@ enum MobileCommunityStore {
 /// Existing pairwise registrations remain separate. Peer entries below are ephemeral signed-directory projections.
 @MainActor @Observable final class MobileScreenCommunity {
     static let shared = MobileScreenCommunity()
+    /// The one name for starting the community use with one authentication, wherever it is offered (the Mac list,
+    /// 「커뮤니티 기능」 and the enrollment sheet): the same action was called two ways (2026-11-08, iPhone 17 Pro).
+    nonisolated static let startUseAction = "한 번 인증하고 사용 시작"
+    /// The account block's registration button, named by the viewer's nearby-failure line.
+    nonisolated static let joinAction = "기능 한 번에 등록·공통 사용 인증…"
     let unified = MobileUnifiedEnrollment()
     private(set) var macs: [SavedScreenMac] = []
     private(set) var review: ScreenCommunityReview?
@@ -87,7 +93,7 @@ enum MobileCommunityStore {
         }
         let identity = try SecureEnclaveTranscriptSigner(dataRepresentation: account.identityBlob)
         let viewer = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: account.viewerBlob).publicKey
-        let name = RegistrationInvite.isShowableName(UIDevice.current.name) ? UIDevice.current.name : "iPhone·iPad"
+        let name = MobileDeviceName.requestName(assigned: UIDevice.current.name, generic: UIDevice.current.model, machine: MobileDeviceName.machineIdentifier())
         let model = try ScreenCommunityEnrollment(authority: authority,
             device: ScreenCommunityDevice(id: account.deviceID, name: name, platform: "ios", grant: .none),
             identity: identity, viewerKey: viewer.x963Representation, state: account.enrollment,
@@ -110,9 +116,25 @@ enum MobileCommunityStore {
             }
         }
     }
-    func requestUnified() async {
-        do { _ = try prepare(create: true); if let account { await unified.request(account: account) }; resume() }
-        catch { message = Self.describe(error) }
+    func requestUnified(managementOnly: Bool = false) async {
+        do {
+            _ = try prepare(create: true)
+            if let account {
+                if managementOnly { await unified.requestManagement(account: account) }
+                else { await unified.request(account: account) }
+            }
+            resume()
+        }
+        // The request is pressed in the enrollment sheet, which shows `unified.message`: say it there too.
+        catch { let text = Self.describe(error); message = text; unified.reportRequestFailure(text) }
+    }
+    func redeemPhoneInvite(_ invite: CommunityPhoneInvite, administrator: Bool) async throws {
+        guard !busy else { throw ScreenCommunityError.service("BUSY") }
+        busy = true; defer { busy = false }
+        guard let model = try prepare(create: true), let account else { throw ScreenCommunityError.notConfigured }
+        guard (await model.snapshot()).locallyLeft != true else { throw ScreenCommunityError.service("LOCALLY_LEFT") }
+        try await unified.redeem(invite, account: account, administrator: administrator)
+        Task { await refresh(); resume() }
     }
     func requireUnifiedUse(for capability: CommunityCapability = .screenView) async throws -> (CommunityAuthorization, CommunityUseSession) {
         guard !busy else { throw ScreenCommunityError.service("BUSY") }
@@ -124,14 +146,34 @@ enum MobileCommunityStore {
         return result
     }
     func screenTicket(connectionId: String) async throws -> CommunityRelayTicket { try await unified.screenTicket(connectionID: connectionId) }
-    func startUnifiedUse() async {
-        guard let model, (await model.snapshot()).locallyLeft != true else { message = Self.describe(ScreenCommunityError.service("LOCALLY_LEFT")); return }
-        if let account { await unified.startUse(account: account) }
+    /// Why the last 「한 번 인증하고 사용 시작」 did not start the use. The enrollment sheet's button drops the returned
+    /// string and reads this instead; a refusal made before the start is tried never reaches `unified.message`.
+    private(set) var useStartNotice: String?
+    /// The sheet was closed: an old refusal must not sit under the button the next time it opens.
+    func clearUseStartNotice() { useStartNotice = nil }
+    @discardableResult func startUnifiedUse() async -> String? {
+        useStartNotice = nil
+        let notice = await startUse()
+        useStartNotice = notice; return notice
+    }
+    private func startUse() async -> String? {
+        do {
+            guard let model = try prepare(create: false), let account else { throw ScreenCommunityError.service("NOT_ENROLLED") }
+            guard (await model.snapshot()).locallyLeft != true else { throw ScreenCommunityError.service("LOCALLY_LEFT") }
+            await unified.startUse(account: account)
+            return unified.useSession.isUsable ? nil : unified.message
+        } catch {
+            return Self.describe(error)
+        }
     }
     func refreshUnified() async { cancelUnifiedReview(); await refresh() }
-    func cancelUnifiedReview() { reviewLifecycle.cancel(); unified.cancelReview() }
+    /// The person left the review (or asked for a fresh read): what the last press came to goes with it.
+    func cancelUnifiedReview() { reviewLifecycle.cancel(); unified.cancelReview(); unified.clearReviewNotice() }
     func loadUnifiedReview(_ id: String, choice: CommunityManagementChoice = .unchanged, notice: CommunityAccessNotice? = nil) async {
-        guard !busy, !unified.busy, let account, let model, let expected = certificate else { return }
+        // The enrollment sheet shows `unified.reviewNotice`, never this object's `message`: a press that cannot start, or
+        // fails before the review loads, says why there instead of doing nothing visible.
+        guard !busy, !unified.busy else { unified.reportReview(Self.reviewBusy); return }
+        guard let account, let model, let expected = certificate else { unified.reportReview(Self.reviewRoleUnread); return }
         busy = true; defer { busy = false }
         do {
             let current = try await reviewLifecycle.freshCertificate { try await model.refreshSelfCertificate() }
@@ -140,12 +182,24 @@ enum MobileCommunityStore {
                   current.member.keyEpoch == expected.member.keyEpoch else { throw ScreenCommunityError.service("REVIEW_CONTEXT_CHANGED") }
             certificate = current; administrator = current.member.admin; managementStatus = current.member.admin ? "등록 승인 기기" : "등록됨 · 승인 역할 없음"
             await unified.loadReview(id, account: account, certificate: current, choice: choice, notice: notice)
-        } catch { unified.cancelReview(); message = Self.describe(error) }
+        } catch ScreenCommunityError.service("BUSY") {
+            // Another read was still running (the sheet's own refresh). Nothing about the review changed: it stays.
+            unified.reportReview(Self.reviewBusy)
+        } catch {
+            let text = Self.describe(error), closed = unified.review != nil
+            unified.cancelReview(); message = text
+            unified.reportReview(closed ? text + " " + Self.reviewClosed : text)
+        }
     }
+    nonisolated static let reviewBusy = "다른 확인을 마치는 중이라 검토를 열지 못했습니다. 잠시 뒤 다시 눌러 주세요."
+    nonisolated static let reviewRoleUnread = "이 기기의 승인 역할을 아직 확인하지 못해 검토를 열지 못했습니다. 「등록 상태 새로 고침」을 누른 뒤 다시 선택해 주세요."
+    nonisolated static let reviewClosed = "열려 있던 검토는 닫았습니다. 요청 목록에서 다시 선택해 주세요."
+    /// The refresh rewrites `unified.message` with this phone's own standing; what the approval came to stays in
+    /// `unified.reviewNotice`, which the sheet shows with the approval requests.
     func approveUnified(confirmedDigest: String) async { if let account, let certificate { await unified.approve(account: account, certificate: certificate, confirmedDigest: confirmedDigest); await refresh() } }
     func refreshCommonSafety() async { if let account { await unified.refreshSafety(account:account) } }
     func stopCommonSafety(_ target:CommunityAuthorization,action:CommunitySafetyAction,targetEnrollmentId:String?=nil) async {
-        guard administrator,let account else { return }
+        guard (administrator || (action == .end && unified.canWatchScreens)),let account else { return }
         await unified.stopSafety(account:account,target:target,action:action,targetEnrollmentId:targetEnrollmentId)
     }
     func readCommonSafetyResult(_ record:MobileSafetyPending) async { if let account { await unified.readSafetyResult(account:account,record:record) } }
@@ -164,28 +218,47 @@ enum MobileCommunityStore {
         } catch { message = Self.describe(error) }
     }
     func refresh() async {
+        let registrationObservation = unified.registrationObservation
+        guard unified.registrationObservationIsCurrent(registrationObservation) else { return }
         var unifiedRefreshSucceeded = false
         var legacyCertificateLookupFailed = false
+        var verifiedOwnAbsence: CommunityRegistrationAbsence?
         do {
-            guard let model = try prepare(create: false), let account else { return }
+            guard let model = try prepare(create: false), let account else {
+                // Never asked from this device: say so instead of leaving 「조회 전」 as if the press did nothing.
+                if account == nil { managementStatus = "이 기기 등록 전"; unified.registrationNotMember(CommunityApprovalGuide.notRequested) }
+                return
+            }
             let original = await model.snapshot()
             if original.uncertainMutation { try await model.recover() }
-            do { certificate = try await model.refreshSelfCertificate(); administrator = certificate?.member.admin == true; managementStatus = administrator ? "등록 승인 기기" : "등록됨 · 승인 역할 없음" }
-            catch ScreenCommunityError.service(let code) where ["NOT_ENROLLED", "COMMUNITY_NOT_READY"].contains(code) { certificate = nil; administrator = false; managementStatus = "이 기기 등록 전" }
+            do {
+                let current = try await model.refreshSelfCertificate()
+                guard unified.registrationObservationIsCurrent(registrationObservation) else { return }
+                certificate = current; administrator = current.member.admin; managementStatus = administrator ? "등록 승인 기기" : "등록됨 · 승인 역할 없음"
+            } catch ScreenCommunityError.service(let code) where ["NOT_ENROLLED", "COMMUNITY_NOT_READY"].contains(code) {
+                guard unified.registrationObservationIsCurrent(registrationObservation) else { return }
+                certificate = nil; administrator = false; managementStatus = "이 기기 등록 전"
+            }
             unified.validateReviewContext(certificate: certificate)
-            if let recovered = try? await model.certificate() { certificate = recovered }
-            try await unified.refresh(account: account, legacy: certificate)
+            let recovered = try? await model.certificate()
+            guard unified.registrationObservationIsCurrent(registrationObservation) else { return }
+            if let recovered { certificate = recovered }
+            verifiedOwnAbsence = try await unified.refresh(account: account, legacy: certificate, observation: registrationObservation)
             unifiedRefreshSucceeded = true
             await unified.syncSafetyNotifications(account:account,certificate:certificate,requestPermission:false)
+            guard unified.registrationObservationIsCurrent(registrationObservation) else { return }
             if unified.useSession.isUsable { try await unified.refreshScreenTargets() }
             let snapshot = await model.snapshot()
+            guard unified.registrationObservationIsCurrent(registrationObservation) else { return }
             if (try? await model.certificate()) == nil {
                 legacyCertificateLookupFailed = true
-                certificate = try await model.refreshSelfCertificate()
-                legacyCertificateLookupFailed = false
+                let current = try await model.refreshSelfCertificate()
+                guard unified.registrationObservationIsCurrent(registrationObservation) else { return }
+                certificate = current; legacyCertificateLookupFailed = false
             }
             if snapshot.uncertainMutation { try await model.recover() }
             let directory = try await model.directory(), certificate = try await model.certificate()
+            guard unified.registrationObservationIsCurrent(registrationObservation) else { return }
             let preferences = try MobileCommunityStore.routes()
             macs = try directory.members.filter { $0.enrollmentID != directory.selfEnrollmentID && $0.platform == "mac" && $0.grant != .none }.map { member in
                 let host = try P256.Signing.PublicKey(x963Representation: member.hostKey), fingerprint = ScreenControlIdentity.fingerprint(of: host)
@@ -199,7 +272,9 @@ enum MobileCommunityStore {
             guard directory.members.first(where: { $0.enrollmentID == directory.selfEnrollmentID })?.admin == certificate.member.admin else { throw ScreenCommunityError.staleRevision }
             unified.validateReviewContext(certificate: certificate, revision: directory.revision)
             registered = true; administrator = certificate.member.admin; self.directory = directory; self.certificate = certificate
-            message = "\(directory.name) · Mac \(macs.count)대 · 각 Mac을 따로 등록하지 않습니다."
+            // No count: `macs` is this phone's older community view, while the list draws the common targets too. The iPhone 17 Pro
+            // said 「Mac 0대」 above 아젠투지3호 and 1호 (2026-11-08). The list below is the one count.
+            message = "\(directory.name) · 각 Mac을 따로 등록하지 않습니다."
             expiry?.cancel()
             expiry = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(max(0, directory.expiresAt.timeIntervalSinceNow)))
@@ -215,16 +290,40 @@ enum MobileCommunityStore {
                 }
             } else { pending = [] }
         } catch {
+            if error is MobileRegistrationObservationError { return }
+            if case ScreenCommunityError.service(let code) = error, code == "NOT_ENROLLED", !unified.registrationObservationIsCurrent(registrationObservation) { return }
+            if case ScreenCommunityError.service(let code) = error, let account {
+                switch unified.absentRegistrationDisposition(verifiedOwnAbsence, afterLegacyError: code,
+                    unifiedRefreshSucceeded: unifiedRefreshSucceeded, legacyCertificateLookupFailed: legacyCertificateLookupFailed,
+                    account: account, observation: registrationObservation) {
+                case .superseded: return
+                case .unregistered:
+                    // A current v2 absence makes the legacy admin queue inapplicable, not authoritative.
+                    unified.endLocally(); unified.registrationAbsent()
+                    macs = []; registered = false; administrator = false; directory = nil; certificate = nil; pending = []; expiry?.cancel()
+                    // A verified absence proves no request is open. unified.message held the recovery's own result (「기존 요청이
+                    // 없거나 만료…」), which stood on the card as its status (TestFlight 3921): say what the phone is and what to press.
+                    managementStatus = "이 기기 등록 전"; message = CommunityUnregisteredPresentation.notRequestedMessage
+                    return
+                case .failure: break
+                }
+            }
             administrator = false; managementStatus = "관리 역할 조회 실패 · 새로 고침 필요"; unified.validateReviewContext(certificate: nil)
             unified.pendingUnavailable()
             if case ScreenCommunityError.service(let code) = error, ["NOT_ENROLLED", "REGISTRATION_REVOKED"].contains(code) {
                 let preservePending = unified.pendingRegistrationPresentation?.preservesPending(afterLegacyError: code,
                     unifiedRefreshSucceeded: unifiedRefreshSucceeded, legacyCertificateLookupFailed: legacyCertificateLookupFailed,
                     hasAuthorization: unified.authorization != nil) == true
-                if preservePending { managementStatus = "관리 기기 등록 승인 대기 · 승인 역할 없음"; unified.pendingRegistrationOnly() }
+                // Read before endLocally clears the local approval deadline; unknown unless this read's own lookup succeeded.
+                let ownRequestWaiting: Bool? = unifiedRefreshSucceeded ? unified.isWaitingForApproval : nil
+                if preservePending { managementStatus = "관리 기기 등록 승인 대기"; unified.pendingRegistrationOnly() }
                 else { unified.endLocally() }
                 macs = []; registered = false; administrator = false; directory = nil; certificate = nil; pending = []; expiry?.cancel()
                 if preservePending { message = unified.message; return }
+                // A membership answer, not a failed lookup: say what this device is and what to press next.
+                if let display = CommunityUnregisteredPresentation.display(afterLegacyError: code, ownRequestWaiting: ownRequestWaiting) {
+                    managementStatus = display.managementStatus; unified.registrationNotMember(display.approvalQueueStatus); message = display.message; return
+                }
             }
             if macs.isEmpty { message = Self.describe(error) }
         }
@@ -318,7 +417,9 @@ enum MobileCommunityStore {
         if case ScreenCommunityError.notConfigured = error { return "커뮤니티 원격 접근 서비스 설정을 준비 중입니다. 기존 Mac 등록은 계속 사용할 수 있습니다." }
         if case ScreenCommunityError.service(let code) = error {
             switch code {
-            case "NOT_ENROLLED": return "관리 기기의 등록 승인을 기다리는 중입니다."
+            case "NOT_ENROLLED": return CommunityUnregisteredPresentation.notEnrolledMessage
+            case "REGISTRATION_REVOKED": return CommunityUnregisteredPresentation.revokedMessage
+            case "ENROLLMENT_INVITE_REQUIRED", "ENROLLMENT_INVITE_INVALID": return CommunityEnrollmentInvitePresentation.message(for: code) ?? code
             case "REGISTRATION_CODE_CONFIRMATION_REQUIRED": return "상대 기기의 등록 코드가 같은지 다시 확인한 뒤 승인해 주세요."
             case "COMMUNITY_NOT_READY": return "먼저 관리 Mac에서 커뮤니티 등록을 완료해 주세요."
             case "PUSH_NOT_CONFIGURED": return "서비스의 모바일 알림 설정이 아직 준비되지 않았습니다. 앱 안의 등록 요청 목록을 사용할 수 있습니다."
@@ -330,40 +431,109 @@ enum MobileCommunityStore {
             case "STALE_REGISTRATION": return "등록 정보가 바뀌었습니다. 등록 상태를 새로 고친 뒤 다시 진행해 주세요."
             case "LAST_ADMIN": return "마지막 관리 기기는 나갈 수 없습니다. 다른 승인 기기를 먼저 등록해 주세요."
             case "LOCALLY_LEFT": return "이 기기의 접근을 중단했습니다. 이전 나가기 요청의 결과를 먼저 확인해 주세요."
+            case "PHONE_INVITE_NOTIFICATIONS_REQUIRED": return "이 기기의 Mac 화면 연결 알림을 허용한 뒤 다시 시작하세요."
             default: return "커뮤니티 등록을 확인하지 못했습니다(\(code)). 다시 조회해 주세요."
             }
         }
-        return "커뮤니티에 연결하지 못했습니다. 인터넷 연결과 기기 인증 상태를 확인해 주세요."
+        let code = diagnosticCode(error)
+        communityLog.error("community request failed: \(code, privacy: .public)")
+        return "커뮤니티에 연결하지 못했습니다. 인터넷 연결과 기기 인증 상태를 확인해 주세요. (확인 코드: \(code))"
+    }
+    /// A short, secret-free tag for errors that have no message of their own, so the person can report it and a log
+    /// search finds it. Only the error kind is used — never payloads, keys or identifiers.
+    static func diagnosticCode(_ error: Error) -> String {
+        if let error = error as? ScreenCommunityError { return "\(error)" }
+        if let error = error as? URLError { return "URL\(error.errorCode)" }
+        if error is DecodingError { return "decoding" }
+        if error is CancellationError { return "cancelled" }
+        let ns = error as NSError
+        return "\(ns.domain.split(separator: ".").last.map(String.init) ?? ns.domain)\(ns.code)"
+    }
+    static func describePhoneInvite(_ error: Error) -> String {
+        switch error {
+        case ScreenCommunityError.expired, ScreenCommunityError.service("PHONE_INVITE_INVALID"):
+            return "QR이 만료됐거나 이미 사용됐습니다. 관리 Mac에서 새 QR을 표시해 주세요."
+        case is DecodingError, ScreenCommunityError.malformed, ScreenCommunityError.invalidSignature, ScreenCommunityError.wrongCommunity, ScreenCommunityError.wrongRequest:
+            return "이 기기 연결 QR을 확인할 수 없습니다. 등록된 관리 Mac의 AgentsToZ에서 새 QR을 표시해 주세요."
+        case ScreenCommunityError.service("PHONE_ATTESTATION_UNAVAILABLE"), ScreenCommunityError.service("PHONE_ATTESTATION_INVALID"):
+            return "이 기기의 AgentsToZ를 확인할 수 없습니다. 최신 정식 앱에서 스캔하거나 기존 등록을 이용하세요."
+        case ScreenCommunityError.service("PHONE_INVITE_CONTEXT_CHANGED"), ScreenCommunityError.service("PHONE_INVITE_MANAGEMENT_DENIED"):
+            return "커뮤니티 등록 상태가 바뀌었습니다. 관리 Mac에서 새 QR을 표시해 주세요."
+        default: return describe(error)
+        }
+    }
+}
+
+private let communityLog = Logger(subsystem: "com.intenet.agentstoz.mobile", category: "community")
+
+struct ScreenCommunityApprovalEntry: View {
+    @State private var center = MobileScreenCommunity.shared
+    @State private var showing = false
+
+    var body: some View {
+        Button(CommunityApprovalGuide.mobileApprovalAction, systemImage: "person.badge.key") { showing = true }
+            .badge(center.administrator ? center.unified.pending.count : 0)
+            .accessibilityIdentifier("screenRegistrationApprovalOpen")
+            .sheet(isPresented: $showing) { ScreenUnifiedEnrollmentView(approvalEntry: true) }
     }
 }
 
 struct ScreenCommunityControls: View {
     @State private var center = MobileScreenCommunity.shared
-    @State private var managing = false
     @State private var enrolling = false
     var body: some View {
+        Group {
+            if ScreenCommunityAuthority.configured != nil {
+                configuredControls
+            } else {
+                Button("커뮤니티 연결 안내", systemImage: "person.3") { enrolling = true }
+                    .accessibilityIdentifier("screenCommunityAvailabilityHelp")
+            }
+        }
+        .sheet(isPresented: $enrolling) { ScreenUnifiedEnrollmentView() }
+    }
+
+    private var configuredControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("아젠투지 커뮤니티", systemImage: "person.3.fill").font(.headline)
             Text(center.message).font(.subheadline).foregroundStyle(.secondary)
-            Text(center.unified.pendingStatus).font(.caption).foregroundStyle(.secondary)
+            // The approval-queue line is for someone who can approve: on an unregistered phone it only said what the app does not do.
+            if center.registered || center.administrator { Text(center.unified.pendingStatus).font(.caption).foregroundStyle(.secondary) }
             ForEach(center.unified.pending, id: \.id) { item in
                 Button("\(item.name) · 기능 등록 검토") { enrolling = true; Task { await center.loadUnifiedReview(item.id) } }.disabled(center.busy || center.unified.busy)
             }
-            Button("기능 한 번에 등록·공통 사용 인증…") { enrolling = true }.disabled(center.busy)
-            if center.unified.authorization != nil, !center.unified.useSession.isUsable {
-                Button("한 번 인증하고 커뮤니티 Mac 사용") { Task { await center.startUnifiedUse() } }.disabled(center.busy || center.unified.busy)
-            }
+            Button(MobileScreenCommunity.joinAction) { enrolling = true }.disabled(center.busy)
+            // 「\(MobileScreenCommunity.startUseAction)」 is the Mac list's next step, drawn right under its rows (ScreenMacsSection).
             if center.administrator { Button("새 기기 승인 알림 받기") { Task { await center.subscribe() } }.disabled(center.busy) }
-            if center.registered { Button("등록 기기 관리…") { managing = true } }
             ForEach(center.pending, id: \.id) { pending in Button("\(pending.name) · 등록 요청 검토") { Task { await center.showReview(pending.id) } }.disabled(center.busy) }
         }
+        // These buttons share one List row. Without a borderless style a tap anywhere in the row fires every button, so
+        // 「기능 한 번에 등록·공통 사용 인증…」 opened 「커뮤니티 등록 기기」 instead (2026-11-08, iPhone 17 Pro, TestFlight 2525).
+        .buttonStyle(.borderless)
         .accessibilityIdentifier("screenCommunityDevices")
         .onAppear { center.resume() }
-        .sheet(isPresented: $managing) { ScreenCommunityManagementView() }
-        .sheet(isPresented: $enrolling) { ScreenUnifiedEnrollmentView() }
+    }
+}
+
+/// 「등록 기기 관리…」 in the Mac list's 「고급」: the community's members and leaving it. Its own row and sheet, so it can be
+/// folded away from the account controls without changing what it opens.
+struct ScreenCommunityManagementEntry: View {
+    @State private var center = MobileScreenCommunity.shared
+    @State private var managing = false
+    var body: some View {
+        // The row stays while its sheet is open. Leaving the community sets `registered` false, and a sheet hung on a row
+        // that disappears closed with it before the person read what had happened (2026-11-08 review).
+        if center.registered || managing {
+            Button("등록 기기 관리…") { managing = true }
+                .accessibilityIdentifier("screenCommunityManage")
+                .sheet(isPresented: $managing) { ScreenCommunityManagementView() }
+        }
     }
 }
 private struct ScreenCommunityManagementView: View {
+    /// The next step once this phone is out of the community with this sheet open (it left, or a refresh found it
+    /// unregistered). `message` above it says what happened; the toolbar's 「닫기」 is the one button.
+    static let afterLeaving = "새 승인은 이 화면을 닫고 「\(MobileScreenCommunity.joinAction)」에서 요청합니다."
     @State private var center = MobileScreenCommunity.shared
     @State private var removing: ScreenCommunityMember?
     @State private var leaving = false
@@ -372,7 +542,10 @@ private struct ScreenCommunityManagementView: View {
         NavigationStack {
             List {
                 Text(center.message).font(.subheadline).foregroundStyle(.secondary)
-                if let directory = center.directory {
+                if !center.registered {
+                    Text(Self.afterLeaving).font(.subheadline)
+                        .accessibilityIdentifier("screenCommunityLeft")
+                } else if let directory = center.directory {
                     ForEach(directory.members, id: \.enrollmentID) { member in
                         VStack(alignment: .leading) {
                             Text(member.name)
@@ -381,9 +554,13 @@ private struct ScreenCommunityManagementView: View {
                                 Button("이 기기 등록 해제…", role: .destructive) { removing = member }.disabled(center.busy)
                             }
                         }
+                        // A List row with a button fires it on a tap anywhere in the row — here, on the member's name.
+                        .buttonStyle(.borderless)
                     }
                 }
-                Button("이 기기 커뮤니티 등록 해제…", role: .destructive) { leaving = true }.disabled(center.busy)
+                if center.registered {
+                    Button("이 기기 커뮤니티 등록 해제…", role: .destructive) { leaving = true }.disabled(center.busy)
+                }
             }.navigationTitle("커뮤니티 등록 기기")
                 .toolbar { Button("닫기") { center.cancelManagement(); dismiss() } }
                 .onDisappear { center.cancelManagement() }

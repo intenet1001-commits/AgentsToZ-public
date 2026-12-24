@@ -15,6 +15,22 @@ public enum ScreenRecordingPermission {
     public static var current: ScreenRecordingPermission { .granted }
 }
 
+/// The fixture is always unlocked. It has no macOS login session to query.
+public enum ScreenLock {
+    public static var isLocked: Bool? { false }
+}
+
+protocol CaptureInterruptionReporting: Sendable {
+    var interruptions: AsyncStream<Void> { get }
+}
+
+/// The synthetic backend reports missing displays through HostCaptureError.
+enum CaptureError {
+    static func displayTransition(_ error: any Error) -> Bool {
+        (error as? HostCaptureError) == .noDisplay
+    }
+}
+
 /// Only the marker used by the pure bar model; no event monitor is constructed or linked.
 public enum LocalInputMonitor { static let injectionMarker: Int64 = 0x41545a }
 

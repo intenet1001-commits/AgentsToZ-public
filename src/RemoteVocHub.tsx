@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Images, Inbox, Loader2, MessageSquarePlus, RefreshCw, TerminalSquare, Trash2, X } from 'lucide-react';
 import { VOC_INBOX_SOURCE_LABELS, type RemoteVocInbox, type RemoteVocInboxItem } from './vocInboxSummary';
 import type { VocShareCapture } from './vocShareCaptureStore';
@@ -35,7 +35,7 @@ function CaptureThumb({ capture }: { capture: VocShareCapture }) {
 
 export function RemoteVocHub({
   onClose, onCompose, captures, capturesPersistent, onResumeCapture, onDeleteCapture,
-  inbox, onRefreshInbox, onProcessInbox, onProcessInboxItem, canUseWorkroom, focusInbox = false,
+  inbox, onRefreshInbox, onProcessInbox, onProcessInboxItem, canUseWorkroom, focusInbox = false, developerLog,
 }: {
   onClose: () => void;
   onCompose: () => void;
@@ -51,6 +51,8 @@ export function RemoteVocHub({
   canUseWorkroom: boolean;
   /** 워크룸에서 열었을 때 — 쌓인 VOC 구역부터 보여 준다. */
   focusInbox?: boolean;
+  /** 「개발자에게 로그 보내기」 칸 — Mac 연결 없이도 쓸 수 있어 쌓인 VOC 아래에 둔다. */
+  developerLog?: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const inboxSection = useRef<HTMLElement>(null);
@@ -144,6 +146,7 @@ export function RemoteVocHub({
         <p className="remote-voc-hint">AgentsToZ DEV 워크룸에 처리 요청 초안만 채웁니다. 휴대폰에서 보낸 오류 보고도 함께 확인하며, 「선택한 AI로 시작」을 눌러야 실행됩니다.</p>
       </>}
     </section>
+    {developerLog}
     {error && <p className="remote-voc-error" role="alert">{error}</p>}
   </dialog>;
 }

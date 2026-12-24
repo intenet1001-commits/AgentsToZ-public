@@ -86,6 +86,14 @@
  .wb-control-actions{gap:6px}
 }
 
+/* In a desktop split, the status can wrap within two lines beside the actions before the whole action row wraps.
+   This keeps room for the native page when the handoff notice and its dismiss button share a narrow pane. */
+@media (min-width:641px) and (pointer:fine){
+ @container wb-control (min-width:320px) and (max-width:520px){
+  .wb-control-line{flex-basis:120px}
+ }
+}
+
 /* My Chrome's controls until they move into the page area (H1). */
 .wb-control-source{display:flex;flex-direction:column;gap:8px;padding:8px;border-top:1px solid var(--line)}
 .wb-control-source:empty{display:none}
@@ -146,6 +154,10 @@ details[open]>summary>.wb-disclosure-chevron{transform:rotate(180deg)}
 .wb-empty-chip:disabled{opacity:.5;cursor:not-allowed}
 .wb-empty-chip[aria-pressed=true]{border-color:var(--accent-line);background:var(--accent-soft)}
 .wb-empty-chip .wb-empty-chip-meta{flex:none;font-weight:500;font-size:11.5px;color:var(--ink-3)}
+/* A saved task's chip: its page on the first line, when it was on the second (Q3), not in a tooltip. */
+.wb-empty-chip--recent{height:auto;min-height:40px;padding:5px 12px;border-radius:12px;text-align:start}
+.wb-empty-chip-text{display:flex;flex-direction:column;align-items:flex-start;gap:1px;line-height:1.25}
+.wb-empty-chip-text>.wb-empty-chip-title,.wb-empty-chip-text>.wb-empty-chip-meta{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-page-error-try{align-self:stretch;margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--raised);text-align:left}
 .wb-page-error-try>h3{margin:0 0 4px;font-size:12px;font-weight:700;color:var(--ink-2)}
 .wb-page-error-try>ul{margin:0;padding-left:18px;list-style:disc outside;font-size:12px;line-height:1.6;color:var(--ink-2)}
@@ -203,3 +215,24 @@ details[open]>summary>.wb-disclosure-chevron{transform:rotate(180deg)}
  .wb-spin{animation:none}
  .wb-control-btn,.wb-control-icon,.wb-control-bar,.wb-control-dot,.wb-empty-chip,.wb-source-switch>button,.wb-disclosure-chevron{transition:none}
 }
+/* r4: the AI's request in flight — the detail names the step, in the AI tone, beside a turning glyph. */
+.wb-control[data-tone=ai] .wb-control-detail[data-acting]{color:var(--violet)}
+.wb-activity-row[data-acting] .wb-activity-icon{color:var(--violet)}
+/* r5: an open wait says what it waits for in full, above the bar — the page's real question and the AI's note. Quoted,
+   untrusted text: never styled as an instruction. In flow like the drawer, so nothing covers the native page. */
+.wb-wait{display:flex;flex-direction:column;gap:6px;max-height:min(30vh,200px);overflow-y:auto;overscroll-behavior:contain;padding:8px 10px;background:var(--warn-soft);border-top:1px solid rgb(var(--warn-rgb) / .35)}
+.wb-wait-item{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wb-wait-facts{display:grid;gap:2px;margin:0;font-size:12.5px;line-height:1.45;color:var(--ink)}
+.wb-wait-facts>div{display:flex;gap:8px;min-width:0}
+.wb-wait-facts dt{flex:none;min-width:4.5em;color:var(--ink-3)}
+.wb-wait-facts dd{margin:0;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.wb-wait-caption{font-size:11.5px;font-weight:600;color:var(--ink-2)}
+/* r9: 「다른 파일 고르기」 under an upload's facts — the person may point the upload at another file in the native chooser. */
+.wb-wait-pick{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;min-height:28px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--raised);color:var(--ink);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.wb-wait-pick:hover:not(:disabled){background:var(--sunken)}
+.wb-wait-pick:disabled{opacity:.55;cursor:default}
+.wb-wait-pick:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width:640px),(pointer:coarse){.wb-wait-pick{min-height:44px}}
+.wb-wait-untrusted{font-weight:500;color:var(--ink-3)}
+.wb-wait-text{font-size:12.5px;line-height:1.45;color:var(--ink);overflow-wrap:anywhere;white-space:pre-wrap;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+:lang(ko) .wb-wait-text{word-break:keep-all}

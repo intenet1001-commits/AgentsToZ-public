@@ -81,7 +81,8 @@ describe('App 배선', () => {
       'detail-claude-code-app', 'detail-codex-app', 'detail-hermes-app',
       'header-claude-launch', 'header-codex-launch', 'header-agy-launch', 'header-hermes-launch',
     ]) {
-      expect(appSource).toContain(`data-testid="${testid}"`);
+      // The Hermes buttons carry their testid through HermesVariantSplit (rendered as the same data-testid).
+      expect(appSource.includes(`data-testid="${testid}"`) || appSource.includes(`testId="${testid}"`)).toBe(true);
     }
     // 각 버튼은 agentShown(...) 뒤에서만 렌더된다.
     for (const agent of ALL_LAUNCH_AGENTS) {

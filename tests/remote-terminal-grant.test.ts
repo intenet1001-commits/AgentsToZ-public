@@ -3,12 +3,39 @@ import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PrivateRemoteTerminalGrantStore} from '../src/remoteTerminalGrantStore';
-import {remoteTerminalGrantValid,remoteTerminalGrantAllowsTarget,remoteTerminalGrantTargetsForSave,validateRemoteTerminalGrant,REMOTE_TERMINAL_GRANT_TTL_MS,type RemoteTerminalGrant} from '../src/remoteTerminalGrant';
+import {remoteTerminalGrantValid,remoteTerminalGrantAllowsTarget,remoteTerminalGrantTargetsForSave,remoteTerminalFeaturesForSave,remoteTerminalWorkspaceFeatures,remoteTerminalExternalSessionsUpdate,remoteTerminalExternalFocusScope,preserveRemoteTerminalExternalFocus,remoteTerminalAssertSaveRevision,remoteTerminalVoiceOpsTarget,remoteTerminalAutomationScope,validateRemoteTerminalGrant,REMOTE_TERMINAL_GRANT_TTL_MS,type RemoteTerminalGrant} from '../src/remoteTerminalGrant';
 import {MOBILE_WORKSPACE_SCOPES,normalizeWorkspaceScopes} from '../src/mobileWorkspaceProtocol';
 import {AiTerminalService} from '../src/aiTerminalService';
 import {createAiTerminalRemoteGateway} from '../src/aiTerminalRemoteGateway';
 const now=Date.parse('2026-09-10T00:00:00Z');
+test('mobile scheduling is explicitly approved for one project and one current grant revision',()=>{
+ const prior=grant();
+ expect(remoteTerminalAutomationScope(prior)).toBeNull();
+ expect(()=>remoteTerminalAssertSaveRevision(prior,undefined,['automation.manage'])).toThrow();
+ expect(()=>remoteTerminalFeaturesForSave(['automation.manage'],{kind:'targets',targetIds:['target','other']},2)).toThrow();
+ expect(()=>remoteTerminalFeaturesForSave(['automation.manage'],{kind:'controller-created-projects',workspaceRoots:[{workspaceRootId:'root',identityHash:'hash'}]},2)).toThrow();
+ const approved={...prior,...remoteTerminalFeaturesForSave(['automation.manage'],prior.scope,2),revision:2};
+ expect(approved.workspaceScopes).toEqual([]);
+ validateRemoteTerminalGrant(approved);
+ expect(remoteTerminalAutomationScope(approved)).toBe('target');
+ expect(remoteTerminalWorkspaceFeatures(approved)).toEqual(['automation.manage']);
+ expect(remoteTerminalAutomationScope({...approved,revision:3})).toBeNull();
+ expect(remoteTerminalAutomationScope({...approved,scope:{kind:'targets',targetIds:['other']}})).toBeNull();
+});
 function grant():RemoteTerminalGrant{return {hostId:'host',controllerId:'phone',scope:{kind:'targets',targetIds:['target']},grantedAt:new Date(now).toISOString(),expiresAt:new Date(now+REMOTE_TERMINAL_GRANT_TTL_MS).toISOString(),revision:1,revokedAt:null};}
+test('a peer OPS voice grant is separate, bound to the OPS target and current device revision',()=>{
+ const prior=grant();
+ expect(remoteTerminalWorkspaceFeatures(prior)).not.toContain('voice.remote-ops');
+ expect(()=>remoteTerminalFeaturesForSave(['voice.remote-ops'],prior.scope,1,'target')).toThrow();
+ expect(()=>remoteTerminalFeaturesForSave(['voice.use','voice.remote-ops'],prior.scope,1,'unselected-ops')).toThrow();
+ expect(()=>remoteTerminalAssertSaveRevision(prior,undefined,['voice.use','voice.remote-ops'])).toThrow();
+ const approved={...prior,...remoteTerminalFeaturesForSave(['voice.use','voice.remote-ops'],prior.scope,1,'target')};
+ expect(approved.workspaceScopes).toEqual(['voice.use']);
+ expect(remoteTerminalVoiceOpsTarget(approved)).toBe('target');
+ expect(remoteTerminalWorkspaceFeatures(approved)).toEqual(['voice.use','voice.remote-ops']);
+ expect(remoteTerminalVoiceOpsTarget({...approved,revision:2})).toBeNull();
+ expect(remoteTerminalVoiceOpsTarget(remoteTerminalExternalSessionsUpdate(approved,1,'target',true))).toBe('target');
+});
 test('editing an active device grant retains unavailable old projects while admitting only registered additions',()=>{
  const prior=grant(),registered=new Set(['qa-project']);
  expect(remoteTerminalGrantTargetsForSave(['target','qa-project'],registered,prior,prior,now)).toEqual(['target','qa-project']);
@@ -112,7 +139,7 @@ test('concurrent first readers publish one complete host identity',async()=>{
 function oldValidateRemoteTerminalGrant(g:any):void {
  const identifier=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=256;
  if(!g||!identifier(g.hostId)||!identifier(g.controllerId)||!Number.isSafeInteger(g.revision)||g.revision<1||!Number.isFinite(Date.parse(g.grantedAt))||!Number.isFinite(Date.parse(g.expiresAt))||Date.parse(g.expiresAt)<=Date.parse(g.grantedAt)||Date.parse(g.expiresAt)-Date.parse(g.grantedAt)>REMOTE_TERMINAL_GRANT_TTL_MS||g.revokedAt!==null&&!Number.isFinite(Date.parse(g.revokedAt)))throw new Error('워크룸 기기 권한 형식이 올바르지 않습니다.');
- if(g.workspaceScopes!==undefined)normalizeWorkspaceScopes(g.workspaceScopes);
+ if(g.workspaceScopes!==undefined){if(g.workspaceScopes.includes('files.read'))throw Error('unknown workspace scope');normalizeWorkspaceScopes(g.workspaceScopes);}
  const scope=g.scope;
  if(scope?.kind==='targets') {if(!Array.isArray(scope.targetIds)||!scope.targetIds.length||scope.targetIds.length>256||!scope.targetIds.every(identifier)||new Set(scope.targetIds).size!==scope.targetIds.length)throw new Error('허용 프로젝트를 확인하세요.');}
  else if(scope?.kind==='controller-created-projects') {if(!Array.isArray(scope.workspaceRoots)||!scope.workspaceRoots.length||scope.workspaceRoots.length>64||!scope.workspaceRoots.every((r:any)=>identifier(r.workspaceRootId)&&identifier(r.identityHash)))throw new Error('허용 작업 폴더를 확인하세요.');}
@@ -139,4 +166,85 @@ test('remoteTerminalGrant_historyScopes_separateVersionedFieldThatOldReadersIgno
   const file=JSON.parse(readFileSync(join(dir,'remote-terminal-grants-v1.json'),'utf8'));
   expect(file.schemaVersion).toBe(1);for(const row of file.grants)expect(()=>oldValidateRemoteTerminalGrant(row)).not.toThrow();
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('file viewing is separate, revision-bound and remains readable after a rollback',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'terminal-grants-files-'));try{
+  const store=new PrivateRemoteTerminalGrantStore(dir),g={...grant(),hostId:store.hostId};
+  const legacy={...g,workspaceScopes:['records.read' as const]};
+  const scoped={...legacy,...remoteTerminalFeaturesForSave(['records.read','files.read'],g.scope,1)};
+  expect(await store.update(scoped,null)).toBe(true);
+  expect(await store.update({...legacy,controllerId:'other-phone'},null)).toBe(true);
+  const disk=JSON.parse(readFileSync(store.path,'utf8'));
+  expect(disk.grants[0].workspaceScopes).toEqual(['records.read']);
+  for(const row of disk.grants)expect(()=>oldValidateRemoteTerminalGrant(row)).not.toThrow();
+  expect(remoteTerminalWorkspaceFeatures(scoped)).toEqual(['records.read','files.read']);
+  expect(remoteTerminalWorkspaceFeatures({...scoped,revision:2})).toEqual(['records.read']);
+  expect(remoteTerminalWorkspaceFeatures({...scoped,scope:{kind:'targets',targetIds:['other']}})).toEqual(['records.read']);
+  expect(()=>remoteTerminalFeaturesForSave(['files.read'],{kind:'targets',targetIds:['a','b']},1)).toThrow();
+  expect(()=>remoteTerminalFeaturesForSave(['files.read'],{kind:'controller-created-projects',workspaceRoots:[{workspaceRootId:'root',identityHash:'hash'}]},1)).toThrow();
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('an existing listing grant does not authorize changing the foreground window',()=>{
+ const target='project-a', g={...grant(),scope:{kind:'targets' as const,targetIds:[target]}};
+ const list=remoteTerminalExternalSessionsUpdate(g,g.revision,target,true);
+ expect(remoteTerminalExternalFocusScope(list)).toBeNull();
+ const focus=remoteTerminalExternalSessionsUpdate(list,list.revision,target,true,true);
+ expect(remoteTerminalExternalFocusScope(focus)).toBe(target);
+ expect(()=>oldValidateRemoteTerminalGrant(focus)).not.toThrow();
+ expect(remoteTerminalExternalFocusScope({...focus,revision:focus.revision+1})).toBeNull();
+ expect(remoteTerminalExternalFocusScope(remoteTerminalExternalSessionsUpdate(focus,focus.revision,target,true,false))).toBeNull();
+ expect(remoteTerminalExternalFocusScope(remoteTerminalExternalSessionsUpdate(focus,focus.revision,target,false,true))).toBeNull();
+ const feature=remoteTerminalFeaturesForSave(['external-sessions.read'],g.scope,4);
+ expect(preserveRemoteTerminalExternalFocus(focus,feature,4)).toEqual({externalSessionsFocus:{targetId:target,revision:4}});
+ expect(preserveRemoteTerminalExternalFocus(list,feature,4)).toEqual({});
+});
+
+test('external session permission is explicit, target-and-revision-bound and old hosts can still read the grant',()=>{
+ const g=grant();
+ const scoped={...g,...remoteTerminalFeaturesForSave(['records.read','external-sessions.read'],g.scope,g.revision)};
+ expect(()=>oldValidateRemoteTerminalGrant(scoped)).not.toThrow();
+ expect(scoped.workspaceScopes).toEqual(['records.read']);
+ expect(remoteTerminalWorkspaceFeatures(scoped)).toEqual(['records.read','external-sessions.read']);
+ expect(remoteTerminalWorkspaceFeatures({...scoped,revision:scoped.revision+1})).toEqual(['records.read']);
+ expect(remoteTerminalWorkspaceFeatures({...scoped,scope:{kind:'targets',targetIds:['other']}})).toEqual(['records.read']);
+ expect(()=>remoteTerminalFeaturesForSave(['external-sessions.read'],{kind:'targets',targetIds:['a','b']},1)).toThrow();
+ expect(()=>remoteTerminalFeaturesForSave(['external-sessions.read'],{kind:'controller-created-projects',workspaceRoots:[{workspaceRootId:'root',identityHash:'hash'}]},1)).toThrow();
+});
+
+test('external consent edit preserves unrelated current grants and uses CAS for concurrent edits',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'terminal-grants-external-edit-'));try{
+  const store=new PrivateRemoteTerminalGrantStore(dir),g={...grant(),hostId:store.hostId,workspaceScopes:['voice.use' as const,'records.read' as const],historyScopes:['history.read' as const],filesRead:{targetId:'project-a',revision:1},scope:{kind:'targets' as const,targetIds:['project-a']}};
+  expect(await store.update(g,null)).toBe(true);
+  const changed=remoteTerminalExternalSessionsUpdate(g,1,'project-a',true);
+  expect(changed.revision).toBe(2);expect(changed.filesRead).toEqual({targetId:'project-a',revision:2});
+  expect(changed.historyScopes).toEqual(['history.read']);expect(changed.workspaceScopes).toEqual(['voice.use','records.read']);
+  expect(changed.scope).toEqual(g.scope);expect(changed.grantedAt).toBe(g.grantedAt);expect(changed.expiresAt).toBe(g.expiresAt);
+  expect(remoteTerminalWorkspaceFeatures(changed)).toEqual(['voice.use','records.read','files.read','external-sessions.read']);
+  expect(()=>oldValidateRemoteTerminalGrant(changed)).not.toThrow();
+  expect(()=>remoteTerminalExternalSessionsUpdate(g,2,'project-a',true)).toThrow();
+  expect(()=>remoteTerminalExternalSessionsUpdate(g,1,'project-b',true)).toThrow();
+  const invalid={...g,filesRead:{targetId:'project-a',revision:99}};
+  expect(remoteTerminalExternalSessionsUpdate(invalid,1,'project-a',true).filesRead).toBeUndefined();
+  const turnedOff=remoteTerminalExternalSessionsUpdate(changed,2,'project-a',false);
+  expect(turnedOff.externalSessionsRead).toBeUndefined();expect(turnedOff.filesRead?.revision).toBe(3);
+  expect(await store.update({...g,revision:2,revokedAt:new Date().toISOString()},1)).toBe(true);
+  expect(await store.update(changed,1)).toBe(false);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('general saves cannot restore externally revoked consent from an old listing',()=>{
+ const scope={kind:'targets' as const,targetIds:['project-a']};
+ const original={...grant(),scope,...remoteTerminalFeaturesForSave(['external-sessions.read'],scope,1)};
+ const revoked=remoteTerminalExternalSessionsUpdate(original,1,'project-a',false);
+ expect(()=>remoteTerminalAssertSaveRevision(revoked,1,['external-sessions.read'])).toThrow('변경');
+ expect(()=>remoteTerminalAssertSaveRevision(revoked,undefined,['external-sessions.read'])).toThrow('다시 확인');
+ expect(()=>remoteTerminalAssertSaveRevision(revoked,2,['external-sessions.read'])).not.toThrow();
+ expect(()=>remoteTerminalAssertSaveRevision(null,0,['external-sessions.read'])).not.toThrow();
+ expect(()=>remoteTerminalAssertSaveRevision(revoked,0,['external-sessions.read'])).toThrow('변경');
+ expect(()=>remoteTerminalAssertSaveRevision(revoked,undefined,['voice.use'])).not.toThrow();
+ // A revoked prior still has a revision; re-enabling must compare it, not treat it as a new grant.
+ expect(()=>remoteTerminalAssertSaveRevision({...revoked,revokedAt:new Date().toISOString()},2,['voice.use'])).not.toThrow();
+ expect(()=>remoteTerminalAssertSaveRevision({...revoked,revokedAt:new Date().toISOString()},0,['voice.use'])).toThrow('변경');
 });

@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import {
   AGENT_RUNTIME_HEALTH_PROOF_CONTRACT,
   LOCAL_API_HEALTH_PROOF_CONTRACT,
+  VIEWER_WORKROOM_HEALTH_PROOF_CONTRACT,
 } from './contextApiVersion';
 
 const LOWER_HEX_32_BYTES = /^[0-9a-f]{64}$/;
@@ -45,6 +46,10 @@ function createHealthProof(
 
 export function createLocalApiHealthProof(input: HealthProofInput): string | null {
   return createHealthProof(input, LOCAL_API_HEALTH_PROOF_CONTRACT);
+}
+
+export function createViewerWorkroomHealthProof(input: HealthProofInput): string | null {
+  return createHealthProof(input, VIEWER_WORKROOM_HEALTH_PROOF_CONTRACT);
 }
 
 /** Independent proof for the Agent Runtime proxy authority. */

@@ -42,6 +42,7 @@ async function main() {
     await projectRow.getByText('AgentsToZ_byCS', { exact: true }).click();
     await page.waitForTimeout(200);
     await page.locator('h2', { hasText: 'AgentsToZ_byCS' }).waitFor({ state: 'visible', timeout: 8_000 });
+    await page.getByTestId('detail-project-manage-toggle').click();
     await page.getByTestId('detail-edit-project').click();
 
     const cases = [
@@ -71,7 +72,7 @@ async function main() {
     assert(await manualInput.inputValue() === DOCUMENT_PATH, '매뉴얼 직접 입력 가능');
 
     await manualInput.press('Escape');
-    await page.getByTestId('detail-edit-project').waitFor({ state: 'visible' });
+    await page.getByTestId('detail-project-manage-toggle').waitFor({ state: 'visible' });
     assert(await page.getByTestId('edit-command-file-field').count() === 0, 'Escape 취소 후 사용자 데이터 미저장');
   } finally {
     await browser.close();

@@ -142,11 +142,11 @@ describe('app shell never lets the document scroll', () => {
     expect(app).toContain("classList.remove('app-shell-fixed')");
   });
 
-  // index.css 는 포털·가이드·설치 페이지도 함께 쓴다. 그쪽은 정상적으로 스크롤되는
+  // index.css 는 포털·가이드 페이지도 함께 쓴다. 그쪽은 정상적으로 스크롤되는
   // 문서이므로 전역 html/body 규칙으로 올리면 그 페이지들이 잘린다.
   test('does not pin every page that shares index.css', () => {
     expect(css).not.toMatch(/^html,\s*\n?body \{[^}]*overflow:\s*hidden/m);
-    for (const entry of ['portal-main.tsx', 'onboarding-guide-main.tsx', 'setup-main.tsx']) {
+    for (const entry of ['portal-main.tsx', 'onboarding-guide-main.tsx']) {
       const source = readFileSync(new URL(`../src/${entry}`, import.meta.url), 'utf8');
       expect(source).not.toContain('app-shell-fixed');
     }

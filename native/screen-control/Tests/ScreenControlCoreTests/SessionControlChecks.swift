@@ -189,11 +189,16 @@ extension ScreenControlChecks {
                   "the wire form is a tag and exactly its values")
 
         // Exact lengths, ranges and known tags only.
-        for payload in [Data(), Data([0]), Data([12]), Data([0xFF]), Data([4, 0]), Data([5, 5]), Data([6]), Data([6, 1]),
-                        Data([6, 1, 0, 0]), Data([6, 0, 0]), Data([6, 17, 0]), Data([6, 2, 2]), Data([6, 0xFF, 0]),
-                        Data([7, 0]), Data([8]), Data([8, 0, 0]), Data([8, 16]), Data([8, 0xFF]), Data([9, 0]), Data([10, 1]),
-                        Data([11, 0]), Data([1, 0])] {
-            try await expectError(ScreenControlWireError.malformed) { _ = try ControlMessage(decoding: payload, version: 2) }
+        let malformedFrames: [[UInt8]] = [
+            [], [0], [12], [0xFF], [4, 0], [5, 5], [6], [6, 1],
+            [6, 1, 0, 0], [6, 0, 0], [6, 17, 0], [6, 2, 2], [6, 0xFF, 0],
+            [7, 0], [8], [8, 0, 0], [8, 16], [8, 0xFF], [9, 0], [10, 1],
+            [11, 0], [1, 0],
+        ]
+        for bytes in malformedFrames {
+            try await expectError(ScreenControlWireError.malformed) {
+                _ = try ControlMessage(decoding: Data(bytes), version: 2)
+            }
         }
 
         let fromPhone: [ControlMessage] = [.requestKeyframe, .nextDisplay, .selectDisplay(2), .hideCursor, .showCursor, .turnOff]

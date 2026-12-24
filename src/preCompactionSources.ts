@@ -1,5 +1,5 @@
 import {constants,openSync,closeSync,fstatSync,readSync,lstatSync,realpathSync} from 'node:fs';
-import {isAbsolute,relative,dirname,sep} from 'node:path';
+import {isAbsolute,relative,dirname,join,sep} from 'node:path';
 import {Database,constants as sqlite} from 'bun:sqlite';
 import {createHash} from 'node:crypto';
 import type {RecoveryAgent,RecoverySource} from './preCompactionRecovery';
@@ -26,15 +26,57 @@ function conversationalRecord(agent:RecoveryAgent,row:any):boolean {
       &&Array.isArray(message.content)&&message.content.some((block:any)=>['input_text','output_text','input_image'].includes(block?.type))
       &&!(message.role==='user'&&message.content.every((block:any)=>block?.type==='input_text')&&/^\/compact(?:\s|$)/.test(message.content.map((block:any)=>block.text??'').join('\n').trim()));
   }
+  if(agent==='agy'){
+    if(typeof row.content!=='string'||!row.content.trim())return false;
+    if(row.type==='PLANNER_RESPONSE')return row.status==='DONE'&&row.source==='MODEL';
+    if(row.type!=='user_input'&&(row.type!=='USER_INPUT'||row.status!=='DONE'||row.source!=='USER_EXPLICIT'))return false;
+    const prompt=agyUserPrompt(row.content);
+    return !!prompt.trim()&&!/^\/compact(?:\s|$)/.test(prompt.trim());
+  }
   return false;
+}
+
+export function agyUserPrompt(text:string):string {
+  return (/^\s*<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(text)?.[1]??text).trim();
+}
+
+/** Resolve the exact provider session across host and added accounts. A copy
+ * in a second account cannot be used to pick which conversation to retain. */
+export function resolveAgyTranscript(input:{sessionId:string;roots:readonly string[];transcriptDirDigest?:string}):{path:string;providerRoot:string} {
+  if(!saveToken(input.sessionId)||input.sessionId==='.'||input.sessionId==='..')throw Error('복구 원본 신원이 올바르지 않습니다.');
+  const locations=new Map<string,string>();
+  for(const root of input.roots){
+    try{
+      const providerRoot=realpathSync(root);
+      const path=join(providerRoot,input.sessionId,'.system_generated','logs','transcript.jsonl');
+      lstatSync(path);
+      locations.set(path,providerRoot);
+    }catch(error){
+      if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;
+    }
+  }
+  if(locations.size!==1)throw Error('Antigravity 원본 대화를 계정 하나에서 확인하지 못했습니다.');
+  const [path,providerRoot]=locations.entries().next().value!;
+  // The Stop hook may cite transcript_full.jsonl. Match its provider-owned directory without ever opening
+  // that full log or using the hook's value to choose a path. Recovery continues to read the smaller log.
+  if(input.transcriptDirDigest!==undefined&&hash(Buffer.from(dirname(path),'utf8'))!==input.transcriptDirDigest)
+    throw Error('Antigravity 종료 신호와 원본 대화 폴더가 다릅니다.');
+  if(realpathSync(dirname(path))!==dirname(path))throw Error('Antigravity 원본 폴더가 다른 대화로 연결됩니다.');
+  return {path,providerRoot};
+}
+
+export function readAgyRecoverySource(input:{sessionId:string;cwd:string;hookWorkspace:string;roots:readonly string[];transcriptDirDigest?:string}):RecoverySource {
+  const {path,providerRoot}=resolveAgyTranscript(input);
+  return readRecoveryJsonl({agent:'agy',sessionId:input.sessionId,cwd:input.cwd,hookWorkspace:input.hookWorkspace,path,providerRoot},true);
 }
 
 /** A bounded exact fragment, not a claim to have retained the whole turn. The
  * caller chooses only a host-derived provider path, never an HTTP-supplied path. */
-export function readRecoveryJsonl(input:{agent:Exclude<RecoveryAgent,'hermes'>;sessionId:string;cwd:string;path:string;providerRoot:string;hookWorkspace?:string}):RecoverySource {
+export function readRecoveryJsonl(input:{agent:Exclude<RecoveryAgent,'hermes'>;sessionId:string;cwd:string;path:string;providerRoot:string;hookWorkspace?:string},requireCanonicalParent=false):RecoverySource {
   if(!saveToken(input.sessionId)||![input.path,input.cwd,input.providerRoot].every(isAbsolute))throw Error('복구 원본 신원이 올바르지 않습니다.');
   const root=realpathSync(input.providerRoot),parent=realpathSync(dirname(input.path)),cwd=realpathSync(input.cwd),rel=relative(root,parent);
   if(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel))throw Error('제공자의 원본 폴더 밖입니다.');
+  if(requireCanonicalParent&&parent!==dirname(input.path))throw Error('Antigravity 원본 폴더가 다른 대화로 연결됩니다.');
   const fd=openSync(input.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   let bytes:Buffer|undefined;
   try{
@@ -74,19 +116,20 @@ export function readRecoveryJsonl(input:{agent:Exclude<RecoveryAgent,'hermes'>;s
       let start=from===0?0:tail.indexOf(10)+1,end=tail.lastIndexOf(10)+1;
       if(start<=0&&from>0||end<=start)throw Error('완전한 복구 기록이 32KB 범위 안에 없습니다.');
       const text=new TextDecoder('utf-8',{fatal:true}).decode(tail.subarray(start,end));
-      let offset=start,lastMessageEnd:number|undefined,lastMessageSize=0;
+      let offset=start,lastMessageEnd:number|undefined,lastMessageSize=0,sawAgyStep=false;
       const boundaries=[start];
       for(const line of text.split('\n').slice(0,-1)){
         if(!line.trim()){offset+=Buffer.byteLength(line)+1;boundaries.push(offset);continue;}
         const row=JSON.parse(line);
         if(input.agent==='codex'&&row.type==='turn_context'&&typeof row.payload?.cwd==='string'&&realpathSync(row.payload.cwd)!==cwd)throw Error('복구 구간의 작업 폴더가 바뀌었습니다.');
         if(input.agent==='claude'&&(row.sessionId!==undefined&&row.sessionId!==input.sessionId||row.isSidechain===true||typeof row.cwd==='string'&&realpathSync(row.cwd)!==cwd))throw Error('복구 구간의 대화 결속이 바뀌었습니다.');
+        if(input.agent==='agy'&&Number.isSafeInteger(row.step_index))sawAgyStep=true;
         offset+=Buffer.byteLength(line)+1;boundaries.push(offset);
         if(conversationalRecord(input.agent,row)){
           lastMessageEnd=offset;lastMessageSize=Buffer.byteLength(line)+1;
         }
       }
-      if(input.agent!=='agy'){
+      if(input.agent!=='agy'||sawAgyStep||lastMessageEnd!==undefined){
         if(lastMessageEnd===undefined)throw Error('복구 범위에서 실제 대화 기록을 확인하지 못했습니다.');
         if(lastMessageSize>32_000)throw Error('최신 대화 원본이 복구 입력 한도를 초과했습니다.');
         end=lastMessageEnd;

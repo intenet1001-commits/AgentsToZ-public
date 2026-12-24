@@ -51,7 +51,7 @@ async function fixture(browser, targetUrl, scenario) {
     localPorts[0] = { ...localPorts[0], port: 9000 };
     delete localPorts[0].folderPath;
   }
-  if (scenario === 'metadata-conflict') remoteRow = {
+  if (scenario === 'metadata-conflict' || scenario.startsWith('resolve-')) remoteRow = {
     ...remoteRow, category: '원격 카테고리', description: '원격에서 더 나중에 작성한 설명', sync_generation: '5',
   };
   if (scenario === 'upload-field-conflict') {
@@ -92,6 +92,8 @@ async function fixture(browser, targetUrl, scenario) {
     rejectSourceRevoke: false,
     holdNextGitDetection: false, releaseGitDetection: null,
     holdNextPortWrite: false, releaseBlockedWrite: null, activePortWrites: 0, maxConcurrentPortWrites: 0,
+    // K-2c race: the next metadata read is served as it was, then the remote moves on (another device saved in between).
+    moveRemoteAfterNextRead: null,
   };
 
   await context.addInitScript(({ zoom, conflictingMemo, projectId }) => {
@@ -133,7 +135,12 @@ async function fixture(browser, targetUrl, scenario) {
         }
         if (resource === 'portmgr_ports') {
           if (method !== 'GET' && method !== 'HEAD') return json({ code: 'FIXTURE_DIRECT_PORT_WRITE_FORBIDDEN' }, 403);
-          return json([clone(remoteRow)]);
+          const served = clone(remoteRow);
+          if (state.moveRemoteAfterNextRead) {
+            remoteRow = { ...remoteRow, ...state.moveRemoteAfterNextRead };
+            state.moveRemoteAfterNextRead = null;
+          }
+          return json([served]);
         }
         if (resource === 'portmgr_workspace_roots' && (method === 'GET' || method === 'HEAD')) {
           if (state.initialPullFailed) {
@@ -245,10 +252,19 @@ async function fixture(browser, targetUrl, scenario) {
 async function openGlobalTools(page) {
   const tools = page.locator('.workspace-sidebar-footer > details.workspace-tools');
   if (!await tools.evaluate(element => element.open)) await tools.locator(':scope > summary').click();
+  const data = page.getByTestId('workspace-tools-data');
+  if (!await data.evaluate(element => element.open)) await data.locator(':scope > summary').click();
+}
+
+// Notes, aliases, category and empty address prompts sit in the folded 프로젝트 정보 row (2026-11-06).
+async function openProjectInfo(page) {
+  const info = page.getByTestId('detail-project-info');
+  if (!await info.evaluate(element => element.open)) await info.getByTestId('detail-project-info-toggle').click();
 }
 
 async function editMetadata(page, label, placeholder, next) {
   const details = page.locator('.workspace-project-detail');
+  await openProjectInfo(page);
   await details.locator('.meta-editable-row').filter({ has: page.getByText(label, { exact: true }) }).click();
   const input = details.getByPlaceholder(placeholder, { exact: true });
   await input.fill(next);
@@ -295,8 +311,8 @@ async function verifyNoticeGeometry(page, scenario, check) {
     // Reproduce only the previous span layout in this intercepted fixture;
     // never change source CSS or persist a user's app settings.
     oldStyle = await page.addStyleTag({ content: `
-      .workspace-project-tools > [data-testid="ports-auto-upload-status"] {
-        flex: 0 1 auto !important; width: auto !important; min-width: auto !important;
+      .workspace-tool-group__actions > [data-testid="ports-auto-upload-status"] {
+        grid-column:auto !important; width: auto !important; min-width: auto !important;
         max-width: 14rem !important; white-space: nowrap !important;
         overflow-wrap: normal !important; line-height: normal !important;
       }
@@ -313,7 +329,8 @@ async function verifyNoticeGeometry(page, scenario, check) {
 
 /** The parent smoke runner owns Chromium and its PASS/FAIL reporter. */
 export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenarios = ['missing-fence', 'ready', 'failed-pull', 'slow-upload', 'no-config', 'metadata-conflict',
-  'upload-field-conflict', 'fresh-then-late-conflict', 'explicit-edit-clear', 'explicit-inline-clear', ...GITHUB_EDIT_SCENARIOS]) {
+  'upload-field-conflict', 'fresh-then-late-conflict', 'explicit-edit-clear', 'explicit-inline-clear', ...GITHUB_EDIT_SCENARIOS,
+  'resolve-remote', 'resolve-local', 'resolve-stale', 'resolve-race']) {
   for (const scenario of scenarios) {
     let test;
     try {
@@ -321,6 +338,7 @@ export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenario
       const { page, status, portWrites } = test;
       if (GITHUB_EDIT_SCENARIOS.includes(scenario)) {
         await openProject(page);
+        await page.getByTestId('detail-project-manage-toggle').click();
         await page.getByTestId('detail-edit-project').click();
         const github = page.getByLabel('GitHub 저장소 주소 1', { exact: true });
         if (await github.inputValue() !== '') throw new Error('The fixture must start with unknown GitHub fields.');
@@ -344,6 +362,7 @@ export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenario
         } else {
           if (scenario === 'github-late-detection-clear') {
             await eventually(() => typeof test.state.releaseGitDetection === 'function', 'A delayed detection must be in flight.');
+            await page.getByTestId('detail-project-manage-toggle').click();
             await page.getByTestId('detail-edit-project').click();
             await github.fill('https://github.com/example/new-intent');await github.fill('');
             await page.getByTestId('detail-edit-save').click();
@@ -364,6 +383,7 @@ export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenario
         if (fullEdit) {
           // Keep the real folder while clearing just GitHub first. Otherwise
           // an empty folder would accidentally hide an automatic-refill bug.
+          await page.getByTestId('detail-project-manage-toggle').click();
           await page.getByTestId('detail-edit-project').click();
           await page.getByLabel('GitHub 저장소 주소 1', { exact: true }).fill('');
           await page.getByTestId('detail-edit-save').click();
@@ -375,6 +395,7 @@ export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenario
             test.localPorts()[0].folderPath === PROJECT_PATH && test.localPorts()[0].githubUrl === ''
             && test.localPorts()[0].githubUrls?.length === 0
             && !test.requests.some(request => request.path === '/api/detect-git-remote'));
+          await page.getByTestId('detail-project-manage-toggle').click();
           await page.getByTestId('detail-edit-project').click();
           await page.getByPlaceholder('포트', { exact: true }).fill('');
           await page.getByPlaceholder('배포 주소', { exact: true }).fill('');
@@ -400,6 +421,7 @@ export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenario
           await editMetadata(page, 'deploy', '배포 주소 입력', '');
           await editMetadata(page, '카테고리', '카테고리 입력', '');
           await editMetadata(page, '메모', DESCRIPTION_PLACEHOLDER, '');
+          await openProjectInfo(page);
           await page.locator('.workspace-project-detail .meta-editable-row').filter({ has: page.getByText('github', { exact: true }) }).click();
           await page.getByLabel('GitHub 저장소 주소 1', { exact: true }).fill('');
           await page.locator('.workspace-project-detail').getByRole('button', { name: '저장', exact: true }).click();
@@ -423,7 +445,9 @@ export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenario
           && test.remoteRow().github_urls?.[0] === 'https://github.com/example/previous'
           && test.remoteRow().sync_generation === '3' && portWrites.length === 0 && test.remoteWrites.length === 0);
         if (fullEdit) {
-          await openProject(page);await page.getByTestId('detail-edit-project').click();
+          await openProject(page);
+          await page.getByTestId('detail-project-manage-toggle').click();
+          await page.getByTestId('detail-edit-project').click();
           check('Local: 지운 포트는 값 없이 저장되고 편집 재진입 시 빈 입력으로 표시',
             test.localPorts()[0].port == null && await page.getByPlaceholder('포트', { exact: true }).inputValue() === '');
         }
@@ -549,10 +573,12 @@ export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenario
         const differences = page.getByTestId('ports-upload-conflicts');
         await differences.locator(':scope > summary').click();
         const shown = await differences.textContent();
-        check('Local: 전체 업로드 필드와 별도 상세 메모 차이를 읽기 전용으로 비교',
+        check('Local: 전체 업로드 필드와 별도 상세 메모 차이를 비교하고, 항목마다 이 기기 값·원격 값 선택지를 제공',
           ['프로젝트명', '포트', '배포 주소', 'GitHub 저장소', '실행 파일', '실행 명령', '매뉴얼', '로그 문서', '즐겨찾기', '상세 메모',
             'https://local.example.test', 'https://remote.example.test', '로컬 상세 메모', '원격 상세 메모'].every(value => shown.includes(value))
-          && await differences.locator('input,textarea,button').count() === 0);
+          && await differences.getByRole('button', { name: '이 기기 값' }).count() === await differences.getByRole('button', { name: '원격 값' }).count()
+          && await differences.getByRole('button', { name: '원격 값' }).count() >= 10
+          && await differences.locator('input,textarea').count() === 0 && portWrites.length === 0 && test.remoteWrites.length === 0);
         const readsBefore = test.requests.filter(request => request.path.endsWith('/rest/v1/portmgr_ports')).length;
         await page.getByTestId('ports-supabase-push').click();
         await eventually(() => test.requests.filter(request => request.path.endsWith('/rest/v1/portmgr_ports')).length > readsBefore,
@@ -585,11 +611,61 @@ export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenario
         check('Local: 수동 Push가 발견한 새 URL 충돌의 양쪽 값을 화면에서 확인',
           await differences.getByText('이 기기: https://fresh.example.test', { exact: true }).isVisible()
           && await differences.getByText('원격: https://later.example.test', { exact: true }).isVisible());
+      } else if (scenario.startsWith('resolve-')) {
+        // K-2c: 「프로젝트 정보 차이」 resolved item by item instead of 「앱을 다시 열어 주세요」.
+        await eventually(async () => /비교/.test(await status.textContent()), 'The metadata difference did not stop automatic upload.');
+        const differences = page.getByTestId('ports-upload-conflicts');
+        await differences.locator(':scope > summary').click();
+        const pick = (field, side) => differences.getByRole('group', { name: `${'자동 업로드 검증 프로젝트'} · ${field}` }).getByRole('button', { name: side });
+        const apply = differences.getByRole('button', { name: '선택대로 맞추기' });
+        check(`Local: ${scenario} 모든 항목을 고르기 전에는 적용할 수 없음`, await apply.isDisabled());
+        const side = scenario === 'resolve-remote' ? '원격 값' : '이 기기 값';
+        // resolve-race mixes the sides: a remote value for 카테고리, this Mac's value for 메모 (so an upload is needed).
+        await pick('카테고리', scenario === 'resolve-race' ? '원격 값' : side).click();
+        check(`Local: ${scenario} 한 항목만 고르면 여전히 적용할 수 없음`, await apply.isDisabled() && portWrites.length === 0);
+        await pick('메모', side).click();
+        if (scenario === 'resolve-stale') test.editRemote({ description: '비교 뒤 또 바뀐 원격 설명', sync_generation: '6' });
+        // Moves between the app's re-read and its upload: only the compare-and-set itself can catch it.
+        if (scenario === 'resolve-race') test.state.moveRemoteAfterNextRead = { description: '업로드 직전에 바뀐 원격 설명', sync_generation: '6' };
+        await apply.click();
+        const local = () => test.localPorts().find(port => port.id === PROJECT_ID);
+        if (scenario === 'resolve-remote') {
+          await eventually(() => local()?.category === '원격 카테고리' && local()?.description === '원격에서 더 나중에 작성한 설명',
+            'Choosing the remote values did not change this Mac.');
+          await eventually(async () => await page.getByTestId('ports-upload-conflicts').count() === 0, 'The resolved difference stayed listed.');
+          await eventually(async () => /업로드 켜짐|업로드 대기|업로드 완료/.test(await status.textContent()), 'Automatic upload did not resume after the resolution.');
+          check('Local: 원격 값만 고르면 이 기기만 바뀌고 Supabase 값·세대는 그대로이며 자동 업로드가 다시 켜짐',
+            local()?.syncGeneration === '5' && test.remoteRow().category === '원격 카테고리'
+            && test.remoteRow().description === '원격에서 더 나중에 작성한 설명' && test.remoteRow().sync_generation === '5'
+            && portWrites.every(write => write.rows[0].category === '원격 카테고리'));
+        } else if (scenario === 'resolve-local') {
+          await eventually(() => portWrites.length === 1, 'Keeping this Mac did not upload once.');
+          await eventually(() => local()?.syncGeneration === '6', 'The committed generation was not kept on this Mac.');
+          await eventually(async () => await page.getByTestId('ports-upload-conflicts').count() === 0, 'The resolved difference stayed listed.');
+          check('Local: 이 기기 값을 고르면 비교한 원격 세대(5)로 한 번만 올리고, 결과 세대를 이 기기에 기록',
+            portWrites[0].rows[0].sync_generation === '5' && portWrites[0].rows[0].category === '초기 카테고리'
+            && portWrites[0].rows[0].description === '초기 설명'
+            && test.remoteRow().category === '초기 카테고리' && test.remoteRow().description === '초기 설명' && test.remoteRow().sync_generation === '6');
+        } else if (scenario === 'resolve-race') {
+          await eventually(async () => /아무것도 바꾸지 않았습니다/.test(await differences.textContent()), 'A compare-and-set refusal was not reported.');
+          await page.waitForTimeout(500);
+          check('Local: 업로드 직전에 원격이 바뀌어 CAS가 거절되면 이 기기도 원격도 바뀌지 않음(원격 값으로 고른 카테고리 포함)',
+            portWrites.length === 1 && portWrites[0].rows[0].sync_generation === '5'
+            && local()?.category === '초기 카테고리' && local()?.description === '초기 설명' && local()?.syncGeneration === '0'
+            && test.remoteRow().description === '업로드 직전에 바뀐 원격 설명' && test.remoteRow().sync_generation === '6');
+        } else {
+          await eventually(async () => /아무것도 바꾸지 않았습니다/.test(await differences.textContent()), 'A remote that changed again was not refused.');
+          check('Local: 비교 뒤 원격이 또 바뀌면 아무것도 쓰지 않고 새 원격 값을 다시 보여 줌',
+            portWrites.length === 0 && local()?.category === '초기 카테고리' && local()?.description === '초기 설명'
+            && test.remoteRow().description === '비교 뒤 또 바뀐 원격 설명'
+            && await differences.getByText('원격: 비교 뒤 또 바뀐 원격 설명', { exact: true }).isVisible());
+        }
       } else {
         await eventually(async () => /충돌|서로 다|비교/.test(await status.textContent()),
           'Different local and newer remote metadata must show an explicit conflict.');
         await page.waitForTimeout(3_500);
         await openProject(page);
+        await openProjectInfo(page);
         const localMetadata = () => test.localPorts().find(port => port.id === PROJECT_ID);
         check('Local: 초기 메타데이터 충돌은 로컬·원격 category/description과 세대를 보존',
           localMetadata()?.category === '초기 카테고리' && localMetadata()?.description === '초기 설명'
@@ -601,12 +677,12 @@ export async function verifyPortAutoUploadUi(browser, targetUrl, check, scenario
         await openGlobalTools(page);
         const differences = page.getByTestId('ports-upload-conflicts');
         await differences.locator(':scope > summary').click();
-        check('Local: 1000px·125% 충돌 비교 화면은 로컬·원격 값을 모두 읽기 전용으로 표시',
+        check('Local: 1000px·125% 충돌 비교 화면은 로컬·원격 값을 모두 표시하고, 보는 것만으로는 아무것도 바꾸지 않음',
           await differences.getByText('이 기기: 초기 카테고리', { exact: true }).isVisible()
           && await differences.getByText('원격: 원격 카테고리', { exact: true }).isVisible()
           && await differences.getByText('이 기기: 초기 설명', { exact: true }).isVisible()
           && await differences.getByText('원격: 원격에서 더 나중에 작성한 설명', { exact: true }).isVisible()
-          && await differences.locator('input,textarea,button').count() === 0);
+          && await differences.locator('input,textarea').count() === 0 && portWrites.length === 0 && test.remoteWrites.length === 0);
         check('Local: 125% 메타데이터 차이 펼침은 가로 넘침 없음',
           await differences.evaluate(element => element.scrollWidth <= element.clientWidth + 1)
           && await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));

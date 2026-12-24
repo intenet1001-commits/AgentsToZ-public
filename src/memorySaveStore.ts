@@ -1,4 +1,4 @@
-import {automaticMemoryObservationBoundary,migrateAutomaticMemoryPolicy,readAutomaticMemoryPolicy,changeAutomaticMemoryPolicy,refreshAutomaticMemoryProvider,assertLegacyAttemptAllowed,checkAutomaticMemoryAdmission,reserveAutomaticMemoryAdmission,type AutomaticMemoryPolicyInput} from './memorySaveAutomaticPolicy';
+import {automaticMemoryObservationBoundary,migrateAutomaticMemoryPolicy,readAutomaticMemoryPolicy,changeAutomaticMemoryPolicy,changeAutomaticMemoryCompaction,changeAutomaticMemoryHookProvider,automaticMemoryAllowsSource,refreshAutomaticMemoryProvider,assertLegacyAttemptAllowed,checkAutomaticMemoryAdmission,reserveAutomaticMemoryAdmission,type AutomaticMemoryPolicyInput} from './memorySaveAutomaticPolicy';
 import { Database, constants } from 'bun:sqlite';
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -18,6 +18,7 @@ import { canonicalSaveSource, memorySaveSourceKey, MEMORY_SAVE_PAGE_LIMIT, MEMOR
 
 type SourceRow = { sourceKey: string; payload: string; saveId: string | null };
 const jobProjection = 'sequence,saveId,memoryId,policyEpoch,coverageDigest,phase,attemptId';
+const RECOVERY_ADMISSION_BUSY_TIMEOUT_MS=400;
 export interface MemoryInputExpiryCursor {createdAt:number;sequence:number}
 export interface MemorySaveStatusSnapshot {
   policy:ReturnType<typeof readAutomaticMemoryPolicy>;provider:MemoryProviderBinding|null;job:MemorySaveJob|null;
@@ -85,14 +86,14 @@ export class MemorySaveStore {
     }catch(error){if(error instanceof MemorySaveError)throw error;throw new MemorySaveError('STORAGE_UNAVAILABLE');}
     finally{db?.close();}
   }
-  #db<T>(fn: (db: Database) => T): T {
+  #db<T>(fn: (db: Database) => T, busyTimeoutMs=100): T {
     let db: Database | undefined;
     try {
       mkdirSync(dirname(this.path), {recursive:true,mode:0o700});
       const path = join(realpathSync(dirname(this.path)),basename(this.path));
       db = new Database(path,constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_CREATE | constants.SQLITE_OPEN_NOFOLLOW);
       if (process.platform !== 'win32') chmodSync(path,0o600);
-      db.run('PRAGMA busy_timeout=100');
+      db.run(`PRAGMA busy_timeout=${busyTimeoutMs}`);
       db.run('PRAGMA synchronous=FULL');
       db.run('PRAGMA cache_size=-256');
       const version = (db.query('PRAGMA user_version').get() as {user_version:number}).user_version;
@@ -158,6 +159,8 @@ export class MemorySaveStore {
       if(version<10)db.transaction(()=>{migrateMemoryProviderRecovery(db!);db!.run('PRAGMA user_version=10');}).immediate();
       // Version fence: older hosts cannot interpret the encrypted voice source adapter.
       if(version<11)db.run('PRAGMA user_version=11');
+      // Older hosts cannot apply the separate Hermes conversation consent fence.
+      if(version<12)db.run('PRAGMA user_version=12');
       return fn(db);
     } catch (error) {
       if (error instanceof MemorySaveError) throw error;
@@ -193,7 +196,8 @@ export class MemorySaveStore {
     return this.#db(db=>db.transaction(()=>prepareMemorySaveRecoveryApproval(db,binding,this.now())).immediate());
   }
   admitRecoverySuccessor(input:MemorySaveRecoveryAdmission){
-    return this.#db(db=>db.transaction(()=>admitMemorySaveRecoverySuccessor(db,input,this.now())).immediate());
+    // A concurrent approval must have time to commit before this one can read its recorded successor.
+    return this.#db(db=>db.transaction(()=>admitMemorySaveRecoverySuccessor(db,input,this.now())).immediate(),RECOVERY_ADMISSION_BUSY_TIMEOUT_MS);
   }
   prepareRecoveryProviderApproval(binding:MemoryProviderRecoveryBinding){
     return this.#db(db=>db.transaction(()=>prepareRecoveryProviderApproval(db,binding,this.now())).immediate());
@@ -282,10 +286,25 @@ export class MemorySaveStore {
         if(!row.payload)throw new MemorySaveError('STORAGE_UNAVAILABLE');
         const source=canonicalSaveSource(JSON.parse(row.payload));
         if(source.memoryId!==memoryId||source.policyEpoch!==policyEpoch||memorySaveSourceKey(source)!==row.sourceKey)throw new MemorySaveError('SOURCE_CONFLICT');
-        return source.coverageKind==='complete-turn'&&source.completedAt>boundary.enabledAt&&source.completedAt<=this.now()
+        return source.coverageKind==='complete-turn'&&source.completedAt>boundary.enabledAt&&source.completedAt<=this.now()&&automaticMemoryAllowsSource(source,boundary)
           ? [{sequence:row.sequence,sourceKey:row.sourceKey,source}] : [];
       });
       return {items,nextCursor:rows.length>limit?scanned.at(-1)!.sequence:null};
+    });
+  }
+
+  /** Pressure-driven compaction is per conversation. An unreadable source
+   * in another conversation cannot fence this one. */
+  automaticConversationHasPending(identity: Pick<MemorySaveSource,'memoryId'|'policyEpoch'|'instanceId'|'agent'|'sessionId'>,revision:number):boolean {
+    const {memoryId,policyEpoch,instanceId,agent,sessionId}=identity;
+    if(!saveToken(memoryId)||!saveInteger(policyEpoch)||!saveToken(instanceId)||!saveToken(sessionId)||!saveInteger(revision)
+      ||!['claude','codex','hermes','agy'].includes(agent))throw new MemorySaveError('INVALID_INPUT');
+    return this.#db(db=>{
+      const boundary=automaticMemoryObservationBoundary(db,revision);
+      return !!db.query(`SELECT 1 FROM save_sources AS source WHERE agent=? AND instanceId=? AND sessionId=? AND
+        memoryId=? AND policyEpoch=? AND sequence>? AND NOT EXISTS
+          (SELECT 1 FROM save_jobs AS job WHERE job.saveId=source.saveId AND job.phase='local-saved') LIMIT 1`
+      ).get(agent,instanceId,sessionId,memoryId,policyEpoch,boundary.afterSequence);
     });
   }
 
@@ -434,6 +453,17 @@ export class MemorySaveStore {
   }
   setAutomaticPolicy(expectedRevision:number,input:AutomaticMemoryPolicyInput){
     return this.#db(db=>db.transaction(()=>changeAutomaticMemoryPolicy(db,expectedRevision,input,this.now())).immediate());
+  }
+  setAutomaticHermes(expectedRevision:number,memoryId:string,enabled:boolean){
+    return this.#db(db=>db.transaction(()=>changeAutomaticMemoryHookProvider(db,'hermes',expectedRevision,memoryId,enabled,this.now())).immediate());
+  }
+
+  setAutomaticAgy(expectedRevision:number,memoryId:string,enabled:boolean){
+    return this.#db(db=>db.transaction(()=>changeAutomaticMemoryHookProvider(db,'agy',expectedRevision,memoryId,enabled,this.now())).immediate());
+  }
+
+  setAutomaticCompaction(expectedPolicyRevision:number,expectedCompactionRevision:number,memoryId:string,enabled:boolean){
+    return this.#db(db=>db.transaction(()=>changeAutomaticMemoryCompaction(db,expectedPolicyRevision,expectedCompactionRevision,memoryId,enabled)).immediate());
   }
   beginAutomaticAttempt(saveId:string,expectedCoverage:string,expectedPolicyRevision:number,intent:MemorySaveAttemptIntent):string {
     if(!saveInteger(expectedPolicyRevision))throw new MemorySaveError('INVALID_INPUT');

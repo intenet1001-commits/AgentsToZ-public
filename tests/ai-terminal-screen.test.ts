@@ -76,3 +76,19 @@ describe('screen facts an orchestrating AI reads',()=>{
     expect(screen.bracketedPasteMode).toBe(false);
   });
 });
+
+test('plain rows report a hidden cursor (DECTCEM) until it is shown again, alone or among other modes',async()=>{
+  const screen=new AiTerminalScreen(40,6);
+  screen.write('❯ draft',1);
+  expect((await screen.plainRows())?.cursorHidden).toBeUndefined();
+  screen.write('\x1b[?25l',2);
+  expect((await screen.plainRows())?.cursorHidden).toBe(true);
+  screen.write('\x1b[?25h',3);
+  expect((await screen.plainRows())?.cursorHidden).toBeUndefined();
+  // Among other modes in one sequence (here autowrap off with it).
+  screen.write('\x1b[?7;25l',4);
+  expect((await screen.plainRows())?.cursorHidden).toBe(true);
+  // Another private mode leaves it as it was.
+  screen.write('\x1b[?2004h',5);
+  expect((await screen.plainRows())?.cursorHidden).toBe(true);
+});

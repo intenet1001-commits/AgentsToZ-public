@@ -26,6 +26,8 @@ export interface MemorySaveExecution {
  validateRegistration:()=>Promise<{memoryId:string;canonicalRoot:string}|null>;
  /** Existing remote-head preflight; a conflict must throw before any attempt. */
  preflight:()=>Promise<void>;
+ /** Host filesystem measurement override for isolated tests. Defaults to statfs. */
+ probeFreeDiskBytes?:(path:string)=>Promise<bigint>;
  portalDataFile?:string;
  signal?:AbortSignal;
 }
@@ -73,7 +75,7 @@ export async function executeAutomaticMemorySave(c:MemorySaveExecution){
   prompt=Buffer.from(prepared.prompt);
   if(prompt.length>MEMORY_INPUT_LIMIT)throw new MemorySaveError('INVALID_INPUT');
   const scope={appDataRoot:c.appDataRoot,memoryRoot:c.root,plannedInputBytes:70000,plannedManifestBytes:20*1024*1024};
-  const disk=await checkMemorySaveDiskAdmission(scope);
+  const disk=await checkMemorySaveDiskAdmission(scope,c.probeFreeDiskBytes);
   if(!disk.allowed)throw new MemoryDiskAdmissionError(disk.reason);
   key=await c.readKey();
   if(key.length!==32||!await valid()||!await c.provider.ready())throw new MemorySaveError('POLICY_CHANGED');
@@ -90,7 +92,7 @@ export async function executeAutomaticMemorySave(c:MemorySaveExecution){
   const inputs=new MemorySaveInputStore(c.appDataRoot,c.stagingLease);
   await inputs.stage(binding,prompt,key);
   stage='attempt-admission';
-  const attemptId=await beginDiskCheckedAutomaticMemoryAttempt({store:c.saves,saveId:job.saveId,coverageDigest,policyRevision:policy.revision,intent:binding,scope:{...scope,plannedInputBytes:0},validateLeaseAndRegistration:valid});
+  const attemptId=await beginDiskCheckedAutomaticMemoryAttempt({store:c.saves,saveId:job.saveId,coverageDigest,policyRevision:policy.revision,intent:binding,scope:{...scope,plannedInputBytes:0},validateLeaseAndRegistration:valid},c.probeFreeDiskBytes);
   attempted={saveId:job.saveId,attemptId};
   stage='input-read';
   prompt.fill(0);prompt=inputs.read(binding,key);

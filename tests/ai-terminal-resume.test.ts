@@ -104,6 +104,32 @@ describe('which conversation a restart continues', () => {
     expect(await resolveAiTerminalResume(live, {...env, platform: 'win32', openFiles: async () => []})).toEqual({agent: 'codex', conversationId: OTHER});
   });
 
+  test('Codex: the lock a running process holds outranks the thread the session was opened with (/new, /resume)', async () => {
+    const h = home(), codexHome = join(h, '.codex');
+    rollout(codexHome, '2026-10-01', THREAD, {cwd: '/work/p', timestamp: '2026-10-01T03:00:00.000Z'});
+    rollout(codexHome, '2026-10-02', OTHER, {cwd: '/work/p', timestamp: '2026-10-02T00:50:00.000Z'});
+    // Opened to continue THREAD; the user then typed /new and works in OTHER.
+    const source = {agent: 'codex' as const, cwd: '/work/p', createdAt: '2026-10-02T00:46:45.000Z', processGroup: 4242, conversationId: THREAD};
+    const env = {home: h, codexHome, platform: 'darwin' as const, now: () => Date.parse('2026-10-02T01:00:00Z')};
+    const lock = (id: string) => join(codexHome, 'thread-writer-locks', `${id}.lock`);
+    expect(await resolveAiTerminalResume(source, {...env, openFiles: async () => [lock(OTHER)]})).toEqual({agent: 'codex', conversationId: OTHER});
+    // The usual case: the lock names the same thread.
+    expect(await resolveAiTerminalResume(source, {...env, openFiles: async () => [lock(THREAD)]})).toEqual({agent: 'codex', conversationId: THREAD});
+    // A resumed Codex that has not spoken yet holds no lock: a second restart still continues the first conversation.
+    expect(await resolveAiTerminalResume(source, {...env, openFiles: async () => []})).toEqual({agent: 'codex', conversationId: THREAD});
+    expect(await resolveAiTerminalResume(source, {...env, openFiles: async () => { throw new Error('lsof failed'); }})).toEqual({agent: 'codex', conversationId: THREAD});
+    // Two locks name no single thread: the opened thread stands, as before.
+    expect(await resolveAiTerminalResume(source, {...env, openFiles: async () => [lock(THREAD), lock(OTHER)]})).toEqual({agent: 'codex', conversationId: THREAD});
+    // The lock names a thread with no rollout yet: nothing was said there, and the older thread is not this conversation.
+    expect(await resolveAiTerminalResume(source, {...env, openFiles: async () => [lock('01a0fa13-5555-7e31-a9a8-7f685b13f5f2')]})).toBeNull();
+    // Ended sessions and Windows (no observation) keep the opened thread, never the folder match.
+    const {processGroup: _gone, ...ended} = source;
+    expect(await resolveAiTerminalResume({...ended, exitedAt: '2026-10-02T01:10:00.000Z'}, {home: h, codexHome})).toEqual({agent: 'codex', conversationId: THREAD});
+    expect(await resolveAiTerminalResume(source, {...env, platform: 'win32', openFiles: async () => []})).toEqual({agent: 'codex', conversationId: THREAD});
+    // An opened thread that is no longer saved is never replaced by a neighbour's rollout.
+    expect(await resolveAiTerminalResume({...source, conversationId: '01a0fa13-6666-7e31-a9a8-7f685b13f5f2'}, {...env, openFiles: async () => []})).toBeNull();
+  });
+
   test('Codex: an ended session continues only the one rollout that can be its own', async () => {
     const h = home(), codexHome = join(h, '.codex');
     const ended = {agent: 'codex' as const, cwd: '/work/p', createdAt: '2026-10-02T00:46:40.000Z', exitedAt: '2026-10-02T01:10:00.000Z'};
@@ -140,6 +166,26 @@ describe('which conversation a restart continues', () => {
     // the one place Windows is less precise than the lsof path.
     rollout(codexHome, '2026-10-02', '01a0fa13-4444-7e31-a9a8-7f685b13f5f2', {cwd: '/work/p', timestamp: '2026-10-02T00:50:00.000Z'});
     expect(await resolveAiTerminalResume(live, env)).toBeNull();
+  });
+
+  test('Codex resume matches Windows rollout separators only in ordinary absolute paths', async () => {
+    const h = home(), codexHome = join(h, '.codex');
+    const source = {agent: 'codex' as const, createdAt: '2026-10-02T00:46:40.000Z', exitedAt: '2026-10-02T01:00:00.000Z'};
+    const resume = (cwd: string, platform: NodeJS.Platform = 'win32') =>
+      resolveAiTerminalResume({...source, cwd}, {home: h, codexHome, platform});
+    for (const path of ['C:/QA/repo', '//server/share/QA']) {
+      rollout(codexHome, '2026-10-02', THREAD, {cwd: path.replaceAll('/', '\\')});
+      expect(await resume(path)).toEqual({agent: 'codex', conversationId: THREAD});
+      expect(await resume(path.replace('QA', 'qa'))).toBeNull();
+      expect(await resume(path, 'darwin')).toBeNull();
+    }
+    for (const path of ['QA/repo', '/QA/repo', '//?/C:/QA/repo', '//./pipe/QA', 'C:/QA/../repo', '//server', 'C:QA/repo']) {
+      rollout(codexHome, '2026-10-02', THREAD, {cwd: path.replaceAll('/', '\\')});
+      expect(await resume(path)).toBeNull();
+    }
+    rollout(codexHome, '2026-10-02', THREAD, {cwd: 'C:\\QA\\repo'});
+    rollout(codexHome, '2026-10-02', OTHER, {cwd: 'C:/QA/repo'});
+    expect(await resume('C:/QA/repo')).toBeNull();
   });
 
   test('Linux uses its own lsof location and missing observation fails closed', async () => {

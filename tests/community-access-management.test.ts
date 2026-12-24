@@ -54,6 +54,40 @@ describe('explicit management consent and advisory v2 notifications',()=>{
     const m=member(f);m.admin=true;f.store.put(`member:${m.enrollmentId}`,m);
     const next=f.prepare(),review=f.review(next.planId).value;expect(f.run(f.approval(review)).kind).toBe('authorization');expect(member(f).admin).toBe(true);
   });
+  test('a registered phone keeps its features when promoted and can approve the next device',()=>{
+    const f = fixture();
+    const plan: AccessPlan = {...f.plan, capabilities: ['screen.view']};
+    const original = f.run(f.approval(f.review(f.prepare(plan).planId).value));
+    expect(original.kind).toBe('authorization');
+    const enrollment = original.value.enrollmentId;
+    const phoneList = () => f.run(f.request('list', [f.cid], f.mobile.host.privateKey, enrollment));
+    expect(phoneList().kind).toBe('error');
+
+    const update = f.prepare(plan);
+    const roleReview = f.review(update.planId, true).value;
+    expect(roleReview.digest).toBe(update.digest);
+    const promotion = f.run(f.approval(roleReview, true));
+    expect(promotion.kind).toBe('authorization');
+    expect(promotion.value.enrollmentId).toBe(enrollment);
+    expect(promotion.value.capabilities).toEqual(plan.capabilities);
+    expect(member(f).admin).toBe(true);
+
+    const nextHost = key(), nextBio = key(), nextOperation = key(), nextControl = key();
+    const next = f.prepare({...plan, kind: 'desktop', name: 'Windows OPS', deviceId: randomUUID(),
+      hostKey: keyString(nextHost.publicKey), biometricKey: keyString(nextBio.publicKey),
+      operationKey: keyString(nextOperation.publicKey), controlKey: keyString(nextControl.publicKey),
+      agentDeviceId: randomUUID(), capabilities: ['screen.view', 'agent.communicate']}, nextHost.privateKey);
+    expect(phoneList().value.map((row: {planId: string}) => row.planId)).toContain(next.planId);
+    const review = f.run(f.request('review', [f.cid, next.planId], f.mobile.host.privateKey, enrollment));
+    expect(review.kind).toBe('review');
+    const {planId, digest, challenge, revision} = review.value;
+    const approval = f.run(f.request('approve', [f.cid, planId, digest, challenge, revision], f.mobile.bio.privateKey, enrollment));
+    expect(approval.kind).toBe('authorization');
+    expect(approval.value.name).toBe('Windows OPS');
+    expect(approval.value.capabilities).toContain('agent.communicate');
+    expect(phoneList().value).toEqual([]);
+    f.db.close();
+  });
   test('management bytes bind the reviewed plan, exact keys, role, revision, nonce and target epoch; only BIO can approve',()=>{
     const f=fixture(),p=f.prepare(),r=f.review(p.planId,true).value;
     expect(accessManagementDigest(r,r.plan,r.management)).toBe(r.management.digest);

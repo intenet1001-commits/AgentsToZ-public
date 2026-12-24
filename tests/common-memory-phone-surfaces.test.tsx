@@ -33,7 +33,11 @@ test('the portal hands the phone panel its OPS workroom, and opening it only fil
   expect(open).not.toMatch(/send|start|launch|submit|fetch\(/i);
   expect(portal).toMatch(/commonMemoryWorkroom=useMemo<CommonMemoryWorkroomBridge\|undefined>\(\(\)=>opsControlId\?/);
   // Without OPS the panel says why and where to allow it, instead of the Mac's generic line.
-  expect(src('RemoteCommonMemoryPanel.tsx')).toContain('workroomUnavailable={workroom?.targetId?undefined:REMOTE_COMMON_MEMORY_NO_OPS}');
+  expect(portal).toMatch(/<RemoteCommonMemoryPanel [^>]*opsPending=\{communityOpsPending\}/);
+  const panel = src('RemoteCommonMemoryPanel.tsx');
+  expect(panel).toMatch(/workroom\?\.targetId\?undefined:opsPending\s*\? '연결한 Mac의 프로젝트 목록을 받고 있습니다…'\s*: opsListRetry \? COMMUNITY_OPS_LIST_UNAVAILABLE : REMOTE_COMMON_MEMORY_NO_OPS/);
+  expect(portal).toMatch(/<RemoteCommonMemoryPanel [^>]*opsListRetry=\{communityOpsStalled\?/);
+  expect(panel).toContain('workroomUnavailable={workroomUnavailable}');
   expect(REMOTE_COMMON_MEMORY_NO_OPS).toContain('아젠투지(OPS)');
   expect(REMOTE_COMMON_MEMORY_NO_OPS).toContain('Mac의 원격제어에서 OPS 프로젝트를 허용');
 });
@@ -70,6 +74,9 @@ test('each linked group on a project card opens by itself, and the app opens exa
   expect(renderToStaticMarkup(<ProjectCommonMemoryLinksView result={result}/>)).not.toContain('project-common-memory-open-group');
   expect(src('ProjectCommonMemoryLinks.tsx')).toContain('onOpenGroup={onManage&&(groupId=>onManage(result?.memoryId??memoryId,groupId))}');
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  expect(app).toContain('setCommonMemoryRecommendation(recommendation)');
+  expect(app).toContain('recommendation={commonMemoryRecommendation}');
+  expect(app).toContain('initialMemory={projectImportMemory}');
   expect(app).toContain('setCommonMemoryFocusGroupId(typeof groupId === \'string\' && groupId ? groupId : undefined);');
   expect(app).toContain('<CommonMemoryPanel initiallyOpen focusGroupId={commonMemoryFocusGroupId} focusMemoryId={commonMemoryFocusMemoryId} ');
 });

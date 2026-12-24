@@ -1,22 +1,59 @@
 import {createHash} from 'node:crypto';
 import {existsSync,lstatSync,readFileSync,writeFileSync,readdirSync,realpathSync,renameSync,rmSync,mkdirSync} from 'node:fs';
-import {join} from 'node:path';
+import {stat} from 'node:fs/promises';
+import {basename,dirname,join,resolve} from 'node:path';
+import {githubRepositoryUrls,normalizeGitHubRepositoryUrl,type GitHubUrlSource} from './src/githubUrls';
 import {CommonMemoryError} from './src/commonMemory';
 import {planCommonMemoryProjects,validateCommonMemoryProjectPlan,type CommonMemoryLocalProject,type CommonMemoryProjectPlan} from './src/commonMemoryProjects';
 import {FileProjectLaunchReceiptStore,projectLaunchDirectoryIdentity} from './src/projectLaunchReceipt';
 type Root={workspaceRootId:string;name:string;path:string};
-export function createCommonMemoryProjectManager(deps:{appDataDir:string;roots():Promise<Root[]>;sources(groupId:string):Promise<any>;inventory():Promise<CommonMemoryLocalProject[]>;lease<T>(root:string,task:()=>Promise<T>):Promise<T>;clone(url:string,path:string):Promise<void>;restore(path:string,member:CommonMemoryProjectPlan['members'][number],assertActive:()=>void,scopeId:string):Promise<void>;register(path:string,name:string,projectId:string,memoryId:string,githubUrl:string):Promise<void>}){
+
+export async function readCommonMemoryProjectRegistration(
+  row:GitHubUrlSource & {id:string;folderPath:string},
+  identify:(folderPath:string)=>Promise<string|null>,
+  gitPath:string,
+):Promise<CommonMemoryLocalProject>{
+  const {id,folderPath}=row;
+  const registered={id,folderPath,memoryId:null,githubUrl:null,available:false};
+  const repositoryAliases=githubRepositoryUrls(row);
+  try{
+    if(!(await stat(folderPath)).isDirectory())return {...registered,repositoryAliases};
+  }catch(error){
+    return {...registered,repositoryAliases,folderMissing:(error as NodeJS.ErrnoException).code==='ENOENT'};
+  }
+  let memoryId:string|null=null;
+  try{
+    memoryId=await identify(folderPath);
+    const proc=Bun.spawn([gitPath,'remote','get-url','origin'],{cwd:folderPath,stdout:'pipe',stderr:'ignore'});
+    const timer=setTimeout(()=>proc.kill(),2000);
+    try{
+      const text=await new Response(proc.stdout).text();
+      const exitCode=await proc.exited;
+      return {...registered,memoryId,githubUrl:exitCode===0?normalizeGitHubRepositoryUrl(text.trim()):null,available:true};
+    }finally{clearTimeout(timer);}
+  }catch{
+    return {...registered,memoryId,repositoryAliases};
+  }
+}
+
+export function createCommonMemoryProjectManager(deps:{appDataDir:string;roots():Promise<Root[]>;sources(groupId:string,source?:CommonMemoryProjectPlan['source']):Promise<any>;inventory():Promise<CommonMemoryLocalProject[]>;lease<T>(root:string,task:()=>Promise<T>):Promise<T>;clone(url:string,path:string):Promise<void>;restore(path:string,member:CommonMemoryProjectPlan['members'][number],assertActive:()=>void,scopeId:string,source?:CommonMemoryProjectPlan['source']):Promise<void>;register(path:string,name:string,projectId:string,memoryId:string,githubUrl:string):Promise<void>}){
   const receipts=new FileProjectLaunchReceiptStore(deps.appDataDir);
   const rootFor=async(id:string)=>{const root=(await deps.roots()).find(r=>r.workspaceRootId===id);if(!root)throw new CommonMemoryError('COMMON_MEMORY_ROOT_CHANGED','등록된 작업 루트를 다시 선택하세요.');return root;};
-  const plan=async(groupId:string,rootId:string)=>{
-    const [root,source,local]=await Promise.all([rootFor(rootId),deps.sources(groupId),deps.inventory()]);
-    return planCommonMemoryProjects({groupId,version:source.version,goalVersion:source.state.goalVersion,scopeId:source.scopeId,workspaceRootId:rootId,rootIdentity:projectLaunchDirectoryIdentity(root.path),sources:source.projects,local,occupied:readdirSync(root.path)});
+  const plan=async(groupId:string,rootId:string,kind?:CommonMemoryProjectPlan['source'])=>{
+    const [root,source,local]=await Promise.all([rootFor(rootId),deps.sources(groupId,kind),deps.inventory()]);
+    const occupied=readdirSync(root.path);
+    for(const project of local){
+      if(project.folderPath&&dirname(resolve(project.folderPath)).toLowerCase()===resolve(root.path).toLowerCase())occupied.push(basename(project.folderPath));
+    }
+    return planCommonMemoryProjects({groupId,source:kind,version:source.version,goalVersion:source.state.goalVersion,scopeId:source.scopeId,workspaceRootId:rootId,rootIdentity:projectLaunchDirectoryIdentity(root.path),sources:source.projects,local,occupied});
   };
   const add=async(raw:unknown,requestId:string,memoryId:string,owner='local',assertActive=()=>{})=>{
     if(!/^[a-f0-9-]{36}$/i.test(requestId))throw new CommonMemoryError('COMMON_MEMORY_INPUT_INVALID','추가 요청 ID를 확인하세요.',400);
-    const wanted=await validateCommonMemoryProjectPlan(raw),root=await rootFor(wanted.workspaceRootId);
+    const wanted=await validateCommonMemoryProjectPlan(raw);
+    if(wanted.source&&owner!=='local')throw new CommonMemoryError('COMMON_MEMORY_PERMISSION_REQUIRED','이 장기기억의 프로젝트 가져오기는 호스트 앱에서 진행하세요.',403);
+    const root=await rootFor(wanted.workspaceRootId);
     return deps.lease(root.path,async()=>{
-      assertActive();const fresh=await plan(wanted.groupId,wanted.workspaceRootId);
+      assertActive();const fresh=await plan(wanted.groupId,wanted.workspaceRootId,wanted.source);
       if(wanted.version!==fresh.version||wanted.scopeId!==fresh.scopeId||wanted.rootIdentity!==fresh.rootIdentity||JSON.stringify(wanted.members.map(m=>[m.memoryId,m.revisionId,m.contentHash,m.githubUrl,m.folderName]))!==JSON.stringify(fresh.members.map(m=>[m.memoryId,m.revisionId,m.contentHash,m.githubUrl,m.folderName])))throw new CommonMemoryError('COMMON_MEMORY_PLAN_CHANGED','목표·원본·GitHub 주소·작업 루트가 바뀌었습니다. 추가 계획을 다시 확인하세요.');
       const outcomes:Array<{memoryId:string;name:string;state:string;message:string}>=[];
       if(!wanted.members.some(m=>m.memoryId===memoryId))throw new CommonMemoryError('COMMON_MEMORY_INPUT_INVALID','추가할 프로젝트를 계획에서 선택하세요.',400);
@@ -39,7 +76,7 @@ export function createCommonMemoryProjectManager(deps:{appDataDir:string;roots()
             try{assertActive();await deps.clone(member.githubUrl!,stage);assertActive();const gitDir=join(stage,'.git');if(!existsSync(gitDir)||lstatSync(gitDir).isSymbolicLink()||!lstatSync(gitDir).isDirectory())throw new Error('Git 저장소를 확인하지 못했습니다.');writeFileSync(join(gitDir,'agentstoz-common-project-receipt'),receipt.projectId+':'+fingerprint,{mode:0o600,flag:'wx'});renameSync(stage,target);}finally{if(existsSync(stage))rmSync(stage,{recursive:true,force:true});}
           }
           await receipts.record(receipt,'materialized',projectLaunchDirectoryIdentity(target));
-          assertActive();await deps.restore(target,member,assertActive,wanted.scopeId);assertActive();const latest=await deps.sources(wanted.groupId);if(latest.version!==wanted.version||latest.scopeId!==wanted.scopeId||!latest.projects.some((p:any)=>p.memoryId===member.memoryId&&p.revisionId===member.revisionId&&p.contentHash===member.contentHash))throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','기억 복원 중 목표·원본이 바뀌었습니다. 가져온 폴더를 보존했으며 등록 결과를 확인해야 합니다.');
+          assertActive();await deps.restore(target,member,assertActive,wanted.scopeId,wanted.source);assertActive();const latest=await deps.sources(wanted.groupId,wanted.source);if(latest.version!==wanted.version||latest.scopeId!==wanted.scopeId||!latest.projects.some((p:any)=>p.memoryId===member.memoryId&&p.revisionId===member.revisionId&&p.contentHash===member.contentHash))throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','기억 복원 중 목표·원본이 바뀌었습니다. 가져온 폴더를 보존했으며 등록 결과를 확인해야 합니다.');
           const currentRoot=await rootFor(wanted.workspaceRootId);if(currentRoot.path!==root.path||projectLaunchDirectoryIdentity(currentRoot.path)!==wanted.rootIdentity)throw new CommonMemoryError('COMMON_MEMORY_ROOT_CHANGED','Clone 중 작업 루트가 변경됐습니다. 기존 폴더를 보존했습니다.');
           await deps.register(target,member.folderName,receipt.projectId,member.memoryId,member.githubUrl!);
           await receipts.record(receipt,'registered',projectLaunchDirectoryIdentity(target));

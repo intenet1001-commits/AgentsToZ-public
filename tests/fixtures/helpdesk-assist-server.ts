@@ -29,7 +29,7 @@ function screenAssets() {
 }
 const element = (ref: string, role: string, name: string): AssistElement => ({ref, role, name});
 
-export async function createAssistScreenFixture(options: {holdCheck?: boolean} = {}) {
+export async function createAssistScreenFixture(options: {holdCheck?: boolean;ownedBrowser?:boolean;unverifiedSignup?:boolean} = {}) {
   const {js, css} = await screenAssets();
   const directory = mkdtempSync(join(tmpdir(), 'atz-assist-screen-'));
   const store = new HelpdeskAssistStore(directory);
@@ -38,20 +38,27 @@ export async function createAssistScreenFixture(options: {holdCheck?: boolean} =
   let releaseCheck!: () => void;
   const checkGate = new Promise<void>(r => { releaseCheck = r; });
   const accounts: Record<string, any>[] = [], logins = new Map<string, Record<string, any>>();
-  const pages = new Map<string, {url: string; control: 'agent' | 'human'; enabled: boolean; desktopMenu: boolean}>();
+  const pages = new Map<string, {url: string; control: 'agent' | 'human'; enabled: Set<string>; desktopMenu: boolean}>();
   function driver(): AssistBrowserDriver {
     let runId = '';
     const page = () => pages.get(runId)!;
     return {
       kind: 'ego', ready: async () => ({available: true}),
-      attach: async id => { runId = id; if (!pages.has(id)) pages.set(id, {url: 'about:blank', control: 'agent', enabled: false, desktopMenu: false}); return {spaceId: 4242}; },
-      navigate: async url => { if (page().control !== 'agent') throw new AssistHumanControl(); page().url = url; actions.push({kind: 'navigate', label: new URL(url).pathname}); return {state: 'confirmed'}; },
+      attach: async id => { runId = id; if (!pages.has(id)) pages.set(id, {url: 'about:blank', control: 'agent', enabled: new Set<string>(), desktopMenu: false}); return {spaceId: 4242}; },
+      navigate: async url => {
+        if (page().control !== 'agent') throw new AssistHumanControl();
+        page().url = options.unverifiedSignup && url === 'https://github.com/signup'
+          ? 'https://account.example.test/o/oauth2/authorize'
+          : url === 'https://one.dash.cloudflare.com/' ? 'https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/one/overview' : url;
+        actions.push({kind: 'navigate', label: new URL(url).pathname});
+        return {state: 'confirmed'};
+      },
       location: async () => { if (page().control !== 'agent') throw new AssistHumanControl(); return page().url; },
       observe: async () => {
         if (page().control !== 'agent') throw new AssistHumanControl();
         const path = new URL(page().url).pathname;
         let elements: AssistElement[] = [];
-        if (path.includes('drive.googleapis.com')) elements = [element('@1', 'button', page().enabled ? '관리' : '사용')];
+        if (path.startsWith('/apis/library/')) elements = [element('@1', 'button', page().enabled.has(path) ? '관리' : '사용')];
         if (path === '/projectcreate') elements = [element('@2', 'textbox', '프로젝트 이름'), element('@99', 'button', '만들기')];
         if (path === '/auth/branding') elements = [element('@3', 'textbox', '앱 이름'), element('@4', 'combobox', '사용자 지원 이메일'),
           element('@5', 'option', email), element('@6', 'button', '다음'), element('@7', 'radio', '외부'), element('@8', 'radio', '내부'),
@@ -62,8 +69,8 @@ export async function createAssistScreenFixture(options: {holdCheck?: boolean} =
         return {title: '격리 Console 경계', elements, secret: false, truncated: false};
       },
       click: async (ref, label) => { if (page().control !== 'agent') throw new AssistHumanControl();
-        if (ref === '@99') throw Error('The help must never confirm a create/save action');
-        if (ref === '@1') page().enabled = true;
+        if (ref === '@99' && !(options.ownedBrowser && new URL(page().url).pathname === '/projectcreate')) throw Error('The help must never confirm a policy, save, or secret action');
+        if (ref === '@1') page().enabled.add(new URL(page().url).pathname);
         if (ref === '@12') page().desktopMenu = true;
         actions.push({kind: 'click', label}); return {state: 'dispatched-unverified'};
       },
@@ -97,7 +104,7 @@ export async function createAssistScreenFixture(options: {holdCheck?: boolean} =
     throw Error('Unsupported isolated platform operation: ' + r.operation);
   }
   const verify = createAssistVerifier({platform, ai: async () => 'signed-out'});
-  const host = new HelpdeskAssistHost({store, drivers: {ego: driver, agentstoz: () => ({...driver(), ready: async () => ({available: false, reason: '이 웹 fixture에는 네이티브 CEF 뷰가 없습니다.'})})},
+  const host = new HelpdeskAssistHost({store, drivers: {ego: driver, agentstoz: () => ({...driver(), kind:'agentstoz', ready: async () => ({available: !!options.ownedBrowser, reason: '이 웹 fixture에는 네이티브 CEF 뷰가 없습니다.'})})},
     verify: async (id, run) => { if (options.holdCheck && !waitingCheck) { waitingCheck = true; await checkGate; } return verify(id, run); }});
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: async req => {
     const path = new URL(req.url).pathname;
@@ -114,6 +121,9 @@ export async function createAssistScreenFixture(options: {holdCheck?: boolean} =
       if (path === '/fixture' && req.method === 'POST') {
         const body = await req.json();
         if (body.operation === 'complete-login') loginComplete = true;
+        else if (body.operation === 'restore-sign-in' && options.unverifiedSignup) {
+          for (const page of pages.values()) page.url = 'https://github.com/login';
+        }
         else if (body.operation === 'complete-project') { for (const page of pages.values()) if (page.url.includes('/projectcreate')) page.url = 'https://console.cloud.google.com/home/dashboard?project=' + projectId; }
         else if (body.operation === 'release-check') releaseCheck();
         return Response.json({ok: true});

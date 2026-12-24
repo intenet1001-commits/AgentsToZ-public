@@ -160,16 +160,158 @@ public final class SecureConnection: Sendable {
     let framed: any ScreenFrameTransport
     let channel: SecureChannel
     private let sending = OSAllocatedUnfairLock()
+    #if os(macOS) && canImport(CLibJuice)
+    let videoPath: ScreenVideoPath?
+    private let videoInbox: ScreenVideoInbox?
+    private let videoReaderStarted = Once()
+    #endif
 
-    init(framed: any ScreenFrameTransport, channel: SecureChannel) {
+    convenience init(framed: any ScreenFrameTransport, channel: SecureChannel) {
+        #if os(macOS) && canImport(CLibJuice)
+        self.init(framed: framed, channel: channel, directDiscovery: .init())
+        #else
+        self.init(legacyFramed: framed, channel: channel)
+        #endif
+    }
+
+    #if os(macOS) && canImport(CLibJuice)
+    init(framed: any ScreenFrameTransport, channel: SecureChannel, directDiscovery: ScreenVideoPath.Discovery) {
+        self.framed = framed
+        self.channel = channel
+        videoPath = channel.supportsDirectVideo ? ScreenVideoPath(channel: channel, discovery: directDiscovery) : nil
+        videoInbox = channel.supportsDirectVideo && channel.role == .device
+            ? ScreenVideoInbox(resumesUDP: channel.supportsVideoResume) : nil
+        framed.setMaxFrame(Self.maxFrame)
+    }
+    #else
+    private init(legacyFramed framed: any ScreenFrameTransport, channel: SecureChannel) {
         self.framed = framed
         self.channel = channel
         framed.setMaxFrame(Self.maxFrame)
     }
+    #endif
 
     /// The protocol version the key exchange settled on: 1 with a version-1 peer, whose session has none of version 2's
     /// control messages.
     public var version: UInt16 { channel.version }
+
+    /// Both ends offered files in the key exchange (ScreenFileTransfer.swift).
+    public var supportsFiles: Bool { channel.supportsFiles }
+
+    /// Both ends offered cursor shapes in the key exchange (ScreenCursorShape.swift).
+    public var supportsCursorShapes: Bool { channel.supportsCursorShapes }
+
+    /// Both ends also agreed to 가져오기, files back from the Screen (ScreenFilePull.swift).
+    public var supportsFilePull: Bool { channel.supportsFilePull }
+
+    /// Both ends agreed to round-trip probes (ScreenLinkQuality.swift).
+    public var supportsLatencyProbe: Bool { channel.supportsLatencyProbe }
+
+    var directInputStage: ScreenDirectInput.Stage {
+        #if os(macOS) && canImport(CLibJuice)
+        return videoPath?.directInput?.stage ?? .retired
+        #else
+        return .retired
+        #endif
+    }
+
+    var directInputRoundTrip: Duration? {
+        #if os(macOS) && canImport(CLibJuice)
+        return videoPath?.directInput?.roundTrip
+        #else
+        return nil
+        #endif
+    }
+
+    func installDirectInputHost(_ host: ScreenDirectInput.Host) {
+        #if os(macOS) && canImport(CLibJuice)
+        videoPath?.directInput?.installHost(host)
+        #endif
+    }
+
+    func retireDirectInputHost() {
+        #if os(macOS) && canImport(CLibJuice)
+        videoPath?.directInput?.retireHost()
+        #endif
+    }
+
+    func answerDirectInputPath(_ payload: Data) async throws {
+        #if os(macOS) && canImport(CLibJuice)
+        if let path = videoPath, let direct = path.directInput {
+            let signal = try ScreenInputPathSignal(decoding: payload)
+            let fresh = await path.inputReachable()
+            let response = try direct.answer(signal, fresh: fresh)
+            try await send(.inputPath, response.encoded)
+            return
+        }
+        #endif
+        throw ChannelError.notNegotiated
+    }
+
+    /// Called by the single Viewer input sender. The direct receipt keeps later
+    /// inputs and the sender's ordered desktop controls behind this effect.
+    func sendInput(_ event: InputEvent, returningToRelay: @Sendable (Bool) -> Void) async throws {
+        let payload = InputCodec.encode(event)
+        #if os(macOS) && canImport(CLibJuice)
+        if event.permitsDirectInput, let path = videoPath, let direct = path.directInput {
+            if direct.stage == .idle, await path.inputReachable() {
+                if try await exchangeInputPath(.begin, direct: direct) == nil {
+                    // A missing begin receipt also leaves the previous held state uncertain.
+                    try await finishDirectInput(direct, reason: "begin_timeout", returningToRelay: returningToRelay)
+                    return
+                }
+            }
+            if direct.stage == .active {
+                let reason: String
+                if let attempt = direct.prepareInput(payload), await path.sendDirectInput(attempt.packet) {
+                    if await attempt.reply.wait(for: .milliseconds(300)) == true { return }
+                    reason = "receipt_timeout"
+                } else {
+                    reason = "udp_send_unavailable"
+                }
+                try await finishDirectInput(direct, reason: reason, returningToRelay: returningToRelay)
+                // The peer may already have acted on this input. Never send it again.
+                return
+            }
+        }
+        #endif
+        try await send(.input, payload)
+    }
+
+    #if os(macOS) && canImport(CLibJuice)
+    private func exchangeInputPath(_ signal: ScreenInputPathSignal, direct: ScreenDirectInput) async throws -> Bool? {
+        let reply = try direct.prepare(signal)
+        if signal == .begin { ScreenDirectInput.log.notice("Direct input request started role=viewer") }
+        // Also bound a relay send that itself never completes.
+        let watchdog = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self?.close()
+        }
+        defer { watchdog.cancel() }
+        try await send(.inputPath, signal.encoded)
+        return await reply.wait(for: .seconds(1))
+    }
+
+    private func finishDirectInput(_ direct: ScreenDirectInput, reason: String,
+                                   returningToRelay: @Sendable (Bool) -> Void) async throws {
+        ScreenDirectInput.log.notice("Direct input relay return started role=viewer reason=\(reason, privacy: .public)")
+        returningToRelay(true)
+        do {
+            guard try await exchangeInputPath(.end, direct: direct) == true else {
+                close()
+                throw TransportError.timedOut
+            }
+            ScreenDirectInput.log.notice("Direct input relay restored role=viewer")
+        } catch ChannelError.closed where direct.stage == .refused {
+            // A late refusal before the end request confirms the Screen stayed on relay.
+            ScreenDirectInput.log.notice("Direct input stayed on relay role=viewer reason=begin_refused")
+        } catch {
+            ScreenDirectInput.log.notice("Direct input relay return unconfirmed role=viewer")
+            throw error
+        }
+        returningToRelay(false)
+    }
+    #endif
 
     /// Seals and enqueues under one lock, so records leave in counter order however many tasks send at once.
     public func send(_ type: RecordType, _ payload: Data) async throws {
@@ -197,23 +339,123 @@ public final class SecureConnection: Sendable {
     public func send(_ message: ControlMessage) async throws {
         guard message.sender == channel.role else { throw ChannelError.wrongDirection }
         guard message.minimumVersion <= channel.version else { throw ChannelError.notNegotiated }
+        // A peer that did not agree to probes would end the session on the unknown tag.
+        guard !message.isLatencyProbe || channel.supportsLatencyProbe else { throw ChannelError.notNegotiated }
         guard (try? ControlMessage(decoding: message.encoded, version: channel.version)) == message else {
             throw ChannelError.malformed
         }
         try await send(.control, message.encoded)
     }
 
-    /// The next record. Callers decode or inject only what this returns.
+    /// Ordered TCP carries the control records. A negotiated desktop session
+    /// can also use a separate lane for authenticated video and ordinary input.
     public func receive() async throws -> (type: RecordType, payload: Data) {
+        let record = try await receiveWithVideoRoute()
+        return (record.type, record.payload)
+    }
+
+    // Keep each picture's route with that picture, even when both routes have queued frames.
+    typealias RoutedRecord = (type: RecordType, payload: Data, directVideo: Bool)
+
+    func receiveWithVideoRoute() async throws -> RoutedRecord {
+        #if os(macOS) && canImport(CLibJuice)
+        if let videoPath {
+            await startVideoPath(videoPath)
+            if let videoInbox {
+                if videoReaderStarted.claim() {
+                    Task {
+                        do {
+                            while true {
+                                let record = try await self.receiveTCP()
+                                guard await videoInbox.append(record) else { throw TransportError.badFrame }
+                                if record.type == .close { return }
+                            }
+                        } catch {
+                            await videoInbox.finish(error)
+                            self.close()
+                        }
+                    }
+                }
+                return try await withTaskCancellationHandler { try await videoInbox.take() } onCancel: { self.close() }
+            }
+        }
+        #endif
+        let record = try await receiveTCP()
+        return (record.type, record.payload, false)
+    }
+
+    func prepareDirectVideoKeyframe() async -> Bool {
+        #if os(macOS) && canImport(CLibJuice)
+        if let videoPath { return await videoPath.shouldPrepareUDPKeyframe() }
+        #endif
+        return false
+    }
+
+    /// A false result asks the encoder for a keyframe before switching back
+    /// across a discontinuity. It is not a failure of the TCP session.
+    func sendVideo(_ payload: Data, isKeyframe: Bool) async throws -> Bool {
+        #if os(macOS) && canImport(CLibJuice)
+        if let videoPath {
+            switch await videoPath.send(payload, isKeyframe: isKeyframe) {
+            case .udp: return true
+            case .keyframe: return false
+            case .tcp: break
+            }
+        }
+        #endif
+        try await send(.video, payload)
+        return true
+    }
+
+    private func receiveTCP() async throws -> (type: RecordType, payload: Data) {
         do {
-            return try channel.open(try await framed.receive())
+            while true {
+                let record = try channel.open(try await framed.receive())
+                #if os(macOS) && canImport(CLibJuice)
+                if record.type == .videoPath, let videoPath {
+                    await videoPath.acceptDescription(record.payload)
+                    continue
+                }
+                if record.type == .inputPath, channel.role == .device, let direct = videoPath?.directInput {
+                    try direct.receive(ScreenInputPathSignal(decoding: record.payload))
+                    continue
+                }
+                #endif
+                return record
+            }
         } catch {
+            // Reliable-channel failure also revokes direct input before its host can process another packet.
             close()
             throw error
         }
     }
 
-    public func close() { framed.cancel() }
+    #if os(macOS) && canImport(CLibJuice)
+    private func startVideoPath(_ path: ScreenVideoPath) async {
+        await path.start(signal: { [weak self] description in
+            try? await self?.send(.videoPath, description)
+        }, video: { [weak self] picture in
+            guard let inbox = self?.videoInbox else { return false }
+            return await inbox.append((.video, picture), udp: true)
+        }, keyframe: { [weak self] in
+            try? await self?.send(.requestKeyframe)
+        })
+    }
+    #endif
+
+    public func close() {
+        framed.cancel()
+        #if os(macOS) && canImport(CLibJuice)
+        if let videoPath {
+            videoPath.directInput?.close()
+            let inbox = videoInbox
+            Task {
+                await videoPath.close()
+                await inbox?.finish(TransportError.closed)
+            }
+        }
+        #endif
+    }
 }
 
 // MARK: - Mac side

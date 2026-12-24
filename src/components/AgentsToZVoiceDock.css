@@ -6,6 +6,7 @@
   pointer-events: none; font-size: 13px; color: var(--ink);
 }
 .az-voice-dock > * { pointer-events: auto; }
+.az-voice-dock__phone-action { display: flex; align-items: center; gap: 5px; min-height: 36px; padding: 5px 9px; border: 1px solid var(--line-2, #514942); border-radius: 10px; background: var(--surface, #1c1a18); color: inherit; font: inherit; cursor: pointer; }
 /* However much it holds (saved-notice stack, 「열린 AI 세션」, captions), the dock ends below the window's tab bar and
    project header — 131px with the offline banner, in #root's px at every 배율 — so it never covers the header's tools.
    The session list and captions give up height and scroll; anything that still does not fit spills off the top, never
@@ -13,11 +14,12 @@
    themselves (their rules override this). */
 .az-voice-dock { max-height: calc(var(--ui-viewport-height, 100dvh) - max(20px, env(safe-area-inset-bottom)) - 144px); justify-content: flex-end; }
 .az-voice-dock[data-remote="true"] { max-height: none; }
-.az-voice-dock > .az-sessions { flex-shrink: 1; min-height: 0; overflow: hidden; }
+.az-voice-dock > .az-sessions { flex-shrink: 1; min-height: 0; }
 /* Page popovers end above the dock (src/cornerFloatClearance.ts). When an expanded dock leaves them no room, WorkspaceTools
    marks the open popover and the corner furniture steps below it until it closes: 9 is under the project header's layer
    (z 10, workspaceDesign.css), which holds 「실행 도구」 and its popover, and still above the page under the dock. */
 body:has(.workspace-tools[open][data-over-dock="true"]) :is(.az-voice-dock:not(.az-voice-dock--fullscreen), .az-notices--floating) { z-index: 9; }
+body:has([data-testid="portal-project-form"]) :is(.az-voice-dock, .voice-panel) { visibility: hidden; }
 .az-voice-dock__sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .az-voice-dock--compact { max-width: 52px; }
 .az-voice-dock__compact-button { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 1px solid var(--accent, #38bdf8); border-radius: 16px; background: var(--surface, #18181b); color: var(--ink, #fafafa); box-shadow: var(--shadow, 0 8px 24px #0004); cursor: pointer; }
@@ -89,7 +91,16 @@ body:has(.workspace-tools[open][data-over-dock="true"]) :is(.az-voice-dock:not(.
 .az-voice-dock__draft div { display: flex; flex-wrap: wrap; gap: 6px; }
 .az-voice-dock__draft button { min-height: 34px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; }
 .az-voice-dock__draft .az-voice-dock__send { border-color: var(--accent); background: var(--accent); color: var(--bg); font-weight: 700; }
+.az-voice-dock__kakao label { display: grid; grid-template-columns: 66px minmax(0,1fr); align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
+.az-voice-dock__kakao input { box-sizing: border-box; min-width: 0; width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--bg); font: inherit; }
+.az-voice-dock__kakao div { justify-content: flex-end; }
+.az-voice-dock__kakao button:disabled { opacity: .5; cursor: default; }
 .az-voice-dock__menu { display: flex; flex-direction: column; gap: 8px; padding: 12px; min-width: 240px; }
+/* The ⚙ menu scrolls inside itself on a short screen (T4, 2026-11-30). In the flex-end dock, whatever overflowed the top
+   could not be scrolled to — at 926×428 the menu was 480-560px tall and its first items lay above the window. As a
+   shrinkable flex item it takes what the dock's max-height leaves above the call row, and the call row stays put. */
+.az-voice-dock > .az-voice-dock__menu { flex: 0 1 auto; min-height: 0; max-height: calc(var(--ui-viewport-height, 100dvh) - 140px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; }
+.az-voice-dock > .az-voice-dock__menu > *, .az-voice-dock > .az-voice-dock__main { flex-shrink: 0; }
 .az-voice-dock__menu label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
 .az-voice-dock__menu select { min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }
 .az-voice-dock__menu button { min-height: 34px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; }
@@ -104,6 +115,7 @@ body:has(.workspace-tools[open][data-over-dock="true"]) :is(.az-voice-dock:not(.
 .az-voice-dock__translation[data-state="translating"] { color: var(--ink-3); font-style: italic; }
 .az-voice-dock__notice { margin: 0; padding: 8px 12px; max-width: min(360px, calc(100vw - 32px)); border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
 .az-voice-dock__error { margin: 0; padding: 8px 12px; color: var(--danger); font-size: 12px; max-width: 360px; }
+.az-voice-dock__link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 /* The OPS panel opens above the dock rather than on top of it — but its head (닫기) never leaves the window: with a dock
    too tall to leave 240px above it, the panel keeps 240px and its top edge 20px below the window's top instead
    (click sweep 2026-11-01: at 1440×900 the panel's top was at y=-200 and 닫기 could not be pressed). */
@@ -155,6 +167,20 @@ body:has(.workspace-tools[open][data-over-dock="true"]) :is(.az-voice-dock:not(.
 .az-voice-dock__text-start:hover { background:var(--raised); border-color:var(--accent); }
 .az-voice-dock__text-start:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .az-voice-dock__text-start:disabled { opacity:.5; cursor:default; }
+.az-voice-dock__live-bar { display:flex; align-items:center; justify-content:flex-end; gap:8px; }
+.az-voice-dock__live-bar > button { flex:none; }
+.az-voice-dock__live-device {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  flex:1; min-width:0; color:var(--ink-2); font-size:12px;
+}
+.az-voice-dock__live-device > span { flex:0 1 auto; }
+.az-voice-dock__live-device > .az-voice-dock__live-select { position:relative; flex:1; min-width:0; }
+.az-voice-dock__live-select > svg { position:absolute; inset-inline-end:8px; top:50%; transform:translateY(-50%); pointer-events:none; }
+.az-voice-dock__live-device select {
+  appearance:none; box-sizing:border-box; width:100%; min-height:44px; padding-block:4px; padding-inline:8px 28px;
+  border:1px solid var(--line-2); border-radius:9px;
+  background:var(--surface); color:var(--ink); font:inherit; font-size:16px;
+}
 
 .az-voice-dock__fullscreen-compose { flex:none; min-width:0; padding-bottom:env(safe-area-inset-bottom); }
 .az-voice-dock__fullscreen-compose .az-voice-dock__type { width:100%; box-sizing:border-box; box-shadow:none; }
@@ -219,7 +245,7 @@ body:has(.workspace-tools[open][data-over-dock="true"]) :is(.az-voice-dock:not(.
 .az-session__dismiss:hover { background:var(--raised); color:var(--ink); }
 .az-session__dismiss:focus-visible,.az-sessions__cleanup button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .az-sessions__error { margin: 0; font-size: 12px; color: var(--danger); }
-.az-sessions__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.az-sessions__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .az-session { display: flex; flex-direction: column; gap: 4px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .az-session__title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .az-session__name { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -264,15 +290,34 @@ body:has(.workspace-tools[open][data-over-dock="true"]) :is(.az-voice-dock:not(.
 .az-conflict__list small { color: var(--ink-3); overflow-wrap: anywhere; }
 .az-conflict__confirm { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .az-weekly { border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
-.az-sessions { max-height: min(680px,calc(var(--ui-viewport-height, 100dvh) - 180px)); }
-.az-sessions__list { min-height: 0; flex-shrink: 1; }
+.az-sessions { max-height: min(680px,calc(var(--ui-viewport-height, 100dvh) - 180px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.az-sessions > * { flex-shrink: 0; }
+.az-sessions__list { min-height: 0; }
 .az-weekly__head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; }
 .az-weekly small { color: var(--text-dim); font-size: 10px; font-weight: 400; }
 .az-weekly__grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.az-weekly__grid[data-columns="4"] { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; }
 .az-weekly__item { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding-top: 3px; font-size: 12px; }
 .az-weekly__item strong { font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
 .az-weekly__item>span { font-variant-numeric: tabular-nums; }
 .az-weekly__item[data-state="stale"]>span { color: var(--text-dim); }
+.az-weekly__item small.az-weekly__age { display: block; line-height: 1.35; overflow-wrap: anywhere; }
+.az-weekly__accounts { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
+.az-weekly__accounts-head { font-size: 11px; font-weight: 600; }
+.az-weekly__accounts-head small { display: block; margin-top: 2px; }
+.az-weekly__account { display: grid; grid-template-columns: minmax(0,1fr); gap: 3px; min-width: 0; }
+.az-weekly__account strong { font-size: 12px; font-weight: 600; }
+.az-weekly__account label, .az-weekly__account select { width: 100%; min-width: 0; }
+.az-weekly__account label { position: relative; }
+.az-weekly__account label::after { content: ""; position: absolute; right: 11px; top: 13px; width: 7px; height: 7px; border-right: 1.5px solid var(--text-dim); border-bottom: 1.5px solid var(--text-dim); transform: rotate(45deg); pointer-events: none; }
+.az-weekly__account select { appearance: none; -webkit-appearance: none; height: 38px; min-height: 38px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-input); color: var(--ink); font: inherit; font-size: 13px; padding: 6px 26px 6px 8px; }
+@media (max-width:640px), (pointer:coarse) {
+ .az-weekly__account select { font-size:16px; height:44px; min-height:44px; }
+ .az-weekly__account label::after { top:16px; }
+}
+.az-weekly__account select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.az-weekly__account-identity-note { display: block; margin-top: 3px; }
+.az-weekly__account small { font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .az-weekly__low { color: var(--danger); }
 .az-weekly__item button { align-self: flex-start; border: 0; background: transparent; color: var(--text-dim); font: inherit; font-size: 10px; padding: 2px 0; cursor: pointer; }
 .az-weekly__item button:hover { color: var(--ink); }
@@ -281,5 +326,36 @@ body:has(.workspace-tools[open][data-over-dock="true"]) :is(.az-voice-dock:not(.
 .az-weekly__push input { margin: 0; accent-color: var(--accent); }
 .az-weekly__push input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .az-weekly__push small { line-height: 1.4; overflow-wrap: anywhere; }
+/* 「알릴 때」: which Workroom notices this Mac sends (src/workroomPush.ts WorkroomPushChoice). */
+.az-weekly__push-kinds { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 0 18px; padding: 0; border: 0; min-width: 0; }
+.az-weekly__push-kinds legend { padding: 0; color: var(--ink-3); font-size: 10px; }
+.az-weekly__push-kinds input:disabled + span { color: var(--ink-3); }
+
+.az-weekly-stop { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; font-size: 12px; }
+.az-weekly-stop summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.az-weekly-stop__body { max-height: min(240px,30dvh); overflow-y: auto; overscroll-behavior: contain; }
+.az-weekly-stop p { color: var(--text-dim); font-size: 11px; line-height: 1.5; margin: 6px 0; }
+.az-weekly-stop__rule { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
+.az-weekly-stop__rule>label { display: flex; align-items: center; gap: 6px; min-height: 44px; }
+.az-weekly-stop__fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.az-weekly-stop__fields label { display: flex; align-items: center; gap: 4px; }
+.az-weekly-stop__fields input { width: 64px; }
+.az-weekly-stop input[type="number"], .az-weekly-stop select, .az-weekly-stop button { min-height: 44px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font: inherit; }
+.az-weekly-stop input[type="number"] { font-size: 16px; }
+.az-weekly-stop select { max-width: 100%; min-width: 0; }
+.az-weekly-stop button { cursor: pointer; }
+.az-weekly-stop button:disabled { opacity: .5; cursor: default; }
 @media (pointer: coarse) { .az-session__actions button, .az-sessions__icon, .az-sessions__save-all { min-height: 44px; min-width: 44px; } }
 @media (prefers-reduced-motion: reduce) { .az-session__spin { animation: none; } }
+/* Every registered account of one CLI (DockWeeklyUsage AccountUsage, 2026-11-23). */
+.az-weekly__account-group { display: grid; gap: 4px; min-width: 0; }
+.az-weekly__account-group > strong { font-size: 12px; font-weight: 600; }
+.az-weekly__account-group .az-weekly__account { padding-left: 8px; border-left: 2px solid var(--line); }
+
+.az-voice-dock__ops-receipt { display:flex; flex-direction:column; align-items:flex-start; gap:6px; max-width:min(360px,100%); }
+.az-voice-dock__ops-receipt > div:first-child { display:flex; flex-wrap:wrap; gap:6px; }
+.az-voice-dock__ops-receipt button { min-height:44px; padding:4px 10px; border:1px solid var(--line-2); border-radius:9px; background:var(--surface); color:var(--ink); font:inherit; font-size:13px; }
+.az-voice-dock__ops-receipt button:disabled { opacity:.55; }
+.az-voice-dock__ops-receipt button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.az-voice-dock__ops-receipt-status { box-sizing:border-box; max-width:100%; max-height:min(185px,30dvh); padding:8px 10px; overflow:auto; overflow-wrap:anywhere; border:1px solid var(--line-2); border-radius:9px; background:var(--surface); color:var(--ink); font-size:13px; }
+.az-voice-dock__ops-receipt-status p { margin:4px 0 0; white-space:pre-wrap; }

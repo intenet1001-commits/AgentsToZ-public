@@ -1,6 +1,7 @@
 #if !CORE_CHECKS
 import CryptoKit
 import Foundation
+import os
 import XCTest
 @testable import ScreenControlCore
 
@@ -93,7 +94,14 @@ final class CommunityRelaySocketChecks: XCTestCase {
             let frame = Data("ordered-\(index)".utf8); try await a.send(frame)
             let received = try await receivedA.receive(); XCTAssertEqual(received, frame)
         }
+        // 2026-11-19: frames after the first no longer wait for the relay's acknowledgement one fragment at a time.
+        // Back-to-back multi-fragment frames, none awaited before the next is queued, still arrive whole and in order.
+        let burst = (0..<6).map { Data(repeating: UInt8($0), count: CommunityRelayFragment.chunkSize * 2 + 17) }
         a.setMaxFrame(CommunityRelayFragment.maximumFrame); receivedA.setMaxFrame(CommunityRelayFragment.maximumFrame)
+        let failures = OSAllocatedUnfairLock(initialState: 0)
+        for frame in burst { a.enqueue(frame) { error in if error != nil { failures.withLock { $0 += 1 } } } }
+        for frame in burst { let received = try await receivedA.receive(); XCTAssertEqual(received, frame) }
+        XCTAssertEqual(failures.withLock { $0 }, 0)
         let large = Data(repeating: 0xa7, count: CommunityRelayFragment.maximumFrame)
         try await a.send(large); let receivedLarge = try await receivedA.receive(); XCTAssertEqual(receivedLarge, large)
         let offline = try await client.openChannel(to: UUID().uuidString.lowercased())

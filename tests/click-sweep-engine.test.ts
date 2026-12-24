@@ -44,6 +44,29 @@ beforeAll(() => {
 afterAll(() => { server?.stop(true); rmSync(project, {recursive: true, force: true}); });
 
 describe('click sweep engine on a project that is not AgentsToZ', () => {
+  test('disabled fieldsets keep their first legend interactive and report event choices separately', async () => {
+    const fieldsetProject = realpathSync(mkdtempSync(join(tmpdir(), 'agentstoz-click-sweep-fieldset-')));
+    const previous = html;
+    try {
+      html = `<main><fieldset disabled>
+        <legend><button data-testid="master" onclick="this.textContent='changed'">Enable</button></legend>
+        <label><input type="checkbox" data-testid="notify-answer">Needs answer</label>
+        <label><input type="checkbox" data-testid="notify-finished">Finished</label>
+        <label><input type="radio" data-testid="channel-only">Only this channel</label>
+      </fieldset></main>`;
+      const {inventory, summary} = await runClickSweep({root: fieldsetProject, surface: 'fieldset', url: server.url.toString(),
+        ready: 'main', maxDepth: 0, workers: 1, update: true});
+      for (const id of ['notify-answer', 'notify-finished', 'channel-only']) {
+        expect(inventory.elements['page>#' + id]).toMatchObject({count: 1, reactions: ['disabled']});
+      }
+      expect(inventory.elements['page>#master'].reactions).toContain('ui');
+      expect(summary.notClickable).toEqual([]);
+    } finally {
+      html = previous;
+      rmSync(fieldsetProject, {recursive: true, force: true});
+    }
+  }, 30_000);
+
   test('first run without a baseline fails; --update writes it; the same page then passes', async () => {
     const first = await sweep();
     expect(first.code).toBe(1);
@@ -63,6 +86,27 @@ describe('click sweep engine on a project that is not AgentsToZ', () => {
     expect(summary).toMatchObject({schemaVersion: 2, target: 'web', environment: 'browser', surface: 'web', passed: true, baselinePresent: true});
     expect(readFileSync(join(project, '.agentstoz/maintainer/click-sweep/history.jsonl'), 'utf8').trim().split('\n').length).toBe(3);
   }, 120_000);
+
+  test('a generated React aria-controls ID preserves the stable ancestor scope', async () => {
+    const scoped = realpathSync(mkdtempSync(join(tmpdir(), 'agentstoz-click-sweep-scope-')));
+    const previous = html;
+    const render = (id?: string) => `<main id="bookmark-panel">
+      ${id ? `<aside id="${id}">` : '<aside>'}
+      <button onclick="this.textContent='Opened'">History</button></aside></main>`;
+    try {
+      html = render();
+      const options = {root: scoped, surface: 'scope', url: server.url.toString(), ready: 'main', maxDepth: 0, workers: 1};
+      const baseline = await runClickSweep({...options, update: true});
+      expect(baseline.inventory.elements['#bookmark-panel>button:History'].reactions).toContain('ui');
+      html = render('_r_o_');
+      const current = await runClickSweep(options);
+      expect(current.exitCode).toBe(0);
+      expect(current.inventory.elements['#bookmark-panel>button:History'].reactions).toContain('ui');
+    } finally {
+      html = previous;
+      rmSync(scoped, {recursive: true, force: true});
+    }
+  }, 30_000);
 
   test('a write request is intercepted and never reaches the dev server', () => {
     const latest = JSON.parse(readFileSync(join(project, '.agentstoz/maintainer/click-sweep/web/latest.json'), 'utf8'));

@@ -56,10 +56,161 @@ extension ScreenControlChecks {
         ("Mac controller notifications stay distinct and signed", { $0.testMacControllerEventsStayDistinctAndSigned }),
         ("no push endpoint: nothing signed, sent or polled", { $0.testNoEndpointMeansNothingIsSignedSentOrPolled }),
         ("poller acts once on verified commands, answers signed", { $0.testPollerActsOnceOnVerifiedCommandsAndAnswersSigned }),
+        ("poller reads how many named phones watch this Mac", { $0.testPollerReadsHowManyNamedPhonesWatchThisMac }),
         ("push messages match the relay's contract vectors", { $0.testPushMessagesMatchTheRelayContract }),
         ("weekly usage alerts: relay bytes, strict reading, own label", { $0.testWeeklyUsageAlertsMatchTheRelayAndReadStrictly }),
         ("weekly usage hand-offs: strict, fresh, budgeted, sent once", { $0.testWeeklyUsageHandoffsAreStrictFreshAndBudgeted }),
+        ("workroom notices: relay bytes, strict reading, own label and budget", { $0.testWorkroomActivityMatchesTheRelayAndReadsStrictly }),
+        ("workroom tap accepts a signed notification naming all 16 devices", { $0.testWorkroomNotificationFitsTheFullWireMessage }),
+        ("workroom taps: handed out once, expire, never linger", { $0.testWorkroomTapSlotIsOneShotAndExpires }),
     ] }
+
+    func testWorkroomNotificationFitsTheFullWireMessage() async throws {
+        let mac = SoftwareSigner(key: .init())
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let recipients = (1...16).map { Data(repeating: UInt8($0), count: PushWire.id) }
+        let handoff = WorkroomActivityHandoff(kind: .turnFinished, session: Data(repeating: 1, count: 16), turn: 7,
+                                             label: String(repeating: "가", count: 16), observedAt: PushWire.milliseconds(now))!
+        let event = try WorkroomActivityEvent(macKey: mac.publicKey, macName: String(repeating: "나", count: 21) + "X",
+                                             handoff: handoff, recipients: recipients, issuedAt: now)
+        let signed = try await event.signed(by: mac)
+        let message = signed.message.base64EncodedString(), signature = signed.signature.base64EncodedString()
+        try check(message.utf8.count == 1120, "the full valid message exceeds the old 1024-character limit")
+        guard let notice = WorkroomActivityEvent.notificationMessage(message: message, signature: signature) else {
+            throw CheckFailure(description: "a full signed Workroom notice was dropped before verification")
+        }
+        try check(WorkroomActivityEvent.open(notice, mac: pinned(mac.publicKey), device: recipients[15], now: now) == event,
+                  "the pinned Mac's full notification opens for a named device")
+        try check(WorkroomActivityEvent.open(notice, mac: pinned(mac.publicKey), device: Data(repeating: 0, count: 32), now: now) == nil,
+                  "a device absent from the signed list cannot open the notice")
+        let oversized = (signed.message + Data([0])).base64EncodedString()
+        try check(WorkroomActivityEvent.notificationMessage(message: oversized, signature: signature) == nil, "reject a message over the wire limit")
+        try check(WorkroomActivityEvent.notificationMessage(message: message, signature: String(repeating: "A", count: 88)) == nil,
+                  "reject a signature whose decoded length is wrong")
+    }
+
+    /// A tapped Workroom notice must not stay behind and act on a later page load, workspace or Mac (fix stage 2026-11-30).
+    func testWorkroomTapSlotIsOneShotAndExpires() async throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let maxAge = WorkroomTapSlot<String>.maxAge
+        var slot = WorkroomTapSlot<String>()
+        try check(slot.isEmpty && slot.take(at: t0) == nil, "empty at first")
+        slot.put("a", at: t0)
+        try check(!slot.isEmpty, "held")
+        try check(slot.take(at: t0 + 5) == "a", "handed out")
+        try check(slot.take(at: t0 + 6) == nil && slot.isEmpty, "only once")
+        slot.put("b", at: t0)
+        slot.put("c", at: t0 + 1)
+        try check(slot.take(at: t0 + 2) == "c", "a newer tap replaces the older")
+        slot.put("d", at: t0)
+        try check(slot.take(at: t0 + maxAge + 1) == nil && slot.isEmpty, "an old tap expires and is gone")
+        slot.put("e", at: t0 + 3600)
+        try check(slot.take(at: t0) == nil, "a tap from the future (clock jump) is not used")
+        slot.put("f", at: t0)
+        try check(slot.take(at: t0 + maxAge) == "f", "at the limit still used")
+    }
+
+    /// The Workroom notice: the same bytes as the relay's vector, the main app's hand-off read strictly, never mistaken for a
+    /// screen event (kinds 1–4) or a weekly alert, its own budget of 30, opened on the phone only when signed and addressed.
+    func testWorkroomActivityMatchesTheRelayAndReadsStrictly() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "PushContract").appending(path: "vectors.json")
+        guard let v = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
+              let pair = v["workroomActivity"] as? [String: Any], let weekly = v["weeklyUsage"] as? [String: Any]
+        else { throw CheckFailure(description: "vectors.json workroomActivity unreadable") }
+        func h(_ key: String) -> Data { hex(v[key] as? String ?? "") }
+        let mac = SoftwareSigner(key: try .init(rawRepresentation: h("macScalar")))
+        let device = SoftwareSigner(key: try .init(rawRepresentation: h("deviceScalar")))
+        let other = SoftwareSigner(key: try .init(rawRepresentation: h("otherScalar")))
+        let observed = UInt64(v["eventAt"] as? Double ?? 0)
+        guard let handoff = WorkroomActivityHandoff(kind: .needsAnswer, session: hex(pair["session"] as? String ?? ""), turn: 7,
+                                                    label: pair["label"] as? String ?? "", observedAt: observed)
+        else { throw CheckFailure(description: "vector hand-off") }
+        // The file the main app writes (tests/workroom-push-host.test.ts writes the same bytes).
+        try check(WorkroomActivityHandoff.decode(Data((pair["handoff"] as? String ?? "").utf8)) == handoff, "the main app's hand-off reads as this notice")
+        let event = try WorkroomActivityEvent(macKey: mac.publicKey, macName: v["macName"] as? String ?? "", handoff: handoff,
+                                              recipients: [deviceID(device), deviceID(other)],
+                                              issuedAt: Date(timeIntervalSince1970: (v["issuedAt"] as? Double ?? 0) / 1000), nonce: h("nonce"))
+        let signed = SignedPushMessage(message: hex(pair["message"] as? String ?? ""), signature: hex(pair["signature"] as? String ?? ""))
+        try check(event.encoded() == signed.message, "workroom bytes match the relay's")
+        try check(signed.isValid(for: mac.publicKey) && !signed.isValid(for: device.publicKey), "signed by the Mac key only")
+        try check(try WorkroomActivityEvent.decode(signed.message) == event, "workroom notice decodes")
+        try check((try? ScreenEvent.decode(signed.message)) == nil, "a workroom notice is not a screen event")
+        try check((try? WeeklyUsageEvent.decode(signed.message)) == nil, "nor a weekly alert")
+        try check((try? WorkroomActivityEvent.decode(hex(weekly["message"] as? String ?? ""))) == nil, "nor a weekly alert a workroom notice")
+        for kind in ScreenEventKind.allCases {
+            let screen = try ScreenEvent(macKey: mac.publicKey, kind: kind, at: Date(), macName: "Mac", actorID: deviceID(device),
+                                         actorName: "iPad", recipients: [deviceID(other)])
+            try check((try? WorkroomActivityEvent.decode(screen.encoded())) == nil, "screen kind \(kind.rawValue) is not a workroom notice")
+        }
+        try await expectError(PushMessageError.malformed) { _ = try WorkroomActivityEvent.decode(signed.message + Data([0])) }
+        try await expectError(PushMessageError.wrongSigner) { _ = try await event.signed(by: device) }
+
+        // The phone opens it only when the pinned Mac signed it and it names this device.
+        let now = PushWire.date(observed)
+        let pinnedMac = pinned(mac.publicKey)
+        try check(WorkroomActivityEvent.open(signed, mac: pinnedMac, device: deviceID(device), now: now) == event, "opened for a named device")
+        try check(WorkroomActivityEvent.open(signed, mac: pinnedMac, device: Data(repeating: 9, count: 32), now: now) == nil, "not for another device")
+        try check(WorkroomActivityEvent.open(signed, mac: pinned(other.publicKey), device: deviceID(device), now: now) == nil, "not from another Mac")
+        try check(WorkroomActivityEvent.open(SignedPushMessage(message: signed.message, signature: Data(repeating: 1, count: 64)), mac: pinnedMac,
+                                             device: deviceID(device), now: now) == nil, "not with a forged signature")
+        try check(WorkroomActivityEvent.open(signed, mac: pinnedMac, device: deviceID(device), now: now + 9 * 3600) == nil, "not a day-old notice")
+
+        let ms = observed
+        for bad in [
+            #"{"version":1,"kind":"working","session":"\#(String(repeating: "a", count: 32))","turn":1,"label":"","observedAt":\#(ms)}"#,
+            #"{"version":1,"kind":"needs-answer","session":"\#(String(repeating: "A", count: 32))","turn":1,"label":"","observedAt":\#(ms)}"#,
+            #"{"version":1,"kind":"needs-answer","session":"\#(String(repeating: "a", count: 30))","turn":1,"label":"","observedAt":\#(ms)}"#,
+            #"{"version":1,"kind":"needs-answer","session":"\#(String(repeating: "a", count: 32))","turn":-1,"label":"","observedAt":\#(ms)}"#,
+            #"{"version":1,"kind":"needs-answer","session":"\#(String(repeating: "a", count: 32))","turn":1.5,"label":"","observedAt":\#(ms)}"#,
+            #"{"version":1,"kind":"needs-answer","session":"\#(String(repeating: "a", count: 32))","turn":1,"label":"","observedAt":0}"#,
+            #"{"version":1,"kind":"needs-answer","session":"\#(String(repeating: "a", count: 32))","turn":1,"label":"","observedAt":\#(ms),"prompt":"x"}"#,
+            #"{"version":2,"kind":"needs-answer","session":"\#(String(repeating: "a", count: 32))","turn":1,"label":"","observedAt":\#(ms)}"#,
+            "", "[1]", String(repeating: " ", count: 600),
+        ] { try check(WorkroomActivityHandoff.decode(Data(bad.utf8)) == nil, "refused: \(bad.prefix(90))") }
+        let unsafe = #"{"version":1,"kind":"exited","session":"\#(String(repeating: "b", count: 32))","turn":2,"label":"a\u202eb","observedAt":\#(ms)}"#
+        try check(WorkroomActivityHandoff.decode(Data(unsafe.utf8))?.label == "", "an unsafe label is dropped, the notice kept")
+
+        var budget = WorkroomActivityBudget()
+        try check((0..<WorkroomActivityBudget.limit).allSatisfy { budget.take(at: now + Double($0)) }, "thirty an hour")
+        try check(!budget.take(at: now + 60), "not a thirty-first")
+        var weeklyBudget = WeeklyUsageBudget()
+        try check(weeklyBudget.take(at: now), "the weekly budget is its own")
+        var fresh = WorkroomActivityBudget()
+        let stale = WorkroomActivityHandoff(kind: .exited, session: handoff.session, turn: 1, label: "", observedAt: ms - 3 * 3600 * 1000)!
+        let events = WorkroomActivityEvent.plan([handoff, stale], macKey: mac.publicKey, macName: "Mac",
+                                                recipients: [deviceID(device)], budget: &fresh, at: now)
+        try check(events.count == 1 && events[0].kind == .needsAnswer, "fresh ones only")
+        try check(WorkroomActivityEvent.plan([handoff], macKey: mac.publicKey, macName: "Mac", recipients: [], budget: &fresh, at: now).isEmpty,
+                  "nobody registered: nothing")
+
+        // Without an endpoint nothing is signed or sent; with one, it goes as the `workroom-activity` kind, once.
+        let transport = RecordingTransport(reply: { _, _ in (200, Data(#"{"ok":true,"sent":1}"#.utf8)) })
+        let counting = CountingSigner()
+        let offEvent = try WorkroomActivityEvent(macKey: counting.publicKey, macName: "Mac", handoff: handoff, recipients: [deviceID(device)])
+        try check(try await ScreenPushClient(endpoint: nil, transport: transport).notify(offEvent, signer: counting) == nil, "off: nothing")
+        let signedCount = await counting.counter.count
+        try check(transport.all.isEmpty && signedCount == 0, "nothing signed or sent without an endpoint")
+        let on = ScreenPushClient(endpoint: PushEndpoint("https://project.supabase.co/functions/v1/screen-push"), transport: transport)
+        let legacy = try await on.notify(event, signer: mac)
+        try check(legacy?.sent == 1 && legacy?.delivery == nil, "older relay still reports one APNs acceptance")
+        try check(transport.all.count == 1 && transport.all[0]["type"] == "workroom-activity"
+                  && transport.all[0]["message"] == event.encoded().base64EncodedString(), "one workroom-activity request")
+        let noAcceptance = RecordingTransport(reply: { _, _ in (200, Data(#"{"ok":true,"sent":0,"delivery":{"attempted":1,"rejected":0,"unconfirmed":1}}"#.utf8)) })
+        let zero = ScreenPushClient(endpoint: on.endpoint, transport: noAcceptance)
+        let uncertain = try await zero.notify(event, signer: mac)
+        try check(uncertain?.sent == 0 && uncertain?.delivery?.attempted == 1 && uncertain?.delivery?.unconfirmed == 1,
+                  "an HTTP success can contain an unconfirmed APNs attempt")
+        for badBody in [#"{"ok":true,"sent":999}"#, #"{"ok":true,"sent":1,"delivery":{"attempted":1,"rejected":0,"unconfirmed":1}}"#] {
+            let badReceipt = RecordingTransport(reply: { _, _ in (200, Data(badBody.utf8)) })
+            do {
+                _ = try await ScreenPushClient(endpoint: on.endpoint, transport: badReceipt).notify(event, signer: mac)
+                throw CheckFailure(description: "invalid APNs receipt counts")
+            } catch PushClientError.malformedResponse {}
+            try check(badReceipt.all.count == 1, "an invalid receipt is never retried")
+        }
+        try check(noAcceptance.all.count == 1, "unconfirmed delivery is never retried")
+    }
 
     /// The weekly allowance alert: the same bytes as the relay's vector (signed by WebCrypto), read strictly, never mistaken
     /// for a screen event, and sent only with an endpoint.
@@ -225,6 +376,16 @@ extension ScreenControlChecks {
     func testPushMessagesSignVerifyAndDecodeStrictly() async throws {
         let mac = SoftwareSigner(), device = SoftwareSigner(), other = SoftwareSigner()
         let token = Data(repeating: 0xAB, count: 32)
+        let recipient = ScreenControlIdentity.fingerprint(of: device.publicKey)
+        let now = Date(timeIntervalSince1970: 1_784_000_000.123)
+        let report = try LiveReportPush(macKey: mac.publicKey.x963Representation, recipient: recipient, report: "fixture_report",
+                                        observedAt: 1_784_000_000_000, issuedAt: now, nonce: Data(repeating: 1, count: 16))
+        let signedReport = try await report.signed(by: mac)
+        let decodedReport = try LiveReportPush.decode(signedReport.message)
+        try check(decodedReport.encoded() == signedReport.message, "report preserves the exact signed timestamps")
+        try check(decodedReport.isAddressed(to: recipient, by: pinned(mac.publicKey), signed: signedReport, now: now), "the named phone opens the opaque report")
+        try check(!decodedReport.isAddressed(to: recipient, by: pinned(other.publicKey), signed: signedReport, now: now), "another Mac cannot open the report")
+        try check(!decodedReport.isAddressed(to: ScreenControlIdentity.fingerprint(of: other.publicKey), by: pinned(mac.publicKey), signed: signedReport, now: now), "another phone cannot open the report")
 
         let registration = try PushRegistration(mac: pinned(mac.publicKey), deviceKey: device.publicKey, token: token,
                                                 environment: .production, topic: "com.intenet.agentstoz.mobile.testflight")
@@ -316,7 +477,7 @@ extension ScreenControlChecks {
     func testRemoteCommandReplayAndExpiryAreRefused() async throws {
         let mac = SoftwareSigner(), device = SoftwareSigner()
         let clock = HandClock(Date(timeIntervalSince1970: 1_800_000_000))
-        let keys = RegisteredDeviceKeys(now: { clock.now })
+        let keys = RegisteredDeviceKeys()
         keys.set([.init(publicKey: device.publicKey, registeredAt: clock.now.addingTimeInterval(-86_400), lastConnectedAt: nil)])
         let verifier = RemoteCommandVerifier(macFingerprint: deviceID(mac), now: { clock.now }) { keys.key(for: $0) }
         func signed(_ action: RemoteStopAction, issued offset: TimeInterval) async throws -> SignedPushMessage {
@@ -352,7 +513,7 @@ extension ScreenControlChecks {
     func testRemoteCommandFromAWrongOrUnregisteredDeviceIsRefused() async throws {
         let mac = SoftwareSigner(), device = SoftwareSigner(), stranger = SoftwareSigner()
         let clock = HandClock(Date(timeIntervalSince1970: 1_800_000_000))
-        let keys = RegisteredDeviceKeys(now: { clock.now })
+        let keys = RegisteredDeviceKeys()
         keys.set([.init(publicKey: device.publicKey, registeredAt: clock.now.addingTimeInterval(-3600), lastConnectedAt: nil)])
         let verifier = RemoteCommandVerifier(macFingerprint: deviceID(mac), now: { clock.now }) { keys.key(for: $0) }
         func command(from key: P256.Signing.PublicKey, mac macKey: P256.Signing.PublicKey? = nil) throws -> RemoteCommand {
@@ -382,10 +543,12 @@ extension ScreenControlChecks {
         try await expectError(RemoteCommandError.malformed) {
             _ = try verifier.verify(SignedPushMessage(message: Data("turn off".utf8), signature: Data(count: 64)))
         }
-        // Revoked at the Mac, or 90 days without use: refused like an unknown device.
-        let pending = try await command(from: device.publicKey).signed(by: device)
+        // A registration months unused still stops the Mac from afar (D11: until revoked) ...
         keys.set([.init(publicKey: device.publicKey, registeredAt: clock.now.addingTimeInterval(-91 * 86_400), lastConnectedAt: nil)])
-        try await expectError(RemoteCommandError.unknownDevice) { _ = try verifier.verify(pending) }
+        try check(try verifier.verify(try await command(from: device.publicKey).signed(by: device)).deviceID == deviceID(device),
+                  "an old, unused registration is still the person's phone")
+        // ... and one revoked at the Mac is refused like an unknown device.
+        let pending = try await command(from: device.publicKey).signed(by: device)
         keys.set([])
         try await expectError(RemoteCommandError.unknownDevice) { _ = try verifier.verify(pending) }
     }
@@ -458,7 +621,7 @@ extension ScreenControlChecks {
         try check(ScreenEventKind(rawValue: 5) == nil, "unknown event kinds fail closed")
 
         // Controller registration is a separate key set: even a properly signed controller command has no phone authority.
-        let keys = RegisteredDeviceKeys(now: { now })
+        let keys = RegisteredDeviceKeys()
         keys.set([.init(publicKey: phone.publicKey, registeredAt: now, lastConnectedAt: nil)])
         let verifier = RemoteCommandVerifier(macFingerprint: deviceID(mac), now: { now }) { keys.key(for: $0) }
         let command = try RemoteCommand(mac: pinned(mac.publicKey), deviceKey: controller.publicKey, action: .turnOff, issuedAt: now)
@@ -502,6 +665,29 @@ extension ScreenControlChecks {
         try check(try await on.notify(event, signer: mac), "notify sends with an endpoint")
         try check(transport.all.count == 1 && transport.all[0]["type"] == "notify", "one notify request")
         try check(await mac.counter.count == 1, "signed once")
+    }
+
+    /// The relay's `watching` (devices named in the poll that hold a token for this Mac): nil from a relay that does not say
+    /// it or says something unusable — without failing the poll, whose remote-stop commands still count — and never more
+    /// than the poll named.
+    func testPollerReadsHowManyNamedPhonesWatchThisMac() async throws {
+        let mac = SoftwareSigner(), device = SoftwareSigner()
+        let bodies = [#"{"ok":true,"commands":[],"watching":1}"#, #"{"ok":true,"commands":[]}"#, #"{"ok":true,"commands":[],"watching":5}"#,
+                      #"{"ok":true,"commands":[],"watching":-1}"#, #"{"ok":true,"commands":[],"watching":"1"}"#]
+        let transport = RecordingTransport { index, _ in (200, Data(bodies[index].utf8)) }
+        let client = ScreenPushClient(endpoint: PushEndpoint("https://relay.example/screen-push"), transport: transport)
+        let poller = RemoteStopPoller(client: client, signer: mac,
+                                      verifier: RemoteCommandVerifier(macFingerprint: deviceID(mac)) { _ in device.publicKey })
+        let named = [deviceID(device)]
+        try check(try await poller.poll(deviceIDs: named) { _ in .applied } == .init(added: 0, watching: 1), "one watching phone")
+        try check(try await poller.poll(deviceIDs: named) { _ in .applied } == .init(added: 0, watching: nil), "an older relay says nothing")
+        try check(try await poller.poll(deviceIDs: named) { _ in .applied } == .init(added: 0, watching: 1), "never more than were named")
+        try check(try await poller.poll(deviceIDs: named) { _ in .applied } == .init(added: 0, watching: nil), "a negative count watches nothing")
+        try check(try await poller.poll(deviceIDs: named) { _ in .applied } == .init(added: 0, watching: nil), "nor does a count that is not a number")
+        let off = RemoteStopPoller(client: ScreenPushClient(endpoint: nil, transport: transport), signer: mac,
+                                   verifier: RemoteCommandVerifier(macFingerprint: deviceID(mac)) { _ in device.publicKey })
+        try check(try await off.poll(deviceIDs: named) { _ in .applied } == .init(added: 0, watching: nil), "no endpoint: nobody watches")
+        try check(transport.all.count == bodies.count, "one request per poll with an endpoint, none without")
     }
 
     func testPollerActsOnceOnVerifiedCommandsAndAnswersSigned() async throws {

@@ -808,18 +808,20 @@ struct ScreenControlChecks {
         }
 
         try check(try CBOR.decode(Data([0xA1, 0x61, 0x61, 0x82, 0x01, 0x20])) == .map(["a": .array([.unsigned(1), .negative(0)])]), "CBOR")
-        for bad in [
-            Data([0x5F, 0x41, 0x00, 0xFF]),              // indefinite-length bytes
-            Data([0xA2, 0x61, 0x61, 0x00, 0x61, 0x61, 0x01]), // duplicate key
-            Data([0xA1, 0x01, 0x00]),                    // integer key
-            Data([0x5A, 0xFF, 0xFF, 0xFF, 0xFF]),        // length beyond the input
-            Data([0xC0, 0x00]),                          // tag
-            Data([0xF5]),                                // simple value
-            Data([0x01, 0x01]),                          // trailing byte
-            Data([0x62, 0xC3, 0x28]),                    // invalid UTF-8
-            Data(repeating: 0x81, count: 12) + Data([0x00]), // nested too deep
-            Data([0x98, 0x41]) + Data(count: 0x41),      // too many items
-        ] {
+        let malformedCBOR: [[UInt8]] = [
+            [0x5F, 0x41, 0x00, 0xFF],              // indefinite-length bytes
+            [0xA2, 0x61, 0x61, 0x00, 0x61, 0x61, 0x01], // duplicate key
+            [0xA1, 0x01, 0x00],                    // integer key
+            [0x5A, 0xFF, 0xFF, 0xFF, 0xFF],        // length beyond the input
+            [0xC0, 0x00],                          // tag
+            [0xF5],                                // simple value
+            [0x01, 0x01],                          // trailing byte
+            [0x62, 0xC3, 0x28],                    // invalid UTF-8
+        ]
+        var malformedInputs = malformedCBOR.map { Data($0) }
+        malformedInputs.append(Data(repeating: 0x81, count: 12) + Data([0x00])) // nested too deep
+        malformedInputs.append(Data([0x98, 0x41]) + Data(count: 0x41))          // too many items
+        for bad in malformedInputs {
             try await expectError(AppAttestError.malformed) { _ = try CBOR.decode(bad) }
         }
     }
@@ -828,13 +830,16 @@ struct ScreenControlChecks {
     // Session protocol 5: SessionV5Checks.swift. The connector's pre-authentication accounts: PreAuthConnectorChecks.swift.
     // Hardware-only input judgement: InputOriginChecks.swift. Direct controller pairing: ControllerPairingChecks.swift.
     // The AgentsToZ Viewer's route, targets, loopback session and source contract: ViewerRouteChecks.swift.
+    // The community service's shared HTTP session, connection reuse and redirect refusal: CommunityHTTPSessionChecks.swift.
+    // One shared receiver refresh for read-only polls: CommunityAccessRefreshGateChecks.swift.
     static var all: [(String, (ScreenControlChecks) -> () async throws -> Void)] {
         pushChecks + controllerChecks + inputOriginChecks + coreChecks + sessionV5Checks + preAuthConnectorChecks
-            + controllerPairingChecks + viewerRouteChecks
+            + controllerPairingChecks + viewerRouteChecks + communityHTTPSessionChecks + accessRefreshGateChecks
     }
     static var coreChecks: [(String, (ScreenControlChecks) -> () async throws -> Void)] { [
         ("connection diagnostics distinguish path, authentication and video", { $0.testConnectionDiagnosticsDistinguishStages }),
         ("private network route is explicit and bounded", { $0.testPrivateNetworkRouteIsExplicitAndBounded }),
+        ("a route the Mac lacks connects automatically", { $0.testARouteTheMacLacksConnectsAutomatically }),
         ("desktop controls strictly versioned", { $0.testDesktopControlsAreStrictAndVersioned }),
         ("Caps Lock tap, hold and cancellation", { $0.testCapsLockTapHoldAndCancellation }),
         ("keyboard first-character fence and bounds", { $0.testKeyboardFenceOrdersFirstCharacterAndBoundsMemory }),
@@ -876,6 +881,14 @@ struct ScreenControlChecks {
         ("video pump keeps feeding the encoder, answers the phone", { $0.testVideoPumpKeepsFeedingTheEncoder }),
         ("viewer asks for a keyframe, shows pictures, says goodbye", { $0.testViewerAsksForAKeyframeShowsPicturesAndSaysGoodbye }),
         ("Face ID approval signs once", { $0.testFaceIDApprovalSignsOnce }),
+        ("Workroom peer approval requires a pinned host, unambiguous request and matching wire bytes", { _ in {
+            let checks = WorkroomPeerApprovalChecks()
+            try checks.wireBytesMatchTypeScript()
+            try checks.agentWireBytesMatchTypeScript()
+            try checks.screenOpenWireBytesMatchTypeScript()
+            try checks.pinsHostAndChecksDeadline()
+            try checks.rejectsAmbiguousRequests()
+        } }),
         ("lockout recovery requires available biometry", { $0.testLockoutRecoveryRequiresAvailableBiometry }),
         ("device authentication key protection", { $0.testDeviceAuthenticationKeyProtection }),
         ("registration QR text is strict", { $0.testRegistrationInviteTextIsStrict }),
@@ -902,7 +915,7 @@ struct ScreenControlChecks {
         ("display choice extends idle, keyframe request does not", { $0.testDisplayChoiceRestartsIdleWithoutKeyframeRequestsExtendingIt }),
         ("every way a session ends lets go", { $0.testEveryWayASessionEndsLetsGo }),
         ("local input pauses remote input over the session", { $0.testLocalInputPausesRemoteInputOverTheSession }),
-        ("registrations expire after 90 days without use", { $0.testRegistrationsExpireAfterNinetyDaysWithoutUse }),
+        ("registrations last until revoked", { $0.testRegistrationsLastUntilRevoked }),
         ("versions negotiate: v1 and v2 phones and Macs", { $0.testVersionNegotiationMatrix }),
         ("versions negotiate over TCP", { $0.testVersionNegotiationOverTCP }),
         ("a removed or changed version stamp fails the handshake", { $0.testDowngradeFailsTheHandshake }),

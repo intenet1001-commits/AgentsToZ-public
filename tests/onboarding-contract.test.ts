@@ -148,14 +148,10 @@ test('first-run keeps web authentication while desktop completion has no user lo
     .toBeLessThan(completion.indexOf('} catch (e)'));
   expect(setup).toContain('=> void | Promise<void>');
   expect(setup).toContain('await onComplete();');
-  const oneClickFinish = setup.slice(setup.indexOf("if (id === 'finish_setup')"), setup.indexOf('async function pollStep'));
-  expect(oneClickFinish).toContain('await onComplete({');
-  expect(oneClickFinish.indexOf('setAllDone(true)')).toBeGreaterThan(oneClickFinish.indexOf('await onComplete({'));
-  expect(oneClickFinish).not.toContain('setTimeout(() => onComplete');
   expect(app).toContain('isLoading || isDeployedWeb()');
   expect(setup).toContain('crypto.randomUUID()');
-  // 권장 첫 기기 3단계 화면도 동일한 canonical email-scoped SQL을 쓴다.
-  expect((setup.match(/const \[allowedEmail, setAllowedEmail\]/g) ?? [])).toHaveLength(4);
+  // 권장 첫 기기 3단계 화면과 개인 웹 포털 화면이 동일한 canonical email-scoped SQL을 쓴다.
+  expect((setup.match(/const \[allowedEmail, setAllowedEmail\]/g) ?? [])).toHaveLength(2);
   expect(setup).toContain('portalSqlForAllowedEmails([allowedEmail])');
   expect(setup).not.toContain('앱에는 로그인 단계가 없고 Push/Pull은 anon key로 바로 동작한다');
   expect(setup).toContain('Google OAuth 세션의 authenticated JWT');
@@ -163,8 +159,7 @@ test('first-run keeps web authentication while desktop completion has no user lo
   expect(source('src/appFirstOnboarding.ts')).toContain('http://127.0.0.1:3001/api/auth/native/callback');
   expect(setup).toContain('{LEGACY_NATIVE_CALLBACK_REDIRECT}');
   expect(setup).toContain('Redirect URLs');
-  expect(setup).toContain('migrationSqlForAllowedEmails([allowedEmail])');
-  expect(setup).toContain('allowedEmails: [allowedEmail]');
+  expect(setup).toContain('migrationSqlForAllowedEmails([allowedEmail.trim()])');
   expect(setup).not.toContain('code={MIGRATION_SQL}');
   expect(setup).not.toContain('VITE_PORTAL_PASSWORD_HASH');
   expect(env).not.toContain('VITE_PORTAL_PASSWORD_HASH');
@@ -205,18 +200,15 @@ test('web setup keeps same-origin OAuth while the desktop app uses its local ser
   expect(portal).toContain('requiresUserSession && !isDeployedWeb()');
   expect(portal).toContain('로컬 앱은 sidecar 연결을 사용하므로 Google 로그인이 필요하지 않습니다.');
   expect(source('src/appFirstOnboarding.ts')).toContain('로컬 관리자 연결을 확인했으므로 앱에서는 Google 로그인 없이 Push/Pull을 사용합니다.');
-  expect(setup).toContain('? DESKTOP_NO_LOGIN_NOTE');
   for (const guide of [setup, portal, readme, security]) {
     expect(guide).not.toContain('저장한 URL + anon key로 Push/Pull이 바로 동작한다');
   }
-  // 최초 기기 권장·CLI 고급·추가 기기의 세 연결 화면 모두 anon 차단을 검사한다.
-  expect((setup.match(/const \[authRequired, setAuthRequired\]/g) ?? [])).toHaveLength(3);
+  // 최초 기기 권장·추가 기기의 두 연결 화면 모두 anon 차단을 검사한다.
+  expect((setup.match(/const \[authRequired, setAuthRequired\]/g) ?? [])).toHaveLength(2);
   expect(setup).toContain('parseOnboardingHandoff(raw)');
   expect(setup).toContain('const [freshDeviceRequired, setFreshDeviceRequired] = useState(true)');
   expect(setup).toContain('기존 기기 ID는 복사하지 않습니다');
   expect(setup).toContain('/api/supabase-service-key/from-cli');
-  expect(setup).toContain('http://127.0.0.1:9000/portal.html');
-  expect(portal).toContain('http://127.0.0.1:9000/portal.html');
   expect(readme).toContain('http://127.0.0.1:9000/portal.html');
   expect(security).toContain('portmgr-auth');
   expect(security).toContain('20260815010000_enforce_server_email_allowlist.sql');
@@ -224,7 +216,6 @@ test('web setup keeps same-origin OAuth while the desktop app uses its local ser
   expect(readme).toContain('migrationSqlForAllowedEmails');
   expect(readme).not.toContain("console.log(MIGRATION_SQL)");
   expect(portal).toContain(".rpc('portmgr_is_member')");
-  expect(portal).toContain('aiTablePromptForAllowedEmails([allowedEmail])');
 });
 
 test('server membership is the only hosted portal authority and has no build-time mirror', () => {

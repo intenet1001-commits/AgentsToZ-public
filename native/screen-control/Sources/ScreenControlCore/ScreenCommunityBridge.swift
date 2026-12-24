@@ -2,7 +2,13 @@
 import Foundation
 
 public struct ScreenCommunityCommand: Codable, Sendable {
-    public enum Operation: String, Codable, Sendable { case identity, bind, prepare, commit, status, withdraw, accessCommit, accessStatus, ownerDelegationStatus, ownerDelegationCommit, ownerDelegationDisable, viewerDirectoryCommit, viewerTargetConsume }
+    /// `anchorPin` (Phase 1 C4) only reads: which anchor adoption Screen itself is pinned to. Screen answers it before the
+    /// broker sees anything (ScreenCommunityAnchorPinReply); the broker refuses it.
+    public enum Operation: String, Codable, Sendable { case identity, bind, prepare, commit, status, withdraw, accessCommit, accessStatus, ownerDelegationStatus, ownerDelegationCommit, ownerDelegationDisable, viewerDirectoryCommit, viewerTargetConsume
+        case anchorPin = "anchor-pin"
+        case localConsentBegin = "local-consent-begin"
+        case localConsentApply = "local-consent-apply"
+    }
     public let operation: Operation
     public let arguments: [ScreenCommunityValue]
     public let certificate: ScreenCommunityEnvelope?

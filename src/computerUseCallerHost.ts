@@ -7,6 +7,7 @@
  */
 import {execFile} from 'node:child_process';
 import {COMPUTER_USE_REMOTE_CALLER_REFUSED} from './computerUseScopeProtocol';
+import {hasOrcaProviderAncestor} from './orcaAgentIdentity';
 
 /**
  * `remote`: an AI on another community Mac (DESIGN remote-computer-use RC-4). Its own host app is not on this screen, so
@@ -14,7 +15,8 @@ import {COMPUTER_USE_REMOTE_CALLER_REFUSED} from './computerUseScopeProtocol';
  * (COMPUTER_USE_REMOTE_CALLER_REFUSED). The device fields are the sender's claim as the community mailbox relayed it and
  * only name the connection; they authorize nothing.
  */
-export type ComputerCallerHost = {state: 'known'; bundleIds: readonly string[]}
+/** `orcaProvider`: the caller's chain passes Orca's `orca-provider-exec` (an Orca chat's CLI; src/orcaAgentIdentity.ts). */
+export type ComputerCallerHost = {state: 'known'; bundleIds: readonly string[]; orcaProvider?: true}
   | {state: 'remote'; deviceId: string; deviceName: string; bundleIds: readonly string[]}
   | {state: 'unknown'; reason: string};
 export interface ComputerCallerOrigin {peerPort: number}
@@ -90,9 +92,12 @@ export function createComputerCallerHostResolver(deps: {run?: Run; ownPid?: numb
     try {pids = lsofPeerPids(await run('/usr/sbin/lsof', ['-nP', `-iTCP@127.0.0.1:${origin.peerPort}`, '-sTCP:ESTABLISHED', '-Fp']), ownPid);}
     catch {return unknownCallerHost('peer-unreadable');}
     if (pids.length !== 1) return unknownCallerHost(pids.length ? 'peer-ambiguous' : 'peer-missing');
-    let paths: string[] | null;
-    try {paths = callerAppPaths(pids[0]!, psProcessTable(await run('/bin/ps', ['-A', '-o', 'pid=,ppid=,comm='])));}
-    catch {return unknownCallerHost('ancestry-unreadable');}
+    let paths: string[] | null, orcaProvider = false;
+    try {
+      const table = psProcessTable(await run('/bin/ps', ['-A', '-o', 'pid=,ppid=,comm=']));
+      paths = callerAppPaths(pids[0]!, table);
+      orcaProvider = hasOrcaProviderAncestor(pids[0]!, table);
+    } catch {return unknownCallerHost('ancestry-unreadable');}
     if (!paths) return unknownCallerHost('ancestry-unreadable');
     const bundleIds: string[] = [];
     for (const path of paths) {
@@ -102,7 +107,7 @@ export function createComputerCallerHostResolver(deps: {run?: Run; ownPid?: numb
       if (!BUNDLE_ID.test(id)) return unknownCallerHost('bundle-unreadable');
       if (!bundleIds.some(known => known.toLowerCase() === id.toLowerCase())) bundleIds.push(id);
     }
-    return {state: 'known', bundleIds};
+    return {state: 'known', bundleIds, ...(orcaProvider ? {orcaProvider: true as const} : {})};
   };
 }
 /** Bundle ids compare case-insensitively, as Launch Services does. A remote caller "owns" its refused set. */

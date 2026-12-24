@@ -42,3 +42,22 @@ export function restoreContextSessions(keys:readonly string[]){
 }
 /** Never bulk-dismiss a currently active reading or a verified live surface. */
 export const canBulkDismissContextSession=(s:ContextSession)=>s.state==='idle'&&s.surfacePresence!=='live'&&!!contextSnapshotKey(s);
+
+/**
+ * What 「지난 목록 정리」 hides, and what it keeps because its project still has work to save. A hidden row also leaves the
+ * dock's unsaved check (src/unsavedSessionMemory.ts), so hiding it would silence 「모두 저장」 for work nobody saved.
+ * `needsSave(folder)`: true/false once read, null while unknown — an unread folder is kept, never assumed saved.
+ */
+export function bulkContextCleanupPlan<T extends ContextSession>(sessions:readonly T[],folderOf:(s:T)=>string|null,needsSave:(folder:string)=>boolean|null){
+  const clear:T[]=[],keptUnsaved:T[]=[],keptUnknown:T[]=[];
+  for(const s of sessions){
+    if(!canBulkDismissContextSession(s))continue;
+    const folder=folderOf(s),state=folder?needsSave(folder):false;
+    if(state===true)keptUnsaved.push(s);else if(state===null)keptUnknown.push(s);else clear.push(s);
+  }
+  return {clear,keptUnsaved,keptUnknown};
+}
+export function bulkContextCleanupLabel(plan:{clear:readonly unknown[];keptUnsaved:readonly unknown[];keptUnknown:readonly unknown[]}){
+  const parts=[...(plan.clear.length?[String(plan.clear.length)]:[]),...(plan.keptUnsaved.length?[`저장 필요 ${plan.keptUnsaved.length}개 제외`]:[]),...(plan.keptUnknown.length?[`확인 중 ${plan.keptUnknown.length}개 제외`]:[])];
+  return parts.length?`지난 목록 정리 (${parts.join(' · ')})`:'지난 목록 정리';
+}

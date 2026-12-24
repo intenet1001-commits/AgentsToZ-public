@@ -1,0 +1,1177 @@
+{
+ "about": "Phase 1 runtime community trust anchor: src/communityTrustAnchor.ts, CommunityControlTrustAnchor.swift and ScreenCommunityTrustAnchor.swift must all answer this file (tests/community-trust-anchor.test.ts). Inputs are hand-written; change a value only with the reviewed rule it encodes.",
+ "domain": "agentstoz.community-anchor/v1",
+ "layout": [
+  {
+   "fields": [
+    "a/b",
+    "c"
+   ],
+   "preimage": "00000003612f620000000163",
+   "digest": "02c16eb6cb4c758edfd5473f0d31ed8d962c0738d2601aa780c3c8778bc80562"
+  },
+  {
+   "fields": [
+    "a",
+    "b/c"
+   ],
+   "preimage": "000000016100000003622f63",
+   "digest": "3475b9dc28a26e5b461f8c60e6cd7bfd47292765b60c01f2f4e42140c7736c10"
+  },
+  {
+   "fields": [
+    "a|b",
+    "c"
+   ],
+   "preimage": "00000003617c620000000163",
+   "digest": "2463cb7a5fc6adaca7c5ce7d37ffce1c4169f9bde5fe73d3cabeec39da7c9c38"
+  },
+  {
+   "fields": [
+    "a",
+    "b|c"
+   ],
+   "preimage": "000000016100000003627c63",
+   "digest": "71f0f46e8bc7128a5509db6e0eae771abee3a213b39be06c01dec4ac6d8d5db8"
+  },
+  {
+   "fields": [
+    "a:b",
+    "c"
+   ],
+   "preimage": "00000003613a620000000163",
+   "digest": "540e8f1c5ae653a7d7e2fe88f7eb8dcabea924d661b1542ad191bb1848e0c33d"
+  },
+  {
+   "fields": [
+    "a",
+    "b:c"
+   ],
+   "preimage": "000000016100000003623a63",
+   "digest": "e482a79a788392ccae4952360dd438820641e4c162b4952b42d35e78260d70be"
+  },
+  {
+   "fields": [
+    "a\u0000b"
+   ],
+   "preimage": "00000003610062",
+   "digest": "874d47ad1d1fd334589a274787b0bfd4f01c811cb5d32cf245fa17237e3be434"
+  },
+  {
+   "fields": [
+    "a",
+    "b"
+   ],
+   "preimage": "00000001610000000162",
+   "digest": "16275ef0f5d0eb9dd9e0a53277549fda5c886358a6872df23c797b13e11455bc"
+  },
+  {
+   "fields": [],
+   "preimage": "",
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "fields": [
+    ""
+   ],
+   "preimage": "00000000",
+   "digest": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+  },
+  {
+   "fields": [
+    "",
+    ""
+   ],
+   "preimage": "0000000000000000",
+   "digest": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+  },
+  {
+   "fields": [
+    "",
+    "a"
+   ],
+   "preimage": "000000000000000161",
+   "digest": "3b196fd4907bedf51c3090e9835f2f7cb61e7ee1b2299ea3b8fed9b4183a822a"
+  },
+  {
+   "fields": [
+    "a",
+    ""
+   ],
+   "preimage": "000000016100000000",
+   "digest": "6a9f797717b7913cc94af9ede3b2c995b077fa50a768bb7c2cc4b75ed4011695"
+  },
+  {
+   "fields": [
+    "https://x.workers.dev/",
+    "p"
+   ],
+   "preimage": "0000001668747470733a2f2f782e776f726b6572732e6465762f0000000170",
+   "digest": "3ee0b98b16531c464f80d1777f21c656e61cbf247afa64dbe509e1f0581348ac"
+  },
+  {
+   "fields": [
+    "https://x.workers.dev",
+    "/p"
+   ],
+   "preimage": "0000001568747470733a2f2f782e776f726b6572732e646576000000022f70",
+   "digest": "6fc10aa73411569219cc184d5b4846cb245fb9be82c425a33173ce6a13e1bb63"
+  },
+  {
+   "fields": [
+    "커뮤니티"
+   ],
+   "preimage": "0000000cecbba4ebaea4eb8b88ed8bb0",
+   "digest": "1b3dc1cfb6deda2d308e1b9a931857bb550108a46a2a01618252d65ecf0e5b0e"
+  },
+  {
+   "fields": [
+    "agentstoz.community-anchor/v1",
+    "https://fixture.workers.dev",
+    "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+    "51c574e8-2109-4065-92e0-66523c206fe8"
+   ],
+   "preimage": "0000001d6167656e7473746f7a2e636f6d6d756e6974792d616e63686f722f76310000001b68747470733a2f2f666978747572652e776f726b6572732e64657600000057424242727341654b35704f6f6b513348586e494271714d7a41685749474b747553364c5a6e7379684e6e5f5738787a7a4b56643773544731745442595475496c6d3651566b4253394f356661414a6d7a315465737675380000002435316335373465382d323130392d343036352d393265302d363635323363323036666538",
+   "digest": "8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65"
+  }
+ ],
+ "anchors": [
+  {
+   "anchor": {
+    "origin": "https://fixture.workers.dev",
+    "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+    "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+   },
+   "digest": "8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65",
+   "fingerprint": "HAEQ-VJ0N-C1C5-4Y2J"
+  },
+  {
+   "anchor": {
+    "origin": "https://my-community.example-user.workers.dev",
+    "issuerPublicKey": "BCf-X-9xBgy_jSZbL9FCEDQF8sfzdJvLKemuv02AC3Jt708CbsFo-NJfRNoWgAzA2Lu1uId_jAWdgM-50CBalF4",
+    "profileId": "0f8fad5b-d9cb-469f-a165-70867728950e"
+   },
+   "digest": "ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44",
+   "fingerprint": "ZWK9-2VYY-2ZST-72S7"
+  },
+  {
+   "anchor": {
+    "origin": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccc.workers.dev",
+    "issuerPublicKey": "BJuWcFiqKkU80NfGkQp0X5vuReCPZv1yjLb7rnHVkwi8qCAGW71rSuKSaaIaLe5clwTu3Lb0A5CTH6qrwPd_gQk",
+    "profileId": "00000000-0000-4000-8000-000000000000"
+   },
+   "digest": "4e6cf50f680aa9bbe933d6df3c1351f8f7b8e386901768a0c14aec723002e6b8",
+   "fingerprint": "9SPF-A3V8-1AMV-QT9K"
+  }
+ ],
+ "invalid": [
+  null,
+  [],
+  {},
+  true,
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8",
+   "secret": "fixture-forbidden"
+  },
+  {
+   "origin": 42,
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": true,
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": 1
+  },
+  {
+   "origin": "http://fixture.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev/",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev/path",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev:443",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://user@fixture.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev?issuer=x",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev#x",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev.evil.test",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://FIXTURE.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://-bad.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://bad..workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://localhost",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+   "profileId": "51C574E8-2109-4065-92E0-66523C206FE8"
+  },
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8=",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8A",
+   "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+  },
+  {
+   "origin": "https://fixture.workers.dev",
+   "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8"
+  }
+ ],
+ "records": {
+  "valid": [
+   {
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+    "generation": "1"
+   },
+   {
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":2,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}",
+    "generation": "2"
+   },
+   {
+    "text": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":3,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}",
+    "generation": "3"
+   },
+   {
+    "text": "{\"adoption\":2,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":4,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+    "generation": "4"
+   },
+   {
+    "text": "{\"adoption\":7,\"anchor\":null,\"digest\":null,\"generation\":9007199254740991,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":0,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}",
+    "generation": "9007199254740991"
+   },
+   {
+    "text": "{\"adoption\":9007199254740991,\"anchor\":{\"issuerPublicKey\":\"BCf-X-9xBgy_jSZbL9FCEDQF8sfzdJvLKemuv02AC3Jt708CbsFo-NJfRNoWgAzA2Lu1uId_jAWdgM-50CBalF4\",\"origin\":\"https://my-community.example-user.workers.dev\",\"profileId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"},\"digest\":\"ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44\",\"generation\":9007199254740991,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}",
+    "generation": "9007199254740991"
+   },
+   {
+    "text": "{\"adoption\":3,\"anchor\":{\"issuerPublicKey\":\"BJuWcFiqKkU80NfGkQp0X5vuReCPZv1yjLb7rnHVkwi8qCAGW71rSuKSaaIaLe5clwTu3Lb0A5CTH6qrwPd_gQk\",\"origin\":\"https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccc.workers.dev\",\"profileId\":\"00000000-0000-4000-8000-000000000000\"},\"digest\":\"4e6cf50f680aa9bbe933d6df3c1351f8f7b8e386901768a0c14aec723002e6b8\",\"generation\":9,\"previous\":\"ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}",
+    "generation": "9"
+   }
+  ],
+  "invalid": [
+   {
+    "name": "unknown key",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1,\"x\":1}"
+   },
+   {
+    "name": "missing key",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "v is 2",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":2}"
+   },
+   {
+    "name": "v is a string",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":\"1\"}"
+   },
+   {
+    "name": "v is true",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":true}"
+   },
+   {
+    "name": "generation 0",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":0,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "generation negative",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":-1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "generation fractional",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1.5,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "generation 1.0",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1.0,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "generation exponent",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1e0,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "generation above 2^53-1",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":9007199254740992,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "generation true",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":true,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "adoption 0",
+    "text": "{\"adoption\":0,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "setAt negative",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":-1,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "setAt exponent",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1.793e12,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "negative zero",
+    "text": "{\"adoption\":7,\"anchor\":null,\"digest\":null,\"generation\":9007199254740991,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":-0,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}"
+   },
+   {
+    "name": "unknown state",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"pending\",\"v\":1}"
+   },
+   {
+    "name": "provisional without anchor",
+    "text": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "active without digest",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":null,\"generation\":2,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}"
+   },
+   {
+    "name": "cleared with an anchor",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":null,\"generation\":3,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}"
+   },
+   {
+    "name": "cleared with a digest",
+    "text": "{\"adoption\":1,\"anchor\":null,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":3,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}"
+   },
+   {
+    "name": "cleared without previous",
+    "text": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":3,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}"
+   },
+   {
+    "name": "digest is not digest(anchor)",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "digest uppercase",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8A9D7DC81560585278524B5573D3A79C8AD93B547EA3578EBFA0C66B42047B65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "previous not a digest",
+    "text": "{\"adoption\":2,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":4,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b6\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "source other than control",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"screen\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "anchor with an extra key",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\",\"x\":\"y\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "anchor key 86 characters",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "anchor origin with a path",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev/\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "over 1024 bytes",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  "
+   },
+   {
+    "name": "key order not canonical",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"state\":\"provisional\",\"source\":\"control\",\"v\":1}"
+   },
+   {
+    "name": "anchor key order not canonical",
+    "text": "{\"adoption\":1,\"anchor\":{\"origin\":\"https://fixture.workers.dev\",\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "whitespace",
+    "text": "{\"adoption\": 1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "trailing newline",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}\n"
+   },
+   {
+    "name": "byte order mark",
+    "text": "",
+    "hex": "efbbbf7b2261646f7074696f6e223a312c22616e63686f72223a7b226973737565725075626c69634b6579223a22424242727341654b35704f6f6b513348586e494271714d7a41685749474b747553364c5a6e7379684e6e5f5738787a7a4b56643773544731745442595475496c6d3651566b4253394f356661414a6d7a31546573767538222c226f726967696e223a2268747470733a2f2f666978747572652e776f726b6572732e646576222c2270726f66696c654964223a2235316335373465382d323130392d343036352d393265302d363635323363323036666538227d2c22646967657374223a2238613964376463383135363035383532373835323462353537336433613739633861643933623534376561333537386562666130633636623432303437623635222c2267656e65726174696f6e223a312c2270726576696f7573223a6e756c6c2c227365744174223a313739333030303030303030302c22736f75726365223a22636f6e74726f6c222c227374617465223a2270726f766973696f6e616c222c2276223a317d"
+   },
+   {
+    "name": "duplicate key",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1,\"v\":1}"
+   },
+   {
+    "name": "escaped key alias",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"\\u0076\":1}"
+   },
+   {
+    "name": "slash escaping",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https:\\/\\/fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   },
+   {
+    "name": "not an object",
+    "text": "[]"
+   },
+   {
+    "name": "null",
+    "text": "null"
+   },
+   {
+    "name": "empty",
+    "text": ""
+   },
+   {
+    "name": "generation attribute differs",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+    "generation": "2"
+   },
+   {
+    "name": "generation attribute has a leading zero",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+    "generation": "01"
+   },
+   {
+    "name": "generation attribute empty",
+    "text": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+    "generation": ""
+   }
+  ]
+ },
+ "pins": {
+  "valid": [
+   "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}",
+   "{\"adoption\":2,\"confirmedAt\":0,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}",
+   "{\"adoption\":9007199254740991,\"confirmedAt\":9007199254740991,\"digest\":\"ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44\",\"v\":1}"
+  ],
+  "invalid": [
+   {
+    "name": "unknown key",
+    "text": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1,\"x\":1}"
+   },
+   {
+    "name": "adoption 0",
+    "text": "{\"adoption\":0,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}"
+   },
+   {
+    "name": "digest short",
+    "text": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b\",\"v\":1}"
+   },
+   {
+    "name": "v is 2",
+    "text": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":2}"
+   },
+   {
+    "name": "key order not canonical",
+    "text": "{\"confirmedAt\":1793000000005,\"adoption\":1,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}"
+   },
+   {
+    "name": "whitespace",
+    "text": "{\"adoption\": 1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}"
+   },
+   {
+    "name": "over 256 bytes",
+    "text": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}                                                                                                                                     "
+   },
+   {
+    "name": "duplicate key",
+    "text": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1,\"v\":1}"
+   }
+  ]
+ },
+ "pinned": [
+  {
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "pin": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}",
+   "pinned": true
+  },
+  {
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":2,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}",
+   "pin": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}",
+   "pinned": true
+  },
+  {
+   "record": "{\"adoption\":2,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":4,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "pin": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}",
+   "pinned": false
+  },
+  {
+   "record": "{\"adoption\":2,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":4,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "pin": "{\"adoption\":2,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}",
+   "pinned": true
+  },
+  {
+   "record": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":3,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}",
+   "pin": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}",
+   "pinned": false
+  },
+  {
+   "record": null,
+   "pin": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"v\":1}",
+   "pinned": false
+  },
+  {
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "pin": null,
+   "pinned": false
+  },
+  {
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "pin": "{\"adoption\":1,\"confirmedAt\":1793000000005,\"digest\":\"ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44\",\"v\":1}",
+   "pinned": false
+  }
+ ],
+ "transitions": [
+  {
+   "name": "confirm from absent adds provisional generation 1 adoption 1",
+   "record": null,
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    },
+    "now": 1793000000010
+   },
+   "expected": {
+    "result": "write",
+    "expectedGeneration": null,
+    "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000010,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   }
+  },
+  {
+   "name": "confirm the same anchor after a reset re-adopts it as adoption 2",
+   "record": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":3,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}",
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    },
+    "now": 1793000000011
+   },
+   "expected": {
+    "result": "write",
+    "expectedGeneration": 3,
+    "record": "{\"adoption\":2,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":4,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000011,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   }
+  },
+  {
+   "name": "confirm another anchor after a reset keeps previous",
+   "record": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":3,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}",
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://my-community.example-user.workers.dev",
+     "issuerPublicKey": "BCf-X-9xBgy_jSZbL9FCEDQF8sfzdJvLKemuv02AC3Jt708CbsFo-NJfRNoWgAzA2Lu1uId_jAWdgM-50CBalF4",
+     "profileId": "0f8fad5b-d9cb-469f-a165-70867728950e"
+    },
+    "now": 1793000000012
+   },
+   "expected": {
+    "result": "write",
+    "expectedGeneration": 3,
+    "record": "{\"adoption\":2,\"anchor\":{\"issuerPublicKey\":\"BCf-X-9xBgy_jSZbL9FCEDQF8sfzdJvLKemuv02AC3Jt708CbsFo-NJfRNoWgAzA2Lu1uId_jAWdgM-50CBalF4\",\"origin\":\"https://my-community.example-user.workers.dev\",\"profileId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"},\"digest\":\"ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44\",\"generation\":4,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000012,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}"
+   }
+  },
+  {
+   "name": "confirm the same anchor while provisional writes nothing (re-pin only)",
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    },
+    "now": 1793000000013
+   },
+   "expected": {
+    "result": "no-write"
+   }
+  },
+  {
+   "name": "confirm the same anchor while active writes nothing (re-pin only)",
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":2,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}",
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    },
+    "now": 1793000000014
+   },
+   "expected": {
+    "result": "no-write"
+   }
+  },
+  {
+   "name": "confirm a different anchor while provisional is refused",
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://my-community.example-user.workers.dev",
+     "issuerPublicKey": "BCf-X-9xBgy_jSZbL9FCEDQF8sfzdJvLKemuv02AC3Jt708CbsFo-NJfRNoWgAzA2Lu1uId_jAWdgM-50CBalF4",
+     "profileId": "0f8fad5b-d9cb-469f-a165-70867728950e"
+    },
+    "now": 1793000000015
+   },
+   "expected": {
+    "result": "refuse",
+    "code": "community-anchor-mismatch"
+   }
+  },
+  {
+   "name": "confirm a different anchor while active is refused",
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":2,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}",
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://my-community.example-user.workers.dev",
+     "issuerPublicKey": "BCf-X-9xBgy_jSZbL9FCEDQF8sfzdJvLKemuv02AC3Jt708CbsFo-NJfRNoWgAzA2Lu1uId_jAWdgM-50CBalF4",
+     "profileId": "0f8fad5b-d9cb-469f-a165-70867728950e"
+    },
+    "now": 1793000000016
+   },
+   "expected": {
+    "result": "refuse",
+    "code": "community-anchor-mismatch"
+   }
+  },
+  {
+   "name": "confirm an invalid anchor is refused",
+   "record": null,
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://evil.example",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    },
+    "now": 1793000000017
+   },
+   "expected": {
+    "result": "refuse",
+    "code": "community-anchor-invalid"
+   }
+  },
+  {
+   "name": "confirm a non-object anchor is refused",
+   "record": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":3,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}",
+   "event": {
+    "type": "confirm",
+    "anchor": null,
+    "now": 1793000000017
+   },
+   "expected": {
+    "result": "refuse",
+    "code": "community-anchor-invalid"
+   }
+  },
+  {
+   "name": "confirm with an invalid time is refused",
+   "record": null,
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    },
+    "now": -1
+   },
+   "expected": {
+    "result": "refuse",
+    "code": "community-anchor-invalid"
+   }
+  },
+  {
+   "name": "confirm after a reset at the last generation is refused",
+   "record": "{\"adoption\":7,\"anchor\":null,\"digest\":null,\"generation\":9007199254740991,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":0,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}",
+   "event": {
+    "type": "confirm",
+    "anchor": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    },
+    "now": 1793000000018
+   },
+   "expected": {
+    "result": "refuse",
+    "code": "community-anchor-unavailable"
+   }
+  },
+  {
+   "name": "activate provisional with its digest and adoption",
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "event": {
+    "type": "activate",
+    "digest": "8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65",
+    "adoption": 1,
+    "now": 1793000000020
+   },
+   "expected": {
+    "result": "write",
+    "expectedGeneration": 1,
+    "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":2,\"previous\":null,\"setAt\":1793000000020,\"source\":\"control\",\"state\":\"active\",\"v\":1}"
+   }
+  },
+  {
+   "name": "activate a re-adopted anchor needs the new adoption",
+   "record": "{\"adoption\":2,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":4,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "event": {
+    "type": "activate",
+    "digest": "8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65",
+    "adoption": 1,
+    "now": 1793000000021
+   },
+   "expected": {
+    "result": "no-write"
+   }
+  },
+  {
+   "name": "activate a re-adopted anchor with the new adoption",
+   "record": "{\"adoption\":2,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":4,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "event": {
+    "type": "activate",
+    "digest": "8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65",
+    "adoption": 2,
+    "now": 1793000000022
+   },
+   "expected": {
+    "result": "write",
+    "expectedGeneration": 4,
+    "record": "{\"adoption\":2,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":5,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000022,\"source\":\"control\",\"state\":\"active\",\"v\":1}"
+   }
+  },
+  {
+   "name": "activate another digest writes nothing",
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "event": {
+    "type": "activate",
+    "digest": "ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44",
+    "adoption": 1,
+    "now": 1793000000023
+   },
+   "expected": {
+    "result": "no-write"
+   }
+  },
+  {
+   "name": "activate an active record writes nothing",
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":2,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}",
+   "event": {
+    "type": "activate",
+    "digest": "8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65",
+    "adoption": 1,
+    "now": 1793000000024
+   },
+   "expected": {
+    "result": "no-write"
+   }
+  },
+  {
+   "name": "activate from absent writes nothing",
+   "record": null,
+   "event": {
+    "type": "activate",
+    "digest": "8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65",
+    "adoption": 1,
+    "now": 1793000000025
+   },
+   "expected": {
+    "result": "no-write"
+   }
+  },
+  {
+   "name": "activate a cleared record writes nothing",
+   "record": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":3,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}",
+   "event": {
+    "type": "activate",
+    "digest": "8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65",
+    "adoption": 1,
+    "now": 1793000000026
+   },
+   "expected": {
+    "result": "no-write"
+   }
+  },
+  {
+   "name": "reset provisional writes the tombstone",
+   "record": "{\"adoption\":1,\"anchor\":{\"issuerPublicKey\":\"BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8\",\"origin\":\"https://fixture.workers.dev\",\"profileId\":\"51c574e8-2109-4065-92e0-66523c206fe8\"},\"digest\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"generation\":1,\"previous\":null,\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"provisional\",\"v\":1}",
+   "event": {
+    "type": "reset",
+    "now": 1793000000030
+   },
+   "expected": {
+    "result": "write",
+    "expectedGeneration": 1,
+    "record": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":2,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000030,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}"
+   }
+  },
+  {
+   "name": "reset active writes the tombstone",
+   "record": "{\"adoption\":3,\"anchor\":{\"issuerPublicKey\":\"BJuWcFiqKkU80NfGkQp0X5vuReCPZv1yjLb7rnHVkwi8qCAGW71rSuKSaaIaLe5clwTu3Lb0A5CTH6qrwPd_gQk\",\"origin\":\"https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccc.workers.dev\",\"profileId\":\"00000000-0000-4000-8000-000000000000\"},\"digest\":\"4e6cf50f680aa9bbe933d6df3c1351f8f7b8e386901768a0c14aec723002e6b8\",\"generation\":9,\"previous\":\"ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}",
+   "event": {
+    "type": "reset",
+    "now": 1793000000031
+   },
+   "expected": {
+    "result": "write",
+    "expectedGeneration": 9,
+    "record": "{\"adoption\":3,\"anchor\":null,\"digest\":null,\"generation\":10,\"previous\":\"4e6cf50f680aa9bbe933d6df3c1351f8f7b8e386901768a0c14aec723002e6b8\",\"setAt\":1793000000031,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}"
+   }
+  },
+  {
+   "name": "reset absent writes nothing",
+   "record": null,
+   "event": {
+    "type": "reset",
+    "now": 1793000000032
+   },
+   "expected": {
+    "result": "no-write"
+   }
+  },
+  {
+   "name": "reset cleared writes nothing",
+   "record": "{\"adoption\":1,\"anchor\":null,\"digest\":null,\"generation\":3,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"cleared\",\"v\":1}",
+   "event": {
+    "type": "reset",
+    "now": 1793000000033
+   },
+   "expected": {
+    "result": "no-write"
+   }
+  },
+  {
+   "name": "reset at the last generation is refused",
+   "record": "{\"adoption\":9007199254740991,\"anchor\":{\"issuerPublicKey\":\"BCf-X-9xBgy_jSZbL9FCEDQF8sfzdJvLKemuv02AC3Jt708CbsFo-NJfRNoWgAzA2Lu1uId_jAWdgM-50CBalF4\",\"origin\":\"https://my-community.example-user.workers.dev\",\"profileId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"},\"digest\":\"ff26916fde17f3a38b279f4e087264578f1a05585c1627ab7f568b502ce76c44\",\"generation\":9007199254740991,\"previous\":\"8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65\",\"setAt\":1793000000000,\"source\":\"control\",\"state\":\"active\",\"v\":1}",
+   "event": {
+    "type": "reset",
+    "now": 1793000000034
+   },
+   "expected": {
+    "result": "refuse",
+    "code": "community-anchor-unavailable"
+   }
+  }
+ ],
+ "fingerprints": [
+  {
+   "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+   "fingerprint": "0000-0000-0000-0000"
+  },
+  {
+   "digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "fingerprint": "ZZZZ-ZZZZ-ZZZZ-ZZZZ"
+  },
+  {
+   "digest": "00443214c74254b635cf00000000000000000000000000000000000000000000",
+   "fingerprint": "0123-4567-89AB-CDEF"
+  },
+  {
+   "digest": "84653a56d7c675be77dfffffffffffffffffffffffffffffffffffffffffffff",
+   "fingerprint": "GHJK-MNPQ-RSTV-WXYZ"
+  },
+  {
+   "digest": "0842108421084210842100000000000000000000000000000000000000000000",
+   "fingerprint": "1111-1111-1111-1111"
+  },
+  {
+   "digest": "8a9d7dc81560585278524b5573d3a79c8ad93b547ea3578ebfa0c66b42047b65",
+   "fingerprint": "HAEQ-VJ0N-C1C5-4Y2J"
+  },
+  {
+   "digest": "",
+   "fingerprint": null
+  },
+  {
+   "digest": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "fingerprint": null
+  },
+  {
+   "digest": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg",
+   "fingerprint": null
+  },
+  {
+   "digest": "000000000000000000000000000000000000000000000000000000000000000",
+   "fingerprint": null
+  },
+  {
+   "digest": "00000000000000000000000000000000000000000000000000000000000000000",
+   "fingerprint": null
+  }
+ ],
+ "modes": [
+  {
+   "info": {},
+   "mode": "none",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "CFBundleIdentifier": "x"
+   },
+   "mode": "none",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityConfigurationV1": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    }
+   },
+   "mode": "sealed",
+   "sealParses": true
+  },
+  {
+   "info": {
+    "AgentsToZCommunityConfigurationV1": "garbage"
+   },
+   "mode": "sealed",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityConfigurationV1": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8",
+     "secret": "fixture-forbidden"
+    }
+   },
+   "mode": "sealed",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityTrustV1": "runtime"
+   },
+   "mode": "runtime",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityTrustV1": "Runtime"
+   },
+   "mode": "malformed",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityTrustV1": "runtime "
+   },
+   "mode": "malformed",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityTrustV1": ""
+   },
+   "mode": "malformed",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityTrustV1": true
+   },
+   "mode": "malformed",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityTrustV1": 1
+   },
+   "mode": "malformed",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityTrustV1": [
+     "runtime"
+    ]
+   },
+   "mode": "malformed",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityTrustV1": {
+     "runtime": true
+    }
+   },
+   "mode": "malformed",
+   "sealParses": false
+  },
+  {
+   "info": {
+    "AgentsToZCommunityConfigurationV1": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    },
+    "AgentsToZCommunityTrustV1": "runtime"
+   },
+   "mode": "malformed",
+   "sealParses": true
+  },
+  {
+   "info": {
+    "AgentsToZCommunityConfigurationV1": {
+     "origin": "https://fixture.workers.dev",
+     "issuerPublicKey": "BBBrsAeK5pOokQ3HXnIBqqMzAhWIGKtuS6LZnsyhNn_W8xzzKVd7sTG1tTBYTuIlm6QVkBS9O5faAJmz1Tesvu8",
+     "profileId": "51c574e8-2109-4065-92e0-66523c206fe8"
+    },
+    "AgentsToZCommunityTrustV1": "sealed"
+   },
+   "mode": "malformed",
+   "sealParses": true
+  }
+ ],
+ "entitlements": [
+  {
+   "own": "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+   "shared": "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+   "groups": [
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.community"
+   ],
+   "valid": true
+  },
+  {
+   "own": "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+   "shared": "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+   "groups": [
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.control"
+   ],
+   "valid": false
+  },
+  {
+   "own": "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+   "shared": "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+   "groups": [
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.control"
+   ],
+   "valid": false
+  },
+  {
+   "own": "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+   "shared": "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+   "groups": [
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.community"
+   ],
+   "valid": false
+  },
+  {
+   "own": "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+   "shared": "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+   "groups": [
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.screen"
+   ],
+   "valid": false
+  },
+  {
+   "own": "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+   "shared": "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+   "groups": [
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+    "DA8QKAQ2C9.com.intenet.agentstozbycs.control"
+   ],
+   "valid": false
+  },
+  {
+   "own": "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+   "shared": "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+   "groups": [],
+   "valid": false
+  },
+  {
+   "own": "DA8QKAQ2C9.com.intenet.agentstozbycs.control",
+   "shared": "DA8QKAQ2C9.com.intenet.agentstozbycs.community",
+   "groups": null,
+   "valid": false
+  }
+ ]
+}

@@ -11,7 +11,8 @@ import ScreenHost
 // AgentsToZ Screen (DESIGN 「screen-host」): the separate app that alone holds screen recording and Accessibility
 // permission. Opened normally, it lives in the menu bar (ScreenApp.swift). Two command-line modes remain for checks:
 // `--permission` reports screen recording permission without prompting. `--identity` prints this Mac's screen-control
-// fingerprint, making the identity key in the app's keychain group the first time. `--selftest [seconds] [scale]` runs the real capture → H.264 → encrypt → TCP → decrypt → decode loop inside this
+// fingerprint, making the identity key in the app's keychain group the first time. `--workroom-verdict` and
+// `--workroom-host-statement` answer the main app's sidecar for the Screen-registered Workroom (ScreenWorkroom.swift). `--selftest [seconds] [scale]` runs the real capture → H.264 → encrypt → TCP → decrypt → decode loop inside this
 // process on 127.0.0.1, with throw-away keys. It prints timings and image fidelity; it writes no frame anywhere. With
 // more than one display it switches to the next halfway, as a phone would, and reports the keyframe that follows.
 
@@ -220,6 +221,16 @@ case "--permission":
     // Reports without prompting.
     print(ScreenRecordingPermission.current == .granted ? "granted" : "not granted")
     exit(0)
+case ScreenWorkroomCommand.Entry.verdict.rawValue, ScreenWorkroomCommand.Entry.hostStatement.rawValue,
+     ScreenWorkroomCommand.Entry.workspaceStatement.rawValue:
+    // The Screen-registered Workroom's oracle (docs/claude/screen-workroom.md, contract (a)): JSON on stdin, JSON on stdout,
+    // never a prompt, never a new identity, never a write.
+    guard arguments.count == 1, let entry = arguments.first.flatMap(ScreenWorkroomCommand.Entry.init(rawValue:)) else { exit(2) }
+    exit(await ScreenWorkroomCommand.run(entry))
+case "--workroom-viewer-fingerprint":
+    guard arguments.count == 1, let fingerprint = try? ScreenStore().existingIdentityFingerprint() else { exit(1) }
+    print(fingerprint.map { String(format: "%02x", $0) }.joined())
+    exit(0)
 case "--identity":
     do {
         let fingerprint = ScreenControlIdentity.fingerprint(of: try ScreenStore().identity().publicKey)
@@ -235,6 +246,7 @@ case "--help", "-h":
 default:
     // Any other argument opens the menu app: an older or newer AgentsToZ that passes something else still gets it.
     ScreenLaunch.showWindow = arguments.first == "--show"
+    ScreenLaunch.quiet = arguments.first == "--quiet"
     // A polite kill or Ctrl-C quits like the menu does, so ScreenService lets go of held input on the way (SR-16).
     let quitSignals = [SIGTERM, SIGINT].map { number in
         signal(number, SIG_IGN)

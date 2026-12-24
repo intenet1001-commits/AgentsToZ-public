@@ -5,13 +5,13 @@ import {HERMES_VARIANTS_PATH, hermesVariantItems, normalizeHermesVariantView, ty
 
 /**
  * 「Hermes · Claude」/「Hermes · Codex」 as this Mac sees them (src/hermesVariants.ts): which providers Hermes has a
- * credential for, and which variant each live session runs. One shared read for every launch list on screen — a
- * project list renders many cards, and each must not start its own CLI check.
+ * credential for, which variant each live session runs, and which run plain 「Hermes」. One shared read for every launch
+ * list on screen — a project list renders many cards, and each must not start its own CLI check.
  *
  * Only this Mac. In a browser (the deployed portal) there is no sidecar to ask, so the items are offered ungated and
  * nothing is fetched.
  */
-const OFFERED: HermesVariantView = {items: hermesVariantItems(null), sessions: [], checked: false};
+const OFFERED: HermesVariantView = {items: hermesVariantItems(null), sessions: [], plainSessions: [], checked: false};
 const FRESH_MS = 20_000;
 let cached: {at: number; view: HermesVariantView} | null = null;
 let inFlight: Promise<HermesVariantView> | null = null;
@@ -35,12 +35,26 @@ export function readHermesVariants(force = false): Promise<HermesVariantView> {
 }
 
 /**
+ * Only which live sessions run a variant or plain 「Hermes」, asked fresh for one launch decision
+ * (src/projectLaunchWorkroom.ts). The host answers it without waiting on the provider CLI, and it never replaces the
+ * shared view, whose items it does not carry. A failure names nothing, so the launch starts a new session.
+ */
+export function readHermesSessions(): Promise<Pick<HermesVariantView, 'sessions' | 'plainSessions'>> {
+  if (!isTauri() && typeof window !== 'undefined' && window.location?.protocol === 'https:') return Promise.resolve({sessions: [], plainSessions: []});
+  return terminalLocalRequest(HERMES_VARIANTS_PATH, {sessionsOnly: true})
+    .then(value => {
+      const {sessions, plainSessions} = normalizeHermesVariantView(value);
+      return {sessions, plainSessions};
+    }, () => ({sessions: [], plainSessions: []}));
+}
+
+/**
  * The current view, refreshed while the caller is mounted. Never polls on its own beyond the shared window.
  * `enabled: false` (a phone over the relay or LAN) asks nothing and reports no items: that surface keeps the single
  * Hermes item, because the host-only start option cannot ride a wire request.
  */
 export function useHermesVariants(refreshKey: unknown = 0, enabled = true): HermesVariantView {
-  const [view, setView] = useState<HermesVariantView>(() => enabled ? hermesVariantsNow() : {items: [], sessions: [], checked: false});
+  const [view, setView] = useState<HermesVariantView>(() => enabled ? hermesVariantsNow() : {items: [], sessions: [], plainSessions: [], checked: false});
   useEffect(() => {
     if (!enabled) return;
     let active = true;

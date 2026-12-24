@@ -1,9 +1,10 @@
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {chromeUserDataDir} from './browserProfilesServer';
-/** `read` marks a command that changes nothing: when it times out it is abandoned (its late reply ignored) instead of
- * closing the connection. Every other command keeps the fail-closed rule — a timed-out mutation is unknown. */
-export type CdpSendOptions={read?:{timeoutMs:number}};
+/** A timed-out read may be abandoned. The native transport also accepts the exact guarded handoff expression. */
+export type CdpSendOptions={read?:{timeoutMs:number};handoffReset?:{epoch:number;timeoutMs:number}};
+/** The same handoff can only clear historical input once. Older commands cannot change a newer handoff's world. */
+export const nativeHandoffResetExpression=(epoch:number)=>`(()=>{const epoch=${epoch};const previous=globalThis.__atzHumanHandoffEpoch??0;if(globalThis.__atzHumanListener!==true||previous>epoch)return false;if(previous<epoch){globalThis.__atzHumanHandoffEpoch=epoch;globalThis.__atzHumanTouched=false;}return globalThis.__atzHumanTouched===false;})()`;
 export interface BrowserCdp {send(method:string,params?:Record<string,unknown>,sessionId?:string,options?:CdpSendOptions):Promise<any>;onEvent(listener:(method:string,params:any,sessionId?:string)=>void):()=>void;onClose(listener:()=>void):void;close():void}
 /** Only Chrome's fixed local discovery file, never an agent-supplied URL/port/path. */
 export function parseChromeActivePort(text:string):string {

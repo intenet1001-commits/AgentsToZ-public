@@ -4,7 +4,7 @@
  *   AGENTSTOZ_REMOTE_JOURNEY_DEVICE=attended \
  *   bun mobile/ios/scripts/remote-journey-iphone.ts --device <UDID> --project <워크룸 세션 탭의 프로젝트 이름 또는 탭 이름 전체> \
  *     [--metric workflow|wifi-change|lock-return|host-restart] [--duplicate-tap] [--record] [--deadline-ms 120000] \
- *     [--attempt <id>] [--out <dir>] [--appium http://127.0.0.1:4723] [--wda-derived-data <path>]
+ *     [--attempt <id>] [--out <dir>] [--appium http://127.0.0.1:4723] [--wda-url <URL> | --wda-derived-data <path>]
  *
  * What it does: drives ONLY the AgentsToZ dev app (com.intenet.agentstoz.mobile.dev) through a local Appium
  * server, opens the Workroom of an already paired Mac, submits one nonce request through the composer (the panel's
@@ -24,6 +24,7 @@
  *
  * Preconditions (see the iphone-ui-automation project note): phone unlocked and in hand for the first session,
  * prebuilt WebDriverAgent, Web Inspector on for the dev app (turn it off afterwards), the phone already paired.
+ * Pass the running WDA address shown by AgentsToZ iPhone UI Automation to reuse that runner with Appium.
  * ⚠️ Not yet run on a device — the Appium half is a skeleton. Reading the web view can fail when only NATIVE_APP
  * is listed (seen on TestFlight 712); the run refuses with WEBVIEW_UNAVAILABLE instead of guessing.
  */
@@ -66,10 +67,10 @@ export class RemoteJourneyRefusal extends Error {
 }
 export interface RemoteJourneyConfig {
   device:string;bundleId:typeof REMOTE_JOURNEY_DEV_BUNDLE_ID;project:string;metric:RemoteJourneyMetric;deadlineMs:number;
-  duplicateTap:boolean;record:boolean;nonce:string;appiumUrl:string;outDir:string;attemptId:string;wdaDerivedDataPath:string;
+  duplicateTap:boolean;record:boolean;nonce:string;appiumUrl:string;outDir:string;attemptId:string;wdaDerivedDataPath:string;wdaUrl?:string;
 }
 const refuse = (code:string, message:string):never => {throw new RemoteJourneyRefusal(code,message);};
-const VALUE_FLAGS = ['--device','--project','--metric','--deadline-ms','--bundle-id','--appium','--out','--attempt','--wda-derived-data'];
+const VALUE_FLAGS = ['--device','--project','--metric','--deadline-ms','--bundle-id','--appium','--out','--attempt','--wda-derived-data','--wda-url'];
 const BOOLEAN_FLAGS = ['--duplicate-tap','--record'];
 function protectedRoots() {
   const home = homedir();
@@ -109,13 +110,23 @@ export function parseRemoteJourneyArgs(argv:readonly string[], env:Record<string
   try {appium = new URL(appiumUrl);} catch {return refuse('APPIUM_URL_NOT_LOCAL', '--appium 주소를 읽지 못했습니다.');}
   if (appium.protocol !== 'http:' || !['127.0.0.1','localhost','[::1]'].includes(appium.hostname) || appium.username || appium.password)
     refuse('APPIUM_URL_NOT_LOCAL', 'Appium은 이 Mac의 loopback 주소로만 씁니다.');
+  let wdaUrl: string | undefined;
+  const wdaAddress = values.get('--wda-url');
+  if (wdaAddress !== undefined) {
+    let wda: URL;
+    try {wda = new URL(wdaAddress);} catch {return refuse('WDA_URL_NOT_LOCAL', 'WDA 주소를 읽지 못했습니다.');}
+    const localWda = ['127.0.0.1','localhost','[::1]'].includes(wda.hostname) || /^\[f[cd][0-9a-f]{2}:/i.test(wda.hostname);
+    if (wda.protocol !== 'http:' || !localWda || !wda.port || wda.username || wda.password || wda.pathname !== '/' || wda.search || wda.hash)
+      refuse('WDA_URL_NOT_LOCAL', 'WDA는 이 Mac의 loopback 또는 iPhone USB 터널의 HTTP 주소와 포트를 사용하세요.');
+    wdaUrl = wda.origin;
+  }
   const outDir = resolve(values.get('--out') ?? resolve(import.meta.dir, '../build/remote-journey-evidence'));
   if (protectedRoots().some(root => inside(outDir, root))) refuse('OUT_DIR_NOT_ALLOWED', '앱 데이터·~/.claude·~/.codex 아래에는 기록하지 않습니다.');
   const attemptId = values.get('--attempt') ?? `journey_${metric.replace(/-/g,'_')}_${Date.now()}`;
   if (!ATTEMPT.test(attemptId)) refuse('ATTEMPT_INVALID', '--attempt는 영문자로 시작하는 80자 이하 id입니다.');
   return {device, bundleId: REMOTE_JOURNEY_DEV_BUNDLE_ID, project, metric: metric as RemoteJourneyMetric, deadlineMs,
     duplicateTap: flags.has('--duplicate-tap'), record: flags.has('--record'), nonce: freshNonce(), appiumUrl: appium.origin,
-    outDir, attemptId, wdaDerivedDataPath: resolve(values.get('--wda-derived-data') ?? join(homedir(),'Library/Developer/AgentsToZ-WDA'))};
+    outDir, attemptId, wdaDerivedDataPath: resolve(values.get('--wda-derived-data') ?? join(homedir(),'Library/Developer/AgentsToZ-WDA')), wdaUrl};
 }
 
 /** The request the phone sends: it carries the nonce but never the answer marker itself, so an echo is not an answer. */
@@ -377,8 +388,12 @@ export async function createAppiumJourneyDriver(config:RemoteJourneyConfig):Prom
   const url = new URL(config.appiumUrl);
   const browser = await remote({hostname:url.hostname, port:Number(url.port || 4723), path:'/', logLevel:'warn', capabilities:{
     platformName:'iOS', 'appium:automationName':'XCUITest', 'appium:udid':config.device, 'appium:bundleId':REMOTE_JOURNEY_DEV_BUNDLE_ID,
-    'appium:noReset':true, 'appium:usePrebuiltWDA':true, 'appium:derivedDataPath':config.wdaDerivedDataPath,
-    'appium:updatedWDABundleId':'com.intenet.agentstoz.wda.runner', 'appium:additionalWebviewBundleIds':[REMOTE_JOURNEY_DEV_BUNDLE_ID],
+    'appium:noReset':true, 'appium:additionalWebviewBundleIds':[REMOTE_JOURNEY_DEV_BUNDLE_ID],
+    ...(config.wdaUrl ? {'appium:webDriverAgentUrl':config.wdaUrl} : {
+      'appium:usePrebuiltWDA':true,
+      'appium:derivedDataPath':config.wdaDerivedDataPath,
+      'appium:updatedWDABundleId':'com.intenet.agentstoz.wda.runner',
+    }),
   } as WebdriverIO.Capabilities}) as unknown as AppiumBrowser;
   const marker = nonceAnswerMarker(config.nonce);
   return {

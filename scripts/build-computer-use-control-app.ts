@@ -1,6 +1,6 @@
 import {assertComputerUseBuildOutput} from './computerUseBuildOutput';
 import {prepareControlSigningProfile} from './computerUseSigningProfile';
-import {communityBuildConfigPlistEntry,readCommunityBuildConfig,type CommunityBuildConfig} from './communityBuildConfig';
+import {communityBuildConfigPlistEntry,communityRuntimeTrustPlistEntry,readCommunityBuildConfig,type CommunityBuildConfig} from './communityBuildConfig';
 import {assertNotaryAccepted,assertNotarizedGatekeeperVerdict,notaryLogIssues,parseNotarySubmission,type NotarySubmission} from '../src/macOSDeveloperIdBuild';
 import {checkMacOSNotary,notaryAuthArgs,type CheckProcessResult,type CheckRunner,type NotaryCheckStatus,type NotaryOptions} from '../src/macOSNotaryPreflight';
 // Builds AgentsToZ Control.app, the signed sibling app that alone holds the Accessibility permission for computer use
@@ -41,6 +41,8 @@ export interface ControlBuildOptions {
   readonly debug: boolean;
   readonly communityQA?:true;
   readonly communityConfig?:CommunityBuildConfig;
+  /** A public `--runtime-community` Control: the runtime marker and the shared anchor group instead of a seal (Phase 1). */
+  readonly runtimeCommunity?:true;
   readonly identity?: string;
   readonly profile?: string;
   /** Only meaningful for a signed build. */
@@ -68,11 +70,20 @@ export function parseControlBuildArgs(args: readonly string[], defaultAppPath: s
       if(communityConfigPath!==undefined||!args[i+1]||args[i+1]!.startsWith('--'))throw Error('Choose one explicit public community config file');
       communityConfigPath=resolve(args[++i]!);
     }
-    else if (!['--debug', '--timestamp', '--timestamp=none', '--notarize','--community-qa'].includes(arg)) throw Error(`Unsupported AgentsToZ Control build option: ${arg}`);
+    else if (!['--debug', '--timestamp', '--timestamp=none', '--notarize','--community-qa','--without-community','--runtime-community'].includes(arg)) throw Error(`Unsupported AgentsToZ Control build option: ${arg}`);
   }
   const debug = args.includes('--debug');
   const communityQA=args.includes('--community-qa');
+  const withoutCommunity=args.includes('--without-community');
+  const runtimeCommunity=args.includes('--runtime-community');
   if(communityQA&&communityConfigPath!==undefined)throw Error('Community QA and public configuration cannot be combined');
+  if(runtimeCommunity&&args.filter(arg=>arg==='--runtime-community').length>1)throw Error('Pass --runtime-community once');
+  if(runtimeCommunity&&(communityConfigPath!==undefined||communityQA||withoutCommunity))throw Error('--runtime-community cannot be combined with --community-config, --community-qa or --without-community');
+  if(runtimeCommunity&&(identity===undefined||debug))throw Error('--runtime-community applies only to a signed release helper; other builds never carry the community');
+  if(withoutCommunity&&(communityConfigPath!==undefined||communityQA))throw Error('--without-community cannot be combined with --community-config or --community-qa');
+  if(withoutCommunity&&(identity===undefined||debug))throw Error('--without-community applies only to a signed release helper; other builds never carry the community');
+  // A signed release Control without the public configuration installs and then refuses every community request.
+  if(identity!==undefined&&!debug&&communityConfigPath===undefined&&!communityQA&&!withoutCommunity&&!runtimeCommunity)throw Error('A signed release Control needs --community-config <public config json> (the same file as the main app). Without it the helper installs and then refuses every community request. Pass --without-community only for a deliberate build without the community, --runtime-community for a public build that connects to the person\'s own community at run time, or --community-qa for the separate QA build.');
   if(communityConfigPath!==undefined&&(identity===undefined||debug))throw Error('Public community configuration requires a signed release helper');
   const communityConfig=communityConfigPath===undefined?undefined:readCommunityBuildConfig(communityConfigPath);
   // The existing build-output guard restricts artifacts to owned package/temporary roots and never installs them.
@@ -93,14 +104,16 @@ export function parseControlBuildArgs(args: readonly string[], defaultAppPath: s
     notary = Object.freeze({profile: notaryProfile, ...(notaryKeychain === undefined ? {} : {keychain: notaryKeychain})});
     notaryAuthArgs(notary); // a malformed profile name or a relative keychain path stops here, before anything runs
   }
-  return Object.freeze({appPath, version, debug, identity, profile, timestamp, notary,...(communityQA?{communityQA:true as const}:{}),...(communityConfig?{communityConfig}:{})});
+  return Object.freeze({appPath, version, debug, identity, profile, timestamp, notary,...(communityQA?{communityQA:true as const}:{}),...(communityConfig?{communityConfig}:{}),
+    ...(runtimeCommunity?{runtimeCommunity:true as const}:{})});
 }
 export function controlSwiftBuildArguments(configuration:string,communityQA=false):string[]{
   return ['swift','build','-c',configuration,'--package-path',packagePath,'--disable-automatic-resolution',...(communityQA?['-Xswiftc','-DCONTROL_COMMUNITY_QA']:[])];
 }
-export function controlBuildInfoPlist(version:string,communityQA=false,communityConfig?:CommunityBuildConfig):string{
+export function controlBuildInfoPlist(version:string,communityQA=false,communityConfig?:CommunityBuildConfig,runtimeCommunity=false):string{
   if(communityQA&&communityConfig)throw Error('Community QA and public configuration cannot be combined');
-  const info=controlInfoPlist(version).replace('</dict>',communityBuildConfigPlistEntry(communityConfig)+'</dict>');return communityQA?info.replace(`<key>CFBundleDisplayName</key><string>${CONTROL_APP_NAME}</string>`,`<key>CFBundleDisplayName</key><string>${CONTROL_APP_NAME} · Community QA</string>`)
+  if(runtimeCommunity&&(communityQA||communityConfig))throw Error('--runtime-community cannot be combined with --community-config or --community-qa');
+  const info=controlInfoPlist(version).replace('</dict>',communityBuildConfigPlistEntry(communityConfig)+communityRuntimeTrustPlistEntry(runtimeCommunity)+'</dict>');return communityQA?info.replace(`<key>CFBundleDisplayName</key><string>${CONTROL_APP_NAME}</string>`,`<key>CFBundleDisplayName</key><string>${CONTROL_APP_NAME} · Community QA</string>`)
     .replace('</dict>','  <key>AgentsToZCommunityQA</key><true/>\n</dict>'):info;
 }
 
@@ -300,7 +313,8 @@ function run(command: string[], output: 'stdout' | 'all' = 'stdout'): string {
 function main(): void {
   const options = parseControlBuildArgs(process.argv.slice(2), join(packagePath, '.build', `${CONTROL_APP_NAME}.app`));
   const {appPath, identity, profile} = options;
-  const info = controlBuildInfoPlist(options.version,options.communityQA,options.communityConfig);
+  const runtime = options.runtimeCommunity === true;
+  const info = controlBuildInfoPlist(options.version,options.communityQA,options.communityConfig,runtime);
   const configuration = options.debug ? 'debug' : 'release';
   // Refuse the wrong App ID/profile before compiling or creating an install candidate. Never renew a profile,
   // alter a team/account, or substitute Screen's keychain entitlement to make this check pass.
@@ -308,7 +322,7 @@ function main(): void {
   if(profile!==undefined && identity!==undefined){
     // Decode and retain one immutable byte snapshot, then embed those exact bytes after compilation.
     // Resolve names once to a unique valid fingerprint and use that same fingerprint in codesign.
-    const prepared=prepareControlSigningProfile(readFileSync(profile),identity);
+    const prepared=prepareControlSigningProfile(readFileSync(profile),identity,undefined,undefined,runtime);
     profileBytes=prepared.profileBytes;
     signingFingerprint=prepared.signingFingerprint;
   }
@@ -347,7 +361,7 @@ function main(): void {
     const scratch = mkdtempSync(join(tmpdir(), 'agentstoz-control-'));
     try {
       const entitlements = join(scratch, 'entitlements.plist');
-      writeFileSync(entitlements, controlEntitlements());
+      writeFileSync(entitlements, controlEntitlements(runtime));
       run(['codesign', ...controlCodesignArguments(signingFingerprint, entitlements, appPath, options.timestamp)]);
       run(['codesign', '--verify', '--strict', appPath]);
       // The main app's bridge accepts the helper only under this requirement; fail the build rather than ship one it refuses.

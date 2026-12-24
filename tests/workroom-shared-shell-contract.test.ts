@@ -24,7 +24,7 @@ test('shared shell MCP accepts a bounded command only for an exact Workroom targ
   expect(read.after).toBe(0);
   expect(agentsToZUseActionNeedsWorkroomCaller(read.action)).toBe(true);
   expect(agentsToZUseActionNeedsWorkroomCaller('list-projects')).toBe(false);
-  for(const action of [mapped.action,read.action]){
+  for(const action of [mapped.action,read.action,'managed-session-action']){
     const headers=agentsToZUseCallerHeadersForAction(action,{},()=>[1234,5678]);
     expect(headers[AGENTSTOZ_CALLER_PROCESSES_HEADER]).toBe('1234,5678');
     expect(parseWorkroomCallerHint(new Headers(headers)).processes).toEqual([1234,5678]);

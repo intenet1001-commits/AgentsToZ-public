@@ -1,32 +1,15 @@
 @import './appearanceTokens.css';
-/* The phone is a focused controller, so give it a quieter slate-and-teal
-   palette without changing the desktop theme or the meaning of status colors. */
-html:root {
-  --bg:#0d1720; --surface:#172630; --raised:#1d303a; --sunken:#0a141c;
-  --line:rgba(215,236,239,.08); --line-2:rgba(215,236,239,.16);
-  --ink:#f2f8f8; --ink-2:#bfd0d3; --ink-3:#a0b6bb;
-  --accent:#63d4c0; --accent-strong:#8ee4d4; --accent-soft:rgba(99,212,192,.12);
-  --accent-line:rgba(99,212,192,.34); --accent-rgb:99 212 192; --on-accent:#092924;
-  --info:#9ac4fa; --info-rgb:154 196 250; --violet:#b9baf7; --violet-rgb:185 186 247;
-  --shadow:0 1px 2px rgba(0,0,0,.18),0 12px 34px rgba(0,0,0,.2);
-  --bg-base:var(--bg); --bg-base-rgb:13 23 32; --bg-card:var(--surface); --bg-card-rgb:23 38 48;
-  --bg-elevated:var(--raised); --bg-deep:var(--sunken); --text-primary:var(--ink); --text-secondary:var(--ink-2); --text-muted:var(--ink-3);
-}
-html:root[data-app-theme="gray"] {
-  --bg:#f4f7f8; --surface:#fff; --raised:#fbfcfc; --sunken:#eaf0f2;
-  --line:rgba(29,54,65,.07); --line-2:rgba(29,54,65,.14);
-  --ink:#1d303b; --ink-2:#4c626d; --ink-3:#637985;
-  --accent:#0d766d; --accent-strong:#095d56; --accent-soft:rgba(13,118,109,.085);
-  --accent-line:rgba(13,118,109,.28); --accent-rgb:13 118 109; --on-accent:#fff;
-  --info:#315f9b; --info-rgb:49 95 155; --violet:#625f9f; --violet-rgb:98 95 159;
-  --shadow:0 1px 2px rgba(20,45,58,.04),0 10px 28px rgba(20,45,58,.065);
-  --bg-base:var(--bg); --bg-base-rgb:244 247 248; --bg-card:var(--surface); --bg-card-rgb:255 255 255;
-  --bg-elevated:var(--raised); --bg-deep:var(--sunken); --text-primary:var(--ink); --text-secondary:var(--ink-2); --text-muted:var(--ink-3);
-}
-:root { color-scheme: dark; font-family: var(--font-sans); background: var(--bg); color: var(--ink); --mint: var(--accent); --panel: var(--surface); --border: var(--line-2); }
+/* The phone uses the desktop's tokens as they are (src/appearanceTokens.css: warm stone + one copper accent, fixed state
+   colours). Its own slate-and-teal override was removed (phone audit 2026-11-08) — the phone was the one surface still
+   drawn in the old teal. Add no colour literal here: use a token, or `rgb(var(--*-rgb) / a)` for an alpha. */
+:root { color-scheme: dark; font-family: var(--font-sans); background: var(--bg); color: var(--ink); --panel: var(--surface); --border: var(--line-2); }
 :root[data-app-theme="gray"] { color-scheme: light; }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100dvh; background: var(--bg); }
+/* Sentences break between Korean words, not inside one: 「…확인할 수 있습니 / 다.」 on the iPhone 13 (real-device QA 2026-12-20).
+   Paragraphs only — a row's name (a long project or session word beside its status dot) keeps breaking where it must.
+   break-word (not anywhere) still breaks a token too long for its line without changing any box's min-content width. */
+p { word-break: keep-all; overflow-wrap: break-word; }
 button { font: inherit; }
 :root { --workspace-safe-top: env(safe-area-inset-top, 0px); }
 /* 가로 모드에서는 노치 쪽 좌/우 inset이 ~47px다 — 18px 고정이면 첫 글자와 버튼 한 줄이 노치와
@@ -41,17 +24,21 @@ button { font: inherit; }
 }
 .workspace-statusbar { position:fixed; z-index:45; top:0; left:0; right:0; height:var(--workspace-safe-top); background:var(--bg); pointer-events:none; }
 .remote-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; margin-bottom: 20px; }
-.remote-brand { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: var(--mint); color: var(--sunken); font-weight: 900; }
+.remote-brand { display: block; width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
 .remote-heading { min-width: 0; }
 .remote-heading p, .remote-eyebrow { margin: 0 0 3px; color: var(--ink-3); font-size: 10px; font-weight: 800; letter-spacing: .14em; }
 .remote-heading h1 { margin: 0; overflow: hidden; color: var(--ink); font-size: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .remote-state { padding: 7px 10px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: 11px; font-weight: 800; }
-.remote-state--online { background: var(--ok-soft); color: var(--accent); }
+.remote-state--online { background: var(--ok-soft); color: var(--ok); }
 .remote-state--closed, .remote-state--error { background: var(--danger-soft); color: var(--danger); }
 /* The phone itself has no network: a warning about this side, not a verdict on the Mac. */
 .remote-state--phone-offline, .remote-state--mac-silent { background: rgb(var(--warn-rgb) / 0.14); color: var(--warn); }
+/* A Screen-registered Mac waiting for the person's Face ID tap (2026-12-07): asks something of this person, not of the Mac. */
+/* Paused and resumable (2026-12-12): neutral, like a stopped session — not the warning or error chip. */
+.remote-state--reauth { background: var(--sunken); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .remote-host-tabs { display: flex; gap: 7px; margin: -6px 0 12px; padding-bottom: 4px; overflow-x: auto; scrollbar-width: none; }
 .remote-host-tabs::-webkit-scrollbar { display: none; }
+.remote-device-list-label { color: var(--ink-2); font-size: 0.8rem; margin: 0 0 8px; }
 .remote-host-tab { display: flex; flex: 0 0 auto; align-items: center; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface); }
 .remote-host-tab--active { border-color: rgb(var(--accent-rgb) / 0.55); background: rgb(var(--accent-rgb) / 0.1); }
 .remote-host-tab-select { display: flex; min-height: 44px; max-width: 62vw; align-items: center; gap: 7px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--ink-2); font-size: 12px; font-weight: 750; cursor: pointer; }
@@ -59,20 +46,25 @@ button { font: inherit; }
 .remote-host-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .remote-host-tab-state { flex: 0 0 auto; color: var(--warn); font-size: 10px; font-weight: 800; }
 .remote-host-tab-state--busy { color: var(--accent); }
+/* A locked Mac (Face ID due) is paused, not faulty: the neutral ink of `.remote-state--reauth`, never the warning colour. */
+.remote-host-tab-state--reauth { color: var(--ink-2); }
+/* Another Mac's Workroom waits for this person (src/remoteFleetActivity.ts). */
+.remote-host-tab-waiting { flex: 0 0 auto; padding: 2px 7px; border-radius: 999px; background: rgb(var(--warn-rgb) / .14); color: var(--warn); font-size: 10px; font-weight: 800; white-space: nowrap; }
 .remote-host-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: var(--warn); }
-.remote-host-dot--online { background: var(--accent); }
+.remote-host-dot--online { background: var(--ok); }
 .remote-host-dot--closed, .remote-host-dot--error { background: var(--danger); }
 .remote-host-dot--phone-offline, .remote-host-dot--mac-silent { background: var(--warn); }
+.remote-host-dot--reauth { background: var(--ink-3); }
 .remote-portal-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin: -4px 0 12px; }
 .remote-portal-nav a { display: flex; min-height: 44px; align-items: center; justify-content: center; gap: 6px; padding: 7px 5px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); color: var(--ink-2); font-size: 11px; font-weight: 750; text-align: center; text-decoration: none; }
 .remote-portal-nav a:focus-visible { outline: 3px solid rgb(var(--accent-rgb) / 0.24); outline-offset: 2px; }
-.remote-portal-nav svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--mint); }
+.remote-portal-nav svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--accent); }
 .remote-portal-scan { display: flex; min-height: 44px; align-items: center; justify-content: center; gap: 8px; margin: 0 0 12px; padding: 9px 12px; border: 1px dashed rgb(var(--accent-rgb) / 0.34); border-radius: 12px; background: rgb(var(--accent-rgb) / 0.06); color: var(--ink-2); font-size: 12px; font-weight: 750; text-decoration: none; }
-.remote-portal-scan svg { width: 16px; height: 16px; flex: 0 0 auto; color: var(--mint); }
+.remote-portal-scan svg { width: 16px; height: 16px; flex: 0 0 auto; color: var(--accent); }
 .remote-portal-scan:focus-visible { outline: 3px solid rgb(var(--accent-rgb) / 0.24); outline-offset: 2px; }
 .remote-resume-note { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 13px; background: var(--line); color: var(--ink-2); font-size: 11px; line-height: 1.55; }
 .remote-security-note { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; padding: 13px 14px; border: 1px solid rgb(var(--accent-rgb) / 0.18); border-radius: 16px; background: rgb(var(--accent-rgb) / 0.055); color: var(--ink-2); font-size: 12px; line-height: 1.55; }
-.remote-security-note svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--mint); }
+.remote-security-note svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--accent); }
 .remote-security-note p { margin: 0; }
 .remote-panel, .remote-project { border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow); }
 .remote-panel { padding: 26px 22px; border-radius: 22px; }
@@ -83,13 +75,42 @@ button { font: inherit; }
   .remote-panel { padding-top: 18px; }
 }
 .remote-centered { display: flex; min-height: 280px; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-.remote-centered > svg { width: 32px; height: 32px; margin-bottom: 14px; color: var(--mint); }
+.remote-centered > svg { width: 32px; height: 32px; margin-bottom: 14px; color: var(--accent); }
 .remote-membership-detail code { color: var(--ink-3); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; user-select: all; }
+/* On 워크룸 the connect guide comes before the (empty) session card (T6, 2026-11-30): keep the cards apart. */
+.remote-shell > [data-testid="remote-view-only"] { margin-bottom: 12px; }
 .remote-view-only-steps { max-width: 520px; margin: 12px 0 14px; padding-left: 20px; list-style: decimal; color: var(--ink-2); font-size: 13px; line-height: 1.65; text-align: left; }
+/* 「화면 제어로 등록된 <Mac> — 워크룸 열기」: one card per Screen-registered Mac, its notice under its own button. */
+.remote-screen-workroom-card { display: grid; gap: 8px; width: 100%; max-width: 520px; margin: 6px 0; justify-items: center; }
+.remote-screen-workroom-card p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.55; }
+/* The Workroom guide's folded extras (「워크룸 전용 QR로 연결」, 「이미 등록한 Mac이 있나요?」), real iPhone 2026-12-19: a bare
+   <details> drew WebKit's own ▶ in a larger white system font, flush against the 「Mac 목록 열기」 button above it. Same caret
+   and type as the project card's 「더 보기」 fold, with room to tap. */
+.remote-guide-fold { width: 100%; max-width: 520px; margin-top: 10px; }
+.remote-guide-fold > summary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 8px; font-size: 13.5px; font-weight: 700; color: var(--ink-2); cursor: pointer; list-style: none; }
+.remote-guide-fold > summary::-webkit-details-marker { display: none; }
+.remote-guide-fold > summary::before { content: '▸'; content: '▸' / ''; color: var(--ink-3); transition: transform .15s; }
+.remote-guide-fold[open] > summary { color: var(--ink); }
+.remote-guide-fold[open] > summary::before { transform: rotate(90deg); }
+.remote-guide-fold > :not(summary) { margin-top: 8px; }
+.remote-screen-peer { display: grid; gap: 6px; justify-items: center; width: 100%; }
+.remote-screen-peer p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.55; }
 .remote-panel h2 { margin: 0; color: var(--ink); font-size: 20px; line-height: 1.35; }
 .remote-panel p { max-width: 520px; margin: 10px 0 0; color: var(--ink-2); font-size: 13px; line-height: 1.65; }
 .remote-alert { margin-bottom: 14px; padding: 12px 14px; border: 1px solid rgb(var(--danger-rgb) / 0.28); border-radius: 14px; background: rgb(var(--danger-rgb) / 0.08); color: var(--danger); font-size: 13px; line-height: 1.5; }
 .remote-alert p { margin: 0; }
+/* uxp-pb (2026-12-01): one line — the cause, 「자세히」 and ✕ (44px each); everything else opens under 「자세히」. */
+.remote-alert { padding: 4px 4px 4px 12px; }
+.remote-alert-line { display: flex; align-items: center; gap: 2px; min-height: 44px; }
+/* Up to two lines (uxp-pb fix): an unmapped message's second half is often the part that matters. */
+.remote-alert .remote-alert-cause { flex: 1 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4; font-weight: 700; }
+.remote-alert-more { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; min-height: 44px; padding: 0 6px; border: 0; background: transparent; color: var(--danger); font-size: 13px; font-weight: 750; cursor: pointer; }
+.remote-alert-more svg { width: 16px; height: 16px; transition: transform .15s ease; }
+.remote-alert-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.remote-alert-close { display: grid; place-items: center; flex: 0 0 auto; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--danger); cursor: pointer; }
+.remote-alert-close svg { width: 18px; height: 18px; }
+.remote-alert :is(.remote-alert-more, .remote-alert-close):focus-visible { outline: 3px solid rgb(var(--danger-rgb) / 0.3); outline-offset: 1px; }
+.remote-alert-body { padding: 2px 8px 10px 0; }
 .remote-alert-paths { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; word-break: break-all; }
 .remote-alert-hint { margin: 6px 0 0; color: var(--ink-2); font-size: 13px; }
 .remote-alert-detail { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 9px; padding-top: 9px; border-top: 1px solid rgb(var(--danger-rgb) / 0.22); }
@@ -97,20 +118,40 @@ button { font: inherit; }
 .remote-alert-detail button { flex: 0 0 auto; min-height: 36px; padding: 0 12px; border: 1px solid rgb(var(--danger-rgb) / 0.34); border-radius: 10px; background: rgb(var(--danger-rgb) / 0.12); color: var(--danger); font-size: 12px; font-weight: 750; cursor: pointer; }
 .remote-alert-detail button:focus-visible { outline: 3px solid rgb(var(--danger-rgb) / 0.3); outline-offset: 2px; }
 .remote-phone-offline { margin-bottom: 14px; padding: 12px 14px; border: 1px solid rgb(var(--warn-rgb) / 0.32); border-radius: 14px; background: rgb(var(--warn-rgb) / 0.1); color: var(--ink); font-size: 13px; line-height: 1.5; }
-.remote-notice { margin-bottom: 14px; padding: 12px 14px; border: 1px solid rgb(var(--accent-rgb) / 0.25); border-radius: 14px; background: rgb(var(--accent-rgb) / 0.08); color: var(--accent); font-size: 13px; line-height: 1.5; }
-.remote-primary { display: inline-flex; min-height: 48px; align-items: center; justify-content: center; gap: 9px; margin-top: 22px; padding: 0 20px; border: 0; border-radius: 14px; background: var(--mint); color: var(--on-accent); font-size: 14px; font-weight: 850; cursor: pointer; }
+.remote-notice { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 14px; padding: 12px 14px; border: 1px solid rgb(var(--accent-rgb) / 0.25); border-radius: 14px; background: rgb(var(--accent-rgb) / 0.08); color: var(--accent); font-size: 13px; line-height: 1.5; }
+.remote-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* 44px to press, without making the notice taller: the negative margins give the height back. */
+.remote-notice-close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin: -12px -12px -12px 0; border: 0; border-radius: 12px; background: transparent; color: inherit; cursor: pointer; }
+.remote-notice-close svg { width: 16px; height: 16px; }
+.remote-primary { display: inline-flex; min-height: 48px; align-items: center; justify-content: center; gap: 9px; margin-top: 22px; padding: 0 20px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 850; cursor: pointer; }
 .remote-primary svg { width: 17px; height: 17px; }
 .remote-primary:disabled { cursor: wait; opacity: .45; }
+/* Face ID due on a Screen-registered Mac (iPhone 13, 2026-12-07): before the Workroom content ('inline'), and inside an open
+   full-screen session under its bar ('session', drawn by AiTerminalPanel's `sessionViewNotice`). Never a fixed layer: one over
+   the session view covered its 「← 워크룸」 and the Mac tabs, and sat outside the aria-modal dialog VoiceOver reads (review
+   2026-12-08). Drawn after the content, it had sat under that view and below the list's fold. */
+.remote-screen-reauth { min-height: 0; margin-bottom: 12px; border-color: var(--line-2); }
+.remote-screen-reauth p { margin: 0; color: var(--ink); font-size: 14px; line-height: 1.55; }
+.remote-screen-reauth .remote-primary { margin-top: 14px; }
+.remote-screen-reauth .remote-screen-reauth-notice { margin-top: 10px; color: var(--ink-2); font-size: 13px; }
+/* What waits for the lock (「지난 대화」 tapped while locked): one quiet line under the card's sentence. */
+.remote-screen-reauth .remote-screen-reauth-wanted { margin-top: 8px; color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.remote-screen-reauth--session, .remote-screen-reauth--settings, .remote-screen-reauth--schedule { margin: 0; padding: 14px 12px; border-radius: 14px; box-shadow: none; }
+.remote-screen-reauth--schedule { margin-top: 10px; }
 .remote-secondary { min-height: 44px; margin-top: 10px; padding: 0 16px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--sunken); color: var(--ink-2); font-size: 12px; font-weight: 750; cursor: pointer; }
 .remote-approval { text-align: center; }
-.remote-icon-circle { display: grid; width: 52px; height: 52px; place-items: center; margin: 0 auto 14px; border: 1px solid rgb(var(--accent-rgb) / 0.24); border-radius: 18px; background: rgb(var(--accent-rgb) / 0.08); color: var(--mint); }
+.remote-icon-circle { display: grid; width: 52px; height: 52px; place-items: center; margin: 0 auto 14px; border: 1px solid rgb(var(--accent-rgb) / 0.24); border-radius: 18px; background: rgb(var(--accent-rgb) / 0.08); color: var(--accent); }
 .remote-icon-circle svg { width: 24px; height: 24px; }
 .remote-sas { margin: 22px auto 14px; color: var(--accent); font: 800 clamp(36px, 12vw, 58px)/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; }
 .remote-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 14px; }
 .remote-toolbar div, .remote-toolbar button { display: flex; min-height: 44px; align-items: center; gap: 8px; }
-.remote-toolbar div { color: var(--accent); font-size: 12px; font-weight: 750; }
+/* The Mac's healthy liveness line and a running project are states, not the brand: --ok, as on the desktop (the teal accent
+   used to stand in for green; copper read as a warning — review 2026-11-09). */
+.remote-toolbar div { color: var(--ok); font-size: 12px; font-weight: 750; }
 /* The Mac's state is unknown from here (no network, or no relay): a warning about this side, never the green "checked". */
 .remote-toolbar div[data-reach="phone-offline"], .remote-toolbar div[data-reach="relay-unreachable"], .remote-toolbar div[data-reach="mac-silent"] { color: var(--warn); }
+/* Face ID due on a Screen-registered Mac: asks something of this person, not of the Mac (2026-12-08). */
+.remote-toolbar div[data-reach="reauth"] { color: var(--ink-2); }
 .remote-toolbar svg { width: 16px; height: 16px; }
 .remote-toolbar button { padding: 0 13px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--sunken); color: var(--ink-2); cursor: pointer; }
 .remote-task-console { margin: 0 0 14px; border: 1px solid rgb(var(--info-rgb) / 0.23); border-radius: 18px; background: var(--surface); overflow: hidden; }
@@ -132,7 +173,7 @@ button { font: inherit; }
 .remote-task-form-grid select, .remote-task-form-grid textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 11px; outline: none; background: var(--sunken); color: var(--ink); font: inherit; }
 .remote-task-form-grid textarea { min-height: 110px; resize: vertical; line-height: 1.5; }
 .remote-task-form-grid select:focus, .remote-task-form-grid textarea:focus { border-color: rgb(var(--info-rgb) / 0.55); box-shadow: 0 0 0 3px rgb(var(--info-rgb) / 0.09); }
-.remote-task-start { display: flex; width: 100%; min-height: 48px; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; border: 0; border-radius: 12px; background: var(--accent); color: var(--sunken); font-weight: 900; }
+.remote-task-start { display: flex; width: 100%; min-height: 48px; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-weight: 900; }
 .remote-task-start svg, .remote-task-list-heading svg, .remote-task-cancel svg { width: 15px; height: 15px; }
 .remote-task-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 16px 0 8px; }
 .remote-task-list-heading span, .remote-task-list-heading button { display: flex; min-height: 40px; align-items: center; gap: 7px; }
@@ -155,54 +196,6 @@ button { font: inherit; }
 /* The capability/update notices are direct children of the card (padding 0, rounded, overflow hidden): give them the
    body's inset, or they touch the border and lose their last line to the rounded corner. */
 .remote-task-console > .remote-task-empty { margin: 0; padding: 0 13px 14px; }
-.remote-conversation-console { border-color: rgb(var(--violet-rgb) / 0.25); background: var(--surface); }
-.remote-conversation-console .remote-task-console-heading svg { color: var(--violet); }
-.remote-conversation-layout { display: grid; grid-template-columns: minmax(150px, .34fr) minmax(0, 1fr); gap: 10px; }
-.remote-conversation-sidebar, .remote-conversation-main { min-width: 0; }
-.remote-conversation-list-jump { display: none; }
-.remote-conversation-list-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 7px; }
-.remote-conversation-list-tabs button { min-height: 34px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface); color: var(--ink-3); font-size: 10px; font-weight: 850; }
-.remote-conversation-list-tabs button.is-selected { border-color: rgb(var(--violet-rgb) / 0.55); background: rgb(var(--violet-rgb) / 0.16); color: var(--ink-2); }
-.remote-conversation-new { width: 100%; min-height: 42px; border: 1px solid rgb(var(--violet-rgb) / 0.3); border-radius: 11px; background: rgb(var(--violet-rgb) / 0.12); color: var(--ink-2); font-size: 12px; font-weight: 850; }
-.remote-conversation-search { display: block; margin-top: 7px; }
-.remote-conversation-search input { width: 100%; min-height: 44px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 11px; outline: none; background: var(--sunken); color: var(--ink); font: inherit; font-size: 11px; }
-.remote-conversation-search input:focus { border-color: rgb(var(--accent-rgb) / 0.5); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.08); }
-.remote-conversation-list { display: grid; gap: 6px; margin-top: 7px; }
-.remote-conversation-list > button { display: flex; min-height: 50px; flex-direction: column; align-items: flex-start; justify-content: center; padding: 8px 9px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); color: var(--ink); text-align: left; }
-.remote-conversation-list > button.is-selected { border-color: rgb(var(--violet-rgb) / 0.55); background: rgb(var(--violet-rgb) / 0.13); }
-.remote-conversation-list strong { max-width: 100%; overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.remote-conversation-list span { margin-top: 3px; color: var(--ink-3); font-size: 9px; }
-.remote-conversation-settings { margin-bottom: 9px; }
-.remote-conversation-history { display: flex; min-height: 90px; max-height: 360px; flex-direction: column; gap: 7px; overflow-y: auto; }
-.remote-conversation-history-boundary { align-self: stretch; padding: 7px 9px; border: 1px solid rgb(var(--warn-rgb) / 0.18); border-radius: 10px; background: rgb(var(--warn-rgb) / 0.06); color: var(--warn); font-size: 9px; line-height: 1.5; }
-.remote-conversation-unknown-boundary { align-self: stretch; display: grid; gap: 4px; padding: 10px 11px; border: 1px solid rgb(var(--warn-rgb) / 0.28); border-radius: 11px; background: rgb(var(--warn-rgb) / 0.08); color: var(--warn); font-size: 11px; line-height: 1.5; }
-.remote-conversation-unknown-boundary span { color: rgb(var(--warn-rgb) / 0.76); }
-.remote-conversation-message { max-width: 92%; padding: 9px 10px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); }
-.remote-conversation-message--user { align-self: flex-end; border-color: rgb(var(--accent-rgb) / 0.23); background: rgb(var(--accent-rgb) / 0.07); }
-.remote-conversation-message--pending { border-style: dashed; opacity: .88; }
-.remote-conversation-message > span { display: block; margin-bottom: 4px; color: var(--ink-3); font-size: 9px; font-weight: 850; }
-.remote-conversation-message--user > span { color: var(--accent); }
-.remote-conversation-message p { margin: 0; color: var(--ink); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
-.remote-conversation-event { align-self: center; max-width: 92%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-3); font-size: 10px; line-height: 1.45; text-align: center; }
-.remote-conversation-event--progress { border-color: rgb(var(--accent-rgb) / 0.18); background: rgb(var(--accent-rgb) / 0.06); color: var(--accent); }
-.remote-conversation-event--artifact { align-self: stretch; max-width: 100%; border-color: rgb(var(--violet-rgb) / 0.2); border-radius: 11px; background: rgb(var(--violet-rgb) / 0.07); color: var(--ink-2); text-align: left; }
-.remote-conversation-event--artifact strong { display: block; margin-bottom: 3px; color: var(--violet); font-size: 9px; letter-spacing: .04em; text-transform: uppercase; }
-.remote-conversation-event--artifact-diff { border-color: rgb(var(--info-rgb) / 0.25); background: rgb(var(--info-rgb) / 0.08); }
-.remote-conversation-event--artifact-diff strong { color: var(--info); }
-.remote-conversation-event--artifact-test { border-color: rgb(var(--ok-rgb) / 0.25); background: rgb(var(--ok-rgb) / 0.08); }
-.remote-conversation-event--artifact-test strong { color: var(--ok); }
-.remote-conversation-event--artifact-commit { border-color: rgb(var(--warn-rgb) / 0.25); background: rgb(var(--warn-rgb) / 0.08); }
-.remote-conversation-event--artifact-commit strong { color: var(--warn); }
-.remote-conversation-event--artifact-memory { border-color: rgb(var(--violet-rgb) / 0.25); background: rgb(var(--violet-rgb) / 0.08); }
-.remote-conversation-event--artifact-memory strong { color: var(--violet); }
-.remote-conversation-prompt { display: grid; gap: 6px; margin-top: 10px; color: var(--ink-3); font-size: 11px; font-weight: 800; }
-.remote-conversation-prompt textarea { width: 100%; min-height: 92px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 11px; outline: none; resize: vertical; background: var(--sunken); color: var(--ink); font: inherit; line-height: 1.5; }
-.remote-conversation-prompt textarea:focus { border-color: rgb(var(--violet-rgb) / 0.62); box-shadow: 0 0 0 3px rgb(var(--violet-rgb) / 0.1); }
-.remote-conversation-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-.remote-conversation-actions .remote-task-start { width: auto; min-width: 150px; flex: 1; }
-.remote-conversation-actions > button:not(.remote-task-start):not(.remote-task-cancel) { display: flex; min-height: 48px; align-items: center; justify-content: center; gap: 6px; margin-top: 10px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 11px; background: var(--sunken); color: var(--violet); font-size: 11px; font-weight: 800; }
-.remote-conversation-actions .remote-task-cancel { min-height: 48px; margin-top: 10px; border: 1px solid rgb(var(--danger-rgb) / 0.2); border-radius: 11px; }
-.remote-conversation-actions svg { width: 14px; height: 14px; }
 .remote-project-create { margin: 0 0 14px; }
 .remote-create-toggle { min-height: 46px; width: 100%; border: 1px solid rgb(var(--accent-rgb) / 0.3); border-radius: 13px; background: rgb(var(--accent-rgb) / 0.08); color: var(--accent); font-weight: 850; cursor: pointer; }
 .remote-create-toggle:disabled { cursor: wait; opacity: .45; }
@@ -211,7 +204,7 @@ button { font: inherit; }
 .remote-create-form label { color: var(--ink-2); font-size: 11px; font-weight: 800; }
 .remote-create-form input, .remote-create-form select { min-height: 44px; width: 100%; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 11px; outline: none; background: var(--sunken); color: var(--ink); font: inherit; }
 .remote-create-form input:focus, .remote-create-form select:focus { border-color: rgb(var(--accent-rgb) / 0.62); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.09); }
-.remote-create-form button { min-height: 46px; margin-top: 3px; border: 0; border-radius: 11px; background: var(--mint); color: var(--sunken); font-weight: 850; cursor: pointer; }
+.remote-create-form button { min-height: 46px; margin-top: 3px; border: 0; border-radius: 11px; background: var(--accent); color: var(--on-accent); font-weight: 850; cursor: pointer; }
 .remote-create-form button:disabled { cursor: not-allowed; opacity: .35; }
 .remote-create-form .remote-create-empty { color: var(--warn); }
 .remote-project-filter { margin: 0 0 14px; }
@@ -236,7 +229,7 @@ button { font: inherit; }
 .remote-project-alias { margin: 4px 0 0; overflow-wrap: anywhere; color: var(--violet); font-size: 11px; font-weight: 700; }
 .remote-project-root { margin: 3px 0 0; overflow-wrap: anywhere; color: var(--accent); font-size: 11px; font-weight: 700; }
 .remote-project-status { margin: 7px 0 16px; color: var(--ink-2); font-size: 13px; font-weight: 750; }
-.remote-project-status--running { color: var(--accent); }
+.remote-project-status--running { color: var(--ok); }
 .remote-action-heading { margin: 14px 0 7px; color: var(--ink-3); font-size: 10px; font-weight: 850; letter-spacing: .04em; }
 .remote-action-help { margin: -1px 0 8px; color: var(--ink-3); font-size: 11px; line-height: 1.55; }
 .remote-actions { display: grid; gap: 8px; }
@@ -246,9 +239,9 @@ button { font: inherit; }
 .remote-actions--reopen { grid-template-columns: minmax(0, 1fr); }
 .remote-actions--orca { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .remote-actions--git { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.remote-actions button { min-height: 46px; border: 0; border-radius: 12px; background: var(--mint); color: var(--sunken); font-size: 13px; font-weight: 850; cursor: pointer; }
+.remote-actions button { min-height: 46px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 850; cursor: pointer; }
 .remote-actions--project button { border: 1px solid var(--line-2); background: var(--sunken); color: var(--ink); }
-.remote-actions--first-conversation button { border: 1px solid rgb(var(--ok-rgb) / 0.34); background: rgb(var(--ok-rgb) / 0.13); color: var(--accent); }
+.remote-actions--first-conversation button { border: 1px solid rgb(var(--ok-rgb) / 0.34); background: rgb(var(--ok-rgb) / 0.13); color: var(--ok); }
 .remote-actions--reopen button { border: 1px solid rgb(var(--violet-rgb) / 0.3); background: rgb(var(--violet-rgb) / 0.1); color: var(--violet); }
 .remote-actions--orca button { border: 1px solid var(--line-2); background: var(--sunken); color: var(--ink); }
 .remote-actions--git button { border: 1px solid rgb(var(--accent-rgb) / 0.24); background: rgb(var(--accent-rgb) / 0.08); color: var(--accent); }
@@ -266,12 +259,38 @@ button { font: inherit; }
   .remote-state { padding: 6px 7px; font-size: 10px; }
 }
 @media (max-width: 430px) { .remote-portal-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 619px) { .remote-conversation-layout { grid-template-columns: minmax(0, 1fr); } .remote-conversation-main { order: -1; } .remote-conversation-list-jump { display: flex; min-height: 44px; align-items: center; justify-content: center; margin-bottom: 8px; border: 1px solid rgb(var(--violet-rgb) / 0.28); border-radius: 10px; background: rgb(var(--violet-rgb) / 0.08); color: var(--ink-2); font-size: 11px; font-weight: 850; } .remote-conversation-history { max-height: 46dvh; } }
 @media (min-width: 620px) { .remote-shell { padding-inline: 24px; } .remote-projects { grid-template-columns: repeat(2, minmax(0, 1fr)); } .remote-worktree-group { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); } .remote-worktree-group-title { grid-column: 1 / -1; } }
 @media (prefers-reduced-motion: reduce) { .remote-spin { animation: none; } }
 /* 어느 번들인지 한눈에 — 포털은 Mac 앱과 별개로 Vercel에 배포되므로
    "배포가 안 됐다"와 "휴대폰이 옛 번들을 캐시했다"가 구분되지 않았다.
    짧은 커밋 해시가 저장소와 대조할 수 있게 해 주는 값이다. */
+/* Home's one status line (phone audit 2026-11-08): where things stand, then its one next step. */
+.workspace-home-status { display:flex; align-items:center; gap:8px; margin:0; color:var(--ink); font-size:15px; font-weight:750; line-height:1.4; overflow-wrap:anywhere; }
+.workspace-home-status-dot { flex:0 0 auto; width:9px; height:9px; border-radius:999px; background:var(--ink-3); }
+.workspace-home-status[data-tone="ok"] .workspace-home-status-dot { background:var(--ok); }
+.workspace-home-status[data-tone="busy"] .workspace-home-status-dot { background:var(--accent); }
+.workspace-home-status[data-tone="warn"] .workspace-home-status-dot { background:var(--warn); }
+.workspace-home-status[data-tone="paused"] .workspace-home-status-dot { background:var(--ink-3); }
+.workspace-home-connection :is(.remote-portal-scan, .workspace-home-next) { margin-top:8px; }
+.workspace-home-connection .workspace-home-note { margin:8px 0 0; color:var(--ink-2); font-size:13px; line-height:1.5; }
+.remote-panel .workspace-home-recent-title { margin:16px 0 0; font-size:15px; }
+/* Every tab's bottom (phone audit 2026-11-08): reload, 「기기 연결 설정」 and the build stamp, below the tab's own content. */
+.workspace-footer { margin-top: 18px; }
+/* One folded 「설정」 at the bottom of every tab (2026-11-09): language, theme, reload, 「기기 연결 설정」 and the build stamp. */
+.workspace-settings { border-top: 1px solid var(--line); padding-top: 4px; color: var(--ink-2); }
+.workspace-settings > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; font-weight: 750; cursor: pointer; list-style: none; }
+.workspace-settings > summary::-webkit-details-marker { display: none; }
+.workspace-settings > summary svg { width: 17px; height: 17px; color: var(--ink-3); }
+.workspace-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 8px; font-size: 12px; }
+/* 「앱을 열면 보던 세션으로」 (2026-12-07): the whole row is the 44px target; the hint wraps under the label. */
+.workspace-settings-check { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 8px; font-size: 12px; cursor: pointer; }
+.workspace-settings-check input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.workspace-settings-check > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.workspace-settings-check-label { color: var(--ink); font-weight: 700; }
+.workspace-settings-check small { color: var(--ink-3); font-size: 11.5px; line-height: 1.45; }
+/* At the page's bottom the theme menu opens upward, clear of the fixed tab bar. */
+.workspace-settings .workspace-theme > div { top: auto; bottom: 50px; }
+.workspace-settings .remote-connection-settings { margin-top: 12px; }
 .remote-build-stamp { margin: 10px 0 0; color: var(--ink-3); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; text-align: center; letter-spacing: .02em; }
 
 /* Shared navigation stays mounted: changing tabs never ends a CLI session. */
@@ -306,13 +325,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .remote-shell input, .remote-shell select, .remote-shell textarea,
 .ai-terminal-session-view input, .ai-terminal-session-view select, .ai-terminal-session-view textarea,
 .ai-terminal-new-task-sheet input, .ai-terminal-new-task-sheet select, .ai-terminal-new-task-sheet textarea { font-size:16px; }
+/* The language select draws 12px from its inline style; iOS zooms on focus below 16px. */
+@media (max-width:640px), (pointer:coarse) { .workspace-settings .app-language-picker select { font-size:16px !important; } }
 .ai-terminal-session-view button, .ai-terminal-new-task-sheet button { touch-action:manipulation; }
 @media (max-width:430px) { .remote-shell { padding-inline:12px; } .remote-header { gap:8px; } .remote-heading h1 { font-size:16px; } }
 
 /* The connection owner stays mounted while the workspace changes views. */
 .remote-shell { padding-bottom: calc(100px + env(safe-area-inset-bottom) + var(--voice-dock-offset, 0px)); }
 .remote-header { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.workspace-navigation { position: fixed; z-index: 40; bottom: 0; left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); width: min(760px,100%); padding: 8px max(8px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left, 0px)); border-top: 1px solid var(--line-2); background: var(--surface); }
+.workspace-navigation { position: fixed; z-index: 40; bottom: 0; left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); width: min(760px,100%); padding: 8px max(8px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left, 0px)); border-top: 1px solid var(--line-2); background: var(--surface); }
 .workspace-navigation button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; min-height:52px; border:0; border-radius:12px; background:transparent; color:var(--ink-3); font-size:12px; cursor:pointer; }
 .workspace-navigation button[aria-current="page"] { color:var(--accent); background:var(--accent-soft); font-weight:750; }
 .workspace-navigation svg { width:21px; height:21px; }
@@ -320,11 +341,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .workspace-theme summary { display:grid; place-items:center; width:44px; height:44px; border:1px solid var(--line-2); border-radius:12px; cursor:pointer; list-style:none; }
 .workspace-theme summary::-webkit-details-marker { display:none; }
 .workspace-theme summary svg { width:20px; }
-.workspace-theme > div { position:absolute; right:0; top:50px; width:180px; padding:6px; z-index:60; border:1px solid var(--line-2); border-radius:14px; background:var(--surface); box-shadow:0 8px 24px #0002; }
+.workspace-theme > div { position:absolute; right:0; top:50px; width:180px; padding:6px; z-index:60; border:1px solid var(--line-2); border-radius:14px; background:var(--surface); box-shadow:var(--shadow); }
 .workspace-theme button { display:block; width:100%; min-height:44px; text-align:left; padding:8px 12px; border:0; background:none; color:var(--ink); border-radius:8px; }
 .workspace-theme button[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent); font-weight:bold; }
 .workspace-connection-details { margin:12px 0; font-size:12px; color:var(--ink-3); }
-.workspace-connection-details summary { min-height:44px; display:flex; align-items:center; cursor:pointer; }
+.workspace-connection-details summary { min-height:44px; display:flex; align-items:center; gap:8px; font-size:14px; color:var(--ink-2); cursor:pointer; list-style:none; }
+.workspace-connection-details summary::-webkit-details-marker { display:none; }
+.workspace-connection-details summary svg { width:17px; height:17px; flex-shrink:0; }
+.workspace-connection-details .workspace-connection-chevron { margin-left:auto; transition:transform .15s ease; }
+.workspace-connection-details[open] .workspace-connection-chevron { transform:rotate(180deg); }
 .workspace-quick-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .workspace-recent-project { display:flex; align-items:center; gap:10px; width:100%; min-height:52px; margin-top:10px; padding:12px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface); color:var(--ink); text-align:left; }
 .workspace-recent-project svg { width:18px; flex-shrink:0; }
@@ -332,9 +357,253 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
    and the whole page scrolled sideways (645px on a 390px phone, audit 2026-10-16). The name wraps; the action stays. */
 .workspace-recent-project-name { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
 .workspace-recent-project-action { flex:0 0 auto; margin-left:auto; white-space:nowrap; color:var(--accent); font-size:12px; }
+/* 「사용량」 tab (src/RemoteUsageTab.tsx, PLAN §11 M1 — after Orca mobile): one card per registered account, a five-hour and a
+   seven-day bar each. The bar's length is what was used, its colour what is left. Names wrap; figures stay on one line,
+   so a 320px phone never scrolls sideways. */
+.workspace-usage { display:grid; gap:14px; }
+.workspace-usage-head { display:flex; align-items:flex-start; gap:10px; }
+.workspace-usage-head > div { flex:1; min-width:0; display:grid; gap:6px; }
+.workspace-usage-head small { color:var(--ink-3); font-size:12px; line-height:1.45; }
+.workspace-usage-host { display:inline-flex; align-items:center; gap:8px; width:fit-content; max-width:100%; margin:0; padding:8px 14px; border-radius:999px; background:var(--sunken); color:var(--ink); font-size:15px; overflow-wrap:anywhere; }
+.workspace-usage-host > span { width:9px; height:9px; flex:0 0 auto; border-radius:50%; background:var(--ink-3); }
+.workspace-usage-host[data-online="true"] > span { background:var(--ok); }
+.remote-panel .workspace-usage-status { margin:0; color:var(--ink-3); font-size:13px; line-height:1.5; }
+.workspace-usage-provider { display:grid; gap:10px; }
+.workspace-usage-provider-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.workspace-usage-provider-head h3 { margin:0; color:var(--ink); font-size:18px; }
+.workspace-usage-provider-head small { color:var(--ink-3); font-size:12px; white-space:nowrap; }
+.workspace-usage-account { display:grid; gap:10px; padding:14px; border:1px solid var(--line-2); border-radius:16px; background:var(--surface); }
+.workspace-usage-account-head { display:flex; align-items:center; gap:8px; min-width:0; }
+.workspace-usage-account-head strong { flex:1; min-width:0; color:var(--ink); font-size:16px; overflow-wrap:anywhere; }
+.workspace-usage-badge { flex:0 0 auto; padding:4px 10px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:12px; font-weight:700; white-space:nowrap; }
+.workspace-usage-bar-row { display:grid; grid-template-columns:44px minmax(0,1fr) 48px; align-items:center; column-gap:10px; row-gap:2px; }
+.workspace-usage-bar-name { color:var(--ink-2); font-size:13px; white-space:nowrap; }
+.workspace-usage-bar { position:relative; height:8px; border-radius:999px; background:var(--sunken); overflow:hidden; }
+.workspace-usage-bar > span { position:absolute; inset:0 auto 0 0; border-radius:999px; background:var(--ok); }
+.workspace-usage-bar[data-tone="warn"] > span { background:var(--warn); }
+.workspace-usage-bar[data-tone="danger"] > span { background:var(--danger); }
+.workspace-usage-bar-value { color:var(--ink); font-size:14px; font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap; }
+.workspace-usage-bar-reset { grid-column:2 / 4; color:var(--ink-3); font-size:12px; }
+.remote-panel .workspace-usage-note { margin:0; color:var(--ink-3); font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+/* 현황's two segments and 자동화 (src/RemoteAutomationView.tsx, PLAN §11 M3 — after Orca mobile's 자동화): one row per
+   automation — title, cadence · who, next run · count — with its state on the right. Read only, so no switch. */
+.workspace-status-segments { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin:0 0 14px; padding:4px; border-radius:999px; background:var(--sunken); }
+.workspace-status-segments button { min-height:40px; border:0; border-radius:999px; background:transparent; color:var(--ink-2); font:inherit; font-size:14px; font-weight:700; cursor:pointer; }
+.workspace-status-segments button[aria-selected="true"] { background:var(--surface); color:var(--ink); box-shadow:0 1px 3px var(--line-2); }
+.workspace-status-segments button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.workspace-automation { display:grid; gap:12px; }
+.workspace-automation-tools { display:inline-flex; align-items:center; gap:8px; }
+.workspace-automation-tools small { color:var(--ink-3); font-size:12px; white-space:nowrap; }
+.workspace-automation-list { display:grid; gap:10px; margin:0; padding:0; list-style:none; }
+.workspace-automation-row { display:flex; align-items:flex-start; gap:10px; padding:14px; border:1px solid var(--line-2); border-radius:16px; background:var(--surface); }
+.workspace-automation-main { display:grid; flex:1; min-width:0; gap:3px; }
+.workspace-automation-main strong { color:var(--ink); font-size:16px; overflow-wrap:anywhere; }
+.workspace-automation-main span { color:var(--ink-2); font-size:13px; overflow-wrap:anywhere; }
+.workspace-automation-main small { color:var(--ink-3); font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+.workspace-stats { display:grid; gap:12px; }
+.workspace-stats-days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; margin:0; padding:12px; list-style:none; border:1px solid var(--line-2); border-radius:16px; background:var(--surface); }
+.workspace-stats-days li { display:grid; justify-items:center; gap:4px; min-width:0; }
+.workspace-stats-count { font-size:12px; font-variant-numeric:tabular-nums; color:var(--ink-2); }
+.workspace-stats-bar { display:flex; align-items:flex-end; width:100%; max-width:28px; height:88px; border-radius:6px; background:var(--sunken); overflow:hidden; }
+.workspace-stats-bar i { display:block; width:100%; border-radius:6px; background:var(--accent); }
+.workspace-stats-label { font-size:12px; color:var(--ink-3); }
+.workspace-stats-agents { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; margin:0; padding:0; list-style:none; }
+.workspace-stats-agents li { display:flex; justify-content:space-between; gap:8px; padding:10px 12px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface); color:var(--ink); font-size:14px; }
+.workspace-automation-side { display:grid; flex:none; justify-items:end; gap:8px; }
+.workspace-automation-side .remote-secondary { min-height:36px; padding:6px 12px; font-size:13px; }
+.workspace-automation-state { flex:none; padding:4px 10px; border-radius:999px; background:var(--ok-soft); color:var(--ok); font-size:12px; font-weight:700; white-space:nowrap; }
+.workspace-automation-state[data-state="paused"] { background:var(--sunken); color:var(--ink-3); }
+.workspace-automation-state[data-state="needs-human"] { background:var(--warn-soft); color:var(--warn); }
 /* 「주간 잔여」 at the end of Home (src/RemoteWeeklyUsageCard.tsx): the selected Mac's weekly allowance per CLI, read only.
    Names wrap and figures stay on one line, so a 320px phone never scrolls sideways. */
 .workspace-weekly { margin-top:16px; padding-top:14px; border-top:1px solid var(--line-2); }
+.workspace-workroom-feed { margin:16px 0; padding:14px; border:1px solid var(--line-2); border-radius:16px; background:var(--surface); }
+.workspace-workroom-feed__head { display:flex; align-items:center; gap:8px; }
+.workspace-workroom-feed__head > div { flex:1; min-width:0; }
+.workspace-workroom-feed__head h2 { margin:0; font-size:15px; color:var(--ink); }
+.workspace-workroom-feed__head h2 span { color:var(--ink-3); font-variant-numeric:tabular-nums; }
+.workspace-workroom-feed__head small { color:var(--ink-3); overflow-wrap:anywhere; }
+.workspace-workroom-feed__refresh { display:grid; place-items:center; width:44px; height:44px; flex:0 0 auto; border:1px solid var(--line-2); border-radius:12px; background:var(--sunken); color:var(--ink-2); }
+.workspace-workroom-feed__refresh svg { width:16px; height:16px; }
+.workspace-workroom-feed__refresh:disabled { opacity:.55; }
+.workspace-schedule-entry, .workspace-schedule-manager { display:grid; gap:10px; }
+.workspace-schedule-manager { margin-top:10px; }
+.workspace-schedule-entry > button { justify-self:start; }
+.workspace-schedule-form, .workspace-schedule-form label, .workspace-schedule-controls label { display:grid; gap:6px; min-width:0; }
+.workspace-schedule-form { padding:10px; border:1px solid var(--line-2); border-radius:12px; }
+.workspace-schedule-form input:not([type="checkbox"]), .workspace-schedule-form textarea, .workspace-schedule-controls select {
+  box-sizing:border-box; width:100%; min-width:0; max-width:100%; min-height:44px; padding:6px 8px;
+  border:1px solid var(--line-2); border-radius:8px; background:var(--sunken); color:var(--ink); font-size:16px;
+}
+.workspace-schedule-controls { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; }
+.workspace-schedule-controls label { flex:1 1 180px; }
+.workspace-schedule-form .workspace-schedule-consent { display:flex; min-height:44px; align-items:flex-start; gap:8px; }
+.workspace-schedule-manager .workspace-automation-row { overflow-wrap:anywhere; }
+.remote-panel .workspace-workroom-feed__note, .remote-panel .workspace-workroom-feed__status { margin:8px 0; color:var(--ink-3); font-size:12px; line-height:1.45; }
+.workspace-workroom-feed__row { display:flex; align-items:center; gap:10px; width:100%; min-height:56px; padding:8px 4px; border:0; border-top:1px solid var(--line-2); background:transparent; color:var(--ink); text-align:left; }
+.workspace-workroom-feed__row > span:nth-child(2) { display:grid; gap:3px; flex:1; min-width:0; }
+/* One line per name (a long first-row name ends in … instead of pushing the state down); the full name is the row's label. */
+.workspace-workroom-feed__row strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.workspace-workroom-feed__row small { color:var(--ink-3); }
+.workspace-workroom-feed__dot { width:8px; height:8px; flex:0 0 auto; border-radius:50%; background:var(--ok); }
+.workspace-workroom-feed__row:disabled { opacity:.65; }
+/* terminal-activity-v1: the same shapes as the desktop rail — only 「응답 필요」 is loud. */
+.workspace-workroom-feed__dot[data-tone="needs-answer"] { background:var(--warn); box-shadow:0 0 0 3px rgb(var(--warn-rgb) / .18); }
+.workspace-workroom-feed__dot[data-tone="working"] { background:var(--accent); }
+.workspace-workroom-feed__dot[data-tone="stopped"] { background:var(--ink-2); }
+.workspace-workroom-feed__dot[data-tone="waiting"], .workspace-workroom-feed__dot[data-tone="starting"] { border:1.5px solid var(--ink-3); background:transparent; }
+.workspace-workroom-feed__row[data-tone="needs-answer"] small { color:var(--warn); font-weight:600; }
+.workspace-workroom-feed__all { min-height:44px; width:100%; border:0; border-top:1px solid var(--line-2); background:transparent; color:var(--accent); text-align:left; }
+.workspace-workroom-feed__screen { margin-top:8px; padding-top:10px; border-top:1px solid var(--line-2); }
+.remote-panel .workspace-workroom-feed__screen p { margin:0; color:var(--ink-2); font-size:13px; }
+.workspace-workroom-feed__screen .workspace-workroom-feed__all { border:0; }
+.workspace-workroom-feed__screen small { display:block; color:var(--ink-3); }
+/* 「다른 Mac에서 기다리는 작업」 (src/RemoteFleetWaiting.tsx): the feed's shapes, also outside a remote-panel (Workroom tab). */
+.workspace-fleet-waiting { border-color:rgb(var(--warn-rgb) / .35); }
+.workspace-fleet-waiting .workspace-workroom-feed__note, .workspace-fleet-waiting .workspace-workroom-feed__status { margin:8px 0; color:var(--ink-3); font-size:12px; line-height:1.45; }
+.workspace-workroom-feed :is(button):focus-visible { outline:3px solid rgb(var(--accent-rgb) / .24); outline-offset:2px; }
+.workspace-external-feed { margin:16px 0; padding:14px; border:1px solid var(--line-2); border-radius:16px; background:var(--surface); }
+.workspace-external-feed h3 { margin:0; color:var(--ink); font-size:15px; }
+.remote-panel .workspace-external-feed p, .workspace-external-feed small { color:var(--ink-3); font-size:12px; line-height:1.45; }
+.workspace-external-feed label { display:block; margin:10px 0 4px; color:var(--ink-2); font-size:13px; }
+.workspace-external-feed select { width:100%; min-height:44px; padding:8px; border:1px solid var(--line-2); border-radius:10px; background:var(--sunken); color:var(--ink); font-size:16px; }
+.workspace-external-feed__read { display:block; width:100%; min-height:44px; margin:8px 0; border:1px solid var(--line-2); border-radius:10px; background:var(--sunken); color:var(--accent); font-weight:600; }
+.workspace-external-feed__read:disabled { opacity:.55; }
+.workspace-external-feed > small { display:block; margin-top:8px; }
+.workspace-external-feed__row { display:flex; align-items:center; gap:8px; padding:10px 0; border-top:1px solid var(--line-2); }
+.workspace-external-feed__row > span { display:grid; flex:1; min-width:0; gap:4px; }
+.workspace-external-feed__row strong { color:var(--ink); overflow-wrap:anywhere; }
+.workspace-external-feed__row button { min-height:44px; padding:0 8px; border:1px solid var(--line-2); border-radius:10px; background:var(--sunken); color:var(--accent); }
+.workspace-external-feed :is(button,select):focus-visible { outline:3px solid rgb(var(--accent-rgb) / .24); outline-offset:2px; }
+/* 「에이전트」 (2026-11-21): one list of every AI on the Mac, Workrooms and other apps alike, laid out like Orca Mobile's Agents
+   screen — a large title, 작업 중 / 완료 headers with counts, and grouped rounded cards whose rows carry the project · agent, the
+   age on the right, two lines of the conversation and the agent's mark with its branch (src/RemoteAgentsList.tsx). */
+.workspace-agents { margin:16px 0 20px; }
+.workspace-agents__head { display:flex; align-items:center; gap:8px; }
+.workspace-agents__head > div { flex:1; min-width:0; }
+.workspace-agents__head h2 { margin:0; color:var(--ink); font-size:26px; font-weight:800; letter-spacing:-.01em; }
+.workspace-agents__head small { color:var(--ink-3); font-size:12px; overflow-wrap:anywhere; }
+.workspace-agents__refresh { display:grid; place-items:center; width:44px; height:44px; flex:0 0 auto; border:0; border-radius:12px; background:transparent; color:var(--ink-2); }
+.workspace-agents__refresh svg { width:20px; height:20px; }
+.workspace-agents__refresh:disabled { opacity:.45; }
+/* 「안 읽음만」 (2026-12-07): a 44px toggle beside refresh; pressed reads in the accent. It only hides rows. */
+.workspace-agents__unread { flex:0 0 auto; min-height:44px; padding:0 12px; border:1px solid var(--line); border-radius:999px; background:transparent; color:var(--ink-2); font-size:13px; font-weight:650; white-space:nowrap; }
+.workspace-agents__unread[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+/* The one count line under 「활동 중 N」: a line, not sub-headings (rows keep a held order while touched). */
+.remote-panel .workspace-agents__counts { margin:-4px 2px 8px; color:var(--ink-2); font-size:12px; line-height:1.45; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.remote-panel .workspace-agents__unread-note { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.workspace-agents__group-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:18px 2px 8px; }
+.workspace-agents__group-head h3 { margin:0; color:var(--ink); font-size:18px; font-weight:800; }
+.workspace-agents__group-head h3 span { margin-left:4px; color:var(--ink-3); font-weight:600; font-variant-numeric:tabular-nums; }
+.workspace-agents__clear { min-height:44px; padding:0 4px; border:0; background:transparent; color:var(--accent); font-size:16px; font-weight:600; }
+.workspace-agents__group { margin:0; padding:0; list-style:none; border-radius:18px; background:var(--sunken); overflow:hidden; }
+.remote-panel .workspace-agents__status { margin:8px 0; color:var(--ink-3); font-size:12px; line-height:1.45; }
+.workspace-agents__row { display:flex; align-items:flex-start; gap:12px; width:100%; min-height:64px; padding:14px 16px 14px 14px; border:0; background:transparent; color:var(--ink); text-align:left; }
+/* The divider starts after the state mark, as in an inset grouped list. */
+.workspace-agents__group li { position:relative; }
+.workspace-agents__group li + li::before { content:""; position:absolute; top:0; left:46px; right:0; height:1px; background:var(--line-2); pointer-events:none; }
+.workspace-agents__row:disabled { opacity:.6; }
+.workspace-agents__row:active:not(:disabled) { background:var(--hover); }
+.workspace-agents__icon { display:grid; place-items:center; width:20px; height:22px; flex:0 0 auto; }
+.workspace-agents__state { width:18px; height:18px; color:var(--accent-amber); }
+.workspace-agents__spin { animation:workspace-agents-spin 1s linear infinite; }
+@keyframes workspace-agents-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .workspace-agents__spin { animation:none; } }
+.workspace-agents__dot { width:10px; height:10px; border-radius:50%; background:var(--text-faint); }
+.workspace-agents__dot[data-kind="workroom"] { background:var(--ok); }
+.workspace-agents__body { display:grid; gap:4px; flex:1; min-width:0; }
+.workspace-agents__top { display:flex; align-items:baseline; gap:10px; min-width:0; }
+.workspace-agents__top strong { flex:1; min-width:0; overflow:hidden; color:var(--ink); font-size:16px; font-weight:650; text-overflow:ellipsis; white-space:nowrap; }
+.workspace-agents__top time { flex:0 0 auto; color:var(--ink-3); font-size:13px; font-variant-numeric:tabular-nums; }
+.workspace-agents__title { color:var(--ink-2); font-size:14px; line-height:1.42; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+.workspace-agents__recent { margin-right:6px; font-size:12px; color:var(--ink-3); }
+.workspace-agents__title em { margin-right:6px; padding:1px 6px; border-radius:999px; background:var(--warn-soft); color:var(--warn); font-size:11px; font-style:normal; font-weight:750; }
+/* Workroom states laid over the list (terminal-activity-v1, src/remoteAgentsActivity.ts): the feed's tones, tokens only. */
+.workspace-agents__title em[data-tone="working"], .workspace-agents__title em[data-tone="starting"], .workspace-agents__title em[data-tone="unknown"] { background:var(--accent-soft); color:var(--accent); }
+.workspace-agents__title em[data-tone="finished"] { background:var(--ok-soft); color:var(--ok); }
+.workspace-agents__title em[data-tone="stopped"] { background:var(--sunken); color:var(--ink-2); box-shadow:inset 0 0 0 1px var(--line-2); }
+.workspace-agents__state[data-tone="working"] { color:var(--accent); }
+.workspace-agents__state[data-tone="finished"] { color:var(--ok); }
+.workspace-agents__state[data-tone="needs-answer"] { color:var(--warn); }
+.workspace-agents__state[data-tone="stopped"] { color:var(--ink-2); }
+.workspace-agents__dot[data-tone="waiting"], .workspace-agents__dot[data-tone="starting"] { border:1.5px solid var(--ink-3); background:transparent; box-sizing:border-box; }
+.workspace-agents__meta { display:flex; align-items:center; gap:6px; min-width:0; color:var(--ink-3); font-size:13px; }
+.workspace-agents__meta > span:first-of-type { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.workspace-agents__where { flex:0 0 auto; padding-left:6px; border-left:1px solid var(--line-2); }
+.workspace-agents__mark { width:14px; height:14px; flex:0 0 auto; color:var(--ink-3); }
+.workspace-agents__mark[data-agent="claude"] { color:var(--accent-amber); }
+.workspace-agents__body .workspace-agents__opening { color:var(--ink-2); font-size:12px; }
+.workspace-agents__more { min-height:44px; width:100%; margin-top:4px; border:0; background:transparent; color:var(--accent); text-align:left; }
+.workspace-agents__note { display:block; margin-top:12px; color:var(--ink-3); font-size:12px; line-height:1.45; }
+/* uxp-pb (2026-12-01): the help paragraph shows until closed or the first agent is opened; then an ⓘ beside the heading. */
+.workspace-agents__note-wrap { display:flex; align-items:flex-start; gap:4px; }
+.workspace-agents__note-wrap .workspace-agents__note { flex:1; min-width:0; }
+.workspace-agents__note-close, .workspace-agents__info, .workspace-agents__overflow { display:inline-grid; place-items:center; width:44px; height:44px; flex:0 0 auto; padding:0; border:0; border-radius:12px; background:transparent; color:var(--ink-3); cursor:pointer; }
+.workspace-agents__note-close svg, .workspace-agents__overflow svg { width:18px; height:18px; }
+.workspace-agents__info { vertical-align:middle; margin-left:2px; }
+.workspace-agents__info svg { width:18px; height:18px; }
+.workspace-agents__info[aria-expanded="true"] { color:var(--accent); }
+/* A row's ⋯ sits at its right edge; secondary actions open under the row. */
+.workspace-agents__group li { display:flex; flex-wrap:wrap; align-items:flex-start; }
+.workspace-agents__group li > .workspace-agents__row { flex:1 1 0; min-width:0; }
+.workspace-agents__group li > .workspace-agents__overflow { margin:10px 6px 0 -10px; }
+.workspace-agents__menu { display:flex; flex:0 0 100%; flex-wrap:wrap; gap:6px; padding:0 10px 10px 46px; }
+.workspace-agents__menu .remote-secondary { margin:0; }
+.workspace-agents :is(button):focus-visible { outline:3px solid rgb(var(--accent-rgb) / .24); outline-offset:2px; }
+/* 「에이전트 화면」 (P1, 2026-11-23): one agent over the whole phone screen — a body-level dialog like the Workroom session view
+   (z 1100: above the bottom navigation and the voice dock, below the voice captions' full screen and the QR scanner). Header ·
+   ‹ 2 / 5 › · the text screen (it scrolls, pinned to the newest rows) · status and the one action, docked at the bottom. */
+:root[data-agent-screen-view="open"], :root[data-agent-screen-view="open"] body { overflow:hidden; }
+.remote-agent-screen { position:fixed; z-index:1100; inset:0; box-sizing:border-box; display:flex; flex-direction:column; min-width:0; min-height:0;
+  padding:env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(12px, env(safe-area-inset-left, 0px));
+  background:var(--bg); color:var(--ink); }
+.remote-agent-screen__head { display:flex; align-items:center; gap:6px; min-height:52px; }
+.remote-agent-screen__title { display:grid; flex:1; min-width:0; }
+.remote-agent-screen__title strong { overflow:hidden; color:var(--ink); font-size:16px; font-weight:750; text-overflow:ellipsis; white-space:nowrap; }
+.remote-agent-screen__title small { overflow:hidden; color:var(--ink-3); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+.remote-agent-screen__title small [data-state="needs-answer"] { color:var(--warn); font-weight:700; }
+.remote-agent-screen__icon { display:grid; place-items:center; width:44px; height:44px; flex:0 0 auto; border:0; border-radius:12px; background:transparent; color:var(--ink-2); }
+.remote-agent-screen__icon svg { width:22px; height:22px; }
+.remote-agent-screen__icon:disabled { opacity:.35; }
+.remote-agent-screen__switch { display:flex; align-items:center; justify-content:center; gap:12px; }
+.remote-agent-screen__position { min-width:64px; color:var(--ink-2); font-size:14px; font-variant-numeric:tabular-nums; text-align:center; }
+.remote-agent-screen__thread { margin:2px 4px 6px; overflow:hidden; color:var(--ink-2); font-size:13px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
+/* pan-y: the browser keeps the vertical scroll, a sideways move reaches the swipe. Rows wrap, so there is nothing to pan sideways. */
+.remote-agent-screen__body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; border:1px solid var(--line-2); border-radius:14px; background:var(--sunken); }
+.remote-agent-screen[data-compact="true"] .remote-agent-screen__body {
+  flex: 0 1 auto;
+  max-height: 44dvh;
+  margin-top: 6px;
+}
+.remote-agent-screen[data-compact="true"] .remote-agent-screen__body:empty { display: none; }
+.remote-agent-screen[data-compact="true"] .remote-agent-screen__empty { padding: 16px; }
+.remote-agent-screen[data-compact="true"] .remote-agent-screen__foot { padding-top: 12px; }
+.remote-agent-screen[data-compact="true"] .remote-agent-screen__status:empty { display: none; }
+.remote-agent-screen__text { margin:0; padding:10px 12px; color:var(--ink); font-family:var(--font-mono); font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+.remote-agent-screen__empty { display:grid; justify-items:center; gap:10px; margin:0; padding:32px 20px; color:var(--ink-3); font-size:14px; line-height:1.5; text-align:center; }
+.remote-agent-screen__empty svg { width:28px; height:28px; }
+.remote-agent-screen__empty p { margin:0; }
+.remote-agent-screen__foot { display:grid; gap:6px; padding:8px 0 10px; }
+.remote-agent-screen__status { min-height:18px; margin:0; color:var(--ink-3); font-size:12px; line-height:1.45; }
+.remote-agent-screen__primary { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:48px; border:0; border-radius:14px; background:var(--accent); color:var(--on-accent); font-size:15px; font-weight:800; }
+.remote-agent-screen__primary svg { width:18px; height:18px; }
+.remote-agent-screen[data-compact="true"] .remote-agent-screen__primary {
+  border:1px solid var(--line-2);
+  background:var(--surface);
+  color:var(--ink);
+}
+.remote-agent-screen__primary:disabled { opacity:.45; }
+.remote-agent-screen :is(button):focus-visible { outline:3px solid rgb(var(--accent-rgb) / .24); outline-offset:2px; }
+/* A short landscape phone: header and switch share one row, so the screen keeps most of the height. */
+@media (orientation:landscape) and (max-height:500px) {
+  .remote-agent-screen { display:grid; grid-template-columns:minmax(0, 1fr) auto; grid-template-rows:auto minmax(0, 1fr) auto; column-gap:8px; }
+  .remote-agent-screen__head { grid-column:1; grid-row:1; min-height:44px; }
+  .remote-agent-screen__switch { grid-column:2; grid-row:1; }
+  .remote-agent-screen__thread { display:none; }
+  .remote-agent-screen__body { grid-column:1 / -1; grid-row:2; }
+  .remote-agent-screen__foot { grid-column:1 / -1; grid-row:3; grid-template-columns:minmax(0, 1fr) auto; align-items:center; padding:6px 0; }
+  .remote-agent-screen__primary { padding:0 16px; }
+}
 .workspace-weekly-head { display:flex; align-items:center; gap:8px; }
 .workspace-weekly-head h3 { flex:1 1 auto; min-width:0; margin:0; color:var(--ink); font-size:15px; font-weight:750; overflow-wrap:anywhere; }
 .workspace-weekly-head h3 span { color:var(--ink-3); font-size:12px; font-weight:650; }
@@ -344,29 +613,87 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .workspace-weekly-refresh:focus-visible { outline:3px solid rgb(var(--accent-rgb) / 0.24); outline-offset:2px; }
 .workspace-weekly-rows { display:grid; gap:8px; margin:10px 0 0; padding:0; list-style:none; }
 .workspace-weekly-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:2px 10px; padding:10px 12px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface); }
-.workspace-weekly-row strong { min-width:0; color:var(--ink); font-size:13px; overflow-wrap:anywhere; }
+.workspace-weekly-row strong { min-width:0; color:var(--ink); font-size:13px; word-break:keep-all; overflow-wrap:anywhere; }
+/* A row with no figure (not read yet, not connected) is one quiet line, not a second box as heavy as a figure's. */
+.workspace-weekly-row[data-quiet="true"] { padding:4px 12px; border-color:transparent; background:transparent; }
+.workspace-weekly-row[data-quiet="true"] strong { color:var(--ink-2); font-weight:650; }
+.workspace-weekly-row[data-quiet="true"] .workspace-weekly-figure { color:var(--ink-3); font-size:12px; font-weight:650; white-space:normal; text-align:right; }
 .workspace-weekly-figure { color:var(--ink); font-size:15px; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.workspace-weekly-progress { grid-column:1 / -1; width:100%; height:6px; margin:5px 0 2px; border:0; border-radius:999px; overflow:hidden; appearance:none; background:var(--line-2); color:var(--accent); }
+.workspace-weekly-progress::-webkit-progress-bar { background:var(--line-2); border-radius:999px; }
+.workspace-weekly-progress::-webkit-progress-value { background:var(--accent); border-radius:999px; }
+.workspace-weekly-progress::-moz-progress-bar { background:var(--accent); border-radius:999px; }
+.workspace-weekly-row[data-low="true"] .workspace-weekly-progress { color:var(--warn); }
+.workspace-weekly-row[data-low="true"] .workspace-weekly-progress::-webkit-progress-value { background:var(--warn); }
+.workspace-weekly-row[data-low="true"] .workspace-weekly-progress::-moz-progress-bar { background:var(--warn); }
+.workspace-weekly-row[data-state="stale"] .workspace-weekly-progress { opacity:.55; }
 .workspace-weekly-row[data-low="true"] .workspace-weekly-figure { color:var(--warn); }
 .workspace-weekly-row:is([data-state="stale"],[data-state="waiting"],[data-state="unavailable"]) .workspace-weekly-figure { color:var(--ink-3); font-size:12.5px; font-weight:750; }
-.workspace-weekly-row small { grid-column:1 / -1; color:var(--ink-3); font-size:11.5px; line-height:1.5; overflow-wrap:anywhere; }
+.workspace-weekly-row small { grid-column:1 / -1; color:var(--ink-3); font-size:11.5px; line-height:1.5; word-break:keep-all; overflow-wrap:anywhere; }
 .remote-panel .workspace-weekly-empty, .remote-panel .workspace-weekly-reach { margin:10px 0 0; color:var(--ink-2); font-size:12.5px; }
 .remote-panel .workspace-weekly-reach { padding:8px 10px; border:1px solid rgb(var(--warn-rgb) / 0.32); border-radius:10px; background:rgb(var(--warn-rgb) / 0.08); color:var(--ink); }
 .remote-panel .workspace-weekly-error { margin:8px 0 0; color:var(--danger); font-size:12.5px; }
+.remote-panel .workspace-weekly-refreshed { margin:8px 0 0; color:var(--ink-2); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 .remote-panel .workspace-weekly-note { margin:8px 0 0; color:var(--ink-3); font-size:11.5px; }
+/* 「연결한 Mac」 on Home (src/RemoteFleetCard.tsx): one row per Mac paired here with its state and one 「열기」, always shown;
+   「자세히」 adds what has to be read (it reads only while open). Facts stack on a phone so a 320px screen never scrolls sideways. */
+.workspace-fleet { margin-top:14px; }
+.workspace-fleet-head { display:flex; align-items:center; gap:8px; }
+.workspace-fleet-title { flex:1 1 auto; min-width:0; margin:0; color:var(--ink); font-size:15px; font-weight:750; overflow-wrap:anywhere; }
+.workspace-fleet-title span { color:var(--ink-3); font-size:12px; font-weight:650; }
+.workspace-fleet-toggle { display:inline-flex; flex:0 0 auto; align-items:center; gap:4px; min-height:44px; margin:0; padding:6px 12px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface); color:var(--ink-2); font-size:13px; font-weight:700; cursor:pointer; }
+.workspace-fleet-toggle:focus-visible { outline:3px solid rgb(var(--accent-rgb) / 0.24); outline-offset:2px; }
+.workspace-fleet-chevron { flex:0 0 auto; width:16px; height:16px; color:var(--ink-3); transition:transform .15s ease; }
+.workspace-fleet[data-open="true"] .workspace-fleet-chevron { transform:rotate(180deg); }
+.workspace-fleet-rows { display:grid; gap:8px; margin:10px 0 0; padding:0; list-style:none; }
+.workspace-fleet-row { display:grid; gap:4px; min-width:0; padding:10px 12px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface); }
+.workspace-fleet-row-head { display:flex; align-items:center; gap:8px; min-width:0; }
+.workspace-fleet-row-head strong { flex:1 1 auto; min-width:0; color:var(--ink); font-size:13.5px; overflow-wrap:anywhere; }
+.workspace-fleet-name { display:flex; flex:1 1 auto; flex-wrap:wrap; align-items:baseline; gap:2px 8px; min-width:0; }
+.workspace-fleet-name strong { flex:0 1 auto; }
+.remote-shell .workspace-fleet-open { flex:0 0 auto; min-width:64px; min-height:44px; margin:0; padding:0 14px; }
+.workspace-fleet-state { flex:0 0 auto; color:var(--ink-2); font-size:12px; font-weight:700; white-space:nowrap; }
+/* 「연결한 Mac」 badge (2026-12-07): one inline word after the state; with it the row stays one line, name and badge ellipsized. */
+.workspace-fleet-name[data-badge] { flex-wrap:nowrap; }
+.workspace-fleet-name[data-badge] strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; overflow-wrap:normal; }
+.workspace-fleet-badge { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; padding:2px 7px; border-radius:999px; background:var(--sunken); color:var(--ink-2); font-size:11px; font-weight:800; white-space:nowrap; }
+.workspace-fleet-badge[data-tone="waiting"] { background:rgb(var(--warn-rgb) / .14); color:var(--warn); }
+.workspace-fleet-badge[data-tone="failed"] { color:var(--ink-3); font-weight:700; }
+.workspace-fleet-state:is([data-tone="mac-silent"],[data-tone="phone-offline"]) { color:var(--warn); }
+.workspace-fleet-state[data-tone="reauth"] { color:var(--ink-2); }
+.workspace-fleet-state:is([data-tone="closed"],[data-tone="error"]) { color:var(--danger); }
+.workspace-fleet-heard { color:var(--ink-3); font-size:11.5px; line-height:1.5; overflow-wrap:anywhere; }
+.workspace-fleet-warn { color:var(--warn); }
+/* A reading of another device that is five minutes old or more: its age leads, in the warning tone (src/RemoteCheckedTime.tsx). */
+.remote-checked-stale { color:var(--warn); font-weight:600; }
+/* Two devices under one name: the warning that says which one this is (src/remoteCommunityTwins.ts). */
+.remote-community-twin, .ai-terminal-hint.remote-community-twin, .remote-community-bot-line.remote-community-twin, .remote-community-room-head p.remote-community-twin { color:var(--warn); }
+.workspace-fleet-facts { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap:6px 12px; margin:4px 0 0; }
+.workspace-fleet-facts div { min-width:0; }
+.workspace-fleet-facts dt { color:var(--ink-3); font-size:11px; font-weight:700; }
+.workspace-fleet-facts dd { margin:2px 0 0; color:var(--ink); font-size:13px; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.workspace-fleet-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.workspace-fleet-actions .remote-secondary { margin-top:0; }
+.workspace-fleet-community h4 { margin:14px 0 0; color:var(--ink-2); font-size:13px; font-weight:750; }
+.workspace-fleet-row--community { background:var(--sunken); }
 .workspace-project-source { display:flex; gap:8px; margin:12px 0; }
 .workspace-project-source button { min-height:44px; padding:8px 12px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface); color:var(--ink-2); }
 .workspace-project-source button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
 .workspace-project-source .workspace-pane-extra { margin-left:auto; min-height:44px; padding:4px 12px; border-style:dashed; border-radius:999px; font-size:12px; color:var(--ink-3); align-self:center; }
+/* Two of them: an auto margin on each split the free space, leaving the first in the middle of the row and the second at its
+   end (실기 2026-11-24). Only the first is pushed, so they sit together. */
+.workspace-project-source .workspace-pane-extra ~ .workspace-pane-extra { margin-left:0; }
+/* A phone's 「프로젝트·폴더」 tab draws the connected Mac's live list itself (data-live-projects, 2026-11-24). */
 .remote-shell:not([data-workspace-tab="workroom"]) .remote-workroom-content,
-.remote-shell:not([data-workspace-tab="workroom"]) .remote-project-create,
-.remote-shell:not([data-workspace-tab="workroom"]) .remote-project-filter,
-.remote-shell:not([data-workspace-tab="workroom"]) .remote-projects { display:none; }
+.remote-shell:not([data-workspace-tab="workroom"]):not([data-live-projects="true"]) .remote-project-create,
+.remote-shell:not([data-workspace-tab="workroom"]):not([data-live-projects="true"]) .remote-project-filter,
+.remote-shell:not([data-workspace-tab="workroom"]):not([data-live-projects="true"]) .remote-projects { display:none; }
 .workspace-catalog .portal-shell { min-height:0; background:transparent; }
 .workspace-catalog .portal-workspace { display:block; }
 .workspace-catalog .portal-main { padding:12px 0; width:100%; }
 .workspace-catalog .portal-login-shell { min-height:0; padding:0; display:block; overflow:visible; background:transparent; }
 .workspace-catalog .portal-login-build { position:static; display:flex; justify-content:flex-end; margin-bottom:10px; }
-.workspace-catalog .portal-login-card { max-width:none; padding:24px 20px; box-shadow:0 12px 36px rgb(0 0 0 / .08); }
+.workspace-catalog .portal-login-card { max-width:none; padding:24px 20px; box-shadow:var(--shadow); }
 .workspace-catalog .portal-login-card__intro { margin:20px 0; }
 .workspace-catalog .portal-login-card__intro h1 { font-size:26px; }
 .workspace-catalog .portal-login-card__features { display:none; }
@@ -375,11 +702,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .portal-catalog-toolbar > button { min-height:44px; padding:8px; color:var(--ink-2); }
 .remote-shell [hidden] { display:none !important; }
 @media (max-width:1099px) and (max-height:500px) { .remote-shell .az-voice-dock__captions { max-height:18vh; } }
+/* The idle 「아젠투지 호출」 is on 홈 only (iPhone, 2026-11-23): on the other tabs it covered the lists — three bookmark rows
+   were left — and on 워크룸 it was a second input under the session's own. A conversation in progress stays on every tab
+   (data-active="true"); hidden, not unmounted, so a typed draft survives a tab change and the offset it sets drops to 0. */
+.remote-shell[data-workspace-tab]:not([data-workspace-tab="home"]) .az-voice-dock[data-active="false"] { display:none; }
 /* The 아젠투지 voice dock sits above the bottom tab bar, not on it (review 2026-09-30); its panel stacks above it. */
 @media (max-width:1099px) {
+ /* The notice floats above the bottom bar (and the dock above it) instead of opening at the top of the page: there it was
+    out of sight under a scrolled list and moved every control down by its height — iOS has no scroll anchoring, so the
+    button just pressed was no longer under the finger (실기 2026-11-24). Opaque: it lies over the page. */
+ .remote-notice { position:fixed; z-index:39; left:max(12px, env(safe-area-inset-left, 0px)); right:max(12px, env(safe-area-inset-right, 0px)); bottom:calc(84px + env(safe-area-inset-bottom, 0px) + var(--voice-dock-offset, 0px)); width:auto; max-width:736px; margin:0 auto; background:linear-gradient(rgb(var(--accent-rgb) / 0.12), rgb(var(--accent-rgb) / 0.12)), var(--surface); box-shadow:var(--shadow); }
  .remote-shell .az-voice-dock { bottom:calc(76px + env(safe-area-inset-bottom)); }
  .remote-shell .az-voice-dock { max-height:calc(100dvh - 84px - env(safe-area-inset-bottom) - env(safe-area-inset-top)); overflow-y:auto; }
  .remote-shell .az-voice-dock.az-voice-dock--fullscreen { inset:0; max-height:none; overflow:hidden; }
+ /* With text saved as the mode there is no 「텍스트로만」 beside 「아젠투지 호출」 (2026-11-09): ⚙ takes the last column, as while active. */
+ .remote-shell .az-voice-dock[data-remote="true"][data-active="false"] .az-voice-dock__main:not(:has(> .az-voice-dock__text-start)) { grid-template-columns:minmax(0, 1fr) 44px; }
  /* Short screens (iPhone landscape): the panel keeps at least 240px and overlaps the dock rather than shrinking to nothing. */
  .remote-shell .voice-panel { bottom:min(calc(76px + env(safe-area-inset-bottom) + var(--voice-dock-offset, 0px)), calc(100dvh - 240px)); max-height:max(240px, calc(100dvh - 92px - env(safe-area-inset-bottom) - var(--voice-dock-offset, 0px))); }
 }
@@ -403,6 +740,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .workspace-inventory-note { padding:12px 14px; margin-bottom:16px; border:1px solid var(--line-2); border-radius:12px; color:var(--ink-3); font-size:13px; line-height:1.6; }
 .workspace-inventory-note p { margin:0 0 8px; }
+.workspace-inventory-note .workspace-inventory-stale { color:var(--warn); font-weight:700; }
 .workspace-inventory-note button { min-height:44px; padding:8px 12px; border:1px solid var(--line-2); border-radius:10px; background:var(--surface); color:var(--ink); }
 .portal-catalog-toolbar { flex-wrap:wrap; }
 .portal-catalog-toolbar>div { display:flex; gap:8px; align-items:center; min-width:0; }
@@ -411,6 +749,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .workspace-prompt-guides {margin: 0 0 16px; padding: 8px 0;}
 .workspace-prompt-guides button {min-height:44px;}
+/* The bar is drawn 32px tall (`h-8`, the Mac's size) but its buttons are 44px here: they spilled 6px over the row above and
+   below — 「파일·변경」 or, while locked, 「업무 스레드」 lost its bottom 6–7px to the chips (iPhone 13, 2026-12-12). The row
+   grows to its buttons instead. */
+.workspace-prompt-guides [data-testid="prompt-guide-bar"] {height:auto; min-height:44px;}
 @media(max-width:600px) { [data-testid="prompt-guide-dialog"] button {min-height:44px;} [data-testid="prompt-guide-dialog"] input,[data-testid="prompt-guide-dialog"] textarea {font-size:16px;} }
 
 .workspace-tester { margin-top:18px; padding-top:14px; border-top:1px solid var(--line-2); }
@@ -442,7 +784,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .remote-error-voc-actions button { display:inline-flex; align-items:center; gap:5px; min-height:40px; padding:0 12px; border:1px solid rgb(var(--danger-rgb) / 0.34); border-radius:10px; background:rgb(var(--danger-rgb) / 0.12); color:var(--danger); font-size:12px; font-weight:750; cursor:pointer; }
 .remote-error-voc-actions button svg { width:15px; height:15px; }
 .remote-voc-dialog { width:min(560px, calc(100vw - 24px)); max-height:calc(100dvh - 32px); padding:16px; border:1px solid var(--line-2); border-radius:18px; background:var(--surface); color:var(--ink); box-shadow:var(--shadow); overflow:auto; }
-.remote-voc-dialog::backdrop { background:rgb(0 0 0 / 0.45); }
+.remote-voc-dialog::backdrop { background:var(--scrim); }
 .remote-voc-dialog header { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
 .remote-voc-dialog h2 { margin:0; font-size:16px; font-weight:800; }
 .remote-voc-dialog header button { display:grid; place-items:center; width:44px; height:44px; border:0; border-radius:12px; background:transparent; color:var(--ink-2); cursor:pointer; }
@@ -467,19 +809,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .remote-voc-dialog footer button { display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 14px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface); color:var(--ink); font-size:13.5px; font-weight:750; cursor:pointer; }
 .remote-voc-dialog footer button.primary { border-color:var(--accent); background:var(--accent); color:var(--on-accent); }
 .remote-voc-dialog footer button:disabled { opacity:.55; cursor:not-allowed; }
+/* A disabled primary must not still read as the main action (dimmed accent looked tappable on the phone). */
+.remote-voc-dialog footer button.primary:disabled { border-color:var(--line); background:transparent; color:var(--ink-3); }
 .remote-voc-dialog footer svg { width:16px; height:16px; }
 .remote-voc-open { position:relative; }
 .remote-voc-open-badge { position:absolute; top:-6px; right:-6px; min-width:20px; height:20px; padding:0 5px; box-sizing:border-box; border-radius:999px; background:var(--accent); color:var(--on-accent); font-size:11px; font-weight:800; line-height:20px; text-align:center; }
-.workspace-project-source .workspace-pane-voc { margin-left:auto; }
-/* Only the first extra chip pushes right; the rest follow it (a wrapped 「대직」 used to sit alone at the far right). */
-.workspace-project-source .workspace-pane-voc ~ .workspace-pane-extra { margin-left:0; }
 /* The same host can be viewed from a Mac, an iPad and a phone at once. Keep the
    controller's labels and touch controls readable without scaling the host UI. */
 @media (max-width:1099px) {
   .workspace-navigation button { font-size:13px; }
   .workspace-project-source { flex-wrap:wrap; }
-  /* Once the row wraps, right-pushed chips scatter; let them flow left after the two main buttons. */
-  .workspace-project-source .workspace-pane-voc { margin-left:0; }
   .workspace-project-source button { font-size:14px; }
   /* The Workroom history sits beside the panel (not inside it) and reads at the same sizes. */
   .remote-workroom-content :is(.ai-terminal-panel,.ai-terminal-history) { font-size:14px; }
@@ -489,6 +828,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .ai-terminal-panel.ai-terminal-session-view { font-size:14px; }
   .ai-terminal-panel.ai-terminal-session-view :is(.ai-terminal-label,.ai-terminal-caption,.ai-terminal-hint,.ai-terminal-session-owner,.ai-terminal-command-head) { font-size:13px; }
   .ai-terminal-panel.ai-terminal-session-view :is(.ai-terminal-btn,.ai-terminal-tab,.ai-terminal-key) { font-size:13px; }
+  /* The 「⋯」 sheet's full-width rows read at one size (real iPhone 13, 2026-12-19): the line above made its buttons 13px while
+     「워크룸 설정」, a <summary>, kept the sheet's 15px and stood out as the one large row. */
+  .ai-terminal-panel.ai-terminal-session-view .workroom-phone-sheet-rows > .ai-terminal-btn,
+  .ai-terminal-panel.ai-terminal-session-view .workroom-phone-sheet-rows > .workroom-settings > summary { font-size:15px; font-weight:600; }
 }
 /* Every session tab is in the page, not in a 160px box: the heading, the owner line and 「종료된 세션 보기」 filled it
    and the second running session could only be reached by a hidden inner scroll (audit 2026-10-16). The Mac's
@@ -530,6 +873,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .remote-voc-hub-actions button.primary, .remote-voc-hub-process.primary { border-color:var(--accent); background:var(--accent); color:var(--on-accent); }
 .remote-voc-hub-actions button.danger { border-color:rgb(var(--danger-rgb) / 0.4); background:rgb(var(--danger-rgb) / 0.12); color:var(--danger); }
 .remote-voc-hub-actions button:disabled, .remote-voc-hub-process:disabled { opacity:.55; cursor:not-allowed; }
+/* A plain full-width button that cannot be pressed (「동의하고 자동 보고 켜기」·「로그 모으기」 without a developer inbox) reads as
+   off, like the 「동작 보고」 switch between them: full-ink text on a filled, bordered surface at .55 still looked live on a real
+   iPhone (2026-12-08). The accent-filled .primary keeps its fade. Tokens only. */
+.remote-voc-hub-process:disabled:not(.primary) { opacity:.5; border-color:var(--line); background:transparent; color:var(--ink-3); }
 .remote-voc-hub-process { width:100%; margin-top:12px; }
 
 /* A Mac silent for minutes: asleep, or this phone holds a host identity the Mac no longer uses (2026-10-02). */
@@ -544,7 +891,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .remote-project-more[open] > summary, .remote-mac-actions[open] > summary { color: var(--ink); }
 .remote-project-more > summary, .remote-mac-actions > summary { list-style: none; }
 .remote-project-more > summary::-webkit-details-marker, .remote-mac-actions > summary::-webkit-details-marker { display: none; }
-.remote-project-more > summary::before, .remote-mac-actions > summary::before { content: '▸'; color: var(--ink-3); transition: transform .15s; }
+/* The caret is decoration: empty alt text keeps VoiceOver from reading 「▸」 as its own button (iPhone 13, 2026-12-12). */
+.remote-project-more > summary::before, .remote-mac-actions > summary::before { content: '▸'; content: '▸' / ''; color: var(--ink-3); transition: transform .15s; }
 .remote-project-more[open] > summary::before, .remote-mac-actions[open] > summary::before { transform: rotate(90deg); }
 /* Small-screen pass (2026-10-02, iPhone 17 실기 점검): the shell repeated the app's title and spent ~200px
    before any content on every tab. On a phone the tab name alone carries the header. */
@@ -559,18 +907,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .remote-toolbar > button { flex: 0 0 auto; white-space: nowrap; }
 }
 .remote-portal-scan-more { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 4px 0 8px; }
-.remote-portal-scan-more svg { width: 16px; height: 16px; color: var(--mint); }
+.remote-portal-scan-more svg { width: 16px; height: 16px; color: var(--accent); }
 
 /* 커뮤니티 — 휴대폰에서 다른 아젠투지들과 주고받고, 그 기기의 워크룸으로 건너간다.
    입장·나가기는 Mac 화면에만 있으므로 여기에는 그 버튼이 없다. */
 .remote-community h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 16px; font-weight: 800; }
-.remote-community h2 svg { width: 17px; height: 17px; color: var(--mint); }
-.remote-community-unread { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: var(--mint); color: var(--on-accent); font-size: 11.5px; font-weight: 800; }
+.remote-community h2 svg { width: 17px; height: 17px; color: var(--accent); }
+.remote-community-unread { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11.5px; font-weight: 800; }
 .remote-community-state { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
-.remote-community-error { margin: 0 0 10px; font-size: 13px; font-weight: 700; color: var(--danger, #e5484d); }
-.remote-community-notice { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+.remote-community-error { margin: 0 0 10px; font-size: 13px; font-weight: 700; color: var(--danger); }
 .remote-community-empty { margin: 6px 0; font-size: 12.5px; color: var(--ink-3); }
 .remote-community-messages { display: flex; flex-direction: column; gap: 8px; max-height: 46dvh; overflow: auto; }
+.remote-community-messages--hall { max-height: none; overflow: visible; }
 .remote-community-message { padding: 9px 11px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--surface); }
 .remote-community-message--self { background: var(--sunken, var(--surface)); }
 .remote-community-message header { display: flex; gap: 8px; font-size: 11.5px; font-weight: 800; color: var(--ink-2); }
@@ -580,14 +928,98 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .remote-community-more { min-height: 32px; padding: 4px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 .remote-community-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .remote-community-message p { margin: 4px 0 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.remote-community-compose { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; }
-.remote-community-compose textarea { flex: 1; min-height: 44px; padding: 10px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; resize: vertical; }
-.remote-community-compose .remote-primary { margin-top: 0; }
-.remote-community-devices { margin-top: 14px; }
-.remote-community-devices h3 { margin: 0 0 6px; font-size: 13px; font-weight: 800; }
-.remote-community-devices button { display: flex; align-items: center; gap: 7px; width: 100%; margin-bottom: 6px; min-height: 44px; }
 .remote-community-refresh { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-top: 12px; }
-.remote-community-refresh svg, .remote-community-devices button svg { width: 16px; height: 16px; }
+/* 전체방 + 기기별 방 (2026-11-08): one row of room chips that scrolls sideways inside the panel, never the page. */
+/* 「방 목록」 (PLAN §11 M2, after Orca mobile's Bots): one row per room — avatar, name, last line, time. Names and lines cut
+   with an ellipsis so a 320px phone never scrolls sideways; the avatar colour is one of four tokens chosen by the name. */
+.remote-community-rooms-bar { display: flex; justify-content: flex-end; margin: 0 0 6px; }
+.remote-community-bots-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.remote-community-bots-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--ink); background: var(--raised); }
+.remote-community-bots-toggle svg { width: 15px; height: 15px; }
+.remote-community-bots { display: grid; gap: 2px; margin: 0 0 12px; padding: 0; list-style: none; }
+.remote-community-bots button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 8px; border: 0; border-radius: 14px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.remote-community-bots button[aria-current="true"] { background: var(--sunken); }
+.remote-community-bots button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.remote-community-bots button[data-left="true"] { opacity: .7; }
+.remote-community-bot-avatar { display: grid; flex: none; width: 42px; height: 42px; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 800; }
+.remote-community-bot-avatar[data-tone="info"] { background: var(--info-soft); color: var(--info); }
+.remote-community-bot-avatar[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+.remote-community-bot-avatar[data-tone="warn"] { background: var(--warn-soft); color: var(--warn); }
+.remote-community-bot-body { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.remote-community-bot-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.remote-community-bot-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.remote-community-bot-head time { flex: none; color: var(--ink-3); font-size: 12px; }
+.remote-community-bot-line { overflow: hidden; color: var(--ink-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.remote-community-bot-line[data-muted="true"] { color: var(--ink-3); }
+.remote-community-bot-unread { flex: none; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 20px; text-align: center; }
+.remote-community-rooms { display: flex; gap: 6px; margin: 0 0 10px; padding-bottom: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.remote-community-rooms::-webkit-scrollbar { display: none; }
+.remote-community-rooms button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; max-width: 70vw; padding: 6px 12px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.remote-community-rooms button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-community-rooms button svg { flex: none; width: 15px; height: 15px; }
+.remote-community-rooms button[aria-selected="true"] { border-color: var(--accent); color: var(--ink); background: var(--raised); }
+.remote-community-rooms button em { font-style: normal; font-weight: 600; font-size: 11px; color: var(--ink-3); }
+.remote-community-rooms button b { min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 18px; text-align: center; }
+.remote-community-rooms button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.remote-community-room-head { display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px; }
+.remote-community-room-head p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+.remote-community-room-head button { display: flex; align-items: center; gap: 7px; min-height: 44px; margin: 0; }
+.remote-community-room-head button svg { width: 16px; height: 16px; }
+/* A device room's way to give it work (2026-11-08): 「작업 맡기기」 first, its 워크룸 beside it; they stack when narrow. */
+.remote-community-room-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.remote-community-room-actions button { flex: 1 1 auto; justify-content: center; }
+.remote-community-subhead { margin: 4px 0 6px; font-size: 12.5px; font-weight: 750; color: var(--ink-2); }
+/* 「작업 맡기기」 from a room: the channel/project screen with the way back to 「아젠투지 대화」 in place of its 「커뮤니티」 header. */
+.community-workspace .remote-rooms-task-heading { flex-direction: column; align-items: flex-start; gap: 10px; margin-bottom: 16px; }
+.community-workspace .remote-rooms-task-heading button { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin: 0; }
+.community-workspace .remote-rooms-task-heading button svg { width: 16px; height: 16px; }
+.community-workspace .remote-rooms-task-heading h2 { font-size: 20px; }
+.remote-community-readonly { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.remote-community-readonly p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+.remote-community-readonly button { display: flex; align-items: center; gap: 7px; min-height: 44px; margin: 0; }
+.remote-community-readonly button svg { width: 16px; height: 16px; }
+/* 「모든 OPS에 묻기」 in 전체방 (2026-11-09): the question, then each device's own answer, as the Mac's 전체방 shows them. */
+.remote-community-ask { padding: 9px 11px; border: 1px solid rgb(var(--info-rgb) / 0.3); border-radius: 14px; background: var(--surface); }
+.remote-community-task-result { white-space: pre-wrap; overflow-wrap: anywhere; }
+.remote-community-ask header { display: flex; gap: 8px; font-size: 11.5px; font-weight: 800; color: var(--ink-2); }
+.remote-community-ask header span { margin-left: auto; font-weight: 600; color: var(--ink-3); }
+.remote-community-ask p { margin: 4px 0 0; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.remote-community-ask-question { font-weight: 700; color: var(--ink); }
+.remote-community-ask-label, .remote-community-ask-device-head span { font-weight: 750; }
+:is(.remote-community-ask-label, .remote-community-ask-device-head span)[data-tone="ok"] { color: var(--ok); }
+:is(.remote-community-ask-label, .remote-community-ask-device-head span)[data-tone="warn"] { color: var(--warn); }
+:is(.remote-community-ask-label, .remote-community-ask-device-head span)[data-tone="danger"] { color: var(--danger); }
+:is(.remote-community-ask-label, .remote-community-ask-device-head span)[data-tone="pending"] { color: var(--info); }
+:is(.remote-community-ask-label, .remote-community-ask-device-head span)[data-tone="muted"] { color: var(--ink-3); }
+.remote-community-ask-note, .remote-community-ask-cut { color: var(--ink-2); font-size: 12.5px; }
+.remote-community-ask-devices, .remote-community-ask-skipped ul { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.remote-community-ask-devices li { padding: 7px 9px; border-radius: 11px; background: var(--sunken, var(--surface)); }
+.remote-community-ask-device-head { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.remote-community-ask-evidence { color: var(--ink-2); font-size: 12.5px; }
+.remote-community-ask-skipped { margin-top: 8px; }
+.remote-community-ask-skipped > p { font-size: 12px; font-weight: 800; color: var(--ink-2); }
+.remote-community-ask-skipped li { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.remote-community-ask > button { min-height: 44px; margin-top: 8px; }
+.remote-community-ask-compose { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.remote-community-ask-cost { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+.remote-community-ask-draft { width: 100%; min-height: 88px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 11px; outline: none; background: var(--sunken); color: var(--ink); font: inherit; line-height: 1.5; resize: vertical; box-sizing: border-box; }
+.remote-community-ask-draft:focus { border-color: rgb(var(--info-rgb) / 0.55); box-shadow: 0 0 0 3px rgb(var(--info-rgb) / 0.09); }
+.remote-community-ask-compose button { min-height: 44px; margin: 0; }
+/* 전체방 post (P3): 질문/작업, the @ being typed, and who receives the draft. */
+.remote-community-mode { display: inline-flex; align-self: flex-start; border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; }
+.remote-community-ask-compose .remote-community-mode button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; }
+.remote-community-ask-compose .remote-community-mode button[aria-checked="true"] { background: var(--sunken); color: var(--ink); font-weight: 600; }
+.remote-community-mentions { display: flex; flex-wrap: wrap; gap: 6px; }
+.remote-community-ask-compose .remote-community-mentions button { min-height: 36px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--sunken); color: var(--ink); font: inherit; font-size: 13px; }
+.remote-community-ask-route { margin: 0; font-size: 12.5px; color: var(--ink-2); }
+.remote-community-ask-route[data-error="true"] { color: var(--warn); }
+.remote-community-ask-task { margin: 0; font-size: 13px; color: var(--ink); }
+/* iOS zooms a field under 16px (docs/claude/ui-ux.md). While the question is typed, the idle 「아젠투지 호출」 dock steps aside. */
+@media (max-width:640px), (pointer:coarse) {
+ .remote-community-ask-draft { font-size: 16px; }
+ .remote-shell:has(.remote-community-ask-draft:focus) .az-voice-dock[data-active="false"] { visibility:hidden; }
+}
+.remote-community-refresh svg { width: 16px; height: 16px; }
 
 .remote-connection-settings { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 12px; color: var(--ink-3); }
 .remote-connection-settings summary { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; cursor: pointer; }
@@ -598,7 +1030,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .remote-connection-settings-row button { display: flex; align-items: center; flex-shrink: 0; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--danger); cursor: pointer; }
 .remote-connection-settings-row svg { width: 15px; height: 15px; }
 .remote-connection-dialog { width: min(360px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); box-sizing: border-box; border: 1px solid var(--line); border-radius: 20px; padding: 24px; background: var(--panel); color: var(--ink); }
-.remote-connection-dialog::backdrop { background: rgb(0 0 0 / 0.65); }
+.remote-connection-dialog::backdrop { background: var(--scrim); }
 .remote-connection-dialog h2 { margin: 0 0 12px; font-size: 19px; line-height: 1.5; overflow-wrap: anywhere; }
 .remote-connection-dialog p { color: var(--ink-2); font-size: 14px; }
 .remote-connection-dialog-actions { display: flex; gap: 10px; margin-top: 24px; }
@@ -624,12 +1056,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 /* w11 (2026-10-16): inbox first on a phone — the sessions come right under the Mac tabs, and the pane switches and the
    frequent prompts are folded behind one 「더 보기」 after them (critique 34). Nothing was removed. */
 .workspace-more { margin: 12px 0; }
+.remote-shell .workspace-thread-entry { width: 100%; min-height: 44px; margin-top: 12px; }
 .workspace-more-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; touch-action: manipulation; }
 .workspace-more-title { flex: 0 0 auto; font-size: 14px; font-weight: 700; }
 .workspace-more-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--ink-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-more-toggle svg { flex: 0 0 auto; width: 18px; height: 18px; transition: transform .15s; }
 .workspace-more-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .workspace-more-content > .workspace-project-source { flex-wrap: wrap; margin-top: 10px; }
+/* In 「더 보기」 on a phone the two are the row's only buttons (the pane buttons before them are not drawn there): they start
+   the row, like the prompt buttons under them. */
+.workspace-more-content > .workspace-project-source > .workspace-pane-extra:first-child { margin-left: 0; }
 .workspace-prompt-guides-slot { display: contents; }
 /* The bottom navigation and the voice dock float over the page (critique 35): whatever is scrolled to the bottom edge — a
    focused field, a scrollIntoView — stops above both, not under them. */
@@ -642,9 +1078,527 @@ html { scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px) + var
 /* The phone overview (w11 review): the card keeps a narrow edge so the first running row reaches the first screen on an
    iPhone SE and in landscape. */
 .remote-panel.remote-workroom-content--overview { padding: 14px 12px 16px; border-radius: 18px; }
+/* Short landscape phones need room for the first session above the navigation and its safe-area inset. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 460px) {
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"] {
+    padding-top: calc(8px + var(--workspace-safe-top));
+    padding-right: max(24px, env(safe-area-inset-right, 0px));
+    padding-left: max(24px, env(safe-area-inset-left, 0px));
+  }
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"] .remote-header { margin-bottom: 6px; }
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"] .remote-host-tabs { margin-bottom: 6px; }
+  .remote-panel.remote-workroom-content--overview { padding-top: 6px; }
+}
+/* Native iPhone chrome can leave only 330px. Put the connected Mac beside the title and keep
+   the idle composer in the page flow so it cannot intercept session or new-task taps. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 380px) {
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"]:has(> .remote-host-tabs) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    align-content: start;
+  }
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"] > * { grid-column: 1 / -1; }
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"]:has(> .remote-host-tabs) > .remote-header {
+    grid-area: 1 / 1;
+    margin-bottom: 8px;
+    padding-inline-end: 12px;
+  }
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"] > .remote-device-list-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"] > .remote-host-tabs {
+    grid-area: 1 / 2;
+    align-self: center;
+    margin: 0 0 8px;
+    padding-bottom: 0;
+  }
+}
+/* A short portrait phone (iPhone SE 1st gen, 320×568): the idle 「아젠투지 호출」 card (≈115px) and the navigation leave the
+   overview's first running row half under the card once 「세션 찾기」 joined the list. The 「직접 연결한 Mac」 caption stays for
+   screen readers (the tabs are labelled by it) and gives its line to the rows, as in short landscape below. */
+@media (pointer: coarse) and (orientation: portrait) and (max-height: 600px) {
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"] > .remote-device-list-label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
+/* Home on a short landscape phone (832×330 in the app, 926×428 in Safari): 「에이전트」 alone is taller than the first screen,
+   so 「연결한 Mac」 — one line with 「자세히」, the way to the other Macs — comes first there. Portrait keeps the agents on top
+   (the Orca-like first view); only the visual order changes, and the agents list itself is untouched. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  .workspace-home { display: flex; flex-direction: column; }
+  .workspace-home > * { order: 1; }
+  .workspace-home > .workspace-fleet { order: 0; }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) and (min-width: 560px) {
+  /* The bookmark rail is a sticky box capped at the viewport: in 330px its last rows sat under the navigation and could not be
+     scrolled out. On a screen this short it scrolls with the page. */
+  .workspace-catalog .portal-bookmark-sidebar { position: static; height: auto; max-height: none; overflow: visible; }
+}
 /* The device tabs pick whose sessions the list shows: on a phone they are one scrolling row, not a stack above the list. */
 @media (max-width: 640px), (pointer: coarse) {
   .remote-workroom-content .ai-terminal-field--device .ai-terminal-devices { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .remote-workroom-content .ai-terminal-field--device .ai-terminal-devices::-webkit-scrollbar { display: none; }
+  /* r4 phone polish: the edge with more tabs past it fades (the key rows' rule, AiTerminalPanel.css). */
+  .remote-workroom-content .ai-terminal-field--device .ai-terminal-devices[data-scroll-fade="end"] { -webkit-mask-image: linear-gradient(to right, var(--at-ink, currentColor) calc(100% - 32px), transparent); mask-image: linear-gradient(to right, var(--at-ink, currentColor) calc(100% - 32px), transparent); }
+  .remote-workroom-content .ai-terminal-field--device .ai-terminal-devices[data-scroll-fade="start"] { -webkit-mask-image: linear-gradient(to left, var(--at-ink, currentColor) calc(100% - 32px), transparent); mask-image: linear-gradient(to left, var(--at-ink, currentColor) calc(100% - 32px), transparent); }
+  .remote-workroom-content .ai-terminal-field--device .ai-terminal-devices[data-scroll-fade="both"] { -webkit-mask-image: linear-gradient(to right, transparent, var(--at-ink, currentColor) 32px, var(--at-ink, currentColor) calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, var(--at-ink, currentColor) 32px, var(--at-ink, currentColor) calc(100% - 32px), transparent); }
   .remote-workroom-content .ai-terminal-field--device .ai-terminal-device-tab { flex: 0 0 auto; max-width: 75vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+/* iPhone landscape, every tab (real-device QA 2026-11-10, H2 — the rest of it). With the idle card in the page, the bottom
+   navigation (69px of the app's 330px web view) still lay over whatever reached the bottom fifth of the first screen: 기록's
+   「내가 한 말 찾기」 (29304px²), 원격 작업's 「세션 기억하기」 and 「내가 한 말」, 홈's 「열기」, 프로젝트's 「프로젝트 목록 새로고침」.
+   Bottom padding and scroll-padding only free the end of the page and what is focused; at the top, and at every scroll position
+   in between, a bar over the page covers the row under it. So on a short landscape touch screen the navigation is a rail beside
+   the page, as from 1100px, and nothing fixed lies over the page column at any scroll position. The rail takes the left safe-area
+   inset (notch side), the page keeps the right one. The floating parts (a conversation in progress, its panel) and the page's end
+   reserve no bar any more. Portrait and taller screens keep the bottom bar. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) and (min-width: 560px) and (max-width: 1099px) {
+  :root { --workspace-rail-width: calc(96px + env(safe-area-inset-left, 0px)); }
+  .workspace-navigation {
+    top: 0; bottom: 0; left: 0; transform: none;
+    width: var(--workspace-rail-width);
+    grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(44px, 56px); align-content: center; gap: 2px;
+    padding: calc(6px + var(--workspace-safe-top)) 6px calc(6px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
+    overflow-y: auto; overscroll-behavior: contain;
+    border-top: 0; border-right: 1px solid var(--line-2);
+  }
+  .workspace-navigation button { gap: 2px; min-height: 44px; padding: 4px 2px; font-size: 12px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
+  .workspace-navigation svg { flex-shrink: 0; width: 20px; height: 20px; }
+  /* The page column starts after the rail and stays centred in what is left (760px at most, as before). */
+  .remote-shell {
+    width: min(760px, calc(100% - var(--workspace-rail-width)));
+    margin-left: max(var(--workspace-rail-width), calc((100% + var(--workspace-rail-width) - 760px) / 2));
+    margin-right: 0;
+    padding-right: max(24px, env(safe-area-inset-right, 0px));
+    padding-bottom: calc(44px + env(safe-area-inset-bottom) + var(--voice-dock-offset, 0px));
+  }
+  /* The Workroom's short-landscape padding (above) added the left inset the rail already took. */
+  .remote-shell[data-workspace-tab="workroom"][data-remote-pane="workroom"] { padding-left: 24px; }
+  .remote-shell:has(.az-voice-dock[data-remote="true"][data-active="false"]) { padding-bottom: calc(44px + env(safe-area-inset-bottom)); }
+  html { scroll-padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px) + var(--voice-dock-offset, 0px)); }
+  html:has(.remote-shell .az-voice-dock[data-remote="true"][data-active="false"]) { scroll-padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  /* No bottom bar here, and nothing fixed lies over the page column: the notice goes back into the page flow. */
+  .remote-notice { position: static; z-index: auto; max-width: none; margin: 0 0 14px; background: rgb(var(--accent-rgb) / 0.08); box-shadow: none; }
+  .remote-shell .az-voice-dock { bottom: max(12px, env(safe-area-inset-bottom)); max-height: calc(100dvh - 24px - env(safe-area-inset-bottom) - env(safe-area-inset-top)); }
+  .remote-shell .voice-panel { bottom: min(calc(12px + env(safe-area-inset-bottom) + var(--voice-dock-offset, 0px)), calc(100dvh - 240px)); max-height: max(240px, calc(100dvh - 28px - env(safe-area-inset-bottom) - var(--voice-dock-offset, 0px))); }
+}
+
+/* 「개발자에게 로그 보내기」 (2026-11-22) — VOC 화면 맨 아래 칸 */
+.remote-developer-log-name { flex:1; font-size:13px; }
+.remote-developer-log-size { color:var(--ink-3); font-family:var(--font-mono); font-size:12px; }
+.remote-developer-log-content { max-height:240px; overflow:auto; margin:10px 0 0; padding:10px; border:1px solid var(--line-2); border-radius:12px; background:var(--sunken); color:var(--ink-2); font-family:var(--font-mono); font-size:11px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+.remote-developer-log-note { margin-top:12px; }
+.remote-developer-log-actions { margin-top:10px; }
+
+/* The projects tab keeps controls neutral so names and connection states are easy to scan. */
+.remote-shell[data-workspace-tab="projects"] .workspace-project-source, .workspace-record-sources {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--sunken);
+}
+.remote-shell[data-workspace-tab="projects"] .workspace-project-source button, .workspace-record-sources button {
+  border-color: transparent;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.remote-shell[data-workspace-tab="projects"] .workspace-project-source button[aria-pressed="true"], .workspace-record-sources button[aria-pressed="true"] {
+  border-color: var(--line-2);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 750;
+}
+.remote-shell[data-workspace-tab="projects"] .remote-create-toggle {
+  width: auto;
+  min-height: 44px;
+  padding-inline: 12px;
+  border-color: var(--line-2);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 650;
+}
+.remote-shell[data-workspace-tab="projects"] .remote-project-filter input,
+.remote-shell[data-workspace-tab="projects"] .remote-project-filter select {
+  min-height: 44px;
+  font-size: 16px;
+}
+.remote-shell[data-workspace-tab="projects"] .remote-worktree-group {
+  border-color: var(--line-2);
+  border-radius: 14px;
+  background: var(--sunken);
+}
+.remote-project[data-compact="true"] {
+  min-width: 0;
+  padding: 12px;
+  border-radius: 14px;
+  box-shadow: none;
+}
+.remote-project[data-compact="true"] .remote-project-title span {
+  border-color: var(--line-2);
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.remote-project[data-compact="true"] .remote-project-meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  row-gap: 3px;
+  margin-top: 5px;
+}
+.remote-project[data-compact="true"] .remote-project-meta p {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.remote-project[data-compact="true"] .remote-project-status {
+  margin: 5px 0 9px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.remote-project[data-compact="true"] .remote-project-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, .8fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 4px;
+}
+.remote-project[data-compact="true"] .remote-project-tools:has(> details[open]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.remote-project[data-compact="true"] .remote-project-tools > details {
+  margin: 0;
+  border: 0;
+}
+.remote-project[data-compact="true"] .remote-project-tools > details > summary {
+  justify-content: center;
+  padding: 4px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  word-break: keep-all;
+}
+.remote-project[data-compact="true"] .remote-project-tools > details[open] > summary {
+  justify-content: flex-start;
+  background: var(--sunken);
+}
+.remote-project[data-compact="true"] .remote-actions--primary button,
+.remote-project[data-compact="true"] .remote-actions--process button,
+.remote-project[data-compact="true"] .remote-actions--secondary button {
+  min-height: 44px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--sunken);
+  color: var(--ink);
+  font-weight: 700;
+  word-break: keep-all;
+}
+.remote-project[data-compact="true"] .remote-actions--primary button:hover,
+.remote-project[data-compact="true"] .remote-project-tools > details > summary:hover {
+  background: var(--raised);
+}
+.remote-shell[data-workspace-tab="projects"] .workspace-catalog .portal-category-chip.is-active {
+  border-color: var(--line-2);
+  background: var(--sunken);
+  color: var(--ink);
+}
+.remote-shell[data-workspace-tab="projects"] .workspace-catalog .portal-category-dot {
+  background-color: var(--ink-3);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .workspace-navigation button[aria-current="page"] {
+    background: var(--sunken);
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+}
+
+.workspace-home-connection { margin-block: 0 12px; }
+.workspace-record-sources { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.workspace-record-legacy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: -4px 0 4px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.workspace-record-legacy[aria-pressed="true"] { background: var(--sunken); color: var(--ink); font-weight: 750; }
+.workspace-record-legacy svg { width: 15px; height: 15px; }
+
+.remote-workroom-content--overview .ai-terminal-head--overview .workroom-settings > summary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--ink-2);
+}
+.workspace-project-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 4px 0 0;
+}
+.workspace-project-progress button { min-height: 44px; }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .remote-shell[data-workspace-tab] > .remote-header { margin-bottom: 10px; }
+  .remote-shell[data-workspace-tab] > .remote-header h1 {
+    font-size: 23px;
+    font-weight: 800;
+    letter-spacing: -.02em;
+  }
+  .remote-shell[data-workspace-tab="home"] > .remote-header h1 { font-size: 25px; }
+  .workspace-navigation button { line-height: 1.25; letter-spacing: -.015em; white-space: nowrap; }
+  .workspace-navigation button[data-workspace-tab="projects"] { font-size: 11px; }
+
+  .workspace-home-connection { margin-bottom: 8px; }
+  .workspace-home + .workspace-prompt-guides-slot .workspace-prompt-guides { margin-top: 8px; }
+  .workspace-home-connection .workspace-home-status { min-height: 32px; font-size: 13px; }
+  .remote-panel.workspace-home {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .workspace-home .workspace-agents__head h2 { font-size: 20px; }
+  .workspace-home .workspace-agents__group {
+    border: 1px solid var(--line-2);
+    border-radius: 14px;
+    background: var(--surface);
+  }
+  .workspace-home .workspace-agents__group-head { margin-top: 12px; }
+  .workspace-home .workspace-agents__group-head h3 { font-size: 15px; }
+  .workspace-home .workspace-agents__row { padding: 10px 12px; }
+  .workspace-home .workspace-agents__top strong { font-size: 15px; }
+
+  .workspace-catalog .portal-main { padding-block: 4px 12px; }
+  .workspace-catalog .portal-bookmark-content { gap: 10px; }
+  /* The shared catalog stylesheet can load after the compact workspace on first visit. */
+  .workspace-catalog .portal-bookmarks .portal-bookmark-toolbar { flex-wrap: nowrap; gap: 6px; }
+  .workspace-catalog .portal-bookmark-toolbar .portal-search-field { flex: 1 1 auto; max-width: none; }
+  .workspace-catalog .portal-bookmark-toolbar .portal-search-field__input { min-height: 44px; }
+  .workspace-catalog .portal-bookmark-toolbar :is(.portal-primary-button--toolbar, .portal-icon-button) {
+    min-width: 44px;
+    min-height: 44px;
+    width: auto;
+    margin-left: 0;
+    padding: 0 9px;
+    border: 1px solid var(--line-2);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .workspace-catalog .portal-bookmark-content .portal-category-tabs { margin-inline: 0; padding: 0 0 2px; }
+  .workspace-catalog .portal-bookmark-content .portal-category-chip.is-active {
+    border-color: var(--line-2);
+    background: var(--sunken);
+    color: var(--ink);
+  }
+
+  .workspace-record-sources { margin-block: 0 10px; }
+  .workspace-record-sources button { padding-inline: 6px; font-size: 14px; }
+  .mobile-workspace-panel[data-mode="records"] {
+    margin-top: 6px;
+    padding: 14px 12px;
+    border-radius: 14px;
+    box-shadow: none;
+  }
+  .mobile-workspace-panel[data-mode="records"] h2 { font-size: 16px; font-weight: 750; }
+  .mobile-workspace-panel[data-mode="records"] > label { margin: 10px 0 0; }
+  .mobile-workspace-panel[data-mode="records"] :is(select, input) {
+    margin-top: 4px;
+    font-size: 16px;
+    background: var(--sunken);
+  }
+  .mobile-workspace-panel[data-mode="records"] > [role="status"] { margin-top: 6px; font-size: 12px; }
+  .workspace-record-search {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .mobile-workspace-panel .workspace-record-search :is(label, button) { margin: 0; }
+  .mobile-workspace-panel .workspace-record-search button { min-width: 54px; color: var(--ink); font-weight: 700; }
+
+  .remote-panel.remote-workroom-content--overview { border-radius: 14px; box-shadow: none; }
+  .remote-workroom-content--overview .ai-terminal-field--device .ai-terminal-device-tab[aria-pressed="true"] {
+    border-color: var(--line-2);
+    background: var(--sunken);
+    color: var(--ink);
+  }
+}
+@media (max-width: 640px) {
+  .workspace-record-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 370px) {
+  .workspace-catalog .portal-bookmark-toolbar .portal-primary-button--toolbar span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* Keep catalog feedback clear of the header controls and the bottom navigation. */
+@media (max-width: 1099px) {
+  .workspace-catalog .portal-catalog-toast {
+    --portal-toast-top: auto;
+    --portal-toast-bottom: calc(84px + env(safe-area-inset-bottom) + var(--voice-dock-offset, 0px));
+    max-width: calc(100% - 32px);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    background: var(--surface);
+  }
+}
+/* Keep the home composer in the page until a call needs floating controls. */
+@media (max-width: 1099px), (pointer: coarse) {
+  .remote-shell[data-workspace-tab="home"] .az-voice-dock[data-remote="true"][data-active="false"]:not(.az-voice-dock--fullscreen) {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0 0 14px;
+    overflow: visible;
+    box-shadow: none;
+  }
+  .remote-shell[data-workspace-tab="home"]:has(.az-voice-dock[data-active="false"]) {
+    --voice-dock-offset: 0px;
+  }
+  html:has(.remote-shell[data-workspace-tab="home"] .az-voice-dock[data-active="false"]) {
+    scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) and (min-width: 560px) {
+  .remote-shell[data-workspace-tab="home"] { display: flex; flex-direction: column; }
+  .remote-shell[data-workspace-tab="home"] .az-voice-dock[data-remote="true"][data-active="false"] {
+    order: 1;
+    width: min(420px, 100%);
+    margin: 12px 0 0 auto;
+  }
+}
+
+.remote-managed-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .625rem;
+  min-width: 0;
+}
+.remote-managed-identity code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.workspace-agents__group > li > .remote-managed-identity {
+  padding: .375rem .625rem;
+}
+.remote-managed-identity button { min-height: 44px; }
+
+/* wr-hosts (2026-12-01, src/remoteHostLink.ts): each Mac's device glyph and its measured link — tokens only. */
+.remote-host-glyph-wrap { position: relative; display: inline-flex; flex: 0 0 auto; width: 20px; height: 20px; align-items: center; justify-content: center; }
+.remote-host-glyph-wrap > .remote-host-dot { position: absolute; right: -2px; bottom: -1px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--surface); }
+.remote-host-glyph { width: 18px; height: 18px; flex: 0 0 auto; color: var(--ink-2); stroke-width: 1.9; }
+.remote-host-link { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; background: rgb(var(--ok-rgb) / .12); color: var(--ok); font-size: 11px; font-weight: 800; line-height: 1.6; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.remote-host-link--compact { padding: 0 6px; font-size: 10px; }
+.remote-host-link-bar { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: currentColor; }
+.remote-host-link[data-quality="fair"] { background: rgb(var(--warn-rgb) / .12); color: var(--warn); }
+.remote-host-link:is([data-quality="slow"],[data-quality="quiet"],[data-quality="phone-offline"]) { background: rgb(var(--warn-rgb) / .16); color: var(--warn); }
+.remote-host-link[data-quality="offline"] { background: rgb(var(--danger-rgb) / .12); color: var(--danger); }
+.remote-host-link[data-quality="unmeasured"] { background: transparent; color: var(--ink-3); border: 1px solid var(--line-2); }
+.workspace-fleet-link { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.workspace-fleet-link-detail { min-width: 0; overflow-wrap: anywhere; }
+.workspace-fleet-waiting-macs { display: inline; }
+.workspace-fleet-waiting-mac .remote-host-glyph, .workspace-workroom-feed__row small .remote-host-glyph { display: inline-block; width: 13px; height: 13px; margin-right: 3px; vertical-align: -2px; color: var(--ink-3); }
+.workspace-fleet-waiting-mac .remote-host-link { margin-left: 4px; vertical-align: 1px; }
+
+/* uxp-pb (2026-12-01): phone Home and Workroom overview. */
+/* Workroom's 「더보기」: one plain line says what each item is. */
+.workspace-more-desc { margin: 14px 2px 4px; color: var(--ink-3); font-size: 12px; line-height: 1.4; }
+.workspace-more-history-slot:empty { display: none; }
+.workspace-more-history-slot { margin-top: 10px; }
+.workspace-more-content > .workspace-connection-details { margin-top: 4px; }
+.workspace-more-settings-slot .workspace-settings { margin: 0; }
+/* 「지난 대화」 beside 세션 찾기: 대화 기록 in one tap. */
+.workspace-overview-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 4px; }
+.workspace-overview-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px dashed var(--line-2); border-radius: 10px; background: transparent; color: var(--ink-2); font-size: 14px; font-weight: 650; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.workspace-overview-chip svg { width: 16px; height: 16px; flex: 0 0 auto; }
+/* 「지난 대화」 sits in 세션 찾기's row (uxp-pb fix): a filter beside the search, not a third pill under the device tabs. */
+.ai-terminal-session-finder-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.ai-terminal-session-finder-row > .ai-terminal-session-finder-trigger { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; }
+.ai-terminal-session-finder-row > .workspace-overview-chips { flex: 0 0 auto; flex-wrap: nowrap; margin: 0; }
+.workspace-overview-chip b { color: var(--warn); font-weight: 750; }
+.workspace-overview-chip:focus-visible { outline: 3px solid rgb(var(--accent-rgb) / .24); outline-offset: 2px; }
+/* The connected Mac's device tab: a status dot in place of 「(연결한 기기)」. */
+.ai-terminal-device-tab > .remote-host-dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
+/* Home's 「더 보기」: 주간 잔여 and the prompt chips, folded. */
+.workspace-home-more { margin: 16px 0 12px; }
+.workspace-home-more-content { margin-top: 10px; }
+.workspace-more-session-actions:empty { display: none; }
+.workspace-more-session-actions { margin-top: 10px; }
+.workspace-more-session-actions .ai-terminal-context-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* 세션 기억하기…/내가 한 말 left the Workroom panel for 「더보기」: they keep a button's shape there. */
+.workspace-more-session-actions .ai-terminal-btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.workspace-more-session-actions .ai-terminal-btn:disabled { opacity: .5; }
+/* Two Mac names side by side on a 390px phone (uxp-pb): each device tab takes at most half the row and wraps its name onto
+   a second line inside its 44px, instead of 「…」 or a second tab pushed past the edge. More tabs still scroll. */
+@media (max-width: 640px), (pointer: coarse) {
+  .remote-workroom-content .ai-terminal-field--device .ai-terminal-device-tab { max-width: calc(50% - 3px); padding: 2px 10px; white-space: normal; line-height: 1.2; text-align: left; overflow-wrap: anywhere; }
+}
+
+.remote-bot-entry { margin: 0 0 12px; }
+.remote-bot-chat { display: grid; gap: 12px; max-width: 720px; width: 100%; margin-inline: auto; }
+.remote-bot-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.remote-bot-heading h2 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.remote-bot-chat p { margin: 0; }
+.remote-bot-list, .remote-bot-messages { list-style: none; display: grid; gap: 8px; padding: 0; margin: 0; }
+.remote-bot-list button { display: flex; align-items: center; justify-content: space-between; text-align: start; gap: 12px; width: 100%; }
+.remote-bot-list span, .remote-bot-speaker, .remote-bot-messages small { font-size: .8rem; }
+.remote-bot-messages { gap: 12px; }
+.remote-bot-messages li { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; max-width: 94%; justify-self: start; overflow-wrap: anywhere; }
+.remote-bot-messages li[data-role='user'] { background: var(--surface-2, var(--panel)); justify-self: end; }
+.remote-bot-messages li[data-role='system'] { background: transparent; }
+.remote-bot-messages li div { white-space: pre-wrap; margin-block: 4px; }
+.remote-bot-compose { display: grid; gap: 8px; }
+.remote-bot-compose textarea { font: inherit; font-size: 16px; width: 100%; resize: vertical; padding: 10px; color: var(--ink); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.remote-bot-compose button { justify-self: end; }
+.remote-bot-receipt { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* 진행 단계 (src/requestLadder.ts) — the same ladder as the Mac's rooms window. Phone-only CSS; tokens only. */
+.request-ladder { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.request-ladder li { display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 8px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 12px; color: var(--ink-3); background: var(--sunken); }
+.request-ladder li[data-state="done"] { color: var(--ink-2); background: var(--surface); }
+.request-ladder li[data-state="current"] { color: var(--ink); border-color: var(--accent); background: var(--accent-soft); font-weight: 700; }
+.request-ladder li[data-state="current"][data-step="needs-person"] { border-color: var(--warn); background: var(--warn-soft); }
+.request-ladder li[data-state="current"][data-step="unknown"] { border-color: var(--warn); }
+.request-ladder time { font-size: 11px; font-weight: 500; color: var(--ink-3); }
+.request-alerts { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.request-alerts__switch { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; font-weight: 700; color: var(--ink); }
+.request-alerts__switch input { width: 22px; height: 22px; accent-color: var(--accent); }
+.request-alerts p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
+.request-alerts__note { color: var(--ink); }
+/* 「알림 · 이 기기」 began right under 「앱을 열면 보던 세션으로」's last line, reading as part of it (iPhone 13, TestFlight 4742):
+   a rule and space mark the new group inside 「설정」. */
+.workspace-settings .device-notify { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }

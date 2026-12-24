@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   createProductionPromptGuideKeyProvider, PROMPT_GUIDES_DPAPI_FILE,
-  __setPromptGuideDurabilityFaultForTests,
+  __setPromptGuideDurabilityFaultForTests, __promptGuideKeyCommandRunnerForTests,
   PROMPT_GUIDES_KEYCHAIN_ACCOUNT, PROMPT_GUIDES_KEYCHAIN_SERVICE, type PromptGuideKeyCommandRunner,
 } from '../src/promptGuideKeyProvider';
 
@@ -137,5 +137,95 @@ describe('guide-only OS key adapter (mock commands, no credential UI)', () => {
     await expect(provider.read()).rejects.toMatchObject({ code: 'PROMPT_GUIDES_KEY_UNSUPPORTED' });
     await expect(provider.create()).rejects.toMatchObject({ code: 'PROMPT_GUIDES_KEY_UNSUPPORTED' });
     expect(calls).toBe(0);
+  });
+});
+
+// 2026-12-06: test-started servers with a scratch HOME made the Workroom turn key in the background. There
+// `add-generic-password` opens 「Keychain Not Found」 and a 「create your new keychain」 password window and waits for a
+// person, and its detached child outlived the server, so the windows piled up (165 such children were found).
+describe('a background create never opens a macOS keychain window', () => {
+  function keychainRunner(defaultKeychain: { status: number; stdout: string }) {
+    let stored: string | null = null;
+    const actions: string[] = [];
+    const runner: PromptGuideKeyCommandRunner = async (_, args, input) => {
+      actions.push(args[0]!);
+      if (args[0] === 'default-keychain') return { status: defaultKeychain.status, stdout: Buffer.from(defaultKeychain.stdout) };
+      if (args[0] === 'add-generic-password') { stored = input!.toString('utf8').split('\n')[0]!; return { status: 0, stdout: Buffer.alloc(0) }; }
+      return stored ? { status: 0, stdout: Buffer.from(stored + '\n') } : { status: 44, stdout: Buffer.alloc(0) };
+    };
+    return { runner, actions };
+  }
+
+  test('with no default keychain it fails as unavailable and never runs the add', async () => {
+    for (const answer of [
+      { status: 1, stdout: '' },
+      { status: 0, stdout: '    "/nonexistent/agentstoz/login.keychain-db"\n' },
+      { status: 0, stdout: 'login.keychain-db\n' },
+    ]) {
+      const { runner, actions } = keychainRunner(answer);
+      const provider = createProductionPromptGuideKeyProvider({ appDataDir: directory(), platform: 'darwin', runner, backgroundCreate: true });
+      await expect(provider.create()).rejects.toMatchObject({ code: 'PROMPT_GUIDES_KEY_UNAVAILABLE' });
+      expect(actions).toEqual(['find-generic-password', 'default-keychain']);
+    }
+  });
+
+  test('with a default keychain it adds as before; an existing key never asks; without the option nothing extra runs', async () => {
+    const keychainFile = join(directory(), 'login.keychain-db'); writeFileSync(keychainFile, '');
+    const background = keychainRunner({ status: 0, stdout: `    "${keychainFile}"\n` });
+    const provider = createProductionPromptGuideKeyProvider({ appDataDir: directory(), platform: 'darwin', runner: background.runner, backgroundCreate: true });
+    const key = await provider.create(); expect(key.length).toBe(32); key.fill(0);
+    expect(background.actions).toEqual(['find-generic-password', 'default-keychain', 'add-generic-password', 'find-generic-password']);
+    (await provider.create()).fill(0);
+    expect(background.actions.slice(4)).toEqual(['find-generic-password']);
+    const plain = keychainRunner({ status: 1, stdout: '' });
+    const ordinary = createProductionPromptGuideKeyProvider({ appDataDir: directory(), platform: 'darwin', runner: plain.runner });
+    (await ordinary.create()).fill(0);
+    expect(plain.actions).toEqual(['find-generic-password', 'add-generic-password', 'find-generic-password']);
+  });
+
+  const macTest = process.platform === 'darwin' && existsSync('/usr/bin/security') ? test : test.skip;
+  macTest('the real security(1) under a scratch HOME answers at once, and the add is never reached', async () => {
+    const home = directory();
+    let addAttempted = false;
+    const runner: PromptGuideKeyCommandRunner = async (command, args, input) => {
+      if (args[0] === 'add-generic-password') { addAttempted = true; throw new Error('the add would open a keychain window'); }
+      const child = Bun.spawn([command, ...args], { env: { PATH: '/usr/bin:/bin', HOME: home }, stdin: input ?? 'ignore', stdout: 'pipe', stderr: 'ignore' });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 5_000);
+      try { const stdout = Buffer.from(await new Response(child.stdout).arrayBuffer()); return { status: await child.exited, stdout }; }
+      finally { clearTimeout(timer); }
+    };
+    const provider = createProductionPromptGuideKeyProvider({ appDataDir: home, platform: 'darwin', runner, backgroundCreate: true, namespace: {
+      keychainService: 'com.portmanager.portmanager.scratch-home-test.v1', keychainAccount: 'scratch-home-test', dpapiFile: 'unused.key.dpapi', dpapiEntropy: 'unused' } });
+    const started = performance.now();
+    await expect(provider.create()).rejects.toMatchObject({ code: 'PROMPT_GUIDES_KEY_UNAVAILABLE' });
+    expect(addAttempted).toBe(false);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  const posixTest = process.platform === 'win32' ? test.skip : test;
+  posixTest('a key command still running when the process exits goes with it (a detached child was orphaned)', async () => {
+    const root = directory(), pidFile = join(root, 'child.pid'), script = join(root, 'exit-while-running.ts');
+    const providerPath = new URL('../src/promptGuideKeyProvider.ts', import.meta.url).pathname;
+    writeFileSync(script, [
+      `import { __promptGuideKeyCommandRunnerForTests as run } from ${JSON.stringify(providerPath)};`,
+      `import { existsSync } from 'node:fs';`,
+      `void run('/bin/sh', ['-c', 'echo $$ > "$0.tmp" && mv "$0.tmp" "$0"; exec sleep 30', ${JSON.stringify(pidFile)}]);`,
+      `while (!existsSync(${JSON.stringify(pidFile)})) await new Promise(resolve => setTimeout(resolve, 20));`,
+      `process.exit(0);`,
+    ].join('\n'));
+    const parent = Bun.spawn([process.execPath, script], { stdout: 'ignore', stderr: 'ignore' });
+    expect(await parent.exited).toBe(0);
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    expect(pid).toBeGreaterThan(1);
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    try {
+      for (let wait = 0; wait < 100 && alive(); wait++) await new Promise(resolve => setTimeout(resolve, 20));
+      expect(alive()).toBe(false);
+    } finally { if (alive()) process.kill(pid, 'SIGKILL'); }
+  });
+
+  test('the Workroom turn store asks for a background create', () => {
+    const server = readFileSync(new URL('../api-server.ts', import.meta.url), 'utf8');
+    expect(server).toContain('namespace: WORKROOM_TURN_STORE_KEY_NAMESPACE, backgroundCreate: true');
   });
 });

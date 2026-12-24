@@ -120,9 +120,13 @@ export function createCommonMemoryMigration(store:MetaCommonMemoryStore,service:
   if(request.operation==='save'&&!request.memoryId){const {rows,verified}=await editInputs(request),saved=await service.knowledge(request,rows,undefined,verified);return {handled:true,result:{memory:saved.state.portableKnowledge!.current,storage:'cloud',replayed:saved.replayed??false}};}
   if(request.operation==='projects'||request.operation==='prepare-project'||request.operation==='import')return {handled:false};
   if(request.operation==='list'){
-   const scopeId=await service.scope(),cloud=(await cloudGroups()).map(g=>g.state.knowledgeSummary!),ids=new Set(cloud.map(m=>m.id)),fenced=store.fencedIds(),local=store.list(request.query,0).memories.filter(m=>!fenced.has(m.id)&&!ids.has(m.id));
-   const groups=[...cloud,...local].filter(m=>`${m.name} ${m.description} ${m.tags.join(' ')}`.toLowerCase().includes(request.query.toLowerCase()));
-   return {handled:true,result:{memories:groups.slice(request.offset,request.offset+50),nextOffset:request.offset+50<groups.length?request.offset+50:null,total:groups.length,storage:'cloud',scopeId,automaticRemoteSync:true}};
+   const scopeId=await service.scope(),cloud=(await cloudGroups()).map(g=>g.state.knowledgeSummary!);
+   const ids=new Set(cloud.map(m=>m.id)),term=request.query.normalize('NFC').toLowerCase();
+   const cloudMatches=cloud.filter(m=>`${m.name} ${m.description} ${m.tags.join(' ')}`.toLowerCase().includes(term));
+   const page=cloudMatches.slice(request.offset,request.offset+50);
+   const local=store.list(request.query,Math.max(0,request.offset-cloudMatches.length),{unfencedOnly:true,excludeIds:ids});
+   const total=cloudMatches.length+local.total;
+   return {handled:true,result:{memories:[...page,...local.memories.slice(0,50-page.length)],nextOffset:request.offset+50<total?request.offset+50:null,total,storage:'cloud',scopeId,automaticRemoteSync:true}};
   }
   if(request.operation==='recall'){
    // Registered rows come from the identity cache; only a missing row asks for a fresh scan. A memoryId alone grants no
@@ -138,7 +142,7 @@ export function createCommonMemoryMigration(store:MetaCommonMemoryStore,service:
   if(fence?.state==='prepared')throw new CommonMemoryError('COMMON_MEMORY_MIGRATION_UNKNOWN','이관 응답을 확인해야 합니다. 원래 요청으로 상태를 확인하세요.');
   if(!summary)return fence?(()=>{throw new CommonMemoryError('COMMON_MEMORY_CLOUD_UNAVAILABLE','클라우드 정본을 찾지 못했습니다. 원본 사본과 영수증을 보존합니다.',503);})():{handled:false};
   const current=await service.get(id),memory=commonKnowledgeForState(current.state);
-  if(request.operation==='history')return {handled:true,result:{history:await service.knowledgeHistory(id),legacyHistory:store.list().memories.some(m=>m.id===id)?store.history(id):[],storage:'cloud'}};
+  if(request.operation==='history')return {handled:true,result:{history:await service.knowledgeHistory(id),legacyHistory:store.has(id)?store.history(id):[],storage:'cloud'}};
   if(request.operation==='read'){if(request.withProjects===false)return {handled:true,result:{memory,storage:'cloud',scopeId:current.scopeId,memberForm:'memory'}};const rows=await projects();return {handled:true,result:{memory,projects:rows,appliedProjectIds:rows.filter(p=>p.memoryId&&metaMemoryApplies(memory,p.memoryId,p.category)).map(p=>p.id),storage:'cloud',scopeId:current.scopeId,memberForm:'memory'}};}
   if(request.operation==='export')return {handled:true,result:{format:'agentstoz-meta-common-memory',schemaVersion:1,snapshot:memory,checksum:createHash('sha256').update(JSON.stringify(memory)).digest('hex'),automaticRemoteSync:true}};
   const {rows,verified}=await editInputs(request),saved=await service.knowledge(request,rows,current.scopeId,verified);

@@ -1,0 +1,48 @@
+/* 「압축」 beside the context reading (2026-12-05). Colors are tokens only (src/index.css · src/appearanceTokens.css). */
+.workroom-compact { white-space:normal; display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-width:0; font-size:12px; line-height:1.4; }
+.workroom-compact .ai-terminal-btn.workroom-compact-button,
+.workroom-compact .ai-terminal-btn.workroom-compact-send,
+.workroom-compact .ai-terminal-btn { height:auto; min-height:28px; padding:0 10px; }
+.workroom-compact .ai-terminal-btn.workroom-compact-send { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.workroom-compact .ai-terminal-btn.workroom-compact-dismiss { min-width:28px; padding:0 6px; border-color:transparent; }
+.workroom-compact .ai-terminal-btn:disabled { opacity:.55; cursor:not-allowed; }
+.workroom-compact-ask { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px 6px; }
+.workroom-compact-question { font-weight:600; }
+.workroom-compact-status { font-weight:600; color:var(--ink-2); }
+.workroom-compact-status:empty { display:none; }
+.workroom-compact-status[data-tone="done"] { color:var(--ok); }
+.workroom-compact-status[data-tone="unconfirmed"] { color:var(--warn); }
+.workroom-compact-short { font-weight:500; color:var(--ink-3); }
+.workroom-compact-reason { flex:1 1 100%; color:var(--ink-3); font-size:11.5px; }
+/* The long sentence is for screen readers and the title; the line shows the short one. */
+.workroom-compact-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+
+/* The phone's strip, docked right above the composer: what is left, and the button, within reach of the thumb. */
+.workroom-compact--phone { padding:6px 10px; margin:0 0 6px; border:1px solid var(--line-2); border-radius:10px; background:var(--surface); color:var(--ink); }
+.workroom-compact--phone[data-level="warn"] { border-color:var(--warn); background:var(--warn-soft, var(--surface)); }
+.workroom-compact--phone[data-level="danger"] { border-color:var(--danger); background:var(--danger-soft, var(--surface)); }
+/* Under 70% (2026-12-07): a quiet chip with only what is left. With nothing to offer it sits in the composer's tools row
+   (사진·파일 · ⌨︎ 키 · [here] · ?), so it takes no height from the terminal; on a narrow phone it wraps to two short lines
+   inside that 44px row. */
+.workroom-compact--phone[data-level="ok"] { border-color:var(--line); background:transparent; color:var(--ink-2); }
+.workroom-compact--phone[data-level="ok"] .workroom-compact-left { font-weight:600; }
+.ai-terminal-phone-compose-tools > .workroom-compact--phone[data-offer="false"] { flex:0 1 auto; justify-content:center; min-width:0; margin:0; padding:2px 8px; text-align:center; }
+.ai-terminal-phone-compose-tools > .workroom-compact--phone[data-offer="false"] .workroom-compact-left { flex:0 1 auto; min-width:0; white-space:normal; line-height:1.2; font-size:12px; }
+.workroom-compact-left { font-weight:700; white-space:nowrap; }
+/* One row for what is left and the controls; the state and the reason each take a full row under it, so a long result
+   never pushes 「✕」 onto a row of its own. */
+.workroom-compact--phone .workroom-compact-left { order:0; flex:1 1 auto; }
+.workroom-compact--phone .workroom-compact-button, .workroom-compact--phone .workroom-compact-ask { order:1; }
+.workroom-compact--phone .workroom-compact-dismiss { order:2; }
+.workroom-compact--phone .workroom-compact-status { order:3; flex:1 1 100%; }
+.workroom-compact--phone .workroom-compact-reason { order:4; }
+@media (max-width:640px), (pointer:coarse) {
+  .workroom-compact .ai-terminal-btn,
+  .workroom-compact .ai-terminal-btn.workroom-compact-button,
+  .workroom-compact .ai-terminal-btn.workroom-compact-send,
+  .workroom-compact .ai-terminal-btn.workroom-compact-dismiss { min-height:44px; min-width:44px; }
+  .workroom-compact { font-size:13px; }
+}
+/* The desktop footer stays one line: the button, then the short state; a long result sentence is in its title. */
+.workroom-compact--desktop { flex-wrap:nowrap; }
+.workroom-compact--desktop .workroom-compact-status { white-space:nowrap; }

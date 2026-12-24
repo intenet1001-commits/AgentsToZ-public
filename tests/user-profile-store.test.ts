@@ -104,7 +104,7 @@ describe('local user-confirmed profile contract and recall', () => {
     const five = selectUserProfileRecall(snapshot, { projectMemoryId: null });
     expect(five.entries).toEqual(small.slice(0, 5)); expect(five.truncated).toBe(true);
     const large = entry({ body: '😀'.repeat(1_000) }), escaped = entry({ body: '\\'.repeat(4_000) });
-    const limited = selectUserProfileRecall({ ...snapshot, entries: [escaped, large, entry({ body: large.body }), small[0]!] }, { projectMemoryId: null });
+    const limited = selectUserProfileRecall({ ...snapshot, entries: [escaped, large, entry({ body: large.body }), small[0]!] }, { projectMemoryId: null, query: '직접' });
     expect(Buffer.byteLength(JSON.stringify(limited), 'utf8')).toBeLessThanOrEqual(8_000);
     expect(limited.entries).toEqual([large, small[0]!]); expect(limited.truncated).toBe(true);
     expect(limited.entries[0]?.body).toBe(large.body);
@@ -179,7 +179,7 @@ describe('encrypted user profile authority', () => {
   test.each(['broken-json', 'future-schema', 'revision-tamper', 'tag-tamper'] as const)('%s fails closed without replacing or downgrading the file', async kind => {
     const f = setup(), first = await f.store.save({ expectedRevision: '0', entries: [entry()] });
     const envelope = JSON.parse(readFileSync(f.file(), 'utf8'));
-    if (kind === 'future-schema') envelope.schemaVersion = 2;
+    if (kind === 'future-schema') envelope.schemaVersion = 3;
     if (kind === 'revision-tamper') envelope.revision = randomUUID();
     if (kind === 'tag-tamper') envelope.tag = Buffer.alloc(16, 9).toString('base64');
     const damaged = kind === 'broken-json' ? '{bad' : JSON.stringify(envelope);

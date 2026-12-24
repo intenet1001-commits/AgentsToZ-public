@@ -14,6 +14,7 @@ import {
   MACOS_RUNTIME_PRODUCTION_USE_MCP_IDENTIFIER,
   MACOS_RUNTIME_PRODUCTION_GUARD_IDENTIFIER,
 } from './macOSRuntimeProductionAppSigningPlan';
+import { COMMUNITY_CONFIG_INFO_KEY, COMMUNITY_RUNTIME_TRUST_INFO_KEY, communityKeychainAccessGroupsPattern } from '../scripts/communityBuildConfig';
 
 export const MACOS_BASE_EMPTY_ENTITLEMENTS = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict/></plist>\n';
 export const MACOS_BASE_API_SIDECAR_ENTITLEMENTS = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>\n';
@@ -22,6 +23,7 @@ const RESOURCE_ROOT = 'Contents/Resources/resources/';
 export const MACOS_BASE_CODEX_ACCESSIBILITY_HELPER_IDENTIFIER =
   'com.intenet.agentstozbycs.helper.codex-accessibility' as const;
 export const MACOS_BASE_CONTROL_LINK_IDENTIFIER = 'com.intenet.agentstozbycs.helper.control-link' as const;
+export const MACOS_PHONE_AUDIO_IDENTIFIER = 'com.intenet.agentstozbycs.helper.phone-audio' as const;
 export const MACOS_BASE_KMSG_IDENTIFIER = 'com.intenet.agentstozbycs.helper.kmsg' as const;
 export const MACOS_BASE_SCREEN_HELPER = Object.freeze({
   path: 'Contents/Helpers/AgentsToZ Screen.app',
@@ -34,6 +36,7 @@ export const MACOS_BASE_CODE = Object.freeze([
   { path: RESOURCE_ROOT + 'agentstoz-use-mcp', identifier: MACOS_RUNTIME_PRODUCTION_USE_MCP_IDENTIFIER },
   { path: RESOURCE_ROOT + 'agentstoz-agent-runtime-guard', identifier: MACOS_RUNTIME_PRODUCTION_GUARD_IDENTIFIER },
   { path: RESOURCE_ROOT + 'agentstoz-codex-accessibility-helper', identifier: MACOS_BASE_CODEX_ACCESSIBILITY_HELPER_IDENTIFIER },
+  { path: RESOURCE_ROOT + 'agentstoz-api-sidecar-phone-audio', identifier: MACOS_PHONE_AUDIO_IDENTIFIER },
   { path: RESOURCE_ROOT + 'agentstoz-kmsg', identifier: MACOS_BASE_KMSG_IDENTIFIER },
   { path: 'Contents/MacOS/app', identifier: MACOS_RUNTIME_BROKER_APP_IDENTIFIER },
 ].map(code => Object.freeze(code)));
@@ -149,7 +152,27 @@ export function planMacOSBaseAppSigning(identity: Readonly<MacOSRuntimeProductio
   }));
 }
 
-export function verifyMacOSBaseSignatureInspection(output: string, app: string, code: MacOSBaseSigningCommand['code'], identity: Readonly<MacOSRuntimeProductionBuildIdentityResolution>): void {
+/**
+ * Whether the preserved Screen is a runtime community build (Phase 1 D4), read from its own signed Info.plist: the marker exactly
+ * "runtime" and no seal. Anything else, including a plist that cannot be read, keeps the single-group rule, so an unreadable
+ * plist can never widen what the Screen may hold.
+ */
+export function macOSBaseScreenRuntimeCommunity(app: string,
+  readInfo: (path: string) => unknown = path => {
+    const read = Bun.spawnSync(['/usr/bin/plutil', '-convert', 'json', '-o', '-', path], { stdout: 'pipe', stderr: 'pipe' });
+    if (read.exitCode !== 0) return undefined;
+    try { return JSON.parse(read.stdout.toString()); } catch { return undefined; }
+  }): boolean {
+  const path = join(app, MACOS_BASE_SCREEN_HELPER.path, 'Contents/Info.plist');
+  try { const stat = lstatSync(path); if (!stat.isFile() || stat.size > 1_048_576) return false; } catch { return false; }
+  const info = readInfo(path);
+  if (!info || typeof info !== 'object' || Array.isArray(info)) return false;
+  return (info as Record<string, unknown>)[COMMUNITY_RUNTIME_TRUST_INFO_KEY] === 'runtime' && !Object.hasOwn(info, COMMUNITY_CONFIG_INFO_KEY);
+}
+
+/** `screenRuntime`: the preserved Screen's marker (macOSBaseScreenRuntimeCommunity) — exactly own then shared group, else one. */
+export function verifyMacOSBaseSignatureInspection(output: string, app: string, code: MacOSBaseSigningCommand['code'], identity: Readonly<MacOSRuntimeProductionBuildIdentityResolution>,
+  screenRuntime = false): void {
   const lines = output.split(/\r?\n/u);
   const exact = (prefix: string): string => {
     const values = lines.filter(line => line.startsWith(prefix));
@@ -169,13 +192,13 @@ export function verifyMacOSBaseSignatureInspection(output: string, app: string, 
   const apiSidecar = code.path === RESOURCE_ROOT + 'agentstoz-api-sidecar';
   const screenApplicationId = `${MACOS_BASE_SCREEN_HELPER.teamIdentifier}.${MACOS_BASE_SCREEN_HELPER.identifier}`;
   const screenGrants = [
-    `<key>com.apple.application-identifier</key>\\s*<string>${screenApplicationId}</string>`,
-    `<key>com.apple.developer.team-identifier</key>\\s*<string>${MACOS_BASE_SCREEN_HELPER.teamIdentifier}</string>`,
-    `<key>keychain-access-groups</key>\\s*<array>\\s*<string>${screenApplicationId}</string>\\s*</array>`,
+    `<key>com.apple.application-identifier</key>\\s*<string>${screenApplicationId}</string>`.replaceAll('.', '\\.'),
+    `<key>com.apple.developer.team-identifier</key>\\s*<string>${MACOS_BASE_SCREEN_HELPER.teamIdentifier}</string>`.replaceAll('.', '\\.'),
+    communityKeychainAccessGroupsPattern(screenApplicationId, screenRuntime),
   ];
   let screenBody = /^<dict>[\s\S]*<\/dict>$/u.test(entitlementBody) ? entitlementBody.slice(6, -7) : 'invalid';
   for (const grant of screenGrants) {
-    const pattern = new RegExp(grant.replaceAll('.', '\\.'), 'gu');
+    const pattern = new RegExp(grant, 'gu');
     if ([...screenBody.matchAll(pattern)].length !== 1) { screenBody = 'invalid'; break; }
     screenBody = screenBody.replace(pattern, '');
   }
@@ -208,6 +231,7 @@ export async function signMacOSBaseApp(identity: Readonly<MacOSRuntimeProduction
   dependencies: MacOSRuntimeProductionAppSigningExecutorDependencies = { runCodesign: runMacOSAppCodesign }) {
   const commands = planMacOSBaseAppSigning(identity, app, entitlements);
   inspectMacOSBaseBundle(app);
+  const screenRuntime = macOSBaseScreenRuntimeCommunity(app);
   for (const command of commands) {
     if (command.operation === 'sign') {
       inspectMacOSBaseBundle(app);
@@ -225,7 +249,7 @@ export async function signMacOSBaseApp(identity: Readonly<MacOSRuntimeProduction
     const output = `${result.stdout}\n${result.stderr}`;
     if (result.exitCode !== 0 || result.timedOut || result.outputTruncated || output.includes('\0')
       || Buffer.byteLength(output) > 64 * 1024) throw new Error(`base ${command.operation} failed`);
-    if (command.operation === 'inspect') verifyMacOSBaseSignatureInspection(output, app, command.code, identity);
+    if (command.operation === 'inspect') verifyMacOSBaseSignatureInspection(output, app, command.code, identity, screenRuntime);
   }
   const files = inspectMacOSBaseBundle(app);
   const digest = createHash('sha256');

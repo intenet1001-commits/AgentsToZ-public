@@ -5,7 +5,7 @@ import {startTestApiServer} from '../startTestApiServer';
 import {handleAgentsToZUseMcpRequest} from '../../agentstoz-use-mcp-server';
 
 /** Real API, MCP stdio adapter and native PTYs; fake provider login never opens a real browser or touches credentials. */
-export async function createCliAccountsApiFixture() {
+export async function createCliAccountsApiFixture(envOverrides:(home:string)=>Record<string,string>=()=>({})) {
   const home=realpathSync(mkdtempSync(join(tmpdir(),'atz-account-api-'))),data=join(home,'app-data'),project=join(home,'project'),otherProject=join(home,'other-project'),bin=join(home,'.local','bin');
   mkdirSync(data);mkdirSync(project);mkdirSync(otherProject);mkdirSync(bin,{recursive:true});
   if(!Bun.spawnSync(['git','init','-q',project]).success)throw Error('Fixture Git init failed');
@@ -27,7 +27,13 @@ while IFS= read -r line; do printf 'GOT:%s\\n' "$line";done
 `;
     writeFileSync(join(bin,agent),script);chmodSync(join(bin,agent),0o755);
   }
-  const env={...process.env,HOME:home,APP_DATA_DIR:data,NODE_ENV:'test',AGENTSTOZ_SKIP_CONTROL_BOOTSTRAP:'1',AGENTSTOZ_SKIP_OUTPUT_STYLE_SYNC:'1',AGENTSTOZ_SKIP_HERMES_SYNC:'1'};
+  // The persona runner starts this fixture directly, outside bun test's home-isolation preload.
+  const env={
+    ...process.env,HOME:home,APP_DATA_DIR:data,NODE_ENV:'test',
+    CODEX_HOME:undefined,CLAUDE_CONFIG_DIR:undefined,HERMES_HOME:undefined,XDG_CONFIG_HOME:undefined,XDG_DATA_HOME:undefined,
+    AGENTSTOZ_SKIP_CONTROL_BOOTSTRAP:'1',AGENTSTOZ_SKIP_OUTPUT_STYLE_SYNC:'1',AGENTSTOZ_SKIP_HERMES_SYNC:'1',
+    ...envOverrides(home),
+  };
   const {baseUrl,child}=await startTestApiServer({cwd:join(import.meta.dir,'../..'),env,entrypoint:'tests/fixtures/ops-surface-api.ts'});
   const post=async(path:string,body:unknown)=>{const r=await fetch(baseUrl+path,{method:'POST',headers:{'Content-Type':'application/json',...(path.startsWith('/api/agent-runtime/')?{Origin:'http://localhost:9000'}:{})},body:JSON.stringify(body)});return {status:r.status,body:await r.json() as any};};
   await post('/api/control-profile/prepare',{});

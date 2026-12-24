@@ -6,7 +6,7 @@
  * a temporary file under the fixture directory and HOME points there too).
  */
 import {afterEach, describe, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AiTerminalService} from '../src/aiTerminalService';
@@ -36,6 +36,23 @@ const base = (over: Partial<WorkroomEffortChoiceInput> = {}): WorkroomEffortChoi
 });
 
 describe('which levels a person may choose', () => {
+  test('Claude 2.1.333 after its banner scrolled away: the last model the screen showed, labelled last-observed (live 2026-12-01)', () => {
+    // The live screen after two turns: no banner, no effort row, only the transcript and an empty composer.
+    const rows = ['❯ concurrency design review, answer \'ok\' only', '', '⏺ ok', '', '✻ Baked for 23s · done 오후 3:21', '', '─'.repeat(40), '❯', '─'.repeat(40),
+      '  AgentsToZ-Workroom-QA[master]', '  ⏸ manual mode on'];
+    const claude = {agent: 'claude' as const, rows, state: {manual: false, seen: 'high'}};
+    const unknown = workroomEffortChoiceView(base(claude));
+    expect(unknown).not.toHaveProperty('model');
+    expect(unknown.choices).toEqual(['low', 'medium', 'high']);
+    const remembered = workroomEffortChoiceView(base({...claude, observedModel: 'Opus 5.5'}));
+    expect(remembered).toMatchObject({model: 'Opus 5.5', modelFrom: 'last-observed', current: 'high', currentFrom: 'last-observed'});
+    expect(remembered.choices).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(remembered.binding).not.toBe(unknown.binding);
+    // What the screen shows now always wins over the remembered model.
+    const banner = ['▝▜██████▀  Sonnet 5.5 with medium effort · Claude Ultra', ...rows];
+    expect(workroomEffortChoiceView(base({...claude, rows: banner, observedModel: 'Opus 5.5'}))).toMatchObject({model: 'Sonnet 5.5', modelFrom: 'screen'});
+  });
+
   test('per CLI and model, never a level the session cannot take', () => {
     expect(workroomEffortChoiceLevels({agent: 'claude', thinkingOff: false}, 'Opus 5.5')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
     expect(workroomEffortChoiceLevels({agent: 'claude', thinkingOff: false, launchModel: {model: 'claude-sonnet-5-5'}})).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -52,15 +69,24 @@ describe('which levels a person may choose', () => {
     expect(workroomEffortChoiceLevels({agent: 'codex', thinkingOff: false, codexProof: proof}, 'gpt-6.1-sol')).toEqual(['low', 'medium', 'high']);
     expect(workroomEffortChoiceLevels({agent: 'codex', thinkingOff: false, codexProof: {model: null, allowed: ['low', 'medium', 'high']}}, 'gpt-6.1-terra')).toEqual(['low', 'medium', 'high']);
     expect(workroomEffortChoiceLevels({agent: 'hermes', thinkingOff: false, launchModel: {model: 'claude-haiku-5-5', provider: 'anthropic'}})).toEqual([]);
-    expect(workroomEffortChoiceLevels({agent: 'agy', thinkingOff: false})).toEqual([]);
+    // Antigravity: low/medium/high from its own picker (a level its model lacks is cancelled there); an Orchestrator's
+    // level is its planner's, set in /model.
+    expect(workroomEffortChoiceLevels({agent: 'agy', thinkingOff: false}, 'Gemini 4 Neon')).toEqual(['low', 'medium', 'high']);
+    expect(workroomEffortChoiceLevels({agent: 'agy', thinkingOff: false}, 'Orchestrator · Gemini 4 Neon')).toEqual([]);
   });
 
   test('refusals say why, in a fixed order, and offer nothing to pick', () => {
     const reason = (over: Partial<WorkroomEffortChoiceInput>) => workroomEffortChoiceView(base(over));
     expect(reason({running: false}).unsupportedReason).toBe('not-running');
-    expect(reason({agent: 'agy'}).unsupportedReason).toBe('agy-model-variant');
+    // Antigravity: only where this host can put back the default model its picker saves.
+    expect(reason({agent: 'agy', rows: ['? for shortcuts      auto · Gemini 4 Neon · high']}).unsupportedReason).toBe('cli-control-unavailable');
+    expect(reason({agent: 'agy', agySettings: true, rows: ['? for shortcuts      auto · Gemini 4 Neon · high']})).toMatchObject({supported: true, current: 'high', model: 'Gemini 4 Neon', choices: ['low', 'medium', 'high']});
+    expect(reason({agent: 'agy', agySettings: true, rows: ['esc to cancel   auto · Orchestrator · Gemini 4 Neon · high']}).unsupportedReason).toBe('model-no-effort');
     expect(reason({restricted: true}).unsupportedReason).toBe('restricted');
     expect(reason({state: {manual: false, pinned: 'high', level: 'high'}}).unsupportedReason).toBe('team-pinned');
+    const low = {manual:false,pinned:'low',level:'low'} as const;
+    expect(reason({state:low}).unsupportedReason).toBe('team-pinned');
+    expect(reason({effortHelper:true,state:low})).toMatchObject({unsupportedReason:'effort-helper', supported:false, choices:[]});
     expect(reason({agent: 'claude', envOverride: true, rows: []}).unsupportedReason).toBe('env-override');
     expect(reason({support: {claudeSessionPicker: true, codexDefaultKeys: false}}).unsupportedReason).toBe('cli-control-unavailable');
     expect(reason({agent: 'hermes', launchModel: {model: 'claude-haiku-5-5', provider: 'anthropic'}}).unsupportedReason).toBe('model-no-effort');
@@ -153,8 +179,8 @@ describe('priority and lifetime of a held choice', () => {
 
 // ---------------------------------------------------------------- the host, with a fake PTY
 
-const codexScreen = (level: string, composer = 'Ask Codex to do anything') =>
-  `\x1b[2J\x1b[H• Done.\r\n\r\n› ${composer}\r\n\r\n  gpt-6.1-sol ${level} · 100% context left\x1b[3;${composer === 'Ask Codex to do anything' ? 3 : 3 + composer.length}H`;
+const codexScreen = (level: string, composer = 'Ask Codex to do anything',model='gpt-6.1-sol') =>
+  `\x1b[2J\x1b[H• Done.\r\n\r\n› ${composer}\r\n\r\n  ${model} ${level} · 100% context left\x1b[3;${composer === 'Ask Codex to do anything' ? 3 : 3 + composer.length}H`;
 const CODEX_ORDER = ['low', 'medium', 'high', 'xhigh'];
 type Respond = (text: string, emit: (screen: string) => void) => void;
 /** Codex's native reasoning shortcuts: ESC , lowers one step, ESC . raises one, and the footer repaints. */
@@ -169,31 +195,46 @@ const codexCli = (start: string, options: {silent?: boolean} = {}) => {
 };
 const codexShortcuts = (start: string, options: {silent?: boolean} = {}): Respond => codexCli(start, options).respond;
 
-function host(screen: string, options: {respond?: Respond; agent?: 'codex' | 'claude'; env?: Record<string, string>} = {}) {
+function host(screen: string, options: {respond?: Respond; agent?: 'codex' | 'claude' | 'hermes' | 'agy'; env?: Record<string, string>; codexConversation?:string; resumedScreen?: string; shortWriteText?:string;hermesCatalog?:boolean;hermesSessionModelEffort?:true;codexCatalog?:boolean;onResume?:()=>void;beforeTaskWrite?:()=>void;modelAuto?:boolean;timeouts?:(number|undefined)[]} = {}) {
   const agent = options.agent ?? 'codex';
   const root = mkdtempSync(join(tmpdir(), 'effort-choice-'));
+  if(options.hermesCatalog){
+    const profile=join(root,'.hermes');mkdirSync(profile);
+    writeFileSync(join(profile,'provider_models_cache.json'),JSON.stringify({anthropic:{at:Date.now()/1000,fp:'0'.repeat(16),models:['claude-opus-5-5','claude-sonnet-5-5']}}));
+  }
   const store = new WorkroomConversationJournal(root), setting = createWorkroomEffortSetting(root);
+  if(options.codexCatalog){
+    const codexHome=join(root,'.codex');mkdirSync(codexHome);
+    const models=['gpt-6.2-sol','gpt-6.2-astra'].map(slug=>({slug,display_name:slug,visibility:'list',supported_reasoning_levels:CODEX_ORDER.map(effort=>({effort}))}));
+    writeFileSync(join(codexHome,'models_cache.json'),JSON.stringify({models}));
+  }
   const clock = {now: 3_000_000};
   const writes: string[] = [];
+  const launches:string[][]=[];
   let emit: (screen: string) => void = () => {};
   let pid = 720_000;
   const exits = new Map<number, () => void>();
   const service = new AiTerminalService({
     signalGroup: target => exits.get(target)?.(),
-    submissions: () => store, effortAuto: setting, resolveTarget: async () => ({cwd: root}), executable: () => '/fixture/' + agent,
-    activitySampler: false, activityClock: () => clock.now, env: {HOME: root, PATH: '/usr/bin', ...options.env}, resume: async () => null,
-    codexEffortModel: () => ({ok: true, model: 'gpt-6.1-sol', allowed: ['low', 'medium', 'high']}),
-    effortRuntimeSupport: () => ({claudeSessionPicker: agent === 'claude', codexDefaultKeys: agent === 'codex'}),
-    effortRuntime: control => changeWorkroomEffort({...control, idle: () => true}),
-    spawn: (_args, o: any) => {
+    submissions: () => store, effortAuto: setting, modelAuto: {get: () => options.modelAuto ?? true}, resolveTarget: async () => ({cwd: root}), executable: () => '/fixture/' + agent,
+    threadInput:async()=>{options.beforeTaskWrite?.();return undefined;},
+    activitySampler: false, activityClock: () => clock.now, env: {HOME: root, PATH: '/usr/bin', ...options.env},
+    resume: async () => {options.onResume?.();return options.codexConversation?{agent:'codex',conversationId:options.codexConversation}:null;},
+    codexEffortModel: ({launchModel}) => ({ok: true, model: launchModel??'gpt-6.1-sol', allowed: ['low', 'medium', 'high']}),
+    effortRuntimeSupport: () => ({claudeSessionPicker: agent === 'claude', codexDefaultKeys: agent === 'codex', hermesSessionModelEffort:options.hermesSessionModelEffort}),
+    effortRuntime: control => (options.timeouts?.push(control.timeoutMs), changeWorkroomEffort({...control, idle: () => true})),
+    spawn: (args, o: any) => {
+      launches.push([...args]);
       let exit!: (n: number) => void;
       const exited = new Promise<number>(r => { exit = r; });
       emit = text => o.terminal.data(null, new TextEncoder().encode(text));
-      queueMicrotask(() => emit(screen));
+      const resumedModel=args.includes('resume')&&args.includes('-m')?args[args.indexOf('-m')+1]:undefined;
+      const resumedLevel=args.find(arg=>arg.startsWith('model_reasoning_effort='))?.split('"')[1]??'high';
+      queueMicrotask(() => emit(resumedModel?(options.resumedScreen??codexScreen(resumedLevel,undefined,resumedModel)):screen));
       const end = () => { o.terminal.exit?.(); exit(143); };
       exits.set(++pid, end);
       return {pid, exited, kill: end,
-        terminal: {write: (text: string) => { writes.push(text); options.respond?.(text, emit); return Buffer.byteLength(text); }, resize() {}, close() {}}} as any;
+        terminal: {write: (text: string) => { writes.push(text); options.respond?.(text, emit); return text===options.shortWriteText?1:Buffer.byteLength(text); }, resize() {}, close() {}}} as any;
     },
   });
   cleanup.push(async () => { await service.shutdown(); store.close(); rmSync(root, {recursive: true, force: true}); });
@@ -206,10 +247,236 @@ function host(screen: string, options: {respond?: Respond; agent?: 'codex' | 'cl
     request: r => service.perform({...r, requestId: crypto.randomUUID()})});
   const native = async (text: string) => { emit(text); clock.now += 50; await Bun.sleep(10); await service.sampleActivity(); };
   const record = async (sessionId: string) => (await service.performEffort({operation: 'effort', sessionIds: [sessionId]})).effort.sessions[0]!;
-  return {service, writes, start, send, native, record, emit: (text: string) => emit(text)};
+  const settle=async()=>{clock.now+=6000;await service.sampleActivity();};
+  return {service, writes, launches, start, send, native, record, settle, root, emit: (text: string) => emit(text)};
 }
 
 describe('the host applies a person\'s choice through the CLI\'s own session-only control', () => {
+  test('「모델 자동」 off (the default): Live never resumes a Codex conversation on another model',async()=>{
+    const f=host(codexScreen('medium',undefined,'gpt-6.2-sol'),{codexConversation:'019ed700-c0de-7c0d-8000-000000000043',codexCatalog:true,modelAuto:false});
+    const start=await f.start();await f.settle();
+    const authority={owner:'live-test-device',targets:new Set([start.targetId]),deviceConsentActive:()=>true};
+    expect(await f.service.prepareLiveCodexTurn({requestId:'live-reviewed-model-off1',sessionId:start.id,targetId:start.targetId,
+      text:'Investigate a deadlock\r',revision:0,authority})).toBeNull();
+    expect(f.launches).toHaveLength(1);
+    expect(f.writes).toEqual([]);
+  });
+
+  test('Live auto keeps the native Codex conversation and writes one reviewed instruction after the screen confirms the new model',async()=>{
+    const conversation='019ed700-c0de-7c0d-8000-000000000042';
+    const f=host(codexScreen('medium',undefined,'gpt-6.2-sol'),{codexConversation:conversation,codexCatalog:true});
+    const start=await f.start();await f.settle();
+    const authority={owner:'live-test-device',targets:new Set([start.targetId]),deviceConsentActive:()=>true};
+    const request={requestId:'live-reviewed-model-0001',sessionId:start.id,targetId:start.targetId,text:'Investigate a deadlock\r',revision:0,authority};
+    const applied=(await f.service.prepareLiveCodexTurn(request))!;
+    expect(applied.sessionId).not.toBe(start.id);
+    expect(applied.transition).toMatchObject({previousModel:'gpt-6.2-sol',previousEffort:'medium',model:'gpt-6.2-astra',effort:'high',verification:'cli-screen'});
+    expect(f.launches[1]).toContain(conversation);
+    expect(f.writes).toEqual([]);
+    const repeat=(await f.service.prepareLiveCodexTurn(request))!;
+    expect(repeat.sessionId).toBe(applied.sessionId);
+    await expect(f.service.prepareLiveCodexTurn({...request,text:'Investigate a race condition\r'})).rejects.toMatchObject({code:'REQUEST_ID_CONFLICT'});
+    for(const result of [applied,repeat])await f.service.submitReviewed(request.requestId,result.sessionId,request.text,result.revision,authority,[],result.beforeInput);
+    expect(f.launches).toHaveLength(2);
+    expect(f.writes.join('')).toBe(request.text);
+    expect(f.service.workspaceEffort({targetId:start.targetId,sessionId:applied.sessionId,effortTransition:true}).session?.transition).toMatchObject({nextRequestWritten:true});
+    expect((await f.service.effortChoice(applied.sessionId,start.targetId)).chosen).toBeUndefined();
+  });
+
+  test('Live auto does not close a Codex conversation if the device loses its grant while resolving the original session',async()=>{
+    let granted=true;
+    const f=host(codexScreen('medium',undefined,'gpt-6.2-sol'),{codexConversation:'019ed700-c0de-7c0d-8000-000000000042',codexCatalog:true,onResume:()=>{granted=false;}});
+    const s=await f.start();await f.settle();
+    await expect(f.service.prepareLiveCodexTurn({requestId:'live-model-revoked',sessionId:s.id,targetId:s.targetId,text:'Investigate a deadlock\r',revision:0,
+      authority:{owner:'live-test-device',targets:new Set([s.targetId]),deviceConsentActive:()=>granted}})).rejects.toMatchObject({code:'NOT_SENT',typed:false});
+    expect(f.launches).toHaveLength(1);expect(f.writes).toEqual([]);
+    expect(f.service.inspectSession(s.id,s.targetId).state).toBe('running');
+  });
+
+  test('Live holds the original instruction on a Codex startup question and reads back the same automatic selection later',async()=>{
+    const f=host(codexScreen('medium',undefined,'gpt-6.2-sol'),{codexConversation:'019ed700-c0de-7c0d-8000-000000000042',codexCatalog:true,
+      resumedScreen:'\x1b[2J\x1b[H  Hooks need review\r\n\r\n› 1. Review hooks\r\n  2. Trust all\r\n  3. Continue without trusting'});
+    const s=await f.start();await f.settle();
+    const authority={owner:'live-test-device',targets:new Set([s.targetId]),deviceConsentActive:()=>true};
+    let resumed:string|undefined;
+    const request={requestId:'live-model-startup-question',sessionId:s.id,targetId:s.targetId,text:'Investigate a deadlock\r',revision:0,authority,
+      onResumed:(id:string)=>{resumed=id;}};
+    await expect(f.service.prepareLiveCodexTurn(request)).rejects.toMatchObject({code:'OUTCOME_UNKNOWN'});
+    expect(resumed).toBe(f.service.continuationOf(s.id)!);
+    expect(f.writes).toEqual([]);
+    await f.native(codexScreen('high',undefined,'gpt-6.2-astra'));
+    const confirmed=(await f.service.prepareLiveCodexTurn(request))!;
+    expect(confirmed.sessionId).toBe(resumed!);
+    expect(f.launches).toHaveLength(2);
+    expect(f.writes).toEqual([]);
+  });
+
+  test.each(['anthropic','openrouter'])('a reviewed Hermes Live request leaves the active provider intact (%s)',async provider=>{
+    let model='claude-opus-5-5',level='high',draft='';
+    let history:string[]=[];
+    const frame=()=>`\x1b[?1049h\x1b[2J\x1b[H${[...history,` ⚕ ${model} │ ctx --`,' ─ ready │ Hermes','───────',`❯ ${draft}`,'───────'].join('\r\n')}\x1b[${history.length+4};${draft.length+3}H`;
+    const command='/model claude-sonnet-5-5 --provider anthropic --session --reasoning low';
+    const f=host(frame(),{agent:'hermes',hermesCatalog:true,hermesSessionModelEffort:true,respond:(text,emit)=>{
+      if(text!=='\r'){draft=text;emit(frame());return;}
+      if(draft==='/status '){
+        history=['Hermes CLI Status','Session ID: live_hermes_0001',`Model: ${model} (${provider})`,`Reasoning: ${level} (display: off)`,'Agent Running: No'];
+      }else if(draft===command){
+        model='claude-sonnet-5-5';level='low';history=[`model → ${model}`];
+      }else if(draft==='/reasoning low'){
+        level='low';history=["✓ Reasoning effort set to 'low' (session only — add --global to persist)"];
+      }
+      draft='';emit(frame());
+    }});
+    const s=await f.start();await f.settle();
+    const authority={owner:'live-hermes-fixture',targets:new Set([s.targetId]),deviceConsentActive:()=>true};
+    const send=()=>f.service.submitReviewed('live-hermes-auto-0001',s.id,'Fix the typo\r',0,authority);
+    const receipt=await send();
+    expect(await send()).toBeUndefined();
+    expect(f.launches).toHaveLength(1);
+    if(provider==='anthropic')expect(receipt).toMatchObject({model:'claude-sonnet-5-5',effort:'low',nextRequestWritten:true});
+    expect(f.writes.filter(text=>text.startsWith('/model'))).toEqual(provider==='anthropic'?[command]:[]);
+    expect(f.writes.filter(text=>text.startsWith('/reasoning'))).toEqual(provider==='anthropic'?[]:['/reasoning low']);
+    expect(f.writes.filter(text=>text==='Fix the typo')).toHaveLength(1);
+    if(provider==='anthropic')expect(f.service.workspaceEffort({targetId:s.targetId,sessionId:s.id,effortTransition:true}).session?.transition)
+      .toMatchObject({previousModel:'claude-opus-5-5',model:'claude-sonnet-5-5',effort:'low',nextRequestWritten:true});
+  });
+
+  test.each([false,true])('Antigravity Live applies the offered pair and protects the final composer (human input: %s)',async humanInput=>{
+    const models=['Claude Opus 5.5','Claude Sonnet 5.5'],levels=['low','medium','high'];
+    const enter='\r',down='\x1b[B',left='\x1b[D';
+    const original='{"model":"Claude Opus 5.5 (Medium)","personal":true}\n';
+    let model=0,level=2,index=0,pick=2,draft='',pickerOpen=false;
+    const frame=()=>{
+      const rows=pickerOpen?['Switch Model',
+        ...models.map((label,i)=>(index===i?'> ':'  ')+label+(i===model?'    (current)':'')),
+        '  Effort ◂ '+levels.map((_,i)=>i===pick?'◉':i<pick?'●':'○').join('━━━')+' ▸','  '+levels.join('        '),
+        'Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back']
+        :['? for shortcuts    plan · '+models[model]+' · '+levels[level],'> '+draft];
+      return '\x1b[2J\x1b[H'+rows.join('\r\n')+`\x1b[${rows.length};${draft.length+3}H`;
+    };
+    const f=host(frame(),{agent:'agy',env:{AGENTSTOZ_SKIP_OUTPUT_STYLE_SYNC:'1'},beforeTaskWrite:()=>{
+      if(humanInput){draft='A person is editing this';f.emit(frame());}
+    },respond:(text,emit)=>{
+      if(pickerOpen){
+        if(text===down)index++;
+        else if(text===left)pick--;
+        else if(text===enter){
+          model=index;level=pick;pickerOpen=false;
+          writeFileSync(settings,JSON.stringify({model:`${models[model]} (${levels[level]})`,personal:true}));
+        }
+      }else if(text===enter){
+        if(draft==='/model')pickerOpen=true;
+        else if(draft==='Fix the typo')expect(readFileSync(settings,'utf8')).toBe(original);
+        draft='';
+      }else draft=text;
+      emit(frame());
+    }});
+    const dir=join(f.root,'.gemini','antigravity-cli'),settings=join(dir,'settings.json');
+    mkdirSync(dir,{recursive:true});writeFileSync(settings,original);
+    const s=await f.start();await f.settle();
+    const authority={owner:'live-agy-fixture',targets:new Set([s.targetId]),deviceConsentActive:()=>true};
+    const send=()=>f.service.submitReviewed('live-agy-auto-0001',s.id,'Fix the typo\r',0,authority);
+    if(humanInput)await expect(send()).rejects.toThrow('원래 지시는 보내지 않았습니다');
+    else{await send();await send();}
+    expect(f.launches).toHaveLength(1);
+    expect(f.writes.filter(text=>text==='Fix the typo')).toHaveLength(humanInput?0:1);
+    expect(readFileSync(settings,'utf8')).toBe(original);
+    const transition=f.service.workspaceEffort({targetId:s.targetId,sessionId:s.id,effortTransition:true}).session?.transition;
+    expect(transition).toMatchObject({previousModel:'Claude Opus 5.5',model:'Claude Sonnet 5.5',effort:'low'});
+    expect(transition?.nextRequestWritten).toBe(humanInput?undefined:true);
+  });
+
+  test('a Codex pair resumes the same proven conversation with process-local flags and no prompt',async()=>{
+    const conversation='019ed700-c0de-7c0d-8000-000000000042';
+    const f=host(codexScreen('medium'),{codexConversation:conversation}),s=await f.start();
+    await f.settle();
+    const read=await f.service.effortChoice(s.id,s.targetId);
+    const request={sessionId:s.id,targetId:s.targetId,level:'high' as const,binding:read.binding,
+      requestId:'codex-pair-0001',selection:{model:'GPT-6.1-Terra',modelId:'gpt-6.1-terra'}};
+    const result=await f.service.chooseEffort(request);
+    expect(result).toMatchObject({transition:{model:'gpt-6.1-terra',effort:'high',previousModel:'gpt-6.1-sol',previousEffort:'medium',appliesFrom:'next-request'}});
+    expect(result.sessionId).not.toBe(s.id);
+    const args=f.launches[1]!;
+    expect(args.slice(args.indexOf('resume'),args.indexOf('resume')+2)).toEqual(['resume',conversation]);
+    expect(args).toContain('gpt-6.1-terra');
+    expect(args).toContain('model_reasoning_effort="high"');
+    expect(f.writes).toEqual([]);
+    const target={targetId:s.targetId,sessionId:result.sessionId!};
+    expect(f.service.workspaceEffort(target).session?.transition).toBeUndefined();
+    expect(f.service.workspaceEffort({...target,effortTransition:true}).session?.transition).toMatchObject({
+      previousModel:'gpt-6.1-sol', previousEffort:'medium',model:'gpt-6.1-terra',effort:'high',verification:'cli-screen',
+    });
+    expect(f.service.workspaceEffort({...target,effortTransition:true}).session?.transition?.nextRequestWritten).toBeUndefined();
+    // The MCP read carries the same transition as the panel's receipt.
+    expect(f.service.effortReceipt(target.sessionId,target.targetId).session?.transition).toMatchObject({previousModel:'gpt-6.1-sol',model:'gpt-6.1-terra'});
+    expect(await f.service.chooseEffort(request)).toEqual(result);
+    expect(f.launches).toHaveLength(2);
+    await f.settle();
+    await f.send(target.sessionId,'계속 테스트해 줘.','codex-pair-next-0001');
+    expect(f.service.workspaceEffort({...target,effortTransition:true}).session?.transition).toMatchObject({
+      model:'gpt-6.1-terra',effort:'high',nextRequestWritten:true,
+    });
+  });
+
+  test('a Codex pair without a proven saved conversation leaves the existing terminal running',async()=>{
+    const f=host(codexScreen('medium')),s=await f.start();
+    const read=await f.service.effortChoice(s.id,s.targetId);
+    await expect(f.service.chooseEffort({sessionId:s.id,targetId:s.targetId,level:'high',binding:read.binding,
+      requestId:'codex-pair-no-target',selection:{model:'GPT-6.1-Terra',modelId:'gpt-6.1-terra'}})).rejects.toMatchObject({code:'UNSUPPORTED',typed:false});
+    expect(f.launches).toHaveLength(1);
+    expect(f.writes).toEqual([]);
+  });
+  test('a Codex startup prompt can settle the original receipt after the selected pair becomes visible', async () => {
+    const f = host(codexScreen('medium'), {
+      codexConversation: '019ed700-c0de-7c0d-8000-000000000042',
+      resumedScreen: '\x1b[2J\x1b[H  Hooks need review\r\n\r\n› 1. Review hooks',
+    });
+    const s = await f.start();
+    await f.settle();
+    const {binding} = await f.service.effortChoice(s.id, s.targetId);
+    const request = {sessionId: s.id, targetId: s.targetId, binding, level: 'high' as const,
+      requestId: 'codex-pair-late-readback', selection: {model: 'GPT-6.1-Terra', modelId: 'gpt-6.1-terra'}};
+
+    await expect(f.service.chooseEffort(request)).rejects.toMatchObject({
+      code: 'OUTCOME_UNKNOWN', originalRequestId: request.requestId,
+    });
+    await expect(f.service.chooseEffort(request)).rejects.toMatchObject({code: 'OUTCOME_UNKNOWN'});
+    expect(f.launches).toHaveLength(2);
+    expect(f.writes).toEqual([]);
+    await f.native(codexScreen('high', undefined, 'gpt-6.1-terra'));
+
+    const recovered = await f.service.chooseEffort(request);
+    expect(recovered).toMatchObject({outcome: 'applied', transition: {
+      id: request.requestId, model: 'gpt-6.1-terra', effort: 'high', previousModel: 'gpt-6.1-sol',
+      previousEffort: 'medium', appliesFrom: 'next-request',
+    }});
+    expect(recovered.sessionId).not.toBe(s.id);
+    const target = {sessionId: recovered.sessionId!, targetId: s.targetId};
+    await f.settle();
+    const owner = 'internet:late-readback-test';
+    f.service.setRemoteAccess(owner, true);
+    await f.service.perform({operation: 'input', requestId: 'codex-pair-late-mobile-input',
+      sessionId: target.sessionId, data: 'Continue checking.\r'}, {owner, targets: new Set([target.targetId])});
+    expect(f.service.workspaceEffort({...target, effortTransition: true}).session?.transition).toMatchObject({
+      model: 'gpt-6.1-terra', effort: 'high', nextRequestWritten: true,
+    });
+    expect(f.launches).toHaveLength(2);
+  }, 15_000);
+  test('a partially written remote request cannot confirm mobile delivery after a selection',async()=>{
+    const f=host(codexScreen('medium'),{codexConversation:'019ed700-c0de-7c0d-8000-000000000042',shortWriteText:'Continue checking.'});
+    const start=await f.start();
+    await f.settle();
+    const binding=(await f.service.effortChoice(start.id,start.targetId)).binding;
+    const choice=await f.service.chooseEffort({sessionId:start.id,targetId:start.targetId,level:'high',binding,
+      requestId:'codex-pair-partial',selection:{model:'GPT-6.1-Terra',modelId:'gpt-6.1-terra'}});
+    const target={sessionId:choice.sessionId!,targetId:start.targetId};
+    const owner='internet:partial-write-test';
+    f.service.setRemoteAccess(owner,true);
+    await f.service.perform({operation:'input',requestId:'raw-input-partial',sessionId:target.sessionId,data:'Continue checking.\r'},
+      {owner,targets:new Set([target.targetId])});
+    expect(f.writes).toContain('Continue checking.');
+    expect(f.service.workspaceEffort({...target,effortTransition:true}).session?.transition?.nextRequestWritten).toBeUndefined();
+  });
   test('receipt saturation refuses new choices while an original applied ID never executes again',async()=>{
     const f=host(codexScreen('high'),{respond:codexShortcuts('high')}),s=await f.start();
     const choose=async(level:'high'|'medium',requestId:string)=>f.service.chooseEffort({sessionId:s.id,targetId:s.targetId,level,requestId,binding:(await f.service.effortChoice(s.id,s.targetId)).binding});
@@ -224,7 +491,8 @@ describe('the host applies a person\'s choice through the CLI\'s own session-onl
     expect(f.writes).toEqual(before);expect((await f.service.effortChoice(s.id,s.targetId)).current).toBe('high');
   },20_000);
   test('read, then set: one native shortcut, a screen readback, and the choice holds with auto offered to release it', async () => {
-    const f = host(codexScreen('high'), {respond: codexShortcuts('high')}), s = await f.start();
+    const timeouts: (number | undefined)[] = [];
+    const f = host(codexScreen('high'), {respond: codexShortcuts('high'), timeouts}), s = await f.start();
     const read = await f.service.effortChoice(s.id, s.targetId);
     expect(read).toMatchObject({sessionId: s.id, agent: 'codex', supported: true, model: 'gpt-6.1-sol', current: 'high'});
     expect(read.choices).toEqual(expect.arrayContaining(['low', 'medium', 'high']));
@@ -232,6 +500,8 @@ describe('the host applies a person\'s choice through the CLI\'s own session-onl
     const result = await f.service.chooseEffort({sessionId: s.id, targetId: s.targetId, level: 'medium', binding: read.binding, requestId: 'choice-apply-0001'});
     expect(result).toMatchObject({outcome: 'applied', requested: 'medium', readback: 'medium'});
     expect(f.writes).toEqual(['\x1b,']);
+    // A person's pick waits the Workroom's short ready wait (4 s) for the CLI's turn to end.
+    expect(timeouts).toEqual([4_000]);
     expect(result.view).toMatchObject({current: 'medium', chosen: 'medium'});
     expect(result.view.choices).toContain('auto');
     const record = await f.record(s.id);
@@ -337,6 +607,90 @@ describe('the host applies a person\'s choice through the CLI\'s own session-onl
       .rejects.toMatchObject({code: 'BINDING_CHANGED'});
   }, 20_000);
 
+  test('a Claude Workroom applies Auto to the original conversation before the reviewed request',async()=>{
+    const clear='\x1b[2J\x1b[H',rule='─'.repeat(70);
+    let model='Opus 5.5',level='medium',index=0;
+    const rest=(draft='')=>clear+[
+      ' ▐▛███▛█   Claude Code v2.1.332',`   ${model} · Claude Max`,
+      `◉ ${level} · /effort`,rule,`❯ ${draft}`,rule,
+    ].join('\r\n')+`\x1b[5;${draft.length+3}H`;
+    const menu=()=>clear+[
+      '  Select model',
+      '    1. Default (recommended)  Opus 5.5 · Common default',
+      `  ${index===0?'❯':' '} 2. Opus ✔  Opus 5.5 · Large tasks`,
+      `  ${index===1?'❯':' '} 3. Sonnet  Sonnet 5.5 · Routine tasks`,
+      `  ◐ ${level} effort (default) ←/→ to adjust`,
+      '  s to use this session only · Enter to save · Esc to cancel',
+    ].join('\r\n');
+    const f=host(rest(),{agent:'claude',respond:(text,emit)=>{
+      if(text==='/model')emit(rest(text));
+      else if(text==='\r'&&model==='Opus 5.5')emit(menu());
+      else if(text==='\x1b[B'){index=1;emit(menu());}
+      else if(text==='\x1b[D'){level='low';emit(menu());}
+      else if(text==='s'){model='Sonnet 5.5';emit(rest());}
+    }});
+    const session=await f.start();await f.settle();
+    const result=await f.send(session.id,'Fix the typo','claude-auto-reviewed-model');
+    expect(result.state).toBe('written');
+    expect(f.writes.slice(0,5)).toEqual(['/model','\r','\x1b[B','\x1b[D','s']);
+    expect(f.writes.slice(5).join('')).toBe('Fix the typo\r');
+    expect(f.service.workspaceEffort({targetId:session.targetId,sessionId:session.id,effortTransition:true}).session?.transition)
+      .toMatchObject({model:'Sonnet 5.5',previousModel:'Opus 5.5',effort:'low',previousEffort:'medium',nextRequestWritten:true});
+    expect(f.launches).toHaveLength(1);
+  });
+
+  test('the session keeps the model its own banner showed after the banner scrolls away, and a newer banner replaces it',async()=>{
+    const clear='\x1b[2J\x1b[H',rule='─'.repeat(70);
+    const composer=(lines:string[])=>clear+[...lines,rule,'❯ ',rule].join('\r\n');
+    const banner=(model:string)=>composer([' ▐▛███▛█   Claude Code v2.1.333',`▝▜██████▀  ${model} with high effort · Claude Ultra`]);
+    const scrolled=composer(['⏺ ok','','✻ Baked for 23s']);
+    const f=host(banner('Opus 5.5'),{agent:'claude'}),s=await f.start();
+    // One sample tick reads the banner (#sample → #observeModel); then the banner is gone before the first read.
+    await f.native(banner('Opus 5.5'));
+    await f.native(scrolled);
+    const first=await f.service.effortChoice(s.id,s.targetId);
+    expect(first).toMatchObject({model:'Opus 5.5',modelFrom:'last-observed'});
+    expect(first.choices).toEqual(['low','medium','high','xhigh','max']);
+    await f.native(banner('Sonnet 4.6'));
+    await f.native(scrolled);
+    const second=await f.service.effortChoice(s.id,s.targetId);
+    expect(second).toMatchObject({model:'Sonnet 4.6',modelFrom:'last-observed'});
+    expect(second.choices).toEqual(['low','medium','high']);
+  });
+
+  test('transcript text quoting 「Set model to」 is never saved as the session model',async()=>{
+    const clear='\x1b[2J\x1b[H',rule='─'.repeat(70);
+    const composer=(lines:string[])=>clear+[...lines,rule,'❯ ',rule].join('\r\n');
+    const f=host(composer([' ▐▛███▛█   Claude Code v2.1.333','▝▜██████▀  Sonnet 4.6 with high effort · Claude Ultra']),{agent:'claude'}),s=await f.start();
+    await f.native(composer([' ▐▛███▛█   Claude Code v2.1.333','▝▜██████▀  Sonnet 4.6 with high effort · Claude Ultra']));
+    // A diff of this very test file: the receipt text is quoted, not drawn by the CLI under its 「⎿」.
+    await f.native(composer(['⏺ Update(tests/workroom-effort-choice.test.ts)',"    12 +      '⎿ Set model to Opus 5.5 for this session only with high effort',"]));
+    await f.native(composer(['⏺ ok','','✻ Baked for 23s']));
+    const read=await f.service.effortChoice(s.id,s.targetId);
+    expect(read).toMatchObject({model:'Sonnet 4.6',modelFrom:'last-observed'});
+    expect(read.choices).toEqual(['low','medium','high']);
+  });
+
+  test('「모델 자동」 off (the default): the same Claude Workroom changes only the effort, never opens `/model`',async()=>{
+    const clear='\x1b[2J\x1b[H',rule='─'.repeat(70);
+    let level='medium';
+    const levels=['low','medium','high','xhigh','max'];
+    const rest=(note='')=>clear+[' ▐▛███▛█   Claude Code v2.1.333','   Opus 5.5 · Claude Max',note,`◉ ${level} · /effort`,rule,'❯ ',rule].join('\r\n')+'\x1b[6;3H';
+    const f=host(rest(),{agent:'claude',modelAuto:false,respond:(text,emit)=>{
+      if(text==='/effort\r')emit(clear+'   Effort\r\n\r\n         Faster                             Smarter\r\n         ──────────▲───────────\r\n         low     medium     high     xhigh      max\r\n\r\n   ←/→ to adjust · s to use this session only · Enter to save · Esc to cancel');
+      else if(text==='\x1b[D'||text==='\x1b[C')level=levels[levels.indexOf(level)+(text==='\x1b[D'?-1:1)]!;
+      else if(text==='s')emit(rest(`  ⎿ Set effort level to ${level} (this session only)`));
+    }});
+    const session=await f.start();await f.settle();
+    const result=await f.send(session.id,'Fix the typo','claude-auto-effort-only');
+    expect(result.state).toBe('written');
+    expect(f.writes.some(w=>w==='/model')).toBe(false);
+    expect(f.writes.slice(0,3)).toEqual(['/effort\r','\x1b[D','s']);
+    expect(f.writes.slice(3).join('')).toBe('Fix the typo\r');
+    expect(f.service.workspaceEffort({targetId:session.targetId,sessionId:session.id,effortTransition:true}).session?.transition)
+      .toMatchObject({model:'Opus 5.5',effort:'low',previousEffort:'medium'});
+  });
+
   test('Claude: the slider and `s` (this session only), never `/effort <level>`; an env override is refused before any key', async () => {
     const rule = '─'.repeat(70);
     const claudeRest = (level: string, note = '') => `\x1b[2J\x1b[H ▐▛███▛█   Claude Code v2.1.314\r\n   Opus 5.5 · Claude Max\r\n${note}\r\n                                        ◉ ${level} · /effort\r\n${rule}\r\n❯ \r\n${rule}\x1b[6;3H`;
@@ -355,7 +709,10 @@ describe('the host applies a person\'s choice through the CLI\'s own session-onl
     expect(result).toMatchObject({outcome: 'applied', readback: 'medium'});
     expect(f.writes).toEqual(['/effort\r', '\x1b[D', '\x1b[D', 's']);
     expect(f.writes.some(w => /^\/effort\s+\S/.test(w))).toBe(false);
-    expect(result).toMatchObject({readbackFrom: 'screen'});
+    expect(result).toMatchObject({readbackFrom: 'screen', transition: {
+      id: 'choice-claude-0001', model: 'Opus 5.5', modelFrom: 'screen', previousEffort: 'xhigh', previousEffortFrom: 'screen',
+      effort: 'medium', appliesFrom: 'next-request', verification: 'cli-screen',
+    }});
     // Its own confirmation line is the new baseline, not a native change.
     await f.native(claudeRest('medium', '  ⎿ Set effort level to medium (this session only)'));
     expect((await f.service.effortChoice(s.id, s.targetId)).chosen).toBe('medium');
@@ -408,6 +765,9 @@ describe('agentstoz_use_set_workroom_effort', () => {
     expect(set).toEqual({action: 'set-workroom-effort', controllerPortId: 'controller-id', target: 'ops', sessionId: 'session_12345678',
       level: 'medium', binding: 'b'.repeat(32), requestId: 'choice-map-0001'});
     expect(parseAgentsToZUseActionRequest(set)).toMatchObject({effortLevel: 'medium', effortBinding: 'b'.repeat(32), requestId: 'choice-map-0001', target: 'ops'});
+    const selection={model:'Gemini 4 Carbon',modelId:'gemini-4-carbon-high',provider:'google'};
+    const combined=map({target:'ops',sessionId:'session_12345678',level:'high',binding:'b'.repeat(32),requestId:'choice-map-pair',selection});
+    expect(parseAgentsToZUseActionRequest(combined)).toMatchObject({effortLevel:'high',effortModel:selection});
     expect(agentsToZUseMcpTimeoutMs(set)).toBe(30_000);
     expect(agentsToZUseMcpTimeoutMs(read)).toBe(20_000);
     const refused = (body: Record<string, unknown>) => { try { parseAgentsToZUseActionRequest({action: 'set-workroom-effort', controllerPortId: 'controller-id', portId: 'study-id', sessionId: 'session_12345678', ...body}); } catch (error) { return (error as AgentsToZUseControlError).code; } return null; };
@@ -442,6 +802,33 @@ describe('agentstoz_use_set_workroom_effort', () => {
     expect(unknown).toMatchObject({code: 'AGENTSTOZ_USE_WORKROOM_EFFORT_OUTCOME_UNKNOWN', status: 409, details: {keysTyped: true, originalRequestId: 'choice-h-0001'}});
   });
 
+  test('the read carries the panel receipt: Auto\'s decision and the last confirmed model/effort transition (live 2026-12-01)', async () => {
+    const view = {sessionId: 's', agent: 'codex', supported: true, choices: ['low'], inputRevision: 1, binding: 'c'.repeat(32)} as any;
+    const receiptView = {auto: true, mode: 'auto' as const, session: {agent: 'codex' as const, manual: false, mode: 'auto' as const,
+      tier: 'high' as const, reason: 'concurrency' as const, level: 'high' as const, origin: 'runtime' as const, runtimeStatus: 'applied' as const, seen: 'high',
+      transition: {model: 'gpt-6.2-astra', previousModel: 'GPT-6.2-Sol', effort: 'high' as const, previousEffort: 'medium',
+        appliesFrom: 'next-request' as const, verification: 'cli-screen' as const}}};
+    const asked: string[] = [];
+    const fake = {effortChoice: async () => view, chooseEffort: async () => ({outcome: 'held' as const, requested: 'low' as const, view}),
+      effortReceipt: (id: string) => { asked.push(id); return receiptView; }};
+    const read = await agentsToZUseWorkroomEffort(fake, {session: {id: 'session-other-0001', targetId: 't'}, callerSessionId: null});
+    expect(read.body.receipt).toMatchObject({auto: true, mode: 'auto',
+      decision: {tier: 'high', reason: 'concurrency', level: 'high', origin: 'runtime', runtimeStatus: 'applied', manual: false},
+      transition: {model: 'gpt-6.2-astra', previousModel: 'GPT-6.2-Sol', effort: 'high'}});
+    expect((read.body.receipt as any).text).toContain('에포트 자동 변경');
+    expect((read.body.receipt as any).transitionText).toContain('GPT-6.2-Sol');
+    const set = await agentsToZUseWorkroomEffort(fake, {session: {id: 'session-other-0001', targetId: 't'}, callerSessionId: null,
+      level: 'low', binding: 'c'.repeat(32), requestId: 'choice-receipt-0001'});
+    expect(set.body.receipt).toBeDefined();
+    expect(asked).toEqual(['session-other-0001', 'session-other-0001']);
+    // An older host without the method, or one whose read throws, still answers the choice view alone.
+    const old = await agentsToZUseWorkroomEffort({effortChoice: async () => view, chooseEffort: fake.chooseEffort}, {session: {id: 'session-other-0001', targetId: 't'}, callerSessionId: null});
+    expect(old.body).not.toHaveProperty('receipt');
+    const broken = await agentsToZUseWorkroomEffort({...fake, effortReceipt: () => { throw Error('closing'); }}, {session: {id: 'session-other-0001', targetId: 't'}, callerSessionId: null});
+    expect(broken.body).not.toHaveProperty('receipt');
+    expect(broken.body.effort).toBe(view);
+  });
+
   test('the handler preserves whether the readback was on screen or last observed', async () => {
     const view = {sessionId: 's', agent: 'claude', supported: true, choices: ['low'], inputRevision: 1, binding: 'c'.repeat(32)} as any;
     for (const source of ['screen', 'last-observed', undefined] as const) {
@@ -464,16 +851,21 @@ describe('ask=true shows the choices to the person through MCP elicitation and a
   const view = {sessionId: 'session_12345678', agent: 'codex', supported: true, model: 'gpt-6.1-sol', current: 'high', currentFrom: 'screen',
     choices: ['low', 'medium', 'high'], inputRevision: 2, binding: 'd'.repeat(32)};
   /** A fake host: reads answer the view, sets record what they were asked. */
-  const fakeHost = (readGate?:()=>Promise<void>) => {
+  const fakeHost = (readGate?:()=>Promise<void>, read: Record<string, unknown> = view) => {
     const calls: any[] = [];
+    const initialRead = Promise.withResolvers<void>();
     const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
       const body: any = await request.json(); calls.push(body);
       expect(body.action).toBe('set-workroom-effort');
-      if (body.level === undefined) {await readGate?.();return Response.json({success: true, performed: true, effect: 'read-only', effort: view, guidance: 'x'});}
+      if (body.level === undefined) {
+        initialRead.resolve();
+        await readGate?.();
+        return Response.json({success: true, performed: true, effect: 'read-only', effort: read, guidance: 'x'});
+      }
       return Response.json({success: true, performed: true, effect: 'set-workroom-effort', outcome: 'applied', requested: body.level, readback: body.level, readbackFrom: 'screen', effort: {...view, current: body.level, chosen: body.level}});
     }});
     cleanup.push(() => server.stop(true));
-    return {calls, endpoint: `http://127.0.0.1:${server.port}/api/agentstoz-use/action`};
+    return {calls, initialRead: initialRead.promise, endpoint: `http://127.0.0.1:${server.port}/api/agentstoz-use/action`};
   };
   const startMcp = (endpoint: string) => {
     const home = mkdtempSync(join(tmpdir(), 'effort-ask-mcp-'));
@@ -496,9 +888,19 @@ describe('ask=true shows the choices to the person through MCP elicitation and a
         }
       }
     })();
-    const next = (match: (line: any) => boolean): Promise<any> => {
+    const next = async (match: (line: any) => boolean): Promise<any> => {
       const found = lines.find(match); if (found) return Promise.resolve(found);
-      return Promise.race([new Promise(resolve => waiters.push({match, resolve})), Bun.sleep(8_000).then(() => { throw new Error('MCP line missing'); })]);
+      const observed = Promise.withResolvers<any>();
+      const waiter = {match, resolve: observed.resolve};
+      waiters.push(waiter);
+      const timer = setTimeout(() => observed.reject(new Error(`MCP line missing after ${lines.length} local fixture messages`)), 15_000);
+      try {
+        return await Promise.race([observed.promise, child.exited.then(code => { throw new Error(`MCP fixture exited with ${code}`); })]);
+      } finally {
+        clearTimeout(timer);
+        const index = waiters.indexOf(waiter);
+        if (index !== -1) waiters.splice(index, 1);
+      }
     };
     const write = (message: Record<string, unknown>) => child.stdin.write(`${JSON.stringify({jsonrpc: '2.0', ...message})}\n`);
     const call = (id: number, args: Record<string, unknown>) => write({id, method: 'tools/call', params: {name: 'agentstoz_use_set_workroom_effort', arguments: args}});
@@ -527,13 +929,28 @@ describe('ask=true shows the choices to the person through MCP elicitation and a
     const host=fakeHost(()=>gate),mcp=startMcp(host.endpoint);
     mcp.write({id:1,method:'initialize',params:{capabilities:{elicitation:{}}}});await mcp.reply(1);
     mcp.call(2,{portId:'study-id',sessionId:'session_12345678',ask:true});
-    for(let i=0;i<100&&host.calls.length===0;i++)await Bun.sleep(10);
+    await host.initialRead;
     expect(host.calls).toHaveLength(1);
     mcp.write({method:'notifications/cancelled',params:{requestId:2}});
     mcp.write({id:3,method:'ping'});await mcp.reply(3);release();
     expect((await mcp.reply(2)).structuredContent.personChoice).toBe('cancelled');
     expect(mcp.lines.some(elicitation)).toBe(false);expect(host.calls.filter(c=>c.level!==undefined)).toEqual([]);
   },20_000);
+
+  test('a Hermes whose level is unknown (Auto, no first request) is offered with 「현재 수준 모름 · Hermes 기본값」, never a made-up level', async () => {
+    const unknown = {sessionId: 'session_12345678', agent: 'hermes', supported: true, model: 'claude-opus-5-5', currentFrom: 'unknown',
+      choices: ['low', 'medium', 'high', 'xhigh', 'max'], inputRevision: 0, binding: 'e'.repeat(32)};
+    const host = fakeHost(undefined, unknown), mcp = startMcp(host.endpoint);
+    mcp.write({id: 1, method: 'initialize', params: {protocolVersion: '2025-06-18', capabilities: {elicitation: {}}, clientInfo: {name: 'claude-code'}}});
+    await mcp.reply(1);
+    mcp.call(2, {portId: 'study-id', sessionId: 'session_12345678', ask: true});
+    const asked = await mcp.next(elicitation);
+    expect(asked.params.message).toContain('지금: 현재 수준 모름 · Hermes 기본값');
+    expect(asked.params.requestedSchema.properties.level.enum).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    mcp.write({id: asked.id, result: {action: 'accept', content: {level: 'high'}}});
+    expect((await mcp.reply(2)).structuredContent).toMatchObject({personChoice: 'chosen', outcome: 'applied', readback: 'high'});
+    expect(host.calls.filter(c => c.level !== undefined).map(c => [c.level, c.binding])).toEqual([['high', 'e'.repeat(32)]]);
+  }, 20_000);
 
   test('accept: one form with the session\'s own levels, then one set with the read\'s binding and a fresh requestId', async () => {
     const host = fakeHost(), mcp = startMcp(host.endpoint);
@@ -611,4 +1028,18 @@ describe('ask=true shows the choices to the person through MCP elicitation and a
     expect(mcp.lines.some(elicitation)).toBe(false);
     expect(host.calls.filter(c => c.level !== undefined)).toEqual([]);
   }, 20_000);
+});
+
+describe('a team phase boundary waits for the member\'s turn to end (live 2.1.353, 2026-12-20)', () => {
+  test('readyWaitMs reaches the native control, bounded by the AI-written turn-end wait; Codex still changes through its shortcut', async () => {
+    const timeouts: (number | undefined)[] = [];
+    const f = host(codexScreen('high'), {respond: codexShortcuts('high'), timeouts}), s = await f.start();
+    const read = await f.service.effortChoice(s.id, s.targetId);
+    const result = await f.service.chooseEffort({sessionId: s.id, targetId: s.targetId, level: 'medium', binding: read.binding, requestId: 'team-phase:t:m1:r1', readyWaitMs: 25_000});
+    expect(result).toMatchObject({outcome: 'applied', readback: 'medium', transition: {appliesFrom: 'next-request', verification: 'cli-screen'}});
+    expect(f.writes).toEqual(['\x1b,']);
+    const again = await f.service.effortChoice(s.id, s.targetId);
+    await f.service.chooseEffort({sessionId: s.id, targetId: s.targetId, level: 'low', binding: again.binding, requestId: 'team-phase:t:m1:r2', readyWaitMs: 10 * 60_000});
+    expect(timeouts).toEqual([25_000, 25_000]);
+  });
 });

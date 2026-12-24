@@ -1,0 +1,966 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-other-sites-v2",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 0.95
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "site",
+    "host": "www.lottecinema.co.kr",
+    "title": "롯데시네마"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "site",
+    "host": "www.hmall.com",
+    "title": "현대Hmall"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "site",
+    "host": "www.ft.com",
+    "title": "Financial Times"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "site",
+    "host": "gemini.google.com",
+    "title": "Gemini"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "site",
+    "host": "www.americanbanker.com",
+    "title": "American Banker"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "site",
+    "host": "calendar.google.com",
+    "title": "Google Calendar"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "site",
+    "host": "www.kakaocorp.com",
+    "title": "카카오"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "site",
+    "host": "www.nhis.or.kr",
+    "title": "국민건강보험"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "site",
+    "host": "www.tving.com",
+    "title": "TVING"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "site",
+    "host": "www.aliexpress.com",
+    "title": "AliExpress"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "site",
+    "host": "www.citizensinformation.ie",
+    "title": "Citizens Information"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "site",
+    "host": "www.wsj.com",
+    "title": "The Wall Street Journal"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "site",
+    "host": "www.ebay.com",
+    "title": "eBay"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "site",
+    "host": "open.spotify.com",
+    "title": "Spotify"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "site",
+    "host": "www.linkedin.com",
+    "title": "LinkedIn"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "site",
+    "host": "www.investopedia.com",
+    "title": "Investopedia"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "site",
+    "host": "www.economist.com",
+    "title": "The Economist"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "site",
+    "host": "biz.chosun.com",
+    "title": "조선비즈"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "site",
+    "host": "docs.stripe.com",
+    "title": "Stripe Docs"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "site",
+    "host": "www.kbl.or.kr",
+    "title": "KBL 한국프로농구"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "site",
+    "host": "adventure.lotteworld.com",
+    "title": "롯데월드 어드벤처"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "site",
+    "host": "www.kbs.co.kr",
+    "title": "KBS"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "site",
+    "host": "databank.worldbank.org",
+    "title": "DataBank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "site",
+    "host": "www.thebanker.com",
+    "title": "The Banker"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "site",
+    "host": "ethereum.org",
+    "title": "Ethereum"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "site",
+    "host": "www.mt.co.kr",
+    "title": "머니투데이"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "site",
+    "host": "www.kyobobook.co.kr",
+    "title": "교보문고"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "site",
+    "host": "www.sedaily.com",
+    "title": "서울경제"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "site",
+    "host": "www.thehyundai.com",
+    "title": "더현대닷컴"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "site",
+    "host": "cointelegraph.com",
+    "title": "Cointelegraph"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "site",
+    "host": "www.daisomall.co.kr",
+    "title": "다이소몰"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "site",
+    "host": "www.nhn.com",
+    "title": "NHN"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "site",
+    "host": "www.airbnb.co.kr",
+    "title": "에어비앤비"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "site",
+    "host": "www.fsc.go.kr",
+    "title": "금융위원회"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "site",
+    "host": "www.numista.com",
+    "title": "Numista - Coin Catalogue"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c036",
+   "input": {
+    "kind": "site",
+    "host": "www.square-enix.com",
+    "title": "SQUARE ENIX"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c037",
+   "input": {
+    "kind": "site",
+    "host": "www.rcsb.org",
+    "title": "RCSB Protein Data Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c038",
+   "input": {
+    "kind": "site",
+    "host": "www.figma.com",
+    "title": "Figma"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c039",
+   "input": {
+    "kind": "site",
+    "host": "bitcoin.org",
+    "title": "Bitcoin - Open source P2P money"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c040",
+   "input": {
+    "kind": "site",
+    "host": "www.discovery.com",
+    "title": "Discovery"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c041",
+   "input": {
+    "kind": "site",
+    "host": "www.feedingamerica.org",
+    "title": "Feeding America: Find a Food Bank"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c042",
+   "input": {
+    "kind": "site",
+    "host": "stackoverflow.com",
+    "title": "Stack Overflow"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c043",
+   "input": {
+    "kind": "site",
+    "host": "www.hanatour.com",
+    "title": "하나투어"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c044",
+   "input": {
+    "kind": "site",
+    "host": "www.tokenpost.kr",
+    "title": "토큰포스트"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c045",
+   "input": {
+    "kind": "site",
+    "host": "www.payscale.com",
+    "title": "Payscale"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c046",
+   "input": {
+    "kind": "site",
+    "host": "www.imf.org",
+    "title": "International Monetary Fund"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c047",
+   "input": {
+    "kind": "site",
+    "host": "www.bankrate.com",
+    "title": "Bankrate"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c048",
+   "input": {
+    "kind": "site",
+    "host": "www.samsunghospital.com",
+    "title": "삼성서울병원"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c049",
+   "input": {
+    "kind": "site",
+    "host": "www.shinhan.ac.kr",
+    "title": "신한대학교"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c050",
+   "input": {
+    "kind": "site",
+    "host": "www.reddit.com",
+    "title": "Reddit"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  }
+ ]
+}

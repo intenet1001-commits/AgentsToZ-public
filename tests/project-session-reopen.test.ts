@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import {
   hermesSessionDeepLink,
+  readHermesDesktopProjectSessions,
   selectLatestHermesProjectSession,
   type HermesProjectSessionCandidate,
 } from '../src/hermesProjectSession';
@@ -104,6 +106,23 @@ describe('project-scoped recent conversation reopening', () => {
     const alternateProfile = hermesCandidate('hermes_session_prof_005', 300, { profileName: 'research' });
     expect(selectLatestHermesProjectSession(projectPath, [old, other, archived, alternateProfile, latest])).toEqual(latest);
     expect(hermesSessionDeepLink(latest.id)).toBe(`hermes://open/${latest.id}`);
+  });
+
+  test('reopens the exact Desktop conversation stored by the local Hermes gateway', () => {
+    const db = new Database(':memory:');
+    try {
+      db.exec(`CREATE TABLE sessions (id TEXT, source TEXT, created_source TEXT, started_at REAL,
+        last_activity_at REAL, cwd TEXT, git_repo_root TEXT, profile_name TEXT, archived INTEGER, hidden INTEGER)`);
+      const desktop = `local-${'a'.repeat(64)}`;
+      const session = db.query("INSERT INTO sessions VALUES (?, 'local', ?, 10, ?, ?, NULL, 'default', 0, 0)");
+      session.run(desktop, 'desktop', 20, projectPath);
+      session.run(`local-${'b'.repeat(64)}`, 'cli', 30, projectPath);
+      const selected = selectLatestHermesProjectSession(projectPath, readHermesDesktopProjectSessions(db));
+      expect(selected?.id).toBe(desktop);
+      expect(hermesSessionDeepLink(selected!.id)).toBe(`hermes://open/${desktop}`);
+    } finally {
+      db.close();
+    }
   });
 
   test('accepts a descendant cwd only when Hermes recorded no Git root', () => {

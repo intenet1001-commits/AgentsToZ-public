@@ -1,4 +1,15 @@
 export class PlatformCliError extends Error {}
+export class PlatformCliCredentialReadError extends PlatformCliError {}
+export class PlatformCliProjectLookupError extends PlatformCliError {
+  constructor(message = 'Git에서 현재 프로젝트를 확인하지 못했습니다. 등록된 폴더에서 Git 경로와 워크트리를 확인한 뒤 다시 실행하세요. / Git could not confirm the current project. Check the repository and worktree in the registered folder, then retry.') {
+    super(message);
+  }
+}
+export class PlatformCliProjectFolderAccessError extends PlatformCliProjectLookupError {
+  constructor() {
+    super('프로젝트 폴더에 접근할 수 없습니다. 폴더가 있는지 확인하고, macOS라면 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더에서 AgentsToZ와 사용하는 터미널의 해당 폴더 접근을 확인하세요. / Cannot access the project folder. Check that it exists and review Files and Folders access for AgentsToZ and your terminal on macOS.');
+  }
+}
 export const platformCliPublicError = (error:unknown):string => error instanceof PlatformCliError ? error.message : 'CLI 계정·프로젝트 상태를 확인하지 못했습니다. 같은 요청의 결과를 확인한 뒤 다시 시도하세요.';
 /** Public account metadata. Credentials never belong in this protocol's responses. */
 export const PLATFORM_CLI_PATH = '/api/agent-runtime/platform-cli';

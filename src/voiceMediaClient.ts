@@ -1,16 +1,23 @@
+import {invoke} from '@tauri-apps/api/core';
 import {readAppLanguage} from './i18n';
 import {VoiceInputMonitor} from './voiceInputMonitor';
 import {voiceInputHint,type VoiceInputHint} from './voiceInputStats';
 import {GeminiPcmClient} from './geminiPcmClient';
-import {normalizeVoiceResponse,VOICE_CLIENT_LIMIT_MARGIN_MS,VOICE_CONVERSATION_LIMIT_MS,VOICE_TIME_LIMIT_NOTICE,type VoiceActiveTarget,type VoicePartner,type VoiceProjectChoice,type VoiceProjectPage,type VoiceMediaEvent,type VoiceMode,type VoiceProvider,type VoiceSnapshot,type VoiceTarget} from './voiceSessionProtocol';
+import {normalizeVoiceResponse,VOICE_CLIENT_LIMIT_MARGIN_MS,VOICE_CONVERSATION_LIMIT_MS,VOICE_TIME_LIMIT_NOTICE,type VoiceActiveTarget,type VoicePartner,type VoiceProjectChoice,type VoiceProjectPage,type VoiceMediaEvent,type VoiceMode,type VoiceProvider,type VoiceResponse,type VoiceSnapshot,type VoiceTarget} from './voiceSessionProtocol';
 import {localVoiceTransport,type VoiceTransport} from './voiceSessionClient';
 import {isTauri} from './lib/env';
+import {isMacHelpdeskSurface} from './helpdeskKnowledge';
 import {voiceCaptionSource} from './voiceCaption';
 import {readVoiceCaptionMode,voicePreferenceStorage,writeVoiceCaptionMode,type VoiceCaptionMode} from './voicePreferences';
 import {isTransientNetworkError} from './remoteTransientNetworkError';
 /** One subtitle line (VOC 2026-09-29): what was said and, by default, its translation into the other language. */
 export interface VoiceCaptionLine {id:string;role:'user'|'assistant';text:string;source:'ko'|'en';translation:string|null;state:'original'|'translating'|'translated'|'failed'}
 const MAX_CAPTION_LINES=12;
+function originalCaption(role:VoiceCaptionLine['role'],id:string,text:string):VoiceCaptionLine{
+  return {id,role,text,source:voiceCaptionSource(text),translation:null,state:'original'};
+}
+export const VOICE_STOP_PENDING_NOTICE='호스트의 대화 종료를 확인하고 있습니다.';
+const VOICE_STOP_UNKNOWN_NOTICE='마이크와 스피커는 껐습니다. 호스트의 종료 확인은 받지 못했습니다.';
 /** One-off errors that stop mattering once voice works again (the dock would otherwise pin them in red). */
 const TRANSCRIBE_FAILED='발화를 감지했지만 전사하지 못했습니다. 다시 짧게 말씀해 주세요.',PROVIDER_ERROR='음성 제공자에서 오류가 발생했습니다. 연결과 사용량을 확인하세요.';
 /**
@@ -29,8 +36,18 @@ function appliedCaptureSettings(track:MediaStreamTrack|undefined):VoiceCaptureSe
 }
 /** An older Mac answers new dock requests with this; the dock then quietly hides what it cannot do. */
 const unsupported=(error:unknown)=>error instanceof Error&&error.message.includes('지원하지 않는 음성 요청');
+const VOICE_TEXT_UNCONFIRMED='호출 응답을 확인하지 못했습니다. 연결이 돌아온 뒤 같은 대상과 내용으로 보내면 원래 요청을 확인합니다.';
+function unconfirmedVoiceText(error:unknown):boolean{
+  if(!(error instanceof Error)||error instanceof SyntaxError||isTransientNetworkError(error))return true;
+  const code=(error as Error&{code?:string}).code;
+  return ['REMOTE_CONTROL_RESULT_UNREACHABLE','REMOTE_CONTROL_REQUEST_UNSENT'].includes(code??'')
+    ||['TimeoutError','AbortError'].includes(error.name)
+    ||error.message==='음성 응답을 확인하지 못했습니다.'
+    ||error.message.startsWith('터미널 응답을 확인하지 못했습니다.');
+}
+
 export interface VoiceMediaState {
-  phase:'idle'|'preparing'|'listening'|'review'|'ended'|'failed';owner:string|null;
+  phase:'idle'|'preparing'|'listening'|'review'|'stopping'|'ended'|'failed';owner:string|null;
   device:string;level:number|null;inputState:'waiting'|'speaking'|'transcribing'|'recognized';
   session:VoiceSnapshot|null;microphone:boolean;muted:boolean;caption:string;answer:string;error:string;textOnly?:boolean;
   /** Finished lines for the subtitle strip, newest last. */
@@ -44,6 +61,14 @@ export interface VoiceMediaState {
   /** A bounded recovery of this connection; no prepare/connect or user command is replayed. */
   connectionNotice?:string;
 }
+interface PendingVoiceText {
+  fingerprint:string;
+  requestId:string;
+  includeReferences:boolean;
+  unconfirmed:boolean;
+  inFlight?:Promise<void>;
+}
+
 /** One media owner per web surface. Host admission additionally fences other windows/devices. */
 export class VoiceMediaClient {
   private value:VoiceMediaState={phase:'idle',owner:null,device:'',level:null,inputState:'waiting',session:null,microphone:false,muted:false,caption:'',answer:'',error:'',captions:[],captionMode:readVoiceCaptionMode(voicePreferenceStorage()),partners:null,partnersSupported:null,relaySupported:null,inputHint:null};
@@ -54,6 +79,9 @@ export class VoiceMediaClient {
   private gemini:GeminiPcmClient|null=null;
   private heartbeat:ReturnType<typeof setTimeout>|undefined;private deadline:ReturnType<typeof setTimeout>|undefined;private idle:ReturnType<typeof setTimeout>|undefined;
   private submission:{fingerprint:string;requestId:string}|null=null;
+  private pendingText:PendingVoiceText|null=null;
+  // A partner switch can return to the same target while an older Hands request is still in flight.
+  private partnerRevision=0;
   private monitor:VoiceInputMonitor|null=null;
   private speech=false;private interruptConnect:(()=>void)|null=null;
   private releaseEvents:(()=>void)|null=null;
@@ -61,6 +89,8 @@ export class VoiceMediaClient {
   private capture:VoiceCaptureSettings|null=null;
   private mediaRecovery:ReturnType<typeof setTimeout>|undefined;
   private controlRecovering=false;private mediaRecovering=false;
+  private preparing:Promise<VoiceResponse>|null=null;
+  private stopDone:Promise<void>|undefined;
   private releaseStoppingPeer:(()=>void)|null=null;
   /** Limits are injectable only so a test does not wait 15 minutes; the app uses the defaults. */
   constructor(private readonly limits:{conversationMs:number;dictationMs:number;marginMs?:number;pollMs?:number;retryMs?:number;initialPollMs?:number;mediaGraceMs?:number;localStopMs?:number}={conversationMs:VOICE_CONVERSATION_LIMIT_MS,dictationMs:120_000,marginMs:VOICE_CLIENT_LIMIT_MARGIN_MS}){}
@@ -82,6 +112,7 @@ export class VoiceMediaClient {
       const result=normalizeVoiceResponse(await transport({action:'state',requestId:crypto.randomUUID(),sessionId:session.id}));
       if(epoch!==this.epoch)return;
       if(result.session?.state==='ended'){await this.stop(undefined,result.session.notice);return;}
+      if(result.session?.state==='failed'){await this.stop(result.session.notice||message);return;}
     }catch{/* The host could not say; report what failed here. */}
     if(epoch===this.epoch)await this.stop(message);
   }
@@ -105,20 +136,22 @@ export class VoiceMediaClient {
   private update(patch:Partial<VoiceMediaState>){
     patch=this.probeInput(patch);
     const previous=this.value.session?.activeTarget,next=patch.session?.activeTarget;
+    const changedTarget=!!patch.session&&JSON.stringify(previous)!==JSON.stringify(next);
+    if(changedTarget)++this.partnerRevision;
     const previousOpened=this.value.session?.openedWorkroom?.eventId,opened=patch.session?.openedWorkroom;
     this.value={...this.value,...patch};this.listeners.forEach(l=>l());
     if(opened&&opened.eventId!==previousOpened&&typeof window!=='undefined')
       window.dispatchEvent(new CustomEvent('agentstoz:voice-workroom-opened',{detail:opened}));
     // Initial binding already matches the surface that opened Voice. Navigate only
     // after an established OPS session actually switches delegates (or returns).
-    if(next&&JSON.stringify(previous)!==JSON.stringify(next)){
+    if(next&&changedTarget){
       if(previous&&typeof window!=='undefined')window.dispatchEvent(new CustomEvent('agentstoz:voice-target-change',{detail:next}));
       // Voice switched partner (or a tap did): the dock's list must show who answers now (it skips until listening).
       if(this.value.partnersSupported!==false)void this.refreshPartners().catch(()=>{});
     }
   }
   private cleanup(){
-    ++this.inputEpoch;this.resuming=null;
+    ++this.inputEpoch;this.resuming=null;this.pendingText=null;
     clearTimeout(this.mediaRecovery);this.controlRecovering=false;this.mediaRecovering=false;
     this.monitor?.close();this.monitor=null;
     this.interruptConnect?.();this.interruptConnect=null;
@@ -130,48 +163,66 @@ export class VoiceMediaClient {
     this.remoteAudio=null;
     void this.gemini?.close();this.gemini=null;
   }
-  /** Only the desktop's direct local capability path may wait; remote/error/background teardown stays immediate. */
+  /** Keep only the connected direct-local peer alive for host finalization. Capture and output stop immediately. */
   private holdLocalPeer(){
-    if(!isTauri()||this.transport!==localVoiceTransport||!this.peer)return null;
+    if(!isTauri()||this.transport!==localVoiceTransport||!this.peer)return;
     const peer=this.peer,channel=this.channel;this.peer=null;this.channel=null;
     peer.onconnectionstatechange=null;peer.ontrack=null;if(channel){channel.onmessage=null;channel.onclose=null;}
-    let resolve!:(value:undefined)=>void,timer:ReturnType<typeof setTimeout>|undefined,released=false;
-    const done=new Promise<undefined>(r=>{resolve=r;});
-    const release=()=>{if(released)return;released=true;clearTimeout(timer);try{channel?.close();}catch{}try{peer.close();}catch{}if(this.releaseStoppingPeer===release)this.releaseStoppingPeer=null;resolve(undefined);};
-    this.releaseStoppingPeer?.();this.releaseStoppingPeer=release;
-    const limit=this.limits.localStopMs??10_000;timer=setTimeout(release,Number.isFinite(limit)?Math.max(1,Math.min(10_000,limit)):10_000);
-    return {done,release};
+    this.releaseStoppingPeer=()=>{
+      try{channel?.close();}catch{}try{peer.close();}catch{}
+      this.releaseStoppingPeer=null;
+    };
   }
   private touch(){
     clearTimeout(this.idle);
     if(this.value.microphone)this.idle=setTimeout(()=>{this.finishInput();this.update({error:'60초 동안 발화가 없어 마이크를 껐습니다. 마이크 버튼을 누르면 같은 대화를 이어갑니다.'});},60_000);
   }
   async start(owner:string,target:VoiceTarget,mode:VoiceMode,transport:VoiceTransport,recordConsent=false,provider:VoiceProvider='openai',textOnly=false){
+    if(this.value.phase==='stopping')throw Error(VOICE_STOP_PENDING_NOTICE);
     if(this.value.owner&&['preparing','listening','review'].includes(this.value.phase))throw Error('현재 음성 대화를 먼저 종료하세요.');
-    this.releaseStoppingPeer?.();
     if(!textOnly&&(!globalThis.isSecureContext||!navigator.mediaDevices?.getUserMedia)||provider==='openai'&&typeof RTCPeerConnection==='undefined')throw Error(textOnly?'이 화면은 대화 연결을 지원하지 않습니다. HTTPS 인터넷 연결을 사용하세요.':'이 화면은 마이크 연결을 지원하지 않습니다. iPhone에서는 HTTPS 인터넷 연결을 사용하세요.');
     if(textOnly)mode='conversation';
     const epoch=++this.epoch;this.transport=transport;this.submission=null;this.speech=false;this.capture=null;
     this.monitor=textOnly?null:new VoiceInputMonitor();
     this.target=target;this.captionsSupported=true;this.partnerTick=0;
-    this.update({device:'',level:null,inputState:'waiting',phase:'preparing',owner,session:null,microphone:false,muted:textOnly,textOnly,caption:'',answer:'',error:'',connectionNotice:'',captions:[],partners:null,partnersSupported:null,relaySupported:null});
     const current=()=>this.epoch===epoch;
     const nativeWorkroom=(window as typeof window&{agentstozNativeWorkroom?:boolean}).agentstozNativeWorkroom===true;
     // WKWebView briefly reports the document hidden while presenting native media
     // permission UI. The native shell emits a dedicated event for a real app
     // background transition, so that prompt must not tear down a new microphone.
-    const stopOnHide=()=>{if(document.hidden&&!nativeWorkroom)void this.stop(undefined,undefined,true);};const stopOnExit=()=>{void this.stop(undefined,undefined,true);};
+    const macVoiceDock = isMacHelpdeskSurface(isTauri(), navigator.platform)
+      && new URLSearchParams(window.location.search).get('voice-popout') === '1';
+    const stopOnHide=()=>{
+      if(!document.hidden||nativeWorkroom)return;
+      if(!macVoiceDock){void this.stop(undefined,undefined,true);return;}
+      // WKWebView also reports hidden when the focused Helpdesk covers the dock.
+      void invoke<boolean>('voice_dock_is_covered_by_helpdesk').catch(()=>false).then(covered=>{
+        if(!covered&&current()&&document.hidden)void this.stop(undefined,undefined,true);
+      });
+    };
+    const stopOnExit=()=>{void this.stop(undefined,undefined,true);};
     const stopOnNativeBackground=()=>{if(nativeWorkroom)void this.stop(undefined,undefined,true);};
     document.addEventListener('visibilitychange',stopOnHide);window.addEventListener('pagehide',stopOnExit);window.addEventListener('agentstoz:native-background',stopOnNativeBackground);
     this.releaseEvents=()=>{document.removeEventListener('visibilitychange',stopOnHide);window.removeEventListener('pagehide',stopOnExit);window.removeEventListener('agentstoz:native-background',stopOnNativeBackground);};
     this.deadline=setTimeout(()=>{void this.stop('음성 연결 준비 시간이 초과되었습니다.');},60_000);
+    this.update({device:'',level:null,inputState:'waiting',phase:'preparing',owner,session:null,microphone:false,muted:textOnly,textOnly,caption:'',answer:'',error:'',connectionNotice:'',captions:[],partners:null,partnersSupported:null,relaySupported:null});
     try{
       this.currentInputItem='';this.reviewedItem='';
-      const prepared=normalizeVoiceResponse(await transport({action:'prepare',requestId:crypto.randomUUID(),target,mode,provider,language:readAppLanguage(),consent:true,...(recordConsent?{recordConsent:true}:{})}));
+      if(!current())return;
+      const preparation=transport({action:'prepare',requestId:crypto.randomUUID(),target,mode,provider,language:readAppLanguage(),consent:true,...(recordConsent?{recordConsent:true}:{})}).then(reply=>normalizeVoiceResponse(reply));
+      this.preparing=preparation;
+      let prepared:VoiceResponse;
+      try{prepared=await preparation;}finally{if(this.preparing===preparation)this.preparing=null;}
+      if(!current())return; // stop owns this pending prepare and closes only the returned session.
       if(!prepared.session)throw Error('음성 세션을 준비하지 못했습니다.');
+      const afterReady=()=>{
+        // Text-only setup has no permission prompt. Let its transport connect before starting routine reads on the same relay queue.
+        if(textOnly)this.poll(epoch);
+        if(transport.ownedOpsReceipt?.afterReady)setTimeout(()=>{if(current())transport.ownedOpsReceipt?.afterReady?.();},0);
+      };
       const preparedAt=Date.now();
-      if(!current()){void transport({action:'stop',requestId:crypto.randomUUID(),sessionId:prepared.session.id}).catch(()=>{});return;}
-      this.update({session:prepared.session});this.poll(epoch);
+      this.update({session:prepared.session});
+      if(!textOnly)this.poll(epoch);
       const stream=textOnly?null:await navigator.mediaDevices.getUserMedia(VOICE_CAPTURE_CONSTRAINTS);
       if(!current()){stream?.getTracks().forEach(t=>t.stop());return;}
       if(stream){this.stream=stream;this.recordCapture(stream);this.update({microphone:true,device:stream.getTracks()[0]?.label||'기본 마이크'});this.monitor?.attach(stream,level=>{if(current())this.update({level});});stream.getTracks().forEach(t=>{t.onended=()=>{void this.stop('마이크 연결이 끊겼습니다.');};});}
@@ -185,7 +236,7 @@ export class VoiceMediaClient {
           ended=>{if(current())void(ended.state==='ended'?this.stop(undefined,ended.notice):this.stop(ended.notice||'음성 연결이 종료되었습니다.'));});
         this.gemini=gemini;if(textOnly)gemini.startTextOnly();else await gemini.start(stream!);if(!current())return;
         clearTimeout(this.deadline);this.deadline=setTimeout(()=>{void this.stop(undefined,VOICE_TIME_LIMIT_NOTICE);},this.untilLimit(preparedAt));
-        this.update({session:connected.session??prepared.session,phase:textOnly?'review':'listening'});this.touch();void this.refreshPartners().catch(()=>{});void this.probeRelay();return;
+        this.update({session:connected.session??prepared.session,phase:textOnly?'review':'listening'});this.touch();void this.refreshPartners().catch(()=>{});void this.probeRelay();afterReady();return;
       }
       const peer=new RTCPeerConnection();this.peer=peer;
       peer.ontrack=e=>{if(current()){this.remoteAudio=e.streams[0]??new MediaStream([e.track]);this.playRemoteAudio(epoch);}};
@@ -214,7 +265,7 @@ export class VoiceMediaClient {
       });
       if(!current())return;
       clearTimeout(this.deadline);this.deadline=setTimeout(()=>{if(mode==='dictation')this.finishInput();else void this.stop(undefined,VOICE_TIME_LIMIT_NOTICE);},mode==='dictation'?this.limits.dictationMs:this.untilLimit(preparedAt));
-      this.update({phase:textOnly?'review':'listening'});this.touch();void this.refreshPartners().catch(()=>{});void this.probeRelay();
+      this.update({phase:textOnly?'review':'listening'});this.touch();void this.refreshPartners().catch(()=>{});void this.probeRelay();afterReady();
     }catch(error){if(current())await this.stop(error instanceof Error?error.message:'음성을 연결하지 못했습니다.');}
   }
   private poll(epoch:number){
@@ -222,11 +273,14 @@ export class VoiceMediaClient {
     const poll=async()=>{
       if(epoch!==this.epoch||!this.value.session||!this.transport)return;
       try{
-        const result=normalizeVoiceResponse(await this.transport({action:'state',requestId:crypto.randomUUID(),sessionId:this.value.session.id}));
+        const requested=this.value.session;
+        const result=normalizeVoiceResponse(await this.transport({action:'state',requestId:crypto.randomUUID(),sessionId:requested.id}));
         if(epoch!==this.epoch)return;
         if(!result.session)throw Error('음성 상태를 확인하지 못했습니다.');
         failures=0;this.controlRecovering=false;this.connectionNotice();
-        this.update({session:result.session});
+        // A newer Hands reply or partner switch wins over an older read. A terminal state still ends the session.
+        if(requested===this.value.session||result.session.state==='ended'||result.session.state==='failed')
+          this.update({session:result.session});
         const review=result.session.recognition;
         if(review&&this.reviewedItem!==review.itemId){this.reviewedItem=review.itemId;if(!this.currentInputItem||this.currentInputItem===review.itemId)this.update({caption:review.text,inputState:'recognized'});const prior=this.value.captions.find(c=>c.id===review.itemId);if(prior&&prior.text!==review.text)this.addCaption('user',review.itemId,review.text,true);}
         if(['ended','failed'].includes(result.session.state)){await this.stop(result.session.state==='failed'?result.session.notice:undefined);return;}
@@ -273,7 +327,8 @@ export class VoiceMediaClient {
   private addCaption(role:'user'|'assistant',id:string,raw:string,replace=false){
     const text=raw.trim().slice(0,1200),existing=this.value.captions.find(line=>line.id===id);if(!text||this.value.captionMode==='off'&&!this.value.textOnly||existing&&(!replace||existing.text===text))return;
     const translate=this.value.captionMode==='bilingual'&&this.captionsSupported&&!!this.value.session&&!!this.transport;
-    const line:VoiceCaptionLine={id,role,text,source:voiceCaptionSource(text),translation:null,state:translate?'translating':'original'};
+    const line=originalCaption(role,id,text);
+    if(translate)line.state='translating';
     this.update({captions:existing?this.value.captions.map(item=>item.id===id?line:item):[...this.value.captions,line].slice(-MAX_CAPTION_LINES)});
     if(!translate)return;
     const epoch=this.epoch,transport=this.transport!,sessionId=this.value.session!.id;
@@ -299,17 +354,68 @@ export class VoiceMediaClient {
   /** A tap on the dock: the same switch the voice command makes. */
   /** Typed in the dock: said to whoever is answering; it joins the subtitles like a spoken line. */
   /** `references`: # 언급 project ids; a Mac without them still gets the words, 「#이름」 included. */
-  async sendText(raw:string,references:readonly string[]=[],route?:string){
+  async sendText(raw:string,references:readonly string[]=[],route?:string,onHands?:(reply:VoiceResponse)=>void,handsOnly=false){
     const text=raw.trim(),session=this.value.session,transport=this.transport;
     if(!text)return;
     if(!session||!transport||!['listening','review'].includes(this.value.phase))throw Error('음성이 연결된 뒤 입력하세요.');
-    const epoch=this.epoch,current=()=>epoch===this.epoch;
-    const say=(refs:readonly string[])=>transport({action:'say',requestId:crypto.randomUUID(),sessionId:session.id,text,...(refs.length?{references:[...refs]}:{}),...(route?{route}:{})});
-    // An @ 호출 never falls back to plain words: they would reach whoever answers now, not that project.
-    if(route){try{const response=normalizeVoiceResponse(await say(references));if(current()&&response.session)this.update({session:response.session});}catch(error){if(!current())return;if(unsupported(error))throw Error('이 Mac의 AgentsToZ를 업데이트하면 @ 호출을 쓸 수 있습니다. 대화 상대 버튼으로 그 담당자를 고르세요.');throw error;}if(current())this.addCaption('user','typed_'+crypto.randomUUID(),text);return;}
-    try{await say(references).catch(error=>{if(!current())return;if(references.length&&unsupported(error))return say([]);throw error;});}
-    catch(error){if(unsupported(error))throw Error('이 Mac의 AgentsToZ를 업데이트하면 입력해서 말할 수 있습니다. 지금은 말로 해 주세요.');throw error;}
-    if(current())this.addCaption('user','typed_'+crypto.randomUUID(),text);
+    const epoch=this.epoch;
+    const fingerprintFor=(partner:VoiceActiveTarget|undefined)=>JSON.stringify([
+      session.id,(!route&&partner?.kind==='workroom')?[partner.targetId,partner.sessionId]:route,text,references,handsOnly,
+    ]);
+    const fingerprint=fingerprintFor(session.activeTarget);
+    const partnerRevision=this.partnerRevision;
+    if(this.pendingText&&this.pendingText.fingerprint!==fingerprint)
+      throw Error('앞서 보낸 호출의 응답을 먼저 확인하세요. 같은 대상과 내용으로 다시 보내세요.');
+    const attempt:PendingVoiceText=this.pendingText??={fingerprint,requestId:crypto.randomUUID(),includeReferences:references.length>0,unconfirmed:false};
+    if(attempt.inFlight)return attempt.inFlight;
+
+    const say=()=>transport({action:'say',requestId:attempt.requestId,sessionId:session.id,text,...(handsOnly?{handsOnly:true as const}:{}),
+      ...(attempt.includeReferences?{references:[...references]}:{}),...(route?{route}:{})});
+    const deliver=async()=>{
+      let response:VoiceResponse;
+      try{
+        response=normalizeVoiceResponse(await say().catch(error=>{
+          if(epoch!==this.epoch||route||!attempt.includeReferences||attempt.unconfirmed||!unsupported(error))throw error;
+          if(fingerprintFor(this.value.session?.activeTarget)!==fingerprint)throw Error('대화 상대가 바뀌어 글을 보내지 않았습니다. 원래 대화에서 다시 보내세요.');
+          // An older host explicitly rejected the reference fields. Keep the plain fallback's ID and shape on retry.
+          attempt.includeReferences=false;
+          attempt.requestId=crypto.randomUUID();
+          return say();
+        }));
+      }catch(error){
+        if(epoch!==this.epoch)return;
+        if(unconfirmedVoiceText(error)||(attempt.unconfirmed&&unsupported(error))){
+          attempt.unconfirmed=true;
+          throw Error(VOICE_TEXT_UNCONFIRMED);
+        }
+        if(!attempt.unconfirmed)this.pendingText=null;
+        if(unsupported(error))throw Error(route
+          ?'이 Mac의 AgentsToZ를 업데이트하면 @ 호출을 쓸 수 있습니다. 대화 상대 버튼으로 그 담당자를 고르세요.'
+          :'이 Mac의 AgentsToZ를 업데이트하면 입력해서 말할 수 있습니다. 지금은 말로 해 주세요.');
+        throw error;
+      }
+      if(epoch!==this.epoch)return;
+      if(response.session?.id!==session.id){attempt.unconfirmed=true;throw Error(VOICE_TEXT_UNCONFIRMED);}
+      this.pendingText=null;
+      if(handsOnly&&!response.handsNotice)throw Error('핸즈 결과를 확인하지 못했습니다. 재시도 전에 대상 앱을 확인하세요.');
+      if(response.handsNotice){
+        const current=this.value.session,notice=response.handsNotice;
+        if(!current||current.id!==session.id||response.session.state!=='active'||partnerRevision!==this.partnerRevision||
+          !['listening','review'].includes(this.value.phase)||fingerprintFor(response.session.activeTarget)!==fingerprint)return;
+        // Show the local request and result together. Neither line goes through the provider's caption translator.
+        const captions=this.value.captionMode==='off'&&!this.value.textOnly?this.value.captions:[
+          ...this.value.captions,originalCaption('user','typed_'+attempt.requestId,text.slice(0,1200)),
+          originalCaption('assistant','hands_'+session.id+'_'+attempt.requestId,notice),
+        ].slice(-MAX_CAPTION_LINES);
+        this.update({session:{...current,state:'active',notice},captions,caption:text,answer:notice});
+        if(epoch===this.epoch&&partnerRevision===this.partnerRevision)onHands?.(response);
+        return;
+      }
+      if(route)this.update({session:response.session});
+      this.addCaption('user','typed_'+attempt.requestId,text);
+    };
+    attempt.inFlight=deliver().finally(()=>{attempt.inFlight=undefined;});
+    return attempt.inFlight;
   }
   /** ⋯ in the dock: allowed projects matching `query`. An older Mac cannot answer (null). */
   async searchProjects(query=''):Promise<VoiceProjectChoice[]|null>{
@@ -337,6 +443,7 @@ export class VoiceMediaClient {
     const session=this.value.session,transport=this.transport;
     if(!session||!transport||!['listening','review'].includes(this.value.phase))throw Error('음성이 연결된 뒤 대화 상대를 바꾸세요.');
     const epoch=this.epoch;
+    ++this.partnerRevision;
     let result;
     try{result=normalizeVoiceResponse(await transport({action:'partner',requestId:crypto.randomUUID(),sessionId:session.id,partner}));}
     catch(error){if(unsupported(error)){if(epoch===this.epoch)this.update({partnersSupported:false});throw Error('이 Mac의 AgentsToZ를 업데이트하면 버튼으로 대화 상대를 바꿀 수 있습니다. 지금은 음성으로 말해 주세요.');}
@@ -437,15 +544,35 @@ export class VoiceMediaClient {
    * `ended`: a normal end such as the time limit — not an error, and the saved speech stays complete.
    */
   async stop(error?:string,ended?:string,immediate=false){
+    if(this.value.phase==='stopping'){if(immediate)this.releaseStoppingPeer?.();return this.stopDone;}
     if(['idle','ended','failed'].includes(this.value.phase))return;
-    const session=this.value.session,transport=this.transport;
+    const session=this.value.session,transport=this.transport,preparing=this.preparing;
     if(this.speech&&this.channel?.readyState==='open')this.channel.send(JSON.stringify({type:'input_audio_buffer.commit'}));
-    const held=!error&&!immediate&&session?.provider==='openai'&&!['ended','failed'].includes(session.state)&&['listening','review'].includes(this.value.phase)&&this.peer?.connectionState==='connected'?this.holdLocalPeer():null;
-    const epoch=++this.epoch;this.cleanup();this.update({phase:error?'failed':'ended',microphone:false,level:null,error:error??'',connectionNotice:'',session:session?{...session,state:error?'failed':'ended',draft:null,notice:error??ended??'음성을 종료했습니다. 워크룸 작업은 유지됩니다.'}:null});
-    const unconfirmed=()=>{if(held&&epoch===this.epoch&&this.value.session)this.update({session:{...this.value.session,notice:'마이크와 스피커는 껐습니다. 호스트의 종료 확인은 받지 못했습니다.'}});};
-    try{if(session&&transport){const request=transport({action:'stop',requestId:crypto.randomUUID(),sessionId:session.id,...(error&&session.recording?{interrupted:true}:{})});const result=held?await Promise.race([request,held.done]):await request;if(epoch===this.epoch&&result?.session)this.update({session:ended?{...result.session,notice:ended}:result.session});else if(!result)unconfirmed();}}
-    catch{unconfirmed();if(epoch===this.epoch&&session?.recording)this.update({error:'음성은 종료했습니다. 최종 기록 저장 상태는 내가 한 말에서 확인하세요.'});}
-    finally{held?.release();}
+    const holdPeer=!error&&!immediate&&session?.provider==='openai'&&!['ended','failed'].includes(session.state)&&['listening','review'].includes(this.value.phase)&&this.peer?.connectionState==='connected';
+    if(holdPeer)this.holdLocalPeer();
+    const epoch=++this.epoch,terminal=error?'failed':'ended';
+    this.cleanup();
+    const waiting=!!transport&&!!(session||preparing);
+    let completeStop:(()=>void)|undefined;
+    if(waiting)this.stopDone=new Promise(resolve=>{completeStop=resolve;});
+    this.update({phase:waiting?'stopping':terminal,microphone:false,level:null,error:error??'',connectionNotice:'',session:session?{...session,draft:null}:null});
+    if(!waiting||!transport)return;
+    const stopHost=async(target:VoiceSnapshot|undefined)=>{
+      if(!target)return;
+      const result=await transport({action:'stop',requestId:crypto.randomUUID(),sessionId:target.id,...(error&&target.recording?{interrupted:true}:{})});
+      if(result.session?.id===target.id&&['ended','failed'].includes(result.session.state))return result.session;
+    };
+    let timer:ReturnType<typeof setTimeout>|undefined,confirmed:VoiceSnapshot|undefined;
+    try{
+      const limit=this.limits.localStopMs??10_000;
+      const timeout=new Promise<undefined>(resolve=>{timer=setTimeout(()=>resolve(undefined),Number.isFinite(limit)?Math.max(1,Math.min(10_000,limit)):10_000);});
+      confirmed=await Promise.race([session?stopHost(session):preparing!.then(reply=>stopHost(reply.session)),timeout]);
+    }catch{/* Report an unconfirmed host stop; keep local media off. */}
+    finally{clearTimeout(timer);this.releaseStoppingPeer?.();this.stopDone=undefined;completeStop?.();}
+    if(epoch!==this.epoch)return;
+    const notice=confirmed?ended??confirmed.notice:VOICE_STOP_UNKNOWN_NOTICE;
+    this.update({phase:terminal,session:confirmed?{...confirmed,notice}:session?{...session,state:terminal,draft:null,notice}:null,
+      error:!confirmed&&session?.recording?VOICE_STOP_UNKNOWN_NOTICE+' 최종 기록 저장 상태는 내가 한 말에서 확인하세요.':error??(!confirmed&&!session?notice:'')});
   }
 }
 export const voiceMediaClient=new VoiceMediaClient();

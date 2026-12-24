@@ -37,7 +37,9 @@ import UIKit
     @ObservationIgnored var inputSuspended: () -> Void = {}
     @ObservationIgnored private var suspensionHandlers: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored var authorizationProvider: (@MainActor () async throws -> CommunityAuthorization)?
-    init() {
+    private let trustedAuthority: ScreenCommunityAuthority?
+    init(authority: ScreenCommunityAuthority? = ScreenCommunityAuthority.configured) {
+        trustedAuthority = authority
         lockObservation = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.protectedDataAvailable = false; self?.invalidate(reason: "기기가 잠겨 공통 사용 세션을 종료했습니다.") }
         }
@@ -62,7 +64,7 @@ import UIKit
     /// Only the structured client proof can reach the process-only use key; arbitrary bytes have no API here.
     func signMobileControl(_ proof: CommunityMobileControlProof) async throws -> Data {
         let epoch = generation
-        guard isUsable, let authority = ScreenCommunityAuthority.configured else { throw ScreenCommunityError.service("SESSION_EXPIRED") }
+        guard isUsable, let authority = trustedAuthority else { throw ScreenCommunityError.service("SESSION_EXPIRED") }
         let current = try await currentSession(for: proof.context.purpose.capability)
         guard let authorization else { throw ScreenCommunityError.service("SESSION_EXPIRED") }
         let context = try CommunityMobileControlContext(authority: authority, mobile: authorization, session: current,
@@ -126,6 +128,23 @@ import UIKit
         candidate.setForeground(foreground)
         resetDeadline(opened, humanTick: dispatchedTick); try await transport.acknowledge(response.requestId)
         message = "한 번 인증한 공통 세션 사용 중 · Mac·기능 전환 때 추가 인증 없음"
+    }
+    func adoptPhoneInvite(_ reply: CommunityAccessReply, authorization: CommunityAuthorization, authority: ScreenCommunityAuthority,
+                          candidate: P256.Signing.PrivateKey, dispatchedAt: ContinuousClock.Instant) throws {
+        guard !busy, !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable, authorization.isCurrent(), authorization.body.deviceKind == .mobile else {
+            throw ScreenCommunityError.service("SESSION_EXPIRED")
+        }
+        let opened = try reply.session(for: authorization)
+        guard opened.body.sessionId == reply.requestId, opened.body.publicKey == ScreenCommunityRequest.base64(candidate.publicKey.x963Representation),
+              opened.body.capabilities == authorization.body.capabilities, opened.body.sequence == 0 else { throw ScreenCommunityError.wrongCommunity }
+        invalidate(reason: "사용 시작을 준비하는 중…")
+        let key = SessionSigner(key: candidate)
+        foreground = UIApplication.shared.applicationState == .active; protectedDataAvailable = true
+        key.setForeground(foreground)
+        self.authorization = authorization; signer = key; session = opened
+        coordinator = CommunityAccessCoordinator(authority: authority, pending: nil, save: { _ in })
+        resetDeadline(opened, humanTick: dispatchedAt)
+        message = "등록과 공통 사용을 한 번에 인증했습니다."
     }
     private func resetDeadline(_ next: CommunityUseSession, humanTick: ContinuousClock.Instant) {
         let candidate = CommunityUseIdleDeadline.bounded(serverIdleExpiresAt: next.body.idleExpiresAt,
@@ -214,7 +233,7 @@ import UIKit
     }
     func close() async {
         var closing: (CommunityAccessRequest, ScreenCommunityEnvelope)?
-        let authority = ScreenCommunityAuthority.configured
+        let authority = trustedAuthority
         if let oldSession = session, let oldSigner = signer, let oldAuthorization = authorization {
             let request = try? CommunityAccessRequest(operation: .sessionClose, actor: oldAuthorization.body.enrollmentId,
                 argumentsJSON: args([oldAuthorization.body.communityId, oldSession.body.sessionId]))

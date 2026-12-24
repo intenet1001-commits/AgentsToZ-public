@@ -9,19 +9,23 @@ import {BROWSER_TAB_LIMIT} from '../src/workroomBrowserProtocol';
 const press = (key: string, over: Partial<BrowserKeyEvent> = {}): BrowserKeyEvent => ({key, metaKey: true, ...over});
 const human = (over: Partial<BrowserShortcutContext> = {}): BrowserShortcutContext => ({owner: 'human', tabCount: 3, hasPage: true, ...over});
 
-test('⌘L, ⌘R, ⌘[, ⌘], ⌘T and ⌘1–⌘6 are the whole map', () => {
+test('⌘L, ⌘R, ⌘[, ⌘], ⌘T, ⌘D and ⌘1–⌘6 are the unshifted browser map', () => {
   expect(browserShortcut(press('l'), human())).toEqual({outcome: 'run', action: {kind: 'focus-omnibox'}, preventDefault: true});
   expect(browserShortcut(press('r'), human())).toEqual({outcome: 'run', action: {kind: 'reload'}, preventDefault: true});
   expect(browserShortcut(press('['), human())).toEqual({outcome: 'run', action: {kind: 'back'}, preventDefault: true});
   expect(browserShortcut(press(']'), human())).toEqual({outcome: 'run', action: {kind: 'forward'}, preventDefault: true});
   expect(browserShortcut(press('t'), human())).toEqual({outcome: 'run', action: {kind: 'new-tab'}, preventDefault: true});
+  // ⌘D saves the address (src/browserBookmarks.ts): like ⌘L it is reading the page, so every owner may, given a page.
+  expect(browserShortcut(press('d'), human())).toEqual({outcome: 'run', action: {kind: 'bookmark'}, preventDefault: true});
+  expect(browserShortcut(press('D'), human())).toMatchObject({outcome: 'run', action: {kind: 'bookmark'}});
+  expect(browserShortcut(press('d'), human({hasPage: false}))).toEqual({outcome: 'blocked', action: {kind: 'bookmark'}, reason: 'no-page', preventDefault: true});
   for (const index of [0, 1, 2]) {
     expect(browserShortcut(press(String(index + 1)), human({tabCount: 6}))).toEqual({outcome: 'run', action: {kind: 'select-tab', index}, preventDefault: true});
   }
   // Upper case (⇪ or a different layout report) is the same key.
   expect(browserShortcut(press('L'), human())).toMatchObject({action: {kind: 'focus-omnibox'}});
   // Anything else is not ours: no action and nothing consumed.
-  for (const key of ['a', 'Enter', 'Escape', 'ArrowLeft', '7', '0', 'Tab', 'p', 'd']) {
+  for (const key of ['a', 'Enter', 'Escape', 'ArrowLeft', '7', '0', 'Tab', 'p', 'b']) {
     expect(browserShortcut(press(key), human())).toEqual({outcome: 'ignore', reason: 'not-a-shortcut'});
   }
   // Without ⌘, or with another modifier beside it, we never claim the key.
@@ -29,8 +33,9 @@ test('⌘L, ⌘R, ⌘[, ⌘], ⌘T and ⌘1–⌘6 are the whole map', () => {
     expect(browserShortcut(event, human())).toEqual({outcome: 'ignore', reason: 'not-a-shortcut'});
   }
   expect(browserTabShortcutKey(0)).toBe('⌘1');
-  expect(browserTabShortcutKey(BROWSER_TAB_LIMIT - 1)).toBe(`⌘${BROWSER_TAB_LIMIT}`);
-  expect(browserTabShortcutKey(BROWSER_TAB_LIMIT)).toBeNull();
+  expect(browserTabShortcutKey(8)).toBe('⌘9');
+  expect(browserTabShortcutKey(9)).toBeNull();
+  expect(browserTabShortcutKey(BROWSER_TAB_LIMIT - 1)).toBeNull();
 });
 
 test('the keys that belong to macOS, to the app and to VOC are never taken', () => {
@@ -50,17 +55,27 @@ test('the keys that belong to macOS, to the app and to VOC are never taken', () 
       expect(decision).not.toHaveProperty('preventDefault');
     }
   }
-  // ⌘⇧ anything else is not a browser shortcut either (⌘⇧T, ⌘⇧R and friends stay free).
-  for (const key of ['t', 'r', 'l', '1']) expect(browserShortcut(press(key, {shiftKey: true}), human())).toEqual({outcome: 'ignore', reason: 'not-a-shortcut'});
+  // ⌘⇧R and other shifted chords remain outside the browser.
+  for (const key of ['r', 'l', '1']) expect(browserShortcut(press(key, {shiftKey: true}), human())).toEqual({outcome: 'ignore', reason: 'not-a-shortcut'});
   // The two owners of these keys still say so in the code this module points at.
   expect(readFileSync(new URL('../src/vocShortcut.ts', import.meta.url), 'utf8')).toContain('shiftKey');
   expect(BROWSER_RESERVED_SHORTCUTS.map(item => item.key)).toEqual(['w', 'q', 'h', 'm', 'f', 'v']);
+});
+
+test('Shift-Command-T restores a human tab and obeys ownership and capacity',()=>{
+  const reopen=press('T',{shiftKey:true});
+  expect(browserShortcut(reopen,human())).toEqual({outcome:'run',action:{kind:'reopen-tab'},preventDefault:true});
+  expect(browserShortcut(reopen,human({owner:'agent'}))).toMatchObject({outcome:'blocked',reason:'owner'});
+  expect(browserShortcut(reopen,human({tabCount:BROWSER_TAB_LIMIT}))).toMatchObject({outcome:'blocked',reason:'tab-limit'});
+  expect(browserShortcut(press('T'),human())).toMatchObject({action:{kind:'new-tab'}});
 });
 
 test('only a connected person drives the page; ⌘L stays theirs at every moment', () => {
   for (const owner of ['observing', 'agent', 'taking', 'disconnected'] as const) {
     // Reading and copying the address is not driving: ⌘L runs even while the AI holds the page.
     expect(browserShortcut(press('l'), human({owner}))).toEqual({outcome: 'run', action: {kind: 'focus-omnibox'}, preventDefault: true});
+    // Saving the address as a bookmark is reading it too.
+    expect(browserShortcut(press('d'), human({owner}))).toEqual({outcome: 'run', action: {kind: 'bookmark'}, preventDefault: true});
     // Everything that would change the page is blocked — and still consumed, so a stray ⌘R cannot reload the app.
     for (const [key, kind] of [['r', 'reload'], ['[', 'back'], [']', 'forward'], ['t', 'new-tab']] as const) {
       expect(browserShortcut(press(key), human({owner}))).toEqual({outcome: 'blocked', action: {kind}, reason: 'owner', preventDefault: true});
@@ -97,4 +112,14 @@ test('what is on screen decides the rest: history, native support, the tab set a
   expect(browserShortcut(press('5'), human({tabCount: 3}))).toEqual({outcome: 'blocked', action: {kind: 'select-tab', index: 4}, reason: 'no-such-tab', preventDefault: true});
   expect(browserShortcut(press('3'), human({tabCount: 3}))).toMatchObject({outcome: 'run', action: {kind: 'select-tab', index: 2}});
   expect(browserShortcut(press('6'), human({tabCount: BROWSER_TAB_LIMIT}))).toMatchObject({outcome: 'run', action: {kind: 'select-tab', index: 5}});
+});
+
+test('a refused ⌘T still names new-tab and is consumed, so the panel always answers it with a reason', () => {
+  const contexts: BrowserShortcutContext[] = [human({tabCount: BROWSER_TAB_LIMIT}), human({hasPage: false, tabCount: 0}),
+    ...(['observing', 'agent', 'taking', 'disconnected'] as const).map(owner => human({owner})), human({connection: 'disconnected'})];
+  for (const context of contexts) {
+    const decision = browserShortcut(press('t'), context);
+    expect(decision.outcome === 'ignore' ? null : decision.action).toEqual({kind: 'new-tab'});
+    expect(decision.outcome === 'ignore' ? false : decision.preventDefault).toBe(true);
+  }
 });

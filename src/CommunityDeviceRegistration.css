@@ -7,3 +7,13 @@
 .community-device-registration .community-device-registration__open:disabled{opacity:.55;cursor:default}
 .community-device-registration .community-device-registration__open:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .community-device-registration__error{color:var(--danger,#d85d52)}
+/* This Windows install's own OPS receive state (WindowsOpsReceiverNotice, 2026-12-06): full width under the entry, tokens only. */
+.windows-ops-receiver{flex:1 1 100%;min-width:0;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink-2);font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.windows-ops-receiver[data-tone="blocked"]{border-left:3px solid var(--info)}
+.windows-ops-receiver p{margin:4px 0 0}
+.windows-ops-receiver .windows-ops-receiver__title{margin:0;font-size:13px;font-weight:650;color:var(--ink)}
+.windows-ops-receiver__steps-title{font-weight:600;color:var(--ink)}
+.windows-ops-receiver ol{margin:4px 0 0;padding-left:20px}
+.windows-ops-receiver .windows-ops-receiver__refresh{margin:8px 0 0;min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;cursor:pointer}
+.windows-ops-receiver .windows-ops-receiver__refresh:disabled{opacity:.55;cursor:default}
+.windows-ops-receiver .windows-ops-receiver__refresh:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

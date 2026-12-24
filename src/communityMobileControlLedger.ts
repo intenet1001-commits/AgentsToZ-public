@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {promptGuideDirectory} from './promptGuideKeyProvider';
 import {mobileControlHash,mobileControlOperationTime,mobileControlPurpose,mobileControlUuid,MOBILE_CONTROL_MAX_RESULT} from './communityMobileControlProtocol';
 import type {CommunityMobileRelayPurpose} from './communityAccessClient';
+import {withPrivateWindowsSqliteFile} from './windowsPrivateSqlite';
 
 export interface MobileControlLedgerScope {profileId:string;communityId:string;deviceId:string}
 export interface MobileControlReceipt {
@@ -15,23 +16,39 @@ const HEX=/^[a-f0-9]{64}$/,BOOT=/^[a-f0-9]{32}$/,WINDOW=30_000,MAX_FULL_ROWS=512
 function fail(code:string):never{throw new Error(code);}
 /** Separate domain/key/file from identity keys, dialogue records and the desktop transport ledger. */
 export class CommunityMobileControlLedger {
-  private readonly db:Database;private readonly key:Buffer;private readonly namespace:string;private closed=false;
-  constructor(root:string,readonly identity:Readonly<MobileControlLedgerScope>,dataKey:Uint8Array,private readonly now=Date.now){
+  private closed=false;
+  static async open(root:string,identity:Readonly<MobileControlLedgerScope>,dataKey:Uint8Array,now=Date.now):Promise<CommunityMobileControlLedger>{
     if(![identity.profileId,identity.communityId,identity.deviceId].every(mobileControlUuid)||dataKey.length!==32)fail('MOBILE_STORE_IDENTITY_REQUIRED');
-    this.identity=Object.freeze({...identity});this.key=Buffer.from(dataKey);
-    this.namespace=JSON.stringify([2,identity.profileId,identity.communityId,identity.deviceId]);
-    const file=join(promptGuideDirectory(root,true)!,`community-mobile-control-${mobileControlHash(this.namespace).slice(0,24)}.sqlite`);
+    const binding=Object.freeze({...identity});
+    const namespace=JSON.stringify([2,binding.profileId,binding.communityId,binding.deviceId]);
+    const file=join(promptGuideDirectory(root,true)!,`community-mobile-control-${mobileControlHash(namespace).slice(0,24)}.sqlite`);
     if(existsSync(file)){
-      const st=lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||(st.mode&0o077)!==0||(typeof process.getuid==='function'&&st.uid!==process.getuid()))fail('MOBILE_STORE_UNSAFE');
+      const st=lstatSync(file);
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
+        ||process.platform!=='win32'&&((st.mode&0o077)!==0||st.uid!==process.getuid?.()))fail('MOBILE_STORE_UNSAFE');
     }else{
       const fd=openSync(file,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);
       try{if(!fstatSync(fd).isFile())fail('MOBILE_STORE_UNSAFE');}finally{closeSync(fd);}
     }
-    this.db=new Database(file,{create:false,strict:true});
+    const key=Buffer.from(dataKey);
+    const open=()=>{
+      const db=new Database(file,{create:false,strict:true});
+      try{return new CommunityMobileControlLedger(db,binding,key,namespace,now);}
+      catch(error){db.close();throw error;}
+    };
+    try{
+      return process.platform==='win32'
+        ?await withPrivateWindowsSqliteFile(file,open,()=>fail('MOBILE_STORE_UNSAFE'))
+        :open();
+    }catch(error){key.fill(0);throw error;}
+  }
+
+  private constructor(private readonly db:Database,readonly identity:Readonly<MobileControlLedgerScope>,
+    private readonly key:Buffer,private readonly namespace:string,private readonly now:()=>number){
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS metadata(id INTEGER PRIMARY KEY CHECK(id=1),verifier TEXT NOT NULL,retired_before INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS receipts(owner TEXT NOT NULL,id TEXT NOT NULL,at INTEGER NOT NULL,compact INTEGER NOT NULL,bytes INTEGER NOT NULL,body BLOB NOT NULL,PRIMARY KEY(owner,id));');
     const verifier=createHash('sha256').update('agentstoz.community-mobile-control/store-key/v2\0').update(this.key).update(this.namespace).digest('hex');
     const meta=this.db.query('SELECT verifier FROM metadata WHERE id=1').get() as {verifier:string}|null;
-    if(meta&&meta.verifier!==verifier||!meta&&(this.db.query('SELECT count(*) n FROM receipts').get() as {n:number}).n!==0){this.db.close();this.key.fill(0);fail('MOBILE_STORE_KEY_MISMATCH');}
+    if(meta&&meta.verifier!==verifier||!meta&&(this.db.query('SELECT count(*) n FROM receipts').get() as {n:number}).n!==0)fail('MOBILE_STORE_KEY_MISMATCH');
     if(!meta)this.db.query('INSERT INTO metadata VALUES(1,?,0)').run(verifier);
   }
   get retiredBefore():number {this.check();return (this.db.query('SELECT retired_before n FROM metadata WHERE id=1').get() as {n:number}).n;}

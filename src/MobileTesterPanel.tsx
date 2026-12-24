@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {phoneDateTime} from './phoneTime';
 import {ErrorVocActions} from './RemoteVocComposer';
 import {normalizeMobileWorkspaceResult,type MobileWorkspaceRequest,type MobileWorkspaceResult} from './mobileWorkspaceProtocol';
 import {testerActive,testerRequestId} from './testerAgentContract';
@@ -49,7 +50,7 @@ export function MobileTesterPanel({targetId,available,online,visible,transport}:
         {!data.canRun&&<p>조회만 허용됐습니다. Mac 워크룸의 기기 권한에서 테스트 실행을 허용하세요.</p>}
         <button disabled={busy||active||!data.canRun||!profile||!data.revision||!data.environmentReady} onClick={start}>{uncertain?'같은 검사 요청 확인':'테스트 실행'}</button>
       </>:data&&<p>Mac의 프로젝트 → 테스터 에이전트에서 검사 설정과 Python 환경을 먼저 준비하세요.</p>}
-      {data?.run&&<div role="status"><strong>{testerStateLabel[data.run.state]}</strong><p>{data.run.profileId} · {new Date(data.run.createdAt).toLocaleString()}</p><p>실행 ID: {data.run.id}</p>
+      {data?.run&&<div role="status"><strong>{testerStateLabel[data.run.state]}</strong><p>{data.run.profileId} · {phoneDateTime(data.run.createdAt)}</p><p>실행 ID: {data.run.id}</p>
         {(data.freshness==='source-changed'||data.run.sourceUnchanged===false)&&<p>검사 기준 이후 코드가 변경됐습니다. 다시 검사하세요.</p>}
         {data.run.checks.map(c=><p key={c.id}>{c.id} · {testerStateLabel[c.state]}{c.durationSeconds!==undefined?` · ${c.durationSeconds}초`:''}</p>)}
         {data.run.checkCount>data.run.checks.length&&<p>검사 {data.run.checkCount}개 중 {data.run.checks.length}개 표시 · 상세 로그는 Mac에서 확인하세요.</p>}

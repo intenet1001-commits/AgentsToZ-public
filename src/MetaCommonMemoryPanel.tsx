@@ -20,7 +20,7 @@ const entryView=(body:string)=>{try{return {...readCommonTopicEvidence(body),inv
 /** Set by the phone around the cloud panel (which passes no host name down): which Mac answers, and a report of unsaved
  *  input, so a tab switch keeps the panel mounted instead of dropping what was typed. */
 export const CommonMemorySurfaceContext = createContext<{ hostName?: string; keepDraft?: (owner: object, unsaved: boolean) => void }>({});
-const HISTORY_LABELS: Record<string, string> = { 'cloud-update': '클라우드에서 변경', migration: '이전 기억에서 옮김', save: '이름·연결 저장', 'save-entry': '기억 항목 저장', 'propose-entry': '후보 제안', 'propose-source-entry': '후보 제안', 'review-entry': '후보 검토', 'review-entries': '후보 검토', archive: '보관·다시 사용', import: '백업 가져오기' };
+const HISTORY_LABELS: Record<string, string> = { 'verified-refresh': '원본 검증 후 자동 갱신', 'cloud-update': '클라우드에서 변경', migration: '이전 기억에서 옮김', save: '이름·연결 저장', 'save-entry': '기억 항목 저장', 'propose-entry': '후보 제안', 'propose-source-entry': '후보 제안', 'review-entry': '후보 검토', 'review-entries': '후보 검토', archive: '보관·다시 사용', import: '백업 가져오기' };
 export const metaMemoryHistoryLabel = (operation: string) => HISTORY_LABELS[operation] ?? operation;
 /** A WKWebView shell drops a blob download without a word: the iOS app's navigation policy only admits the portal, and
  *  the Mac app (also a WKWebView with message handlers) registers no download handler. The Mac app saves through its

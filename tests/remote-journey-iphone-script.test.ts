@@ -4,7 +4,7 @@ import {homedir, tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {
   REMOTE_JOURNEY_DEV_BUNDLE_ID, REMOTE_JOURNEY_OPT_IN_ENV, REMOTE_JOURNEY_OPT_IN_VALUE, RemoteJourneyRefusal,
-  journeySessionMatches, nonceAnswerMarker, nonceRequestText, observeJourneyPage, parseRemoteJourneyArgs, runRemoteJourney,
+  createAppiumJourneyDriver, journeySessionMatches, nonceAnswerMarker, nonceRequestText, observeJourneyPage, parseRemoteJourneyArgs, runRemoteJourney,
   selectJourneySession,
   type JourneyDriver, type JourneyObservation, type JourneyTapTarget, type RemoteJourneyConfig,
 } from '../mobile/ios/scripts/remote-journey-iphone';
@@ -63,6 +63,40 @@ describe('remote journey device script — refusals before any device call', () 
     expect(config.nonce).toMatch(/^[A-Za-z0-9_-]{12,64}$/);
     expect(config.appiumUrl).toBe('http://127.0.0.1:4723');
     expect(parseRemoteJourneyArgs(base, optedIn).nonce).not.toBe(config.nonce);
+  });
+
+  test('Appium reuses the WDA URL without sending runner startup capabilities', async () => {
+    const wdaUrl = 'http://[fd2a:1234::2]:8107';
+    let sent: Record<string, unknown> | undefined;
+    const appium = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      async fetch(request) {
+        if (request.method === 'POST' && new URL(request.url).pathname === '/session') {
+          const body = await request.json() as {capabilities: {alwaysMatch: Record<string, unknown>}};
+          sent = body.capabilities.alwaysMatch;
+          return Response.json({value: {sessionId: 'qa-wda-reuse', capabilities: sent}});
+        }
+        return Response.json({value: null});
+      },
+    });
+    try {
+      const config = parseRemoteJourneyArgs([...base, '--wda-url', wdaUrl, '--appium', appium.url.origin], optedIn);
+      const driver = await createAppiumJourneyDriver(config);
+      await driver.close();
+      expect(sent?.['appium:webDriverAgentUrl']).toBe(wdaUrl);
+      expect(sent?.['appium:bundleId']).toBe(REMOTE_JOURNEY_DEV_BUNDLE_ID);
+      expect(sent?.['appium:usePrebuiltWDA']).toBeUndefined();
+      expect(sent?.['appium:derivedDataPath']).toBeUndefined();
+    } finally {
+      appium.stop(true);
+    }
+  });
+
+  test('only a simple HTTP WDA address on loopback or the IPv6 tunnel is accepted', () => {
+    expect(parseRemoteJourneyArgs([...base, '--wda-url', 'http://127.0.0.1:8100/'], optedIn).wdaUrl).toBe('http://127.0.0.1:8100');
+    for (const value of ['https://localhost:8100', 'http://example.test:8100', 'http://127.0.0.1', 'http://127.0.0.1:8100/path',
+      'http://127.0.0.1:8100/?token=x', 'http://name:pass@127.0.0.1:8100', 'http://[2001:db8::1]:8100'])
+      expect(refusal(() => parseRemoteJourneyArgs([...base, '--wda-url', value], optedIn))).toBe('WDA_URL_NOT_LOCAL');
   });
 
   test('running the script without --device or without the opt-in exits non-zero before touching anything', async () => {

@@ -25,8 +25,8 @@ describe('project detail agent launcher', () => {
   test('Hermes has the same project run/new controls', () => {
     expect(appSource).toContain('run: () => openHermesMain(sel),');
     expect(appSource).toContain('fresh: () => openHermesMain(sel, undefined, true)');
-    expect(appSource).toContain('data-testid="project-hermes-agent"');
-    expect(appSource).toContain('data-testid="worktree-hermes-agent"');
+    expect(appSource).toContain('testId="project-hermes-agent"');
+    expect(appSource).toContain('testId="worktree-hermes-agent"');
   });
 
   test('the reuse rule is stated once from the shared policy', () => {

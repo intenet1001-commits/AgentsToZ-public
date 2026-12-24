@@ -11,7 +11,9 @@ export interface VoiceProviderConnection {
 }
 export interface VoiceProviderInput {
   key:string;model:string;voice:string;sdp:string;mode:VoiceMode;language?:Lang;instructions:string;context?:string;tools:VoiceTool[];
-  signal:AbortSignal;onEvent(event:Record<string,any>):void;onDisconnect():void;
+  /** This host determines whether a finalized spoken turn is Hands, a relay, or conversation. */
+  hostRoutesSpokenTurns?:true;
+  signal:AbortSignal;onEvent(event:Record<string,any>):void;onDisconnect(reason?:string):void;
   /**
    * Measurement harnesses only. VoiceSessionHost never sets it and the voice wire protocol has no field for it, so no
    * phone, remote or MCP path can change the production audio settings.
@@ -44,7 +46,7 @@ export const REALTIME_TRANSCRIPTION_PROMPT='한국어와 English가 섞인 업�
  * The Realtime session sent at connect. Without `audio` it is the production config, byte for byte
  * (tests/voice-provider.test.ts pins it against a golden string).
  */
-export function realtimeSessionConfig(input:Pick<VoiceProviderInput,'model'|'instructions'|'voice'|'mode'|'tools'|'language'>,audio?:RealtimeAudioOverrides){
+export function realtimeSessionConfig(input:Pick<VoiceProviderInput,'model'|'instructions'|'voice'|'mode'|'tools'|'language'|'hostRoutesSpokenTurns'>,audio?:RealtimeAudioOverrides){
   const languages=audio?.transcription?.languages??(input.language?voiceInputLanguages(input.language):undefined),keywords=audio?.transcription?.keywords??(input.language?VOICE_DOMAIN_TERMS:undefined);
   return {
     type:'realtime',model:input.model,instructions:input.instructions,
@@ -52,7 +54,7 @@ export function realtimeSessionConfig(input:Pick<VoiceProviderInput,'model'|'ins
     audio:{input:{transcription:{model:'gpt-transcribe',prompt:input.language&&input.language!=='ko'?undefined:REALTIME_TRANSCRIPTION_PROMPT,...(languages?{languages:[...languages]}:{}),...(keywords?{keywords:[...keywords]}:{})},
       // Headsets and phone mics are close-talking; near_field filters the room before VAD and transcription (2026-10-08 headset VOC).
       noise_reduction:audio&&'noiseReduction' in audio?(audio.noiseReduction===null?null:{type:audio.noiseReduction??'near_field'}):{type:'near_field'},
-      turn_detection:realtimeTurnDetection(input.mode==='conversation')},
+      turn_detection:realtimeTurnDetection(input.mode==='conversation'&&!input.hostRoutesSpokenTurns)},
       output:{voice:input.voice}},
     tools:input.mode==='conversation'?input.tools.map(t=>({type:'function',...t})):[],
   };

@@ -1,0 +1,23 @@
+[package]
+name = "tauri-plugin-agentstoz-browser"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Embed the AgentsToZ browser (Chromium via CEF) in a Tauri 2 app window."
+links = "tauri-plugin-agentstoz-browser"
+
+[features]
+default = []
+# Off: the plugin still builds and answers `availability` with false, so an app can ship one code path everywhere.
+embedded = ["dep:agentstoz-workroom-browser"]
+
+[dependencies]
+tauri = { version = "2.9" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+agentstoz-workroom-browser = { path = "../workroom-browser", optional = true }
+
+[build-dependencies]
+tauri-plugin = { version = "2.5", features = ["build"] }

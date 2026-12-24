@@ -37,7 +37,7 @@ test('current migration preserves v8 jobs, attempts, sources, input expiry and f
  expect(f.store.recoveryCandidate(f.job.saveId)?.sources).toHaveLength(2);expect(readFileSync(f.store.path)).toEqual(bytes);expect(statSync(f.store.path).mode&0o777).toBe(0o640);
  expect(f.store.recoveryApproval('not-issued')).toBeNull();expect(readFileSync(f.store.path)).toEqual(bytes);
  f.store.prepareRecoveryApproval(f.binding);
- expect(dbRead(f.store.path,db=>db.query('PRAGMA user_version').get())).toEqual({user_version:MEMORY_SAVE_SCHEMA_VERSION});expect(MEMORY_SAVE_SCHEMA_VERSION).toBe(11);
+ expect(dbRead(f.store.path,db=>db.query('PRAGMA user_version').get())).toEqual({user_version:MEMORY_SAVE_SCHEMA_VERSION});expect(MEMORY_SAVE_SCHEMA_VERSION).toBe(12);
  expect(immutable(f)).toEqual(before);expect(rows(f.store.path,'save_jobs')).toEqual(oldJob);
 });
 

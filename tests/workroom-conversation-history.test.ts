@@ -86,7 +86,40 @@ describe('local workroom history boundaries',()=>{
     expect(()=>normalizeWorkroomHistoryRequest(request('list',{archived:false,path:'/tmp/p'}))).toThrow();
     expect(()=>normalizeWorkroomHistoryRequest(request('rename',{storeInstanceId:randomUUID(),conversationId:randomUUID(),expectedRevision:1,title:'hello'}))).toThrow();
     expect(()=>normalizeWorkroomHistoryRequest(request('list',{archived:false,sessionToken:'private'}))).toThrow();
+    expect(()=>normalizeWorkroomHistoryRequest(request('list',{archived:false,includeWorktrees:true}))).toThrow();
+    expect(()=>normalizeWorkroomHistoryRequest(request('list',{archived:false,targetId:'project-target-001',includeWorktrees:false}))).toThrow();
+    expect(()=>normalizeWorkroomHistoryRequest(request('list',{archived:false,targetIds:['project-target-001']}))).toThrow();
   });
+  test('project history pages across registered checkouts and rejects a cursor outside the current family',async()=>{
+    const f=fixture(), main=f.summary.targetId, checkout='project-checkout-002', unrelated='same-name-project-003';
+    const add=(targetId:string,index:number)=>f.journal.started({...f.context,summary:{...f.summary,id:randomUUID(),targetId,
+      createdAt:new Date(Date.UTC(2026,0,1,0,index>>1)).toISOString()}});
+    const family=Array.from({length:54},(_,i)=>add(i%2===0?main:checkout,i));
+    const outsider=add(unrelated,70), archived=add(checkout,80);
+    f.journal.mutate(archived.id,archived.revision,randomUUID(),'archive');
+    const expected=family.slice().sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id));
+    let membership:string[]=[main,checkout];
+    const history=new WorkroomConversationService({appDataDir:f.root,journal:f.journal,contexts:()=>[],prepare:async()=>f.context,
+      launch:async()=>{throw Error('A list must never launch a session');},resolveProjectTargets:async targetId=>targetId===main?membership:[]});
+    const list=(values:object={})=>history.perform(request('list',{targetId:main,archived:false,includeWorktrees:true,...values}));
+    try{
+      const first=await list({detail:true});
+      expect(first.records?.map(row=>row.id)).toEqual(expected.slice(0,50).map(row=>row.id));
+      expect(Object.keys(first.availability??{})).toHaveLength(50);
+      expect(first.nextBefore).toBe(expected[49]!.id);
+      const second=await list({before:first.nextBefore});
+      expect(second.records?.map(row=>row.id)).toEqual(expected.slice(50).map(row=>row.id));
+      expect(second.nextBefore).toBeNull();
+      expect((await list({archived:true})).records?.map(row=>row.id)).toEqual([archived.id]);
+      await expect(list({before:outsider.id})).rejects.toThrow('필터');
+      await expect(list({targetId:unrelated})).rejects.toThrow('등록된 프로젝트');
+      expect((await history.listTarget(main,undefined,50)).records.every(row=>row.targetId===main)).toBe(true);
+      membership=[main];
+      await expect(list({before:family[1]!.id})).rejects.toThrow('필터');
+      expect((await list()).records?.every(row=>row.targetId===main)).toBe(true);
+    }finally{await history.shutdown();}
+  });
+
   test('boot restores metadata without creating a CLI; prepared launches remain unknown',()=>{
     const f=fixture(),record=f.journal.started(f.context);f.save();
     f.journal.observe({...f.context,summary:{...f.summary,state:'exited'}},f.summary.id);
@@ -99,6 +132,38 @@ describe('local workroom history boundaries',()=>{
     expect(reopened.list(false).records).toHaveLength(1);
     expect(()=>reopened.prepareResume(record.id,reopened.get(record.id).revision,randomUUID(),{})).toThrow();
     expect(readFileSync(join(f.root,'workroom-history-v1','history.sqlite')).includes(Buffer.from('fixture only'))).toBe(false);
+  });
+  test('local desktop titles and project pages stay bound to exact current segments, including duplicate visible names',async()=>{
+    const f=fixture(),a=f.journal.started(f.context),bTarget='project-target-002';
+    const b=f.journal.started({...f.context,summary:{...f.summary,id:randomUUID(),targetId:bTarget}});
+    const a2=f.journal.started({...f.context,summary:{...f.summary,id:randomUUID()}});
+    const service=new WorkroomConversationService({appDataDir:f.root,journal:f.journal,contexts:()=>[],prepare:async()=>f.context,launch:async()=>{throw Error('a title read or write must never launch');}});
+    const title='같은 이름 👩🏽‍💻';
+    try{
+      const pair=(sessionId:string,targetId:string)=>({sessionId,targetId});
+      const peek=(...sessions:{sessionId:string;targetId:string}[])=>service.perform(request('sessions.get',{sessions}));
+      const write=(record:typeof a)=>request('rename',{storeInstanceId:f.journal.storeInstanceId,conversationId:record.id,
+        expectedRevision:record.revision,requestId:randomUUID(),title});
+      const aWrite=write(a),bWrite=write(b);
+      const value=await service.perform(aWrite);
+      expect((await service.perform(aWrite)).record?.revision).toBe(value.record?.revision);
+      await service.perform(bWrite);
+      const loaded=await peek(pair(a.sessionId,a.targetId),pair(b.sessionId,bTarget));
+      expect(loaded.records?.map(r=>[r.id,r.sessionId,r.targetId,r.title])).toEqual([[a.id,a.sessionId,a.targetId,title],[b.id,b.sessionId,bTarget,title]]);
+      expect((await peek(pair(b.sessionId,a.targetId))).records).toEqual([]);
+      const list=(targetId?:string,before?:string)=>service.perform(request('list',{archived:false,...(targetId?{targetId}:{}),...(before?{before}:{})}));
+      const page=await list(a.targetId);
+      expect(new Set(page.records?.map(r=>r.id))).toEqual(new Set([a.id,a2.id]));
+      expect((await list(bTarget)).records?.map(r=>r.id)).toEqual([b.id]);
+      expect((await list()).records).toHaveLength(3);
+      await expect(list(a.targetId,b.id)).rejects.toThrow('필터');
+      await expect(service.perform({...aWrite,requestId:randomUUID(),title:'다른 변경'})).rejects.toThrow();
+      await expect(service.perform({...aWrite,title:'중복 요청의 다른 이름'})).rejects.toThrow();
+      const next=f.journal.started({...f.context,summary:{...f.summary,id:randomUUID()}},a.id);
+      expect((await peek(pair(a.sessionId,a.targetId))).records).toEqual([]);
+      expect((await peek(pair(next.sessionId,a.targetId))).records?.[0]?.title).toBe(title);
+      expect(()=>normalizeWorkroomHistoryRequest(request('sessions.get',{sessions:[{...pair(a.sessionId,a.targetId),path:'/private'}]}))).toThrow();
+    }finally{await service.shutdown();}
   });
   test('rename/archive are CAS mutations; duplicates do not toggle state or change identity',()=>{
     const f=fixture(),r=f.journal.started(f.context),id=randomUUID();

@@ -208,15 +208,12 @@ export class Phone {
     return await box.count() ? box.first().isVisible() : false;
   }
 
-  /** 휴대폰의 「더 보기」(닫혀 있을 때만 연다). */
-  async openMore(): Promise<void> {
-    const toggle = this.page.getByTestId('remote-workroom-more-toggle');
-    if (await toggle.count() && await toggle.first().isVisible() && (await toggle.first().getAttribute('aria-expanded')) === 'false') await toggle.first().click();
-  }
-
   async openProjects(): Promise<void> {
-    await this.openMore();
-    await this.page.getByRole('button', {name: '프로젝트 관리', exact: true}).click();
+    await this.openWorkspaceTab('projects');
+    const live = this.page.getByTestId('remote-project-source-live');
+    await live.waitFor();
+    if (await live.getAttribute('aria-pressed') !== 'true') await live.click();
+    await this.page.locator('[data-testid="internet-remote-controller"][data-live-projects="true"]').waitFor();
   }
 
   projectCard(name: string): Locator {
@@ -228,7 +225,7 @@ export class Phone {
    * 주지 않으면 disabled로 둔다(RemoteControlProjectCard.tsx) — 그래서 「있다」가 아니라 「켜졌다」를 기다린다.
    * 이것이 곧 「휴대폰 카드가 실행 중/중지됨 상태로 바뀌었다」의 관측이다.
    */
-  async waitForProjectAction(name: string, action: 'start' | 'stop', timeoutMs = 60_000): Promise<void> {
+  async waitForProjectAction(name: string, action: 'start' | 'stop' | 'restart', timeoutMs = 60_000): Promise<void> {
     await this.projectCard(name).locator(`[data-action="${action}"]:not([disabled])`).first().waitFor({timeout: timeoutMs});
   }
 
@@ -237,17 +234,7 @@ export class Phone {
     return await status.count() ? ((await status.first().textContent())?.trim() ?? '') : '';
   }
 
-  /** 휴대폰의 「새로고침」(`remote-refresh`)을 누른다 — 사람이 하는 것과 같은 탭이다. 눌렀으면 true. */
-  async tapRefresh(timeoutMs = 30_000): Promise<boolean> {
-    const button = this.page.locator('[data-testid="remote-refresh"]:not([disabled])').first();
-    try {
-      await button.waitFor({timeout: timeoutMs});
-      await button.click({timeout: 10_000});
-      return true;
-    } catch { return false; }
-  }
-
-  async clickProjectAction(name: string, action: 'start' | 'stop', timeoutMs = 60_000): Promise<void> {
+  async clickProjectAction(name: string, action: 'start' | 'stop' | 'restart', timeoutMs = 60_000): Promise<void> {
     await this.waitForProjectAction(name, action, timeoutMs);
     await this.projectCard(name).locator(`[data-action="${action}"]:not([disabled])`).first().click({timeout: 15_000});
   }
@@ -262,8 +249,10 @@ export class Phone {
   }
 
   async openWorkroom(): Promise<void> {
-    await this.openMore();
-    await this.page.getByRole('button', {name: '워크룸 이어가기', exact: true}).click();
+    await this.openWorkspaceTab('workroom');
+    // On a phone the workroom opens on sessions. The pane button appears only when returning from another pane.
+    const sessions = this.page.getByRole('button', {name: '대화 세션', exact: true});
+    if (await sessions.isVisible()) await sessions.click();
   }
 
   /** 새 작업 시트에서 프로젝트(이름이 들어간 첫 항목)와 AI를 골라 시작한다. 고른 targetId를 돌려준다. */

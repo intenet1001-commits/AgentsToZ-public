@@ -1,0 +1,40 @@
+/* 「시간순」 view (#4, 2026-12-06) — tokens only; shares the 대화 세션 tab's buttons and notices. */
+.session-history { display:flex; flex-direction:column; gap:8px; }
+.session-history-note { margin:0; color:var(--text-secondary); font-size:12px; }
+.session-history-loading { margin:0; color:var(--text-secondary); font-size:12px; }
+.session-history-empty { margin:12px 0; color:var(--text-secondary); }
+.session-history-group h4 { margin:12px 0 4px; color:var(--text-secondary); font-size:12px; font-weight:600; }
+.session-history-group ul { display:flex; flex-direction:column; gap:2px; margin:0; padding:0; list-style:none; }
+.session-history-saved-line { display:flex; gap:6px; align-items:center; }
+.session-history-saved-line > .session-directory-button { flex:none; }
+.session-history-row { display:grid; grid-template-columns:8px minmax(0,1fr) max-content max-content; gap:10px; align-items:center; width:100%; min-height:48px; padding:8px 12px; text-align:left; border:0; border-radius:8px; background:transparent; color:var(--text-primary); cursor:pointer; font:inherit; }
+.session-history-row:hover { background:var(--bg-hover); }
+.session-history-row:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.session-history-row:disabled { opacity:.65; cursor:wait; }
+.session-history-row[aria-expanded="true"] { background:var(--bg-hover); }
+.session-history-dot { width:8px; height:8px; border-radius:50%; background:var(--ink-3); }
+.session-history-dot[data-status="running"] { background:var(--ok); }
+.session-history-dot[data-status="attention"] { background:var(--warn); }
+.session-history-dot[data-status="saved"] { background:transparent; box-shadow:inset 0 0 0 1.5px var(--ink-3); }
+.session-history-text { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.session-history-title { font-size:13px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.session-history-preview, .session-history-meta { color:var(--text-secondary); font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.session-history-time { color:var(--text-secondary); font-size:12px; white-space:nowrap; }
+.session-history-chip { padding:2px 8px; border:1px solid var(--border-mild); border-radius:999px; color:var(--text-secondary); font-size:11px; white-space:nowrap; }
+.session-history-chip[data-status="running"] { color:var(--ok); }
+.session-history-chip[data-status="attention"] { color:var(--warn); border-color:var(--warn); }
+.session-history-review { display:flex; flex-direction:column; gap:6px; margin:4px 0 8px 30px; padding:10px 12px; border:1px solid var(--border-mild); border-radius:8px; background:var(--bg-card); }
+.session-history-review p { margin:0; overflow-wrap:anywhere; }
+.session-history-review-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.session-directory-view-switch { display:inline-flex; flex:none; padding:2px; border:1px solid var(--border-mild); border-radius:8px; background:var(--sunken); }
+.session-directory-view-switch [role="tab"] { min-height:28px; padding:0 10px; border:0; border-radius:6px; background:transparent; color:var(--text-secondary); font:inherit; font-size:12px; cursor:pointer; white-space:nowrap; }
+.session-directory-view-switch [role="tab"][aria-selected="true"] { background:var(--raised); color:var(--text-primary); font-weight:600; }
+.session-directory-view-switch [role="tab"]:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+@media (max-width:640px), (pointer:coarse) {
+  .session-history-row { grid-template-columns:8px minmax(0,1fr) max-content; grid-template-areas:"dot text chip" "dot text time"; row-gap:2px; }
+  .session-history-row > .session-history-dot { grid-area:dot; }
+  .session-history-row > .session-history-text { grid-area:text; }
+  .session-history-row > .session-history-chip { grid-area:chip; justify-self:end; }
+  .session-history-row > .session-history-time { grid-area:time; justify-self:end; font-size:11px; }
+  .session-history-review { margin-left:0; }
+}

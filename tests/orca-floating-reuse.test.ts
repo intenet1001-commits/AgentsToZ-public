@@ -8,7 +8,8 @@ const tauriSource = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.
 describe('Orca Floating agent tab reuse', () => {
   test('passes the explicit new-window intent through the Claude and Agent View paths', () => {
     expect(appSource).toContain('newWindow,');
-    expect(appSource).toContain("return openClaudeBg(item, context.worktreePath, isNew);");
+    // The background path resolves the row again itself, so it gets the person's original selection (5e81cbc2c).
+    expect(appSource).toContain("return openClaudeBg(item, worktreePath, isNew);");
     expect(appSource).toContain("return openOrcaAgent('claude', item, context.worktreePath, isNew);");
     expect(appSource).toContain("return callOrca('agents', item, context.worktreePath, newWindow);");
   });
@@ -23,7 +24,9 @@ describe('Orca Floating agent tab reuse', () => {
     expect(apiSource).toContain('orca-floating-terminals.json');
     expect(apiSource).toContain('새 탭을 만들지 않았습니다');
     expect(apiSource).toContain('isOrcaManagedFloatingTerminal(record.title, agent, folderPath)');
-    expect(apiSource).toContain('if (effectiveFloating && newWindow !== true)');
+    // A launch that carries a task always starts a new tab: an old tab would never receive the request.
+    expect(apiSource).toContain('if (effectiveFloating && newWindow !== true && !taskArgs && !hermesPinned)');
+    expect(apiSource).toContain('if (newWindow !== true && !taskArgs && !hermesPinned)');
     expect(apiSource).toContain('reused: true');
     expect(apiSource).toContain('reused: false');
     expect(tauriSource).toContain('fn find_existing_orca_floating_terminal');

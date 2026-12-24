@@ -7,7 +7,13 @@ const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:r=>new URL(r.url).path
 try{for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
  const browser=await engine.launch();try{
   const page=await browser.newPage({viewport:{width:390,height:844}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(`http://127.0.0.1:${server.port}`);await page.getByLabel('발언 프로젝트').selectOption('project_1234');await page.getByRole('button',{name:'검색·새로고침'}).click();
+  await page.goto(`http://127.0.0.1:${server.port}`);await page.getByLabel('발언 프로젝트').selectOption('project_1234');
+  // iPhone 13 (2026-12-12): picking the project reads its list once — no 검색 needed — and the origin is in Korean.
+  await page.getByRole('button',{name:'이 말로 작업하기'}).waitFor();
+  assert.equal(await page.evaluate(()=>window.requests.filter(r=>r.workspace.action==='said.list').length),1);
+  assert.match(await page.locator('.workspace-record small').first().innerText(),/ · 직접 입력$/);
+  await page.getByRole('button',{name:'검색·새로고침'}).click();
+  await page.waitForFunction(()=>window.requests.filter(r=>r.workspace.action==='said.list').length===2);
   assert.equal(await page.getByRole('button',{name:'이 말로 작업하기'}).isDisabled(),true);
   await page.getByRole('button',{name:'전체 발언 읽기'}).click();
   while(await page.getByRole('button',{name:'계속 읽기'}).count())await page.getByRole('button',{name:'계속 읽기'}).click();

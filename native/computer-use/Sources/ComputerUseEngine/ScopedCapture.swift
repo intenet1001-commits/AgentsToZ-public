@@ -4,6 +4,7 @@ import ComputerUseControlCore
 import CoreGraphics
 import Foundation
 import ImageIO
+import OSLog
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -73,6 +74,7 @@ protocol ScopedDisplayCaptureSource {
 
 @MainActor
 struct ScreenCaptureKitScopedDisplays: ScopedDisplayCaptureSource {
+    private static let logger = Logger(subsystem: "com.intenet.agentstozbycs.control", category: "scoped-capture")
     func catalog() async throws -> SCShareableContent {
         try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     }
@@ -101,6 +103,7 @@ struct ScreenCaptureKitScopedDisplays: ScopedDisplayCaptureSource {
         }
         let configuration = SCStreamConfiguration()
         configuration.width = width; configuration.height = height; configuration.showsCursor = false
+        Self.logger.debug("Capture display=\(display, privacy: .public) frame=\(String(describing: selected.frame), privacy: .public) content=\(String(describing: contentFilter.contentRect), privacy: .public) pixelScale=\(contentFilter.pointPixelScale, privacy: .public) output=\(width, privacy: .public)x\(height, privacy: .public)")
         return try await SCScreenshotManager.captureImage(contentFilter: contentFilter, configuration: configuration)
     }
 }

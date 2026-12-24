@@ -13,7 +13,7 @@ export function openHelpdeskAssist(intent:AssistIntent){window.dispatchEvent(new
  * travels here. */
 export function assistBrowserRequester(transport:AssistTransport,runId:string):WorkroomBrowserRequester{
  return async r=>{
-  const browser:AssistBrowserRequest=r.operation==='connect-owned'?{operation:'connect-owned',port:r.port,pageId:r.pageId}
+  const browser:AssistBrowserRequest=r.operation==='connect-owned'?{operation:'connect-owned',pageId:r.pageId}
    :r.operation==='select'?{operation:'select',pageId:r.pageId}:r.operation==='take'||r.operation==='detach'?{operation:r.operation}:{operation:'status'};
   const view=await transport({operation:'assist-browser',runId,browser});const result=view.browser as WorkroomBrowserResult|undefined;
   if(!result||result.success!==true)throw new WorkroomBrowserError('workspace-changed',result&&typeof result.error==='string'?result.error:'아젠투지브라우저 상태를 확인하지 못했습니다.');

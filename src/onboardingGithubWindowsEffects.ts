@@ -48,9 +48,9 @@ function powershellExecutable(): string {
 }
 
 /**
- * A clean, fixed environment. `GH_*` values that could redirect the install or
- * the auth context are pinned rather than inherited, and PATH is narrowed to
- * the system directories so a project-local shim cannot answer for `gh`.
+ * GitHub commands select the host explicitly. Leave GH_HOST unset so gh can
+ * report an empty config. Use system PATH entries so a project-local shim
+ * cannot answer for gh.
  */
 function cleanEnvironment(): Record<string, string> {
   const root = systemRoot();
@@ -61,7 +61,6 @@ function cleanEnvironment(): Record<string, string> {
     PATHEXT: '.COM;.EXE;.BAT;.CMD',
     COMSPEC: join(root, 'System32', 'cmd.exe'),
     GH_PROMPT_DISABLED: '1',
-    GH_HOST: 'github.com',
     GH_NO_UPDATE_NOTIFIER: '1',
     GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
     NO_COLOR: '1',

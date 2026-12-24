@@ -13,7 +13,7 @@ test('screen fixtures coexist with an occupied port while ordinary development s
     // node_modules/.vite-temp with other active suites. The production development loader is unchanged.
     const options = {configFile: join(import.meta.dir, '../vite.config.ts'), configLoader: 'runner' as const, root, cacheDir: join(root, '.cache'),
       logLevel: 'silent' as const, optimizeDeps: {noDiscovery: true, include: [], entries: []},
-      server: {host: '127.0.0.1', port: owner.port!}};
+      server: {host: '127.0.0.1', port: owner.port!, watch: null}};
     const fixture = await createServer({...options, mode: 'maintainer-test'}); servers.push(fixture);
     await fixture.listen();
     const address = fixture.httpServer!.address();

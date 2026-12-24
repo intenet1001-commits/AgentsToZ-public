@@ -5,7 +5,7 @@ import type {WorkroomBrowserPhase} from '../src/WorkroomBrowserFrameToolbar';
 import {browserShortcut} from '../src/workroomBrowserShortcuts';
 
 const ops:NativeNavOperation[]=['back','forward','reload','stop'];
-const oldNative={available:true,sessionId:'session_nav',tab:'main',human:true,url:'https://example.test/old',loading:true,targetId:'target_old',port:50001} satisfies NativeNavStatus;
+const oldNative={available:true,sessionId:'session_nav',tab:'main',human:true,url:'https://example.test/old',loading:true,targetId:'target_old'} satisfies NativeNavStatus;
 const newNative={...oldNative,title:'Example page',canGoBack:true,canGoForward:false,progress:0.4,loadError:{code:-102,text:'ERR_CONNECTION_REFUSED',url:'http://localhost:50002/'},blockedInputs:3,focused:true,consoleErrors:2} satisfies NativeNavStatus;
 
 /** Exercise the actual Tauri invoke boundary without replacing the module or leaking a global mock. */
@@ -132,7 +132,7 @@ test('the native helper refuses an unknown operation before invoking the bridge'
  expect(sent).toBe(0);
 });
 
-async function shortcutHarness(options:{owner?:BrowserOwner;connection?:'connected'|'disconnected';visible?:boolean;opened?:boolean;phase?:WorkroomBrowserPhase;focused?:boolean}={}){
+async function shortcutHarness(options:{owner?:BrowserOwner;connection?:'connected'|'disconnected';visible?:boolean;opened?:boolean;phase?:WorkroomBrowserPhase;focused?:boolean;root?:unknown}={}){
  const source=await Bun.file(new URL('../src/OwnedWorkroomBrowser.tsx',import.meta.url)).text();
  const start=source.indexOf(' const shortcut='),end=source.indexOf(' return <div className="owned-workroom-browser"',start);
  expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
@@ -146,14 +146,21 @@ async function shortcutHarness(options:{owner?:BrowserOwner;connection?:'connect
  const env={useRef:(value:unknown)=>({current:value}),useEffect:(effect:()=>()=>void)=>{cleanup=effect();},KeyboardEvent:Key,browserShortcut,
   document:{addEventListener:(name:string,listener:(event:unknown)=>void)=>listeners.set(name,listener),removeEventListener:(name:string)=>listeners.delete(name)},
   sessionId:'session_native_shortcut',visible:options.visible??true,opened:options.opened??true,activeRef:{current:'t2'},tabsRef:{current:[{tab:'t2',targetId:'native_target_t2'}]},
-  workspace:{owner:options.owner??'human',connection:options.connection??'connected'},phaseRef:{current:options.phase??null},
+  workspace:{owner:options.owner??'human',connection:options.connection??'connected'},phaseOn:()=>options.phase??null,rootRef:{current:options.root??null},
   nativePage:{focused:options.focused??false,supported:true,canBack:true,canForward:true},shownTabs:[{tab:'main'},{tab:'t2'}],
-  focusAddress:()=>actions.push('focus'),addTab:()=>actions.push('add'),showTab:(tab:string)=>actions.push('tab:'+tab),navigate:(operation:string)=>actions.push(operation),
+  focusAddress:()=>actions.push('focus'),requestNewTab:()=>actions.push('add'),restoreClosedTab:()=>actions.push('restore'),showTab:(tab:string)=>actions.push('tab:'+tab),navigate:(operation:string)=>actions.push(operation),
  };
  new Function(...Object.keys(env),new Bun.Transpiler({loader:'ts'}).transformSync(source.slice(start,end)))(...Object.values(env));
- return {actions,send:(detail:unknown)=>listeners.get('agentstoz-native-browser-shortcut')!({detail}),terminal:()=>listeners.get('keydown')!(new Key('keydown',{key:'l',metaKey:true,target:{closest:selector=>selector.includes('workroom-browser-terminal')?{}:null}})),dispose:()=>cleanup(),listeners};
+ return {actions,send:(detail:unknown)=>listeners.get('agentstoz-native-browser-shortcut')!({detail}),key:(init:Partial<Key>)=>{const event=new Key('keydown',{metaKey:true,...init});listeners.get('keydown')!(event);return event;},terminal:()=>listeners.get('keydown')!(new Key('keydown',{key:'l',metaKey:true,target:{closest:selector=>selector.includes('workroom-browser-terminal')?{}:null}})),dispose:()=>cleanup(),listeners};
 }
 const nativeShortcut={source:'cef',sessionId:'session_native_shortcut',tab:'t2',targetId:'native_target_t2',key:'l'};
+
+test('CEF separates Command-T from Command-Shift-T without widening session scope',async()=>{
+ const h=await shortcutHarness();
+ h.send({...nativeShortcut,key:'t'});h.send({...nativeShortcut,key:'T',tab:'main'});h.send({...nativeShortcut,key:'T'});
+ expect(h.actions).toEqual(['add','restore']);
+ h.dispose();
+});
 
 test('a scoped CEF Cmd-L focuses the omnibox while actual terminal Cmd-L stays with the terminal, even with stale native focus',async()=>{
  for(const focused of [false,true]){
@@ -177,6 +184,24 @@ test('CEF shortcuts retain owner and phase gates, while Cmd-L can read the addre
  const loading=await shortcutHarness({phase:'loading'});loading.send({...nativeShortcut,key:'r'});expect(loading.actions).toEqual([]);
  loading.send(nativeShortcut);expect(loading.actions).toEqual(['focus']);loading.dispose();
  const ready=await shortcutHarness();ready.send({...nativeShortcut,key:'r'});expect(ready.actions).toEqual(['reload']);ready.dispose();
+});
+
+test('⌘T answers from this browser and the sidebar 「브라우저」 around it, also while another request loads, never from a terminal or a field elsewhere',async()=>{
+ const root={contains:(node:unknown)=>node===inside},inside={closest:()=>null},hub={contains:(node:unknown)=>node===root};
+ const at=(closest:(selector:string)=>unknown)=>({closest});
+ for(const phase of [null,'loading','connecting'] as const){
+  const h=await shortcutHarness({root,phase});
+  expect(h.key({key:'t',target:inside}).defaultPrevented).toBe(true);
+  // The sidebar 「브라우저」 address bar sits outside this component but inside the stage that holds it.
+  const sidebar=h.key({key:'t',target:at(selector=>selector.includes('browser-hub-stage')?hub:null)});expect(sidebar.defaultPrevented).toBe(true);
+  expect(h.actions).toEqual(['add','add']);h.dispose();
+ }
+ const h=await shortcutHarness({root});
+ const terminal=h.key({key:'t',target:at(selector=>selector.includes('xterm')?{}:null)}),elsewhere=h.key({key:'t',target:at(()=>null)});
+ const otherPanel=h.key({key:'t',target:at(selector=>selector.includes('workroom-browser-panel')?{contains:()=>false}:null)});
+ expect([terminal,elsewhere,otherPanel].map(event=>event.defaultPrevented)).toEqual([false,false,false]);expect(h.actions).toEqual([]);
+ // The AI holding the page still answers ⌘T (with its reason), but never navigates for the person.
+ const held=await shortcutHarness({root,owner:'agent'});held.key({key:'t',target:inside});held.key({key:'r',target:inside});expect(held.actions).toEqual(['add']);held.dispose();h.dispose();
 });
 
 async function nativeFocusBridge(initialFocus=false){

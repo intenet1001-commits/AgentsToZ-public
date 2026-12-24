@@ -20,6 +20,20 @@ struct RemoteRegressionChecks {
         try checkTrue(ConnectionInputGuidance.introduction(isMacCompatible: true).contains("연결한 컴퓨터에서"))
         try checkFalse(ConnectionInputGuidance.introduction(isMacCompatible: false).contains("모바일"))
     }
+    /// iPad mini real-device lane 2026-12-21: a tapped `agentstoz://…` link without a connect payload said
+    /// 「복사한 내용에서 … 찾지 못했습니다」 under the title 「이 링크는 열 수 없습니다」 — the person pasted nothing.
+    func testConnectLinkFailureNamesWhereTheTextCameFrom() throws {
+        let pasted = ConnectionInputGuidance.connectLinkMissing(from: .pasted)
+        let opened = ConnectionInputGuidance.connectLinkMissing(from: .opened)
+        try checkTrue(pasted.contains("복사한 내용"))
+        try checkFalse(opened.contains("복사한"))
+        try checkFalse(opened.contains("붙여"))
+        try checkTrue(opened.contains("이 링크"))
+        for notice in [pasted, opened, ConnectionInputGuidance.connectLinkUnusable] {
+            try checkTrue(notice.contains("폰 연결 링크 복사") || notice.contains("다시 복사"))   // a next step, never a dead end
+        }
+        try checkFalse(ConnectionInputGuidance.connectLinkUnusable.contains("복사한 내용"))
+    }
     func testInspectionIsLimitedToNamedTestChannels() throws {
         for channel in ["testflight", "development", "usb-development"] {
             try checkTrue(WorkroomInspectionPolicy.permits(releaseChannel: channel))
@@ -450,8 +464,10 @@ extension RemoteRegressionChecks {
         try checkTrue(cleared.contains("지웠습니다")); try checkTrue(cleared.contains("확인하지 못했습니다"))
         let timedOut = WorkroomWipeReport(local: .removed, macsConfirmed: nil).message
         try checkTrue(timedOut.contains("확인하지 못했습니다"))
+        let notStarted = WorkroomWipeReport(local: .notStarted, macsConfirmed: nil).message
+        try checkTrue(notStarted.contains("기존 연결을 유지했습니다")); try checkFalse(notStarted.contains("Mac의 연결 해제 응답"))
         let failed = WorkroomWipeReport(local: .failed, macsConfirmed: true).message
-        try checkFalse(failed.contains("지웠습니다")); try checkTrue(failed.contains("지우지 못했습니다"))
+        try checkFalse(failed.contains("지웠습니다")); try checkTrue(failed.contains("삭제를 아직 확인하지 못했습니다")); try checkTrue(failed.contains("새 연결은 유지됩니다"))
         try checkEqual(WorkroomWipeReport.Local.from(removed: true, remainingRecords: 3), .removed)
         try checkEqual(WorkroomWipeReport.Local.from(removed: false, remainingRecords: 0), .cleared)
         try checkEqual(WorkroomWipeReport.Local.from(removed: false, remainingRecords: 2), .failed)
@@ -504,6 +520,7 @@ final class MemoryPreferenceStore: WorkroomPreferenceStore, @unchecked Sendable 
     static func main() async throws {
         let suite = RemoteRegressionChecks()
         try suite.testConnectionGuidanceKeepsAddressAndQRRecoveryDistinct()
+        try suite.testConnectLinkFailureNamesWhereTheTextCameFrom()
         try suite.testInspectionIsLimitedToNamedTestChannels()
         try suite.testQRRestrictsNetworkAndDoesNotLeakSecret()
         try suite.testRejectsAmbiguousOrPrivilegedQR()
@@ -531,6 +548,32 @@ final class MemoryPreferenceStore: WorkroomPreferenceStore, @unchecked Sendable 
         print("21 screen viewer lifecycle checks passed")
         try ScreenMacDisplayNamesChecks().runAll()
         print("2 screen Mac display name checks passed")
+        try CommunityOwnerPolicyReviewChecks().runAll()
+        print("Community owner-policy review consent checks passed")
+        try CallAudioOwnershipChecks().runAll()
+        print("10 call audio ownership decision checks passed (no OS audio capture)")
+        try FleetAskLedgerChecks().runAll()
+        print("7 fleet ask ledger checks passed (per-Mac ids, receipt-only recovery, independent cards, read-only effort label)")
+        try ScreenCommunityRefusalChecks().runAll()
+        print("6 community refusal screen checks passed (one-tap alerts only when off, no control off this screen, wait for the Mac's push round, then 「다시 열기」 only within three rounds, no relay is not no Cloudflare)")
+        try ScreenRowRouteChecks().runAll()
+        print("9 Mac row route checks passed (one short status line without route names, QR first, Cloudflare only after a path failure before the key exchange, nearby failure names the community route, a failed QR key exchange names the community-only open, 확인 중 before the first refresh, waiting for approval is not 「등록하세요」, no 「Mac이 없습니다」 before the standing is known)")
+        try ScreenViewerHandoffChecks().runAll()
+        print("2 screen viewer handoff checks passed (only the one matching row opens; waits for the list and for the use session instead of giving up)")
+        try MobileBrowserWaitingChecks().runAll()
+        print("4 phone browser-wait checks passed (opaque one-time approval, dialogs answered on the Mac, exact shapes only)")
+        try CrossDeviceApprovalChecks().runAll()
+        print("5 cross-device approval checks passed (the Mac's golden bytes, its controlKey, names from this phone's list, exact cards, AI text folded, no resend wording)")
+        try AZBrowserNavigationChecks().runAll()
+        print("4 native AZ Browser navigation and search checks passed")
+        try WorkroomPushChecks().runAll()
+        print("13 Workroom push tap checks passed (LAN never bound, handed over once, fallbacks, ten-minute expiry, same public data project, one-use link kept, Mac identity golden)")
+        try ScreenWorkroomDirectChecks().runAll()
+        print("15 Screen-registered Workroom channel checks passed (shared vectors with the Mac, Mac checked before Face ID, exact-next counters, strict messages, cross-device approval bytes and messages, the app workspace from a registered Mac — public values only, and off its Wi‑Fi only when the pinned Screen key signed it over this nonce)")
+        try await PhoneUnlockModeChecks().runAll()
+        print("8 phone unlock mode checks passed (OFF is exactly the old per-site policy, ON only widens and only at the Workroom open and same-Wi-Fi reopen, ON only after a fresh biometric success and refused with a reason without biometrics, OFF free, biometric-only keys never take the passcode, a changed enrollment turns it off, read at each use)")
+        try ScreenWorkroomBridgeChecks().runAll()
+        print("19 Screen-registered Workroom bridge checks passed (the web portal told one boolean and switched to the app workspace, a missing app workspace fetched from the registered Mac with the QR still named, exact requests with JavaScript numbers, no resume token in any reply, Face ID again after ten minutes away, close codes decide the next RPC, remembered private origins, one Face ID approval signs once after at most one re-dial to the same Mac run, dropped by any trip to the background, a rebind tells a restarted Mac from an ended session)")
     }
 }
 #else
@@ -539,6 +582,7 @@ final class RemoteTests: XCTestCase {
     func testNativeContract() async throws {
         let suite = RemoteRegressionChecks()
         try suite.testConnectionGuidanceKeepsAddressAndQRRecoveryDistinct()
+        try suite.testConnectLinkFailureNamesWhereTheTextCameFrom()
         try suite.testInspectionIsLimitedToNamedTestChannels()
         try suite.testQRRestrictsNetworkAndDoesNotLeakSecret()
         try suite.testRejectsAmbiguousOrPrivilegedQR()

@@ -45,3 +45,16 @@ test('oversized config is refused, and Claude session-only support requires veri
   }
   expect(f.support(join(f.root, 'missing'), 'claude')).toEqual({claudeSessionPicker: false, codexDefaultKeys: false});
 });
+
+test('Hermes capability comes from the launched installation and requires both parser flags', () => {
+  const f=fixture();
+  const launcher=f.put(join(f.root,'install/.hermes/bin/hermes'),'#!/bin/sh\n');
+  const executable=f.put(join(f.root,'bin/hermes'),`#!/bin/sh\nexec "${launcher}" "$@"\n`);
+  const parser=join(f.root,'install/hermes_cli/model_switch.py');
+  const scope='_BOOL_FLAGS = {"--session": "is_session"}\n';
+  f.put(parser,scope);
+  expect(f.support(executable,'hermes').hermesSessionModelEffort).toBeUndefined();
+  f.put(parser,scope+'_VALUE_FLAGS = {"--provider": "explicit_provider", "--reasoning": "reasoning_effort"}\n'+'#'.repeat(96000));
+  expect(f.support(executable,'hermes').hermesSessionModelEffort).toBe(true);
+  expect(f.support(f.executable,'hermes').hermesSessionModelEffort).toBeUndefined();
+});

@@ -33,8 +33,12 @@ application firewall on (a listener on en0 could raise a prompt nobody may answe
 `lanJourneyBlocked` in result.json and expected as a skip, never counted as a pass — and the rest of the lane runs as
 before. --require-lan-journey (the emulator harness lane) turns that into a blocked run instead (exit 78, before the
 build). A device run skips test20 and starts no host.
+
+--browser-retry and --browser-controls use an isolated simulator and loopback HTTPS. The fixture root is trusted
+only by the disposable simulator created for that run.
 """
 import argparse
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
@@ -42,6 +46,7 @@ from pathlib import Path
 import plistlib
 import queue
 import re
+import select
 import shutil
 import subprocess
 import tempfile
@@ -55,6 +60,30 @@ TEST_HOST_BUNDLE = "com.intenet.agentstoz.mobile.uitest"
 TEST_RUNNER_BUNDLE = "com.intenet.agentstoz.mobile.uitests.xctrunner"
 LAN_JOURNEY_HOST = "mobile/ios/scripts/lan-journey-host.ts"
 LAN_JOURNEY_ENV = "AGENTSTOZ_LAN_JOURNEY_DIR"
+BROWSER_RETRY_FIXTURE = "mobile/ios/scripts/fixtures/browser-retry.ts"
+BROWSER_RETRY_ENV = "AGENTSTOZ_QA_BROWSER_RETRY_URL"
+BROWSER_RETRY_TESTS = (
+    "test05AZBrowserRetriesTheFirstAddressAfterAProvisionalFailure",
+    "test06AZBrowserKeepsAnInterruptedAddressInItsOriginalTab",
+)
+BROWSER_CONTROL_TESTS = (
+    "test01AZBrowserOpensWithoutPairingAndLeavesHomeIntact",
+    "testAZBrowserSearchIsExplicitAndRejectsAddressesFromTheKeyboard",
+    "test02AZBrowserNavigatesPrivateFixture",
+    "test03AZBrowserRejectsNonHTTPSPageNavigation",
+    "test04AZBrowserKeepsPrivateTabsIndependent",
+    *BROWSER_RETRY_TESTS,
+)
+BROWSER_CONTROL_PATHS = {
+    "AGENTSTOZ_QA_BROWSER_URL": "/history/first",
+    "AGENTSTOZ_QA_BROWSER_POLICY_URL": "/policy",
+    "AGENTSTOZ_QA_BROWSER_TABS_URL": "/tabs/first",
+}
+PUBLIC_RUNTIME_TESTS = (
+    "test01FirstLaunchExplainsWorkroomAlerts",
+    "test02FirstLaunchExplainsCommunityAvailability",
+    "test31ForgedCommunityPhoneLinkShowsNoEnrollmentAction",
+)
 BLOCKED_EXIT = 78
 GESTURE_LANE_PASSES = 7
 # The normal lane's tests and when each one runs (the rest skip). Counts are derived from this table, so a new
@@ -62,9 +91,12 @@ GESTURE_LANE_PASSES = 7
 # same-network journey host can run on this Mac: not --device, en0 private IPv4, firewall off).
 NORMAL_LANE_TESTS = (
     ("test00OnboardingAcceptsKoreanInputAndRejectsUnsupportedAddress", "always"),
-    ("test10PersonalWorkspaceSettingsTabsAndColdLaunch", "portal"),
+    ("test01FirstLaunchExplainsWorkroomAlerts", "simulator"),
+    ("test02FirstLaunchExplainsCommunityAvailability", "simulator"),
     ("test20SameNetworkJourneyPairsProjectAndWorkroom", "lan"),
     ("test30MacControllerInviteIsRejectedByDeviceRegistration", "simulator"),
+    ("test31ForgedCommunityPhoneLinkShowsNoEnrollmentAction", "always"),
+    ("test40PersonalWorkspaceSettingsTabsAndColdLaunch", "portal"),
 )
 # XCTest's activity log and the result bundle record what test20 typed: the one-time pairing URL, consumed by then.
 CONSUMED_TOKEN_EVIDENCE = ("UI.xcresult", "test.log", "attachments")
@@ -99,9 +131,9 @@ def expected_outcomes(on_device, with_portal, screen_gestures, lan_journey=True)
     return {"passed": passed, "skipped": len(tests) - passed, "tests": tests}
 
 
-def test_case_outcomes(log_text):
-    """`Test Case '-[AgentsToZMobileUITests.WorkspaceUITests <name>]' passed|failed|skipped` lines of test.log."""
-    pattern = r"Test Case '-\[AgentsToZMobileUITests\.WorkspaceUITests (\w+)\]' (passed|failed|skipped)"
+def test_case_outcomes(log_text, suite="WorkspaceUITests"):
+    """Read the selected UI suite's per-test verdicts from test.log."""
+    pattern = rf"Test Case '-\[AgentsToZMobileUITests\.{suite} (\w+)\]' (passed|failed|skipped)"
     return {name: outcome for name, outcome in re.findall(pattern, log_text)}
 
 parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -110,6 +142,9 @@ parser.add_argument("--team", help="10-character Apple Team ID for device signin
 parser.add_argument("--plan", action="store_true", help="print the planned commands and exit")
 parser.add_argument("--screen-gestures", action="store_true", help="test the production touch surface in an isolated simulator probe")
 parser.add_argument("--boundary-only", action="store_true", help="run only the simulator's synthetic controller invitation rejection")
+parser.add_argument("--browser-retry", action="store_true", help="run only native AZ HTTPS retry in an owned disposable simulator")
+parser.add_argument("--browser-controls", action="store_true", help="test AZ browser search, navigation, private tabs and HTTPS retry on one owned simulator")
+parser.add_argument("--public-runtime", action="store_true", help="verify the first-use guides of the public runtime app in an owned simulator")
 parser.add_argument("--evidence-root", help="folder that receives this run's run-* evidence (the emulator harness lane's own folder)")
 parser.add_argument("--lan-address", help="en0 private IPv4 for the same-network journey host (default: measured by the host)")
 parser.add_argument("--lan-port", type=int, help="port for the same-network journey host (default: a free port on en0, chosen when the host starts)")
@@ -118,9 +153,22 @@ parser.add_argument("--require-lan-journey", action="store_true",
 parser.add_argument("--no-screen-viewer", action="store_true", help="--screen-gestures without the fixture Screen host viewer tests")
 parser.add_argument("--screen-host-sandbox-base", help="SBPL base file for the fixture Screen host (the emulator harness's host profile)")
 parser.add_argument("--screen-host-state-parent", help="folder (outside the real home) for the fixture Screen host's owner-only scratch")
+parser.add_argument("--device-type", help='simulator device type name for the owned simulator (xcrun simctl list devicetypes; '
+                                          'default "iPhone 17 Pro", else the first iPhone). Named explicitly, it must exist.')
 options = parser.parse_args()
+if options.device_type is not None and (options.device or not options.device_type.strip()):
+    parser.error("--device-type names a simulator device type and cannot be used with --device")
 if options.boundary_only and (options.device or options.screen_gestures or options.lan_address or options.lan_port or options.require_lan_journey):
     parser.error("--boundary-only is simulator-only and cannot start the LAN or gesture lanes")
+browser_fixture_enabled = options.browser_retry or options.browser_controls
+if options.browser_retry and options.browser_controls:
+    parser.error("choose either --browser-retry or --browser-controls")
+if browser_fixture_enabled and (options.device or options.screen_gestures or options.boundary_only
+                                or options.lan_address or options.lan_port or options.require_lan_journey):
+    parser.error("AZ browser fixture lanes run only on an isolated simulator")
+if options.public_runtime and (options.device or options.screen_gestures or options.boundary_only or browser_fixture_enabled
+                               or options.lan_address or options.lan_port or options.require_lan_journey):
+    parser.error("--public-runtime uses only an isolated simulator and no external route")
 if options.screen_gestures and options.device:
     parser.error("--screen-gestures only runs in an owned disposable simulator")
 if (options.lan_address or options.lan_port or options.require_lan_journey) and (options.device or options.screen_gestures):
@@ -142,7 +190,7 @@ if options.team is not None and options.device is None:
     parser.error("--team only applies to --device runs")
 device = options.device
 
-portal = os.environ.get("AGENTSTOZ_IOS_PORTAL_URL", "")
+portal = "" if browser_fixture_enabled or options.public_runtime else os.environ.get("AGENTSTOZ_IOS_PORTAL_URL", "")
 if portal:
     address = urlsplit(portal)
     if (address.scheme != "https" or not address.hostname or address.username
@@ -188,10 +236,15 @@ def screen_host_args(state_dir, evidence_dir):
     return args
 
 
-LAN_JOURNEY = not device and not options.screen_gestures and not options.boundary_only
+LAN_JOURNEY = not device and not options.screen_gestures and not options.boundary_only and not browser_fixture_enabled and not options.public_runtime
 EXPECTED = expected_outcomes(bool(device), bool(portal), options.screen_gestures)
 if options.boundary_only:
     EXPECTED = {"passed": 1, "skipped": 0, "tests": {"test30MacControllerInviteIsRejectedByDeviceRegistration": "passed"}}
+if browser_fixture_enabled:
+    browser_tests = BROWSER_CONTROL_TESTS if options.browser_controls else BROWSER_RETRY_TESTS
+    EXPECTED = {"passed": len(browser_tests), "skipped": 0, "tests": dict.fromkeys(browser_tests, "passed")}
+if options.public_runtime:
+    EXPECTED = {"passed": len(PUBLIC_RUNTIME_TESTS), "skipped": 0, "tests": dict.fromkeys(PUBLIC_RUNTIME_TESTS, "passed")}
 # What this run expects when the journey turns out not to be able to run here (probe before the build, or the host
 # refusing at start): test20 skipped. With --require-lan-journey that case is a blocked run instead.
 EXPECTED_IF_LAN_BLOCKED = expected_outcomes(bool(device), bool(portal), options.screen_gestures, lan_journey=False)
@@ -219,6 +272,11 @@ def build_args(derived):
     common = ["xcodebuild", "-project", project,
               "-scheme", "AgentsToZMobile", "-configuration", "Debug", "-derivedDataPath", str(derived)]
     if not device:
+        if browser_fixture_enabled or options.public_runtime:
+            common += ["-jobs", "2"]
+        if options.public_runtime:
+            common += ["AGENTSTOZ_APP_BUNDLE_ID=com.intenet.agentstoz.mobile",
+                       "AGENTSTOZ_APP_INFO_PLIST=" + str(derived.parent / "PublicRuntime-Info.plist")]
         return common + ["-destination", "generic/platform=iOS Simulator",
                          "CODE_SIGN_IDENTITY=-", "CODE_SIGNING_ALLOWED=YES", "build-for-testing"]
     # AGENTSTOZ_APP_BUNDLE_ID only renames the app target. A global PRODUCT_BUNDLE_IDENTIFIER
@@ -240,18 +298,43 @@ def uninstall_owned():
             for bundle in (TEST_HOST_BUNDLE, TEST_RUNNER_BUNDLE)]
 
 
+def ui_test_selection():
+    if options.boundary_only:
+        return ["-only-testing:AgentsToZMobileUITests/WorkspaceUITests/test30MacControllerInviteIsRejectedByDeviceRegistration"]
+    if browser_fixture_enabled:
+        return [f"-only-testing:AgentsToZMobileUITests/MobileBrowserUITests/{test}" for test in browser_tests]
+    if options.public_runtime:
+        return [f"-only-testing:AgentsToZMobileUITests/WorkspaceUITests/{test}" for test in PUBLIC_RUNTIME_TESTS]
+    # The browser suite has dedicated fixture and physical-device runs.
+    return ["-skip-testing:AgentsToZMobileUITests/MobileBrowserUITests"]
+
+
+def browser_retry_fixture_args(scratch):
+    return ["bun", "--env-file=/dev/null", BROWSER_RETRY_FIXTURE, str(scratch)]
+
+
+def public_runtime_plist_args(directory):
+    code = ('import {resolve} from "node:path";'
+            'import {prepareIOSCommunityInfoPlist} from "./mobile/ios/scripts/communityBuild";'
+            'prepareIOSCommunityInfoPlist(resolve("mobile/ios/App/Info.plist"),resolve(process.argv[1]),'
+            'undefined,undefined,true,true);')
+    return ["bun", "--env-file=/dev/null", "-e", code, str(directory / "PublicRuntime-Info.plist")]
+
+
 if options.plan:
     placeholder = Path("<evidence>")
     destination = "id=" + device if device else "id=<owned-simulator>"
     commands = [build_args(placeholder / "DerivedData")]
+    if options.public_runtime:
+        commands.insert(0, public_runtime_plist_args(placeholder))
     if device:
         commands += uninstall_owned()
     else:
-        commands += [["xcrun", "simctl", "create", "AgentsToZ UI <random>", "<iPhone>", "<runtime>"]]
-    only_boundary = ["-only-testing:AgentsToZMobileUITests/WorkspaceUITests/test30MacControllerInviteIsRejectedByDeviceRegistration"] if options.boundary_only else []
+        commands += [["xcrun", "simctl", "create", "AgentsToZ UI <random>", options.device_type or "<iPhone>", "<runtime>"]]
+    selection = ui_test_selection()
     commands += [["xcodebuild", "test-without-building", "-xctestrun", "<generated.xctestrun>",
                   "-destination", destination, "-parallel-testing-enabled", "NO",
-                  "-resultBundlePath", str(placeholder / "UI.xcresult"), *only_boundary]]
+                  "-resultBundlePath", str(placeholder / "UI.xcresult"), *selection]]
     if LAN_JOURNEY:
         # Asked before the build (binds nothing); the host starts after the boot, before the tests, and stops (stdin
         # closed) right after them.
@@ -261,6 +344,10 @@ if options.plan:
         # Started before the build (it builds and gates the fixture meanwhile), ready before the tests, stopped after them.
         commands.insert(len(commands) - 1, screen_host_args(Path("<owner-only scratch>"), placeholder / "screen-host"))
         commands.append(["bun", "--env-file=/dev/null", SCREEN_VIEWER_JUDGE, "judge", "--run-dir", str(placeholder)])
+    if browser_fixture_enabled:
+        commands[-1:-1] = [browser_retry_fixture_args("<ephemeral-ca>"),
+                            ["xcrun", "simctl", "keychain", "<owned-simulator>", "add-root-cert",
+                             "<ephemeral-ca>/fixture-ca.crt"]]
     cleanup = uninstall_owned() if device else [["xcrun", "simctl", action, "<owned-simulator>"]
                                                 for action in ("shutdown", "delete")]
     print(json.dumps({"mode": "device" if device else "simulator", "actualIPhone": bool(device),
@@ -268,7 +355,7 @@ if options.plan:
                       "appBundleId": TEST_HOST_BUNDLE if device else "com.intenet.agentstoz.mobile",
                       "anonymousPortal": bool(portal), "lanJourney": LAN_JOURNEY,
                       "requireLanJourney": options.require_lan_journey, "expected": EXPECTED_COUNTS if options.screen_gestures else EXPECTED,
-                      "expectedIfLanBlocked": None if options.require_lan_journey else EXPECTED_IF_LAN_BLOCKED,
+                      "expectedIfLanBlocked": None if options.require_lan_journey or browser_fixture_enabled or options.public_runtime else EXPECTED_IF_LAN_BLOCKED,
                       "screenGestures": options.screen_gestures, "screenViewer": SCREEN_VIEWER,
                       "gestureProjectSources": [{"source": "mobile/ios/" + source, "as": copied}
                                                 for source, copied in gesture_project_sources()],
@@ -302,6 +389,14 @@ if options.screen_gestures:
         report["sources"][relative] = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
     report["mode"] = "screen-gestures"
     report.update(screenViewer=SCREEN_VIEWER, expected=EXPECTED_COUNTS, label="Core+표면만" if SCREEN_VIEWER else None)
+if browser_fixture_enabled:
+    report["mode"] = "browser-controls" if options.browser_controls else "browser-retry"
+    for relative in (BROWSER_RETRY_FIXTURE, "scripts/emulator-e2e/fixtureCa.ts", "mobile/ios/UITests/MobileBrowserUITests.swift"):
+        report["sources"][relative] = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
+if options.public_runtime:
+    report["mode"] = "public-runtime-onboarding"
+    for relative in ("mobile/ios/App/Info.plist", "mobile/ios/scripts/communityBuild.ts"):
+        report["sources"][relative] = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
 timings = {}
 started = time.monotonic()
 
@@ -319,6 +414,7 @@ def prepare_gesture_project():
     shutil.copytree(source / "AgentsToZMobile.xcodeproj", project / "AgentsToZMobile.xcodeproj")
     shutil.copytree(source / "App", project / "App")
     (project / "UITests").mkdir()
+    shutil.copy2(source / "UITests/MobileBrowserUITests.swift", project / "UITests")
     for relative, copied in SCREEN_GESTURE_REPLACEMENTS:
         shutil.copy2(source / relative, project / copied)
     for name in ("Config", "ShareExtension", "scripts"):
@@ -643,6 +739,32 @@ def command(args, timeout=120, log=None, allow_failure=False):
                                    timeout=timeout, text=True).strip()
 
 
+@contextmanager
+def browser_retry_address(simulator):
+    with tempfile.TemporaryDirectory(prefix="atz-browser-retry-") as scratch, (evidence / "browser-retry.log").open("w") as log:
+        with subprocess.Popen(browser_retry_fixture_args(scratch), cwd=ROOT, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=log, text=True) as fixture:
+            try:
+                if not select.select([fixture.stdout], [], [], 15)[0]:
+                    raise RuntimeError("The browser retry fixture did not start")
+                address = fixture.stdout.readline().strip()
+                url = urlsplit(address)
+                if (url.scheme != "https" or url.hostname != "127.0.0.1" or not url.port
+                        or url.path != "/browser-retry" or url.username or url.password or url.query or url.fragment):
+                    raise RuntimeError("The browser retry fixture did not provide an exact HTTPS loopback address")
+                command(["xcrun", "simctl", "keychain", simulator, "add-root-cert", str(Path(scratch) / "fixture-ca.crt")],
+                        timeout=30, log="browser-retry-trust.log")
+                yield address
+            finally:
+                fixture.stdin.close()
+                try:
+                    fixture.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    fixture.kill()
+                    fixture.wait(timeout=5)
+
+
+browser_retry_fixture = ExitStack()
 try:
     print(f"Private UI evidence: {evidence}", flush=True)
     if LAN_JOURNEY:
@@ -659,6 +781,8 @@ try:
     phase = time.monotonic()
     command(["bun", "mobile/ios/scripts/build-portal-web.ts"], timeout=300, log="portal-build.log")
     phase = timed("portalBuild", phase)
+    if options.public_runtime:
+        command(public_runtime_plist_args(evidence), timeout=30, log="public-runtime-plist.log")
     command(build_args(derived), timeout=900 if device else 600, log="build.log")
     phase = timed("build", phase)
     run_files = list((derived / "Build/Products").glob("*.xctestrun"))
@@ -678,6 +802,8 @@ try:
         raise RuntimeError("Expected exactly one UI test target")
     if portal and not options.screen_gestures:
         targets[0].setdefault("EnvironmentVariables", {})["AGENTSTOZ_IOS_PORTAL_URL"] = portal
+    if options.public_runtime:
+        targets[0].setdefault("EnvironmentVariables", {})["AGENTSTOZ_EXPECT_PUBLIC_RUNTIME"] = "1"
     if device:
         # Start from a fresh host: a previous run's stored portal would hide onboarding.
         device_touched = True
@@ -690,8 +816,14 @@ try:
         runtimes = json.loads(command(["xcrun", "simctl", "list", "runtimes", "--json"]))["runtimes"]
         runtime = next(r for r in reversed(runtimes) if r["isAvailable"] and ".iOS-" in r["identifier"])
         types = json.loads(command(["xcrun", "simctl", "list", "devicetypes", "--json"]))["devicetypes"]
-        phone = next((t for t in types if t["name"] == "iPhone 17 Pro"),
-                     next(t for t in types if t["name"].startswith("iPhone")))
+        if options.device_type:
+            # Named explicitly: that size or nothing (a silent fallback would report another phone's run as this one's).
+            phone = next((t for t in types if t["name"] == options.device_type), None)
+            if phone is None:
+                raise RuntimeError(f"no simulator device type named {options.device_type!r} (xcrun simctl list devicetypes)")
+        else:
+            phone = next((t for t in types if t["name"] == "iPhone 17 Pro"),
+                         next(t for t in types if t["name"].startswith("iPhone")))
         simulator = command(["xcrun", "simctl", "create", "AgentsToZ UI " + uuid.uuid4().hex[:8],
                              phone["identifier"], runtime["identifier"]])
         # Recorded at once, so a run killed before its cleanup still names the device to remove.
@@ -722,12 +854,20 @@ try:
         targets[0].setdefault("EnvironmentVariables", {})[SCREEN_FIXTURE_PINS_ENV] = screen_host_ready(screen_host)
         phase = timed("screenHostReadyWait", phase)
         print("Fixture Screen host ready (sandboxed, 127.0.0.1 only, synthetic capture, input recorded)", flush=True)
+    if browser_fixture_enabled:
+        address = browser_retry_fixture.enter_context(browser_retry_address(simulator))
+        browser_env = targets[0].setdefault("EnvironmentVariables", {})
+        browser_env[BROWSER_RETRY_ENV] = address
+        if options.browser_controls:
+            fixture_url = urlsplit(address)
+            for key, path in BROWSER_CONTROL_PATHS.items():
+                browser_env[key] = fixture_url._replace(path=path).geturl()
     run_file.write_bytes(plistlib.dumps(specification))
     print("Running actual UI taps and process restart checks", flush=True)
-    only_boundary = ["-only-testing:AgentsToZMobileUITests/WorkspaceUITests/test30MacControllerInviteIsRejectedByDeviceRegistration"] if options.boundary_only else []
+    selection = ui_test_selection()
     test_exit = command(["xcodebuild", "test-without-building", "-xctestrun", str(run_file),
              "-destination", destination, "-parallel-testing-enabled", "NO",
-             "-resultBundlePath", str(result), *only_boundary], timeout=600, log="test.log", allow_failure=True)
+             "-resultBundlePath", str(result), *selection], timeout=600, log="test.log", allow_failure=True)
     phase = timed("tests", phase)
     lan_host_was_started = bool(lan_host)
     host_ok = None
@@ -742,7 +882,8 @@ try:
     (evidence / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     command(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
              "--output-path", str(evidence / "attachments")], log="attachments.log")
-    outcomes = test_case_outcomes((evidence / "test.log").read_text(errors="replace"))
+    suite = "MobileBrowserUITests" if browser_fixture_enabled else "WorkspaceUITests"
+    outcomes = test_case_outcomes((evidence / "test.log").read_text(errors="replace"), suite)
     report.update(passed=summary["passedTests"], skipped=summary["skippedTests"], failed=summary["failedTests"], tests=outcomes)
     problems = []
     if test_exit or summary["failedTests"] or summary["passedTests"] != EXPECTED["passed"] or summary["skippedTests"] != EXPECTED["skipped"]:
@@ -777,6 +918,12 @@ except BaseException:
     report["state"] = "failed"
     raise
 finally:
+    browser_retry_cleanup_error = None
+    try:
+        browser_retry_fixture.close()
+    except Exception as error:  # the owned simulator still needs to be deleted
+        browser_retry_cleanup_error = error
+        report.update(state="failed", reason="Could not stop the browser retry fixture")
     if lan_host:
         try:
             stop_lan_host(lan_host)
@@ -798,13 +945,25 @@ finally:
             except (subprocess.SubprocessError, RuntimeError) as error:
                 print(f"Owned UI test app removal failed: {type(error).__name__}", flush=True)
     if simulator:
+        browser_retry_deleted = False
         for action in ("shutdown", "delete"):
             try:
                 command(["xcrun", "simctl", action, simulator], timeout=60)
+                if action == "delete":
+                    browser_retry_deleted = True
             except (subprocess.SubprocessError, RuntimeError) as error:
                 print(f"Owned simulator cleanup {action} failed: {type(error).__name__}", flush=True)
+        if browser_fixture_enabled:
+            report["simulatorDeleted"] = browser_retry_deleted
+            if not browser_retry_deleted:
+                report.update(state="failed", reason="Could not delete the owned browser retry simulator")
+            write_report()
     # Compilation products and the local portal environment are reproducible.
     # Keep only bounded-per-run logs, screenshots and the result bundle.
     shutil.rmtree(derived, ignore_errors=True)
     if options.screen_gestures:
         shutil.rmtree(evidence / "GestureProject", ignore_errors=True)
+    if browser_fixture_enabled and simulator and not browser_retry_deleted:
+        raise RuntimeError(report["reason"])
+    if browser_retry_cleanup_error:
+        raise RuntimeError("Could not stop the browser retry fixture") from browser_retry_cleanup_error

@@ -29,6 +29,7 @@
 .remote-panel > .ai-terminal-panel { border: 0; border-radius: 0; background: transparent; }
 
 /* Header */
+.ai-terminal-ops-hint-line { display:none; }
 .ai-terminal-panel .ai-terminal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 56px; flex: 0 0 auto; padding: 16px 20px; border-bottom: 1px solid var(--at-line); }
 .ai-terminal-panel .ai-terminal-title { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--at-ink); font-size: 15px; font-weight: 700; letter-spacing: -.01em; line-height: 1.3; }
 .ai-terminal-panel .ai-terminal-caption { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; max-width: none; margin: 0; color: var(--at-ink-3); font-size: 12px; line-height: 1.5; }
@@ -49,11 +50,13 @@
   overflow: hidden; text-overflow: ellipsis;
 }
 :is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-select:hover { border-color: var(--at-line-2); }
-:is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-select:focus-visible { outline: 0; border-color: var(--at-accent-line); box-shadow: 0 0 0 3px var(--at-accent-soft); }
+:is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-select:focus-visible { outline: 2px solid var(--focus-ring, var(--at-accent)); outline-offset: 1px; border-color: var(--at-accent-line); box-shadow: 0 0 0 3px var(--at-accent-soft); }
 :is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 12px; border: 1px solid var(--at-line); border-radius: 8px; background: transparent; color: var(--at-ink-2); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
 :is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-btn:hover:not(:disabled) { border-color: var(--at-line-2); color: var(--at-ink); }
 :is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-btn:disabled { opacity: .4; cursor: default; }
 .ai-terminal-panel .ai-terminal-btn--icon { width: 32px; padding: 0; }
+.ai-terminal-panel .ai-terminal-field-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 20px; }
+.ai-terminal-panel .ai-terminal-btn--small { height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11px; }
 .ai-terminal-panel .ai-terminal-start { padding: 0 14px; border: 0; background: var(--at-ink); color: var(--at-bg); font-weight: 700; }
 .ai-terminal-panel .ai-terminal-start:hover:not(:disabled) { color: var(--at-bg); opacity: .9; }
 .ai-terminal-panel .ai-terminal-btn--danger { color: var(--at-danger); }
@@ -66,7 +69,13 @@
 .ai-terminal-panel .ai-terminal-prompt > .ai-terminal-btn { align-self: flex-start; }
 .ai-terminal-panel .ai-terminal-label { color: var(--at-ink-2); font-size: 11.5px; font-weight: 600; }
 .ai-terminal-panel .ai-terminal-textarea { width: 100%; box-sizing: border-box; min-height: 112px; max-height: 240px; padding: 10px 12px; border: 1px solid var(--at-line); border-radius: 8px; background: var(--at-surface); color: var(--at-ink); font: inherit; font-size: 13px; line-height: 1.55; resize: vertical; }
-.ai-terminal-panel .ai-terminal-textarea:focus-visible { outline: 0; border-color: var(--at-accent-line); box-shadow: 0 0 0 3px var(--at-accent-soft); }
+/* Keyboard focus keeps the soft halo and adds the opaque ring: the translucent --at-accent-line border alone measured
+   1.6-2.2:1 (DESIGN_SYSTEM.md, tests/focus-ring.test.ts). Text fields show it on click too, as every other field in
+   src/index.css already does; menu and chip buttons show it only for the keyboard, and their hover stays a fill. */
+.ai-terminal-panel .ai-terminal-textarea:focus-visible { outline: 2px solid var(--focus-ring, var(--at-accent)); outline-offset: 1px; border-color: var(--at-accent-line); box-shadow: 0 0 0 3px var(--at-accent-soft); }
+/* Real iPhone 13 (2026-12-19): the new-task sheet's placeholder broke 「엽니 / 다.」 mid-word. Hangul breaks at spaces here too;
+   a token wider than the box (a path, a URL) still wraps (see r5 below). */
+.ai-terminal-panel .ai-terminal-textarea, .ai-terminal-panel .ai-terminal-textarea::placeholder { word-break: keep-all; overflow-wrap: anywhere; }
 :is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-hint { margin: 0; color: var(--at-ink-3); font-size: 11.5px; line-height: 1.5; }
 
 /* Session tab strip */
@@ -87,22 +96,63 @@
 .ai-terminal-panel .ai-terminal-error { margin: 0; padding: 10px 12px; border-radius: 9px; background: var(--at-danger-soft); color: var(--at-danger); font-size: 12.5px; line-height: 1.5; }
 .ai-terminal-panel .ai-terminal-surface { position: relative; display: flex; flex: 1 1 0%; flex-direction: column; min-height: 300px; padding: 16px 18px; border: 1px solid var(--at-line-2); border-radius: 12px; background: var(--at-term); overflow: hidden; }
 .ai-terminal-panel .ai-terminal-screen { flex: 1 1 0%; min-width: 0; min-height: 0; overflow: hidden; }
+.ai-terminal-panel .ai-terminal-output-mount { height: 100%; }
+.ai-terminal-panel .ai-terminal-screen--native-scroll { overflow-x: hidden; overflow-y: auto; scrollbar-width: none; overflow-anchor: none; }
+.ai-terminal-panel .ai-terminal-screen--native-scroll > .ai-terminal-output-mount { position: sticky; top: 0; }
+/* r4 phone polish: under the reading view the xterm screen is not drawn, not only covered — the view sits 4px inside it with
+   rounded corners, and the row behind it showed as a half-cut line above the text and slivers down its left edge.
+   opacity, not visibility: the terminal keeps its layout, focus and measured size (no PTY change), as before. */
+.ai-terminal-panel .ai-terminal-surface--remote > .ai-terminal-screen[aria-hidden="true"] { opacity: 0; }
+/* 원본 터미널 on a phone before its first input: the xterm keeps the Mac PTY's columns and pans sideways (data-mirror). */
+.ai-terminal-panel .ai-terminal-surface--remote > .ai-terminal-screen[data-mirror] { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
+.ai-terminal-panel .ai-terminal-surface--remote > .ai-terminal-screen[data-mirror] > .xterm { width: max-content; min-width: 100%; }
 .ai-terminal-panel .ai-terminal-readable {
   position: absolute; inset: 8px; z-index: 1; box-sizing: border-box;
   margin: 0; padding: 10px 12px; overflow: auto; overflow-x: hidden;
   border-radius: 8px; background: #111315; color: #e5e7eb;
   font-family: var(--at-mono); line-height: 1.55;
-  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all;
   -webkit-overflow-scrolling: touch;
 }
+/* r5 (2026-12-01): keep-all, not break-word. CJK text may break between any two syllables, so a Hangul word split mid-word
+ * at 390px (「가나다 / 라마바사」). keep-all breaks prose at spaces; overflow-wrap: anywhere still breaks a token wider
+ * than the whole line (a long path or hash), so nothing scrolls sideways. This only reflows the reading copy — the PTY
+ * size is untouched. tests/remote-phone-layout.e2e.mjs 「readable-words」. */
 /* A TUI's border/column cells are a grid. Pan inside this bounded region rather than wrap them into ghost rows.
  * Ordinary text retains the flow rule above; neither surface resizes the shared host PTY merely to read it. */
 .ai-terminal-panel .ai-terminal-readable[data-layout="grid"] {
   white-space: pre; overflow-wrap: normal; word-break: normal; overflow-x: auto;
 }
+/* wr-font (2026-11-30): column-keeping text puts Hangul on two cells like xterm does. The face exists only after a
+ * terminal has rendered (src/workroomTerminalFont.ts injects it); until then the name is skipped. Prose keeps the
+ * system Hangul — it flows, so a wider glyph would only make it look oversized.
+ * The face's size-adjust is 2x the Latin advance of xterm's base stack, so these blocks use exactly that stack
+ * (WORKROOM_TERMINAL_BASE_FONT_STACK) rather than --at-mono: with JetBrains Mono (0.6em) WebKit drew Hangul 3% wider
+ * than two cells and Windows (Consolas 0.55em) ~8% narrower. tests/workroom-terminal-font.test.ts keeps the two equal. */
+.ai-terminal-panel .ai-terminal-readable[data-layout="grid"],
+.ai-terminal-panel .ai-terminal-readable-block--code { font-family: "AgentsToZ Terminal Hangul", ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* T10 (2026-11-30): the reflowed reading view — prose wraps to the phone, code and diff rows keep their columns and pan
+ * sideways inside their own block (src/workroomReadableReflow.ts). */
+.ai-terminal-panel .ai-terminal-readable-block { display: block; min-height: 1lh; }
+.ai-terminal-panel .ai-terminal-readable-block--code { white-space: pre; overflow-wrap: normal; word-break: normal; overflow-x: auto; overscroll-behavior-x: contain; }
+/* Mission 7 (2026-12-01): 「마지막 답만 · 전체」 above the phone's 읽기 보기 (full-screen session view only). The bar takes the top
+ * of the reading box, not the terminal's: the xterm under it keeps its size, so nothing here resizes the PTY. */
+.ai-terminal-panel .ai-terminal-readable-scope { position: absolute; top: 8px; left: 8px; right: 8px; z-index: 2; display: flex; gap: 6px; height: 44px; }
+.ai-terminal-panel .ai-terminal-readable-scope .ai-terminal-readable-scope-btn { flex: 0 0 auto; height: 44px; min-height: 44px; padding: 0 14px; font-size: 13px; white-space: nowrap; touch-action: manipulation; border-color: var(--at-accent-line); color: var(--at-accent); }
+/* The bar sits on the always-dark terminal colour in both themes, so both states use the accent (ink tokens are dark in the
+ * light theme); the chosen one is filled and bold. */
+.ai-terminal-panel .ai-terminal-readable-scope .ai-terminal-readable-scope-btn:hover:not(:disabled) { border-color: var(--at-accent-line); color: var(--at-accent); }
+.ai-terminal-panel .ai-terminal-readable-scope .ai-terminal-readable-scope-btn[aria-pressed="true"] { background: var(--at-accent-soft); font-weight: 700; }
+.ai-terminal-panel .ai-terminal-readable-scope .ai-terminal-readable-scope-btn[aria-pressed="false"] { border-style: dashed; opacity: .82; }
+.ai-terminal-panel .ai-terminal-readable[data-scope-bar] { top: 58px; }
+.ai-terminal-panel .ai-terminal-readable-note { display: block; margin-bottom: 8px; font-family: inherit; font-size: .86em; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; opacity: .72; }
+.ai-terminal-panel .ai-terminal-readable .ai-terminal-readable-retry { display: block; min-height: 44px; padding: 0 12px; border-color: var(--at-accent-line); color: var(--at-accent); white-space: normal; touch-action: manipulation; }
 .ai-terminal-panel .ai-terminal-command { position:relative; display:flex; flex-direction:column; gap:7px; padding:10px; border:1px solid var(--at-line); border-radius:10px; background:var(--at-surface); }
 .ai-terminal-panel .ai-terminal-command-head { display:flex; flex-wrap:wrap; align-items:center; gap:7px; color:var(--at-ink-3); font-size:11.5px; }
 .ai-terminal-panel .ai-terminal-command-head > span { display:inline-flex; align-items:center; gap:4px; }
+.ai-terminal-panel .ai-terminal-command-head .ai-terminal-command-help { margin-left:auto; padding:0; font-weight:700; }
+/* The compact 26px 「?」 is for a wide window with a mouse only — at ≤640px or with a touch pointer it keeps the 44px icon size. */
+@media (min-width:641px) and (pointer:fine) { .ai-terminal-panel .ai-terminal-command-head .ai-terminal-command-help { width:26px; min-width:26px; height:26px; } }
 .ai-terminal-panel .ai-terminal-route-chip { min-height:30px; padding:4px 9px; border:1px solid var(--at-accent-line); border-radius:999px; background:var(--at-accent-soft); color:var(--at-ink); font:inherit; font-size:11.5px; cursor:pointer; }
 /* 팀 작전 opener: a text action no taller than the usage line — a chip here pushed the composer below a 780px laptop popout. */
 .ai-terminal-panel .ai-terminal-route-agent { display:inline-flex; align-items:center; gap:6px; min-width:0; color:var(--at-ink-2); }
@@ -114,11 +164,12 @@
 .ai-terminal-panel .ai-terminal-route-receipt > span { flex:1 1 220px; min-width:0; }
 .ai-terminal-panel .ai-terminal-command-field { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:stretch; }
 .ai-terminal-panel .ai-terminal-command textarea { box-sizing:border-box; width:100%; min-height:52px; max-height:160px; padding:9px 10px; border:1px solid var(--at-line-2); border-radius:8px; background:var(--at-bg); color:var(--at-ink); font:13px/1.5 var(--font-sans); resize:vertical; }
-.ai-terminal-panel .ai-terminal-command textarea:focus-visible { outline:0; border-color:var(--at-accent-line); box-shadow:0 0 0 3px var(--at-accent-soft); }
+.ai-terminal-panel .ai-terminal-command textarea:focus-visible { outline:2px solid var(--focus-ring, var(--at-accent)); outline-offset:1px; border-color:var(--at-accent-line); box-shadow:0 0 0 3px var(--at-accent-soft); }
 .ai-terminal-panel .ai-terminal-command-field .ai-terminal-btn { height:auto; min-width:116px; }
 .ai-terminal-panel .ai-terminal-mention-menu { position:absolute; z-index:4; left:10px; right:10px; bottom:calc(100% - 34px); display:grid; max-height:240px; overflow:auto; padding:6px; border:1px solid var(--at-line-2); border-radius:10px; background:var(--at-bg); box-shadow:0 14px 36px #0008; }
 .ai-terminal-panel .ai-terminal-mention-menu button { display:flex; align-items:center; gap:7px; min-height:40px; padding:8px 10px; border:0; border-radius:7px; background:transparent; color:var(--at-ink); font:inherit; text-align:left; cursor:pointer; }
-.ai-terminal-panel .ai-terminal-mention-menu button:hover,.ai-terminal-panel .ai-terminal-mention-menu button:focus-visible { outline:0; background:var(--at-accent-soft); }
+.ai-terminal-panel .ai-terminal-mention-menu button:hover,.ai-terminal-panel .ai-terminal-mention-menu button:focus-visible { background:var(--at-accent-soft); }
+.ai-terminal-panel .ai-terminal-mention-menu button:focus-visible { outline:2px solid var(--focus-ring, var(--at-accent)); outline-offset:-2px; }
 .ai-terminal-panel .ai-terminal-mention-menu span { flex:1; min-width:0; overflow-wrap:anywhere; }
 .ai-terminal-panel .ai-terminal-mention-menu small { color:var(--at-ink-3); }
 .ai-terminal-panel .ai-terminal-images { display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--at-ink-3); font-size:11.5px; }
@@ -130,7 +181,8 @@
 .ai-terminal-panel .ai-terminal-image-chip img { width:40px; height:28px; object-fit:cover; border-radius:5px; }
 .ai-terminal-panel .ai-terminal-image-chip span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--at-mono); font-size:11px; }
 .ai-terminal-panel .ai-terminal-image-chip button { min-width:28px; min-height:28px; border:0; border-radius:6px; background:transparent; color:var(--at-ink-3); font:inherit; font-size:15px; cursor:pointer; }
-.ai-terminal-panel .ai-terminal-image-chip button:hover,.ai-terminal-panel .ai-terminal-image-chip button:focus-visible { outline:0; background:var(--at-accent-soft); color:var(--at-ink); }
+.ai-terminal-panel .ai-terminal-image-chip button:hover,.ai-terminal-panel .ai-terminal-image-chip button:focus-visible { background:var(--at-accent-soft); color:var(--at-ink); }
+.ai-terminal-panel .ai-terminal-image-chip button:focus-visible { outline:2px solid var(--focus-ring, var(--at-accent)); outline-offset:1px; }
 /* S3 attachments (Mac): 「사진 첨부」·「파일 첨부」·「화면 캡처 ▾」, file chips and the drop overlay. */
 .ai-terminal-panel .ai-terminal-attach svg { flex:0 0 auto; }
 .ai-terminal-panel .ai-terminal-capture-menu { position:relative; display:inline-flex; }
@@ -159,11 +211,7 @@
 .ai-terminal-panel .ai-terminal-close { height: 30px; margin-left: auto; padding: 0 12px; border-radius: 7px; font-size: 11.5px; }
 
 /* Remote-connection access card */
-.ai-terminal-panel .ai-terminal-access { margin: 0 20px 16px; padding: 12px 16px; border: 1px solid var(--at-line); border-radius: 12px; background: var(--at-surface); font-size: 12.5px; }
-.ai-terminal-panel .ai-terminal-access summary { color: var(--at-ink); font-weight: 600; cursor: pointer; }
-.ai-terminal-panel .ai-terminal-access p { max-width: none; margin: 8px 0 4px; color: var(--at-ink-3); font-size: 11.5px; line-height: 1.55; }
-.ai-terminal-panel .ai-terminal-access label { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; color: var(--at-ink-2); }
-.ai-terminal-panel .ai-terminal-access input { accent-color: var(--at-accent); }
+.ai-terminal-panel .ai-terminal-device-access { margin: 8px 20px 16px; }
 
 @media (max-width: 640px) {
   .ai-terminal-panel .ai-terminal-head { padding: 12px 14px; }
@@ -171,7 +219,7 @@
   .ai-terminal-panel .ai-terminal-prompt, .ai-terminal-panel .ai-terminal-tabs { padding-left: 14px; padding-right: 14px; }
   .ai-terminal-panel .ai-terminal-body { padding: 14px; }
   .ai-terminal-panel .ai-terminal-surface { padding: 12px; }
-  .ai-terminal-panel .ai-terminal-access { margin: 0 14px 14px; }
+  .ai-terminal-panel .ai-terminal-device-access { margin: 8px 14px 14px; }
   .ai-terminal-panel .ai-terminal-keys { gap: 5px; }
   .ai-terminal-panel .ai-terminal-command-field { grid-template-columns:minmax(0,1fr); }
   .ai-terminal-panel .ai-terminal-command-field .ai-terminal-btn { min-height:44px; }
@@ -252,6 +300,16 @@
 .gemini-voice-settings .ai-terminal-options-content label { display:grid; gap:6px; cursor:default; }
 .gemini-voice-settings .ai-terminal-options-content input { box-sizing:border-box; width:100%; min-width:0; min-height:44px; height:auto; padding:10px 12px; border:1px solid var(--at-line); border-radius:8px; background:var(--at-surface); color:var(--at-ink); font-size:16px; }
 .ai-terminal-panel .ai-terminal-surface { height:55vh; }
+/* T8 (2026-11-30): the inline Mac Workroom's terminal really gets that 55vh. The surface is a flex item (flex: 1 1 0%), so
+   `height` was ignored: it took what the column had left over (394px at 1000×1050 under seven rows of keys and chips). The
+   basis does it now; the 「키·명령」 fold below keeps those rows out of the way. :where keeps the base rule's specificity, so
+   the remote, phone, pop-out, wide, split and session-view rules after it still win. */
+.ai-terminal-panel .ai-terminal-surface:where(:not(.ai-terminal-surface--remote)) { flex-basis:55vh; flex-shrink:0; }
+.ai-terminal-keys-fold { display:flex; flex-direction:column; gap:6px; }
+.ai-terminal-keys-fold-content { display:flex; flex-direction:column; gap:6px; }
+.ai-terminal-keys-fold-content[hidden] { display:none; }
+.ai-terminal-panel .ai-terminal-keys-toggle { align-self:flex-start; display:inline-flex; align-items:center; gap:6px; }
+.ai-terminal-keys-toggle-summary { color:var(--at-ink-3); font-weight:400; }
 .ai-terminal-panel .ai-terminal-surface--remote { height:400px; }
 @media (max-width:640px) {
   .ai-terminal-panel .ai-terminal-surface { flex:0 0 auto; min-height:160px; height:clamp(160px, calc(var(--workroom-viewport-height, 100dvh) - 180px), 400px); padding:8px; }
@@ -280,6 +338,30 @@
 /* Terminal view controls — font size and the Mac wide view (VOC 2026-09-24). */
 .ai-terminal-current { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; }
 .ai-terminal-current-label { min-width:0; overflow-wrap:anywhere; }
+.ai-terminal-session-switcher { position: relative; min-width: 0; max-width: 100%; }
+.ai-terminal-session-switcher select {
+  appearance: none; display: block; width: 100%; min-width: 0; min-height: 30px;
+  padding: 0 24px 0 4px; border: 1px solid transparent; border-radius: 6px;
+  font: inherit; color: var(--at-ink); background: var(--at-surface); cursor: pointer;
+  text-overflow: ellipsis;
+}
+.ai-terminal-session-switcher select:focus-visible { outline: 2px solid var(--at-accent); outline-offset: -2px; }
+.ai-terminal-session-switcher select:disabled { cursor: default; }
+/* r4 phone polish: the select's own text is see-through and the label above draws it, ending in 「…」 (WebKit ignores
+   text-overflow on a select). The options keep the ink colour; the label takes no taps. */
+.ai-terminal-session-switcher:has(> .ai-terminal-session-switcher-label) select { color: transparent; }
+.ai-terminal-session-switcher option { color: var(--at-ink); }
+.ai-terminal-session-switcher-label { position: absolute; inset: 0; box-sizing: border-box; display: flex; align-items: center; min-width: 0; padding: 0 24px 0 5px; overflow: hidden; color: var(--at-ink); pointer-events: none; }
+.ai-terminal-session-switcher-label > span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-terminal-session-switcher-label > .ai-terminal-session-switcher-tail { flex-shrink: 0; max-width: 60%; }
+/* Forced colours (Windows High Contrast) replace the see-through colour with a system one, so the select text and the
+   label would both draw and the title would show twice: there the select draws its own text and the label steps aside. */
+@media (forced-colors: active) {
+  .ai-terminal-session-switcher-label { display: none; }
+  .ai-terminal-session-switcher:has(> .ai-terminal-session-switcher-label) select { color: CanvasText; }
+}
+.ai-terminal-session-switcher svg { position: absolute; inset-inline-end: 5px; top: 50%; translate: 0 -50%; pointer-events: none; color: var(--at-ink-2); }
+.ai-terminal-current > .ai-terminal-session-switcher { flex: 0 1 280px; min-width: 60px; }
 /* 「다시 시작」 made the row wider than the panel at the smallest window (800px at 125%): wrap, never overflow. */
 .ai-terminal-view-controls { order:3; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:4px; margin-left:auto; min-width:0; max-width:100%; }
 .ai-terminal-panel .ai-terminal-font-size { min-width:36px; padding:0 6px; font-variant-numeric:tabular-nums; }
@@ -341,7 +423,14 @@
 .workroom-effort-badge { font-size:12px; font-weight:600; color:var(--violet); }
 .workroom-effort-badge[data-effort-manual="true"] { color:var(--at-ink-2); font-weight:500; }
 .workroom-session-footer p.workroom-effort-advice { margin:0 0 8px; font-size:12px; color:var(--at-ink-2); }
+/* 「더 올리기」: why a request stayed at high. A tooltip on the receipt where there is hover; a line of its own where there is none. */
+.workroom-session-footer p.workroom-effort-raise-held { display:none; }
+@media (max-width:640px), (pointer:coarse) { .workroom-session-footer p.workroom-effort-raise-held { display:block; } }
 .ai-terminal-effort-option { margin-top:6px; padding-top:6px; border-top:1px solid var(--at-line); }
+/* 「더 올리기」: a checkbox row under the mode. A whole-row touch target; the box keeps the native control (no new colour). */
+.ai-terminal-effort-raise { display:flex; align-items:flex-start; gap:8px; min-height:44px; padding:6px 0; font-size:13px; color:var(--at-ink); cursor:pointer; }
+.ai-terminal-effort-raise > input { flex:0 0 auto; width:18px; height:18px; margin:1px 0 0; accent-color:var(--violet); }
+.ai-terminal-effort-raise > input:disabled + span { color:var(--at-ink-2); }
 .workroom-weekly-limit { font-size:12px; color:var(--at-ink-2); }
 .workroom-weekly-limit strong { color:var(--at-ink); font-weight:700; }
 .workroom-weekly-limit[data-level="warn"] strong { color:var(--warn); }
@@ -369,6 +458,10 @@
 .ai-terminal-panel--focused .ai-terminal-session-list .ai-terminal-tabs { flex-direction:row; flex-wrap:wrap; }
 .ai-terminal-panel--focused .ai-terminal-session-list .ai-terminal-tab { min-height:30px; }
 .ai-terminal-panel--focused[data-session-count="1"] .ai-terminal-session-list { display:none; }
+/* A user can temporarily fold either layout; the desktop session finder still opens with its keyboard shortcut. */
+.ai-terminal-panel.ai-terminal-panel--focused[data-terminal-focus="on"] .ai-terminal-session-list { display:contents; }
+.ai-terminal-panel.ai-terminal-panel--focused[data-terminal-focus="on"] .ai-terminal-session-list > :not(.ai-terminal-session-finder) { display:none; }
+.ai-terminal-panel--focused .ai-terminal-focus-toggle { flex:none; }
 /* Dedicated views fill their actual container rather than subtracting a guessed toolbar height.
    The panel scrolls when controls or a short window need more room; none of the inputs shrink. */
 :is(.workroom-popout, .workroom-session-dialog-content) > .ai-terminal-panel {
@@ -442,6 +535,8 @@
 .ai-terminal-panel .ai-terminal-field--device { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 12px; width: 100%; min-width: 0; margin-top: 10px; }
 .ai-terminal-panel .ai-terminal-field--device > .ai-terminal-hint { flex: 1 1 200px; min-width: 0; }
 .ai-terminal-panel .ai-terminal-hint--error { color: var(--danger); }
+/* A warning that blocks nothing: two devices under one name (src/communityDeviceTwins.ts). */
+.ai-terminal-panel .ai-terminal-hint--warn, .ai-terminal-field--device .ai-terminal-hint--warn { color: var(--warn); }
 /* 「기기」 줄은 전용 창에서도 남는다 — 그 창에서 다른 호를 골라 그 기기의 프로젝트로 새 작업을 여는
    것이 요청된 동선이다(VOC 2026-10-05). 나머지 실행 칸은 그대로 접혀 있고 이 줄만 한 줄 남는다. */
 .ai-terminal-panel--focused .ai-terminal-field--device { display: flex; margin-top: 0; }
@@ -485,6 +580,8 @@
 .cli-account-choice,.cli-account-manager form,.cli-account-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cli-account-choice label,.cli-account-manager form label{display:flex;align-items:center;gap:8px;min-width:0}
 .cli-account-choice select{max-width:280px}
+.cli-account-recovery{margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.cli-account-recovery p{margin:0;flex:1 1 280px}
 .cli-account-manager{margin-top:8px;padding:12px;border:1px solid var(--at-line-2,#3f3f46);border-radius:8px;background:var(--at-surface,#18181b)}
 .cli-account-row{margin-top:10px;padding-top:10px;border-top:1px solid var(--at-line-2,#3f3f46)}
 .cli-account-row>span{flex:1 1 180px;overflow-wrap:anywhere}
@@ -527,6 +624,16 @@
 }
 .ai-terminal-history-warning > span { flex: 1 1 100%; min-width: 0; }
 .ai-terminal-history-message { padding: 8px 10px; border-radius: 8px; background: var(--at-bg); color: var(--at-ink-2); }
+/* 2026-12-07: the loaded rows under 「오늘」·「지난 7일」·「그 전」, and a filter over them that never reads from the Mac. */
+.ai-terminal-history-filter { display: grid; gap: 5px; min-width: 0; }
+:is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-history-filter-input {
+  box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; height: 32px; padding: 0 10px;
+  border: 1px solid var(--at-line); border-radius: 8px; background: var(--at-surface); color: var(--at-ink); font: inherit; font-size: 13px;
+}
+:is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-history-filter-input:focus-visible { outline: 2px solid var(--focus-ring, var(--at-accent)); outline-offset: 1px; border-color: var(--at-accent-line); box-shadow: 0 0 0 3px var(--at-accent-soft); }
+.ai-terminal-history-group { min-width: 0; }
+.ai-terminal-history-group + .ai-terminal-history-group { margin-top: 6px; }
+.ai-terminal-history-group-head { margin: 8px 0 0; color: var(--at-ink-3); font-size: 11.5px; font-weight: 700; line-height: 1.5; }
 /* A phone in either orientation: 44pt targets. The select restates 16px like every phone control (it does not zoom iOS,
    but a 12px menu label next to 16px text reads as a different control). (pointer: coarse) covers iPhone landscape
    (wider than 640px) and iPad, where the panel's own ≤640px rules do not apply. */
@@ -534,6 +641,7 @@
   .ai-terminal-history > summary { box-sizing: border-box; min-height: 44px; padding: 11px 0; }
   .ai-terminal-history .ai-terminal-btn { min-height: 44px; height: auto; padding-top: 8px; padding-bottom: 8px; white-space: normal; overflow-wrap: anywhere; }
   .ai-terminal-history .ai-terminal-select { min-height: 44px; font-size: 16px; }
+  :is(.ai-terminal-panel, .ai-terminal-history) .ai-terminal-history-filter-input { min-height: 44px; font-size: 16px; }
 }
 
 /* Workroom touch targets on a phone in either orientation (production audit 2026-10-16). iPhone landscape is wider than
@@ -579,32 +687,44 @@
 }
 .ai-terminal-panel.ai-terminal-session-view:focus { outline: none; }
 .ai-terminal-session-view-bar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 0 0 auto; min-width: 0;
-  padding: 8px 12px; border-bottom: 1px solid var(--at-line); background: var(--at-surface);
+  position: relative; z-index: 5; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px 8px; flex: 0 0 auto; min-width: 0;
+  padding: 6px 12px; border-bottom: 1px solid var(--at-line); background: var(--at-surface);
 }
 .ai-terminal-panel .ai-terminal-session-view-back { flex: 0 0 auto; gap: 6px; padding: 0 12px 0 8px; color: var(--at-ink); }
-.ai-terminal-session-view-title { display: flex; flex: 1 1 120px; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; margin: 0; color: var(--at-ink); font-size: 14px; font-weight: 700; line-height: 1.3; }
-.ai-terminal-session-view-title > span { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-terminal-session-view-title { position: relative; display: flex; flex: 1 1 84px; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; margin: 0; color: var(--at-ink); font-size: 14px; font-weight: 700; line-height: 1.3; }
+.ai-terminal-session-view-title > :is(.ai-terminal-tab-owner, .ai-terminal-current-label) { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-terminal-session-view-title h2 { margin: 0; font: inherit; }
 .ai-terminal-panel .ai-terminal-session-view-title .ai-terminal-tab-owner { padding: 0; border: 0; color: var(--at-ink-3); font-size: 11px; font-weight: 600; }
-.ai-terminal-session-view-tools { display: flex; flex: 1 1 100%; align-items: center; gap: 6px; min-width: 0; }
-/* It gives room to the tools beside it, but never shrinks below a 44px touch target (measured 40px wide on a 390pt phone). */
-.ai-terminal-session-view-switcher { display: flex; flex: 1 1 auto; min-width: 44px; }
-.ai-terminal-session-view-switcher .ai-terminal-select { width: 100%; }
+.ai-terminal-session-view-title:has(.ai-terminal-session-switcher) > .ai-terminal-tab-owner { position: absolute; top: 3px; inset-inline-start: 5px; max-width: calc(100% - 40px); z-index: 1; pointer-events: none; }
+.ai-terminal-session-view-title .ai-terminal-session-switcher { width: 100%; }
+.ai-terminal-session-view-title .ai-terminal-session-switcher select { min-height: 44px; padding-top: 12px; font-size: 16px; }
+.ai-terminal-session-view-title .ai-terminal-session-switcher-label { padding-top: 12px; font-size: 16px; }
+/* T5 (2026-11-30): the tools are a menu under the one-row header, over the terminal — opening it neither moves nor resizes
+   the terminal. Its rows wrap, so no action is clipped at any width. */
+.ai-terminal-session-view-tools {
+  position: absolute; top: calc(100% + 4px); left: 8px; right: 8px; z-index: 8;
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0;
+  padding: 10px; border: 1px solid var(--at-line-2); border-radius: 12px; background: var(--at-surface); box-shadow: var(--shadow-lg);
+}
+.ai-terminal-session-view-menu-row { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+/* r4 phone polish: one 6px gap everywhere in the menu — the controls row kept the toolbar's 4px, so the menu's rows sat 4, 8 and
+   6px apart. */
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-tools .ai-terminal-view-controls { gap: 6px; }
+.ai-terminal-session-view-tools[hidden],
+.ai-terminal-session-view[data-keyboard="open"] .ai-terminal-session-view-tools:not(:focus-within),
+.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] .workroom-phone-sheet-backdrop:has(+ .workroom-phone-sheet:not(:focus-within)) { display: none; }
+.ai-terminal-panel.ai-terminal-session-view :is(.ai-terminal-focus-toggle, .ai-terminal-output-mode, .ai-terminal-view-menu-toggle) { flex: none; width: 44px; min-width: 44px; min-height: 44px; touch-action: manipulation; }
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-view-menu-toggle[aria-expanded="true"] { border-color: var(--at-accent-line); background: var(--at-accent-soft); }
 .ai-terminal-panel.ai-terminal-session-view .ai-terminal-view-controls {
-  flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; order: 0; margin-left: auto;
-  overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;
+  flex: 0 0 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-start; order: 0; margin-left: 0;
 }
 /* Keep each action readable and reachable by horizontal scroll instead of squeezing its label into tall vertical text. */
 .ai-terminal-panel.ai-terminal-session-view .ai-terminal-view-controls > * { flex-shrink: 0; }
 .ai-terminal-panel.ai-terminal-session-view .ai-terminal-view-controls > .ai-terminal-btn { white-space: nowrap; overflow-wrap: normal; }
-/* Wide enough (iPhone landscape, iPad): the tools join the first row and the bar is one row. */
+/* Wide enough (iPhone landscape, iPad): the menu sits under its button instead of spanning the screen. */
 @container workroom (min-width: 700px) {
-  .ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-title { max-width: 220px; }
-  .ai-terminal-session-view-tools { flex: 1 1 0; }
-  .ai-terminal-session-view-switcher { width: 160px; flex: 0 1 160px; }
+  .ai-terminal-session-view-tools { left: auto; width: min(460px, calc(100% - 16px)); }
 }
-/* A 320pt screen: the size reset (「12」) gives its room to the session switcher; A−/A+ stay. */
-@container workroom (max-width: 360px) { .ai-terminal-panel.ai-terminal-session-view .ai-terminal-font-size { display: none; } }
 .ai-terminal-session-view-status { display: grid; flex: 0 0 auto; gap: 6px; padding: 8px 12px 0; }
 .ai-terminal-panel .ai-terminal-session-view-status .ai-terminal-launch-error { margin: 0; }
 .ai-terminal-panel .ai-terminal-session-view-offline { padding: 8px 10px; border: 1px solid rgb(var(--warn-rgb, 245 158 11) / .35); border-radius: 8px; background: rgb(var(--warn-rgb, 245 158 11) / .1); color: var(--at-ink); }
@@ -616,15 +736,25 @@
   display: flex; flex: 1 1 0%; flex-direction: column; gap: 10px; min-height: 0; padding: 8px 12px 12px;
   overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
 }
-/* The terminal fills the scroller's height less a peek of what follows (the session's other controls are one scroll down). */
-.ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-scroll > .ai-terminal-surface { flex: 0 0 auto; height: calc(100% - 32px); min-height: 160px; }
+/* The terminal fills the scroller (T5: the 32px peek is gone — 「더 보기 → 도움말·보관·종료 ↓」 scrolls to what follows), with
+   thinner margins around it and inside it: at 390×844 the xterm host grows from 550 to ~666px (≥20%, remote-phone-layout). */
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-scroll { padding: 0 8px; }
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-scroll > .ai-terminal-surface { flex: 0 0 auto; height: 100%; min-height: 160px; padding: 4px 6px; border-radius: 0 0 10px 10px; border-top: 0; }
+/* The phone mirrors the Mac's PTY grid (fitScreen), so a Mac window shorter than the phone leaves rows below the last one. They
+   were the surface's own colour, a second box under the terminal (real iPhone 13 Pro Max, 2026-12-19: a quarter of the screen).
+   The xterm's background (#111315, every theme) fills the surface instead, so the unused rows read as more of the terminal. */
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-scroll > .ai-terminal-surface { background: #111315; }
+.ai-terminal-panel .ai-terminal-session-records {
+  align-self: flex-start;
+  min-height: 44px;
+}
 .ai-terminal-session-view-more { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--at-line); border-radius: 10px; background: var(--at-surface); }
 .ai-terminal-session-view-dock {
   position: relative; z-index: 6; display: flex; flex: 0 0 auto; flex-direction: column; gap: 6px; min-width: 0;
-  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--at-line); background: var(--at-surface);
+  padding: 6px 12px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--at-line); background: var(--at-surface);
 }
 /* The keyboard covers the home indicator: its inset is not room the dock needs while the keyboard is up. */
-.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] .ai-terminal-session-view-dock { padding-bottom: 8px; }
+.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] .ai-terminal-session-view-dock { padding-block: 2px 4px; }
 .ai-terminal-panel .ai-terminal-command--docked { gap: 6px; padding: 0; border: 0; border-radius: 0; background: transparent; }
 .ai-terminal-panel.ai-terminal-session-view .ai-terminal-command--docked .ai-terminal-command-field { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .ai-terminal-panel.ai-terminal-session-view .ai-terminal-command--docked textarea { min-height: 44px; max-height: min(30vh, 160px); }
@@ -634,6 +764,16 @@
 .ai-terminal-panel.ai-terminal-session-view .ai-terminal-command--docked .ai-terminal-mention-menu { left: 0; right: 0; bottom: calc(100% + 6px); max-height: min(40vh, 240px, var(--workroom-menu-room, 240px)); }
 .ai-terminal-panel.ai-terminal-session-view .ai-terminal-keys { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; padding-bottom: 2px; }
 .ai-terminal-panel.ai-terminal-session-view .ai-terminal-key { flex: 0 0 auto; }
+/* T5 (2026-11-30): a row with more past an edge fades that edge (src/workroomScrollFade.ts) — the last key used to be cut in
+   half with nothing saying the row scrolls. The mask only uses the colour's alpha. A mask also clips what the row opens (워크룸
+   설정's popover), so a row with an open popover drops it. */
+.ai-terminal-panel.ai-terminal-session-view :is(.ai-terminal-keys, .ai-terminal-view-controls:not(:has([open])))[data-scroll-fade="end"] { -webkit-mask-image: linear-gradient(to right, var(--at-ink) calc(100% - 32px), transparent); mask-image: linear-gradient(to right, var(--at-ink) calc(100% - 32px), transparent); }
+.ai-terminal-panel.ai-terminal-session-view :is(.ai-terminal-keys, .ai-terminal-view-controls:not(:has([open])))[data-scroll-fade="start"] { -webkit-mask-image: linear-gradient(to left, var(--at-ink) calc(100% - 32px), transparent); mask-image: linear-gradient(to left, var(--at-ink) calc(100% - 32px), transparent); }
+.ai-terminal-panel.ai-terminal-session-view :is(.ai-terminal-keys, .ai-terminal-view-controls:not(:has([open])))[data-scroll-fade="both"] { -webkit-mask-image: linear-gradient(to right, transparent, var(--at-ink) 32px, var(--at-ink) calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, var(--at-ink) 32px, var(--at-ink) calc(100% - 32px), transparent); }
+/* Word labels (더보기·직접 입력) read in the sans face: the mono face spread Hangul into wide cells (2026-11-30 phone review). */
+.ai-terminal-panel .ai-terminal-key.ai-terminal-key--label { font-family: var(--font-sans); letter-spacing: 0; }
+/* The session view's send button is one short word on one line (it wrapped 「현재 세션 / 에 전송」 into two). */
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-command--docked .ai-terminal-command-field .ai-terminal-start { white-space: nowrap; padding-inline: 14px; }
 .ai-terminal-session-view-loading { padding: 16px 12px; }
 /* A short screen (an iPhone in landscape): the composer and the key row share one row, so the terminal keeps at least the
    height the inline card had (the stacked dock left it 202px of 428 — w7 review). */
@@ -642,11 +782,22 @@
   .ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-dock > .ai-terminal-command--docked { flex: 1 1 55%; min-width: 0; }
   .ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-dock > .ai-terminal-keys { flex: 1 1 45%; min-width: 0; }
 }
+/* On a short landscape phone, use the whole scroll viewport for the terminal. The next controls remain reachable by
+   scrolling; keeping their 32px preview and full vertical padding leaves only 160px of a 330px WebView. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 380px) {
+  .ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-scroll { padding-block: 4px; }
+  .ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-scroll > .ai-terminal-surface { height: 100%; }
+}
 /* The session list on a phone: whole-width rows that open the view (name · AI, owner, state, start time). */
 .ai-terminal-panel .ai-terminal-workspace--overview { grid-template-columns: minmax(0, 1fr); }
 .ai-terminal-panel .ai-terminal-workspace--overview .ai-terminal-session-list { max-height: none; overflow: visible; border-right: 0; }
 .ai-terminal-panel .ai-terminal-workspace--overview .ai-terminal-session-list .ai-terminal-tabs { flex-direction: column; flex-wrap: nowrap; }
 .ai-terminal-panel .ai-terminal-workspace--overview .ai-terminal-session-list .ai-terminal-tab { width: 100%; min-height: 52px; padding: 8px 10px 8px 12px; justify-content: flex-start; }
+/* r4 phone polish: a long name stays on the first line beside its dot (and owner) and wraps there — it used to drop to its
+   own line and leave the dot alone above it, unlike the row under it. */
+/* It takes what is left of the line, but never under 120px — beside a long owner badge on a 320pt phone it goes under the
+   badge rather than break mid-word. */
+.ai-terminal-panel .ai-terminal-workspace--overview .ai-terminal-tab-label { flex: 1 1 0; min-width: min(100%, 120px); }
 .ai-terminal-panel .ai-terminal-workspace--overview .ai-terminal-tab-break { flex: 0 0 100%; height: 0; }
 .ai-terminal-panel .ai-terminal-workspace--overview .ai-terminal-tab-time { margin-left: auto; color: var(--at-ink-3); font-weight: 500; }
 .ai-terminal-panel .ai-terminal-workspace--overview .ai-terminal-tab-open { flex: 0 0 auto; color: var(--at-ink-3); }
@@ -658,10 +809,11 @@
    bottom navigation never reach; then the device tabs and the rows. On an iPhone SE and in landscape the first running row
    is on the first screen. */
 .ai-terminal-panel.ai-terminal-panel--overview > .ai-terminal-head--overview {
-  display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 0; padding: 0 0 8px; border-bottom: 0;
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 0; padding: 0 0 calc(8px + var(--workroom-settings-reserve, 0px)); border-bottom: 0;
 }
 .ai-terminal-panel .ai-terminal-head--overview .ai-terminal-title { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ai-terminal-panel .ai-terminal-overview-count { margin-left: 4px; color: var(--at-ink-3); font-family: var(--font-mono, monospace); font-weight: 600; }
+.ai-terminal-panel .ai-terminal-overview-project { box-sizing: border-box; min-height: 44px; max-width: 100%; margin: 0 0 4px; font-size: 16px; }
 .ai-terminal-panel .ai-terminal-head--overview .ai-terminal-new-task-open {
   flex: 0 0 auto; justify-content: center; gap: 4px; min-height: 44px; padding: 0 14px;
   border-color: var(--at-accent); color: var(--at-accent); font-weight: 700; white-space: nowrap;
@@ -673,7 +825,7 @@
    their 52px touch target and the header keeps its 44px one; only the space around them gives way. The rows live in
    the portal's own `.ai-terminal-session-list`, outside `.ai-terminal-panel`, so that selector is unprefixed here. */
 @media (pointer: coarse) and (max-height: 460px) {
-  .ai-terminal-panel.ai-terminal-panel--overview > .ai-terminal-head--overview { padding-bottom: 4px; }
+  .ai-terminal-panel.ai-terminal-panel--overview > .ai-terminal-head--overview { padding-bottom: calc(4px + var(--workroom-settings-reserve, 0px)); }
   .ai-terminal-session-list { padding-top: 6px; padding-bottom: 10px; }
 }
 .ai-terminal-panel--overview .ai-terminal-field--device > .ai-terminal-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -706,14 +858,14 @@
 .ai-terminal-new-task-hints { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--at-line); border-radius: 10px; background: var(--at-surface); }
 .ai-terminal-panel .ai-terminal-new-task-dock .ai-terminal-start { width: 100%; justify-content: center; min-height: 48px; }
 /* 읽기 보기's 「새 출력 ↓」 (S4.1): over the bottom of the readable copy, never over the composer. */
-.ai-terminal-panel .ai-terminal-readable-pill {
+.ai-terminal-panel .ai-terminal-output-pill {
   position: absolute; z-index: 2; left: 50%; bottom: 16px; transform: translateX(-50%);
   min-height: 36px; padding: 0 14px; border-radius: 999px; border-color: var(--at-accent); background: var(--at-surface); color: var(--at-accent);
   font-weight: 650; box-shadow: var(--shadow); touch-action: manipulation;
 }
 .ai-terminal-session-view-help { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ai-terminal-session-view-hints { display: grid; gap: 6px; }
-@media (max-width: 640px), (pointer: coarse) { .ai-terminal-panel .ai-terminal-readable-pill { min-height: 44px; } }
+@media (max-width: 640px), (pointer: coarse) { .ai-terminal-panel .ai-terminal-output-pill { min-height: 44px; } }
 :root[data-workroom-sheet="open"], :root[data-workroom-sheet="open"] body { overflow: hidden; }
 /* Wide enough (landscape, iPad): a row is one line — owner, name, state, start time — so the first one stays above the
    bottom navigation of a 390pt-tall landscape iPhone (w11 review). */
@@ -724,8 +876,613 @@
 
 /* One host preference, available from every open Workroom. */
 .workroom-settings { position: relative; flex: 0 0 auto; }
-.workroom-settings > summary { min-height: 44px; padding: 10px 13px; border: 1px solid var(--border, #45423d); border-radius: 10px; cursor: pointer; list-style: none; }
-.workroom-settings[open] > summary { background: var(--surface-hover, #302c27); }
-.workroom-settings-body { position: fixed; z-index: 1200; left: 16px; top: 16px; width: min(360px, calc(100vw - 32px)); max-height: min(70vh, 480px); overflow: auto; padding: 16px; border: 1px solid var(--border, #45423d); border-radius: 14px; background: var(--surface, #201e1a); box-shadow: 0 12px 36px #0006; }
+.workroom-settings > summary { min-height: 44px; padding: 10px 13px; border: 1px solid var(--line-2); border-radius: 10px; cursor: pointer; list-style: none; }
+.workroom-settings[open] > summary { background: var(--selected); }
+/* scroll-margin carries the safe-area insets to the placement script (src/WorkroomEffortControls.tsx `safeInsets`): script
+   cannot read env(). It only matters if the panel itself is scrolled into view, which nothing does. */
+.workroom-settings-body { scroll-margin: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+.workroom-settings-body { position: fixed; z-index: 1200; left: 16px; top: 16px; width: min(360px, calc(100vw - 32px)); max-height: min(70vh, 480px); overflow: auto; padding: 16px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-lg); }
 .workroom-settings-body .ai-terminal-effort-option { display: grid; gap: 10px; }
-.workroom-settings-body select { appearance: none; -webkit-appearance: none; display: block; height: 44px; flex-shrink: 0; box-sizing: border-box; min-width: 0; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 9px; background: inherit; color: inherit; border: 1px solid var(--border, #45423d); font-size: 16px; }
+.workroom-settings-body select { appearance: none; -webkit-appearance: none; display: block; height: 44px; flex-shrink: 0; box-sizing: border-box; min-width: 0; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 9px; background: inherit; color: inherit; border: 1px solid var(--line-2); font-size: 16px; }
+
+/* ── Rail layout (2026-11-07) ───────────────────────────────────────────────────────────────────────────────────
+   A dedicated view (pop-out or session dialog) at least WORKROOM_RAIL_MIN_WIDTH wide (src/AiTerminalPanel.tsx): the
+   sessions live in a left rail grouped by project, the header is one line, and the terminal fills what is left.
+   Principles from docs/research/2026-11-06-herdr-design-study.md: overlays (--hover/--selected) instead of borders,
+   the accent only for what is selected, state by shape, one loud pill when the person is needed, three type sizes
+   (--fs-body/--fs-meta/--fs-micro), quiet destructive actions. Every control keeps its place in the DOM and its
+   test id; only its weight changes. Narrower views, the phone and the overview keep the rules above. */
+.ai-terminal-tab-key { display:none; }
+.ai-terminal-panel.ai-terminal-panel--rail { --rail-width:clamp(208px, 22%, 248px); }
+/* One line: title, device switch, then the context actions at the right. Hints still wrap below when they appear. */
+.ai-terminal-panel.ai-terminal-panel--rail > .ai-terminal-head { min-height:0; padding:6px 10px 6px 16px; gap:4px 6px; background:var(--sunken, var(--at-bg)); }
+.ai-terminal-panel.ai-terminal-panel--rail > .ai-terminal-head > :is(p, .ai-terminal-hint) { flex-basis:100%; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-title { font-size:var(--fs-body); font-weight:650; letter-spacing:-.005em; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-title > .ai-terminal-hint { display:none; }
+.ai-terminal-panel.ai-terminal-panel--rail :is(.ai-terminal-head, .ai-terminal-current, .ai-terminal-rail-new, .workroom-shared-shell, .workroom-session-footer, .ai-terminal-images) .ai-terminal-btn,
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current .workroom-settings > summary {
+  height:28px; min-height:28px; padding:0 9px; border:1px solid transparent; border-radius:6px; background:transparent;
+  color:var(--at-ink-2); font-size:var(--fs-meta); font-weight:550; line-height:26px; white-space:nowrap;
+}
+.ai-terminal-panel.ai-terminal-panel--rail :is(.ai-terminal-head, .ai-terminal-current, .ai-terminal-rail-new, .workroom-shared-shell, .workroom-session-footer) .ai-terminal-btn:hover:not(:disabled),
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current .workroom-settings > summary:hover { border-color:transparent; background:var(--hover); color:var(--at-ink); }
+.ai-terminal-panel.ai-terminal-panel--rail :is(.ai-terminal-head, .ai-terminal-current, .ai-terminal-rail-new) .ai-terminal-btn:is([aria-pressed="true"], [aria-expanded="true"]),
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current .workroom-settings[open] > summary { background:var(--selected); color:var(--at-ink); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-btn--icon { width:28px; padding:0; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-select { height:28px; border-color:var(--at-line); border-radius:6px; background-color:transparent; font-size:var(--fs-meta); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-select:hover { background-color:var(--hover); }
+
+/* Desk review 3921 ⑥b: the restart banner's anchors and its portal node draw no box of their own (no gap where it was).
+   On a session in the rail layout it sits at the foot of the rail in one column, beside the terminal — never above it. */
+.ai-terminal-restart-slot, .ai-terminal-restart-host { display:contents; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .workroom-restart-banner { flex:none; grid-template-columns:minmax(0, 1fr); gap:6px; margin:auto 0 0; padding:8px 10px; font-size:var(--fs-meta); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .workroom-restart-banner > * { grid-column:1; grid-row:auto; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .workroom-restart-banner > .workroom-restart-actions { flex-wrap:wrap; justify-content:flex-start; gap:6px; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .workroom-restart-rows li { grid-template-columns:minmax(0, 1fr); }
+/* The rail and the session column share the height left under the header; nothing scrolls the window. */
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-workspace {
+  display:grid; grid-template-columns:var(--rail-width) minmax(0, 1fr); grid-template-rows:minmax(0, 1fr);
+  flex:1 1 0; min-height:340px; border-top:1px solid var(--at-line);
+}
+.ai-terminal-panel.ai-terminal-panel--rail[data-terminal-focus="on"] .ai-terminal-workspace { grid-template-columns:minmax(0, 1fr); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list {
+  display:flex; flex-direction:column; gap:2px; min-height:0; max-height:none; padding:12px 8px 10px; overflow:auto;
+  border-right:1px solid var(--at-line); border-bottom:0; background:var(--sunken, var(--at-bg)); scrollbar-width:thin;
+}
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list h3 { display:flex; align-items:baseline; gap:6px; justify-content:flex-start; margin:0 8px 6px; color:var(--at-ink-3); font-size:var(--fs-micro); font-weight:600; letter-spacing:.04em; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list h3 > span { font-variant-numeric:tabular-nums; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-ended-toggle { align-self:flex-start; height:24px; margin:0 0 6px 2px; padding:0 6px; border:0; color:var(--at-ink-3); font-size:var(--fs-micro); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-ended-toggle:hover { background:var(--hover); color:var(--at-ink-2); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tabs { flex-direction:column; flex-wrap:nowrap; gap:1px; padding:0; border:0; background:transparent; overflow:visible; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-group { display:flex; flex-direction:column; gap:1px; min-width:0; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-group + .ai-terminal-tab-group { margin-top:10px; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-group-title { display:flex; align-items:center; gap:6px; min-width:0; padding:2px 8px 4px; color:var(--at-ink-3); font-size:var(--fs-micro); font-weight:600; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-group-title > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-group-badge { flex:none; padding:0 5px; border-radius:4px; background:var(--selected); color:var(--at-ink-2); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab {
+  position:relative; display:flex; flex-wrap:nowrap; align-items:center; gap:8px; width:100%; height:30px; min-height:30px; padding:0 8px 0 10px;
+  border:0; border-radius:6px; background:transparent; color:var(--at-ink-2); font-size:var(--fs-body); font-weight:500;
+  text-align:left; white-space:nowrap; overflow:hidden; transition:background-color .12s, color .12s;
+}
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab:hover { background:var(--hover); color:var(--at-ink); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab[aria-selected="true"] { background:var(--selected); color:var(--at-ink); box-shadow:inset 2px 0 0 var(--at-accent); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab--ended { color:var(--at-ink-3); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab--checkout { height:40px; min-height:40px; }
+.ai-terminal-panel.ai-terminal-panel--rail :is(.ai-terminal-tab-checkout-title, .ai-terminal-tab-checkout-name) { display:block; overflow:hidden; text-overflow:ellipsis; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-checkout-name { color:var(--at-ink-3); font-size:var(--fs-micro); font-weight:400; }
+/* Only the unusual speaks: the state is the shape; its word stays for screen readers. 「응답 필요」 is the one pill. */
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab-state { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab:is([data-tone="needs-answer"], .ai-terminal-tab--ended) .ai-terminal-tab-state {
+  position:static; width:auto; height:auto; overflow:visible; clip-path:none; flex:none; font-size:var(--fs-micro); font-weight:600;
+}
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab[data-tone="needs-answer"] .ai-terminal-tab-state { padding:1px 7px; border-radius:999px; background:rgb(var(--warn-rgb) / .15); color:var(--warn); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab--ended .ai-terminal-tab-state { color:var(--at-ink-3); font-weight:500; }
+/* r5: this session's browser waits for the person — the same warn pill, worded for the browser, gone when the wait ends. */
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab-browser-wait { flex:none; padding:1px 7px; border-radius:999px; background:rgb(var(--warn-rgb) / .15); color:var(--warn); font-size:var(--fs-micro); font-weight:600; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-key { display:inline-block; flex:none; min-width:22px; color:var(--at-ink-3); font:500 var(--fs-micro)/1 var(--at-mono); text-align:right; opacity:0; transition:opacity .12s; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tabs:hover .ai-terminal-tab-key,
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab:focus-visible .ai-terminal-tab-key { opacity:1; }
+
+/* State by shape: a spinning ring works, an empty ring waits, a dot is done, the warm dot needs the person. */
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot { flex:none; box-sizing:border-box; width:8px; height:8px; border-radius:50%; background:var(--at-ink-3); animation:none; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot[data-tone="unknown"] { background:var(--at-ok); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot:is([data-tone="working"], [data-tone="starting"]) { border:1.5px solid rgb(var(--ok-rgb) / .25); border-top-color:var(--at-ok); background:transparent; animation:ai-terminal-spin .9s linear infinite; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot[data-tone="starting"] { border-color:var(--at-line-2); border-top-color:var(--at-ink-2); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot[data-tone="waiting"] { border:1.5px solid var(--at-ink-3); background:transparent; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot[data-tone="finished"] { background:var(--at-ok); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot[data-tone="stopped"] { background:var(--at-ink-2); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot[data-tone="needs-answer"] { background:var(--warn); box-shadow:0 0 0 3px rgb(var(--warn-rgb) / .18); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot[data-tone="ended"] { width:6px; height:6px; margin:0 1px; opacity:.6; }
+@keyframes ai-terminal-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-dot { animation:none; } }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-attention {
+  display:flex; align-items:center; gap:8px; width:100%; height:30px; margin:0 0 8px; padding:0 8px 0 10px; border:0; border-radius:6px;
+  background:rgb(var(--warn-rgb) / .15); color:var(--warn); font:inherit; font-size:var(--fs-meta); font-weight:600; cursor:pointer;
+}
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-attention:hover { background:rgb(var(--warn-rgb) / .22); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-attention:focus-visible { outline:2px solid var(--at-accent); outline-offset:2px; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-attention > .ai-terminal-tab-key { margin-left:auto; color:inherit; opacity:.8; }
+.ai-terminal-session-finder-trigger {
+  display:flex; align-items:center; gap:8px; width:100%; min-height:32px; padding:0 9px; margin:0 0 8px;
+  border:1px solid var(--at-line); border-radius:6px; background:transparent; color:var(--at-ink-2);
+  font-size:var(--fs-meta); text-align:left; cursor:pointer;
+}
+.ai-terminal-session-finder-trigger:hover { background:var(--hover); color:var(--at-ink); }
+.ai-terminal-session-finder-trigger kbd { margin-left:auto; font-family:var(--at-mono); }
+.ai-terminal-session-finder {
+  width:min(480px, calc(100vw - 40px)); max-height:min(560px, calc(var(--workroom-viewport-height, 100dvh) - 48px)); overflow:auto;
+  border:1px solid var(--at-line-2); border-radius:12px; padding:12px; background:var(--at-surface); color:var(--at-ink);
+}
+.ai-terminal-session-finder::backdrop { background:var(--overlay, var(--sunken)); opacity:.6; }
+.ai-terminal-session-finder header,
+.ai-terminal-session-finder li button { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.ai-terminal-session-finder h3 { margin:0; font-size:var(--fs-body); }
+.ai-terminal-session-finder input { width:100%; min-height:38px; margin:8px 0; padding:0 8px; border:1px solid var(--at-line); border-radius:6px; }
+.ai-terminal-session-finder ul { list-style:none; margin:0; padding:0; }
+.ai-terminal-session-finder button { min-height:34px; padding:0 8px; border-radius:6px; text-align:left; }
+.ai-terminal-session-finder li button { width:100%; }
+.ai-terminal-session-finder button:hover { background:var(--hover); }
+.ai-terminal-session-finder small { color:var(--at-ink-2); white-space:nowrap; }
+@media (max-width:640px), (pointer:coarse) {
+  .ai-terminal-session-finder-trigger, .ai-terminal-session-finder button { min-width:44px; min-height:44px; touch-action:manipulation; }
+  .ai-terminal-session-finder input { min-height:44px; font-size:16px; }
+}
+
+/* 「새 작업」 at the foot of the rail: a new window with its AI, the unfold path, and the account for new work. */
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new { display:flex; flex-direction:column; gap:6px; margin-top:auto; padding:12px 2px 0; border-top:1px solid var(--at-line); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-heading { margin:0 6px; color:var(--at-ink-3); font-size:var(--fs-micro); font-weight:600; letter-spacing:.04em; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new .ai-terminal-new-window { display:flex; flex-direction:column; align-items:stretch; gap:4px; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new [data-testid="workroom-new-window"] { justify-content:flex-start; gap:8px; color:var(--at-ink); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new [data-testid="workroom-new-window"]::before { content:"+"; width:12px; color:var(--at-ink-2); font-size:15px; font-weight:500; line-height:1; text-align:center; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new :is(.ai-terminal-new-window-agent, .cli-account-choice > label) { display:flex; align-items:center; gap:8px; min-width:0; padding:0 0 0 9px; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new :is(.ai-terminal-new-window-agent, .cli-account-choice > label) > .ai-terminal-label { flex:none; color:var(--at-ink-3); font-size:var(--fs-micro); font-weight:600; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new :is(.ai-terminal-new-window-agent, .cli-account-choice > label) > .ai-terminal-select { flex:1 1 auto; width:auto; min-width:0; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new [data-testid="workroom-composer-toggle"] { justify-content:flex-start; color:var(--at-ink-3); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new .cli-account-picker { min-width:0; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new .cli-account-choice { display:flex; flex-wrap:wrap; align-items:center; gap:4px; min-width:0; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new .cli-account-choice > label { flex:1 1 100%; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new .cli-account-choice > .ai-terminal-btn { color:var(--at-ink-3); }
+
+/* The session column: one bar for the session, the view switch, the terminal (which grows), then the composer and
+   one tool strip. Short windows scroll this column, never the rail or the window. */
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-body { display:flex; flex-direction:column; gap:8px; min-width:0; min-height:0; padding:0 16px 10px; overflow:auto; scrollbar-width:thin; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current { flex-wrap:nowrap; min-height:44px; margin:0 -16px; padding:6px 10px 6px 16px; border-bottom:1px solid var(--at-line); font-size:var(--fs-body); font-weight:650; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current > .ai-terminal-tab-owner { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current-label { flex:0 1 auto; min-width:4em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* flex-start, not the base flex-end: a flex-end row that overflows spills off its LEFT edge, which no scroll reaches
+   (at 900px 「워크룸 설정」 was cut off). margin-left:auto still pushes the group right when it fits. */
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-view-controls { flex:0 1 auto; flex-wrap:nowrap; justify-content:flex-start; gap:2px; min-width:0; overflow-x:auto; scrollbar-width:none; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-view-controls > * { flex-shrink:0; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-view-controls .ai-terminal-font-size { min-width:28px; padding:0 4px; color:var(--at-ink-3); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current .workroom-settings > summary { display:flex; align-items:center; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-browser-frame[data-layout="terminal"] .workroom-browser-tabs { margin:0; padding:2px; border-color:transparent; background:var(--hover); }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-browser-tabs > .ai-terminal-btn { height:24px; padding:0 10px; font-size:var(--fs-meta); line-height:22px; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-surface { padding:10px 12px; border-color:var(--at-line); border-radius:10px; }
+
+/* Composer: one input box with its send button inside; the attach row and the key hint are quiet text below. */
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command { flex-direction:row; flex-wrap:wrap; align-items:center; gap:4px 8px; padding:0; border:0; background:transparent; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command > * { flex:1 1 100%; min-width:0; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command > :is(.ai-terminal-images, .ai-terminal-hint:last-child) { flex:0 1 auto; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command > .ai-terminal-hint:last-child { margin-left:auto; text-align:right; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command .ai-terminal-hint { font-size:var(--fs-micro); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command-head { font-size:var(--fs-micro); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command-head:not(:has(button, select)) { display:none; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command-field { align-items:end; gap:6px; padding:4px 4px 4px 2px; border:1px solid var(--at-line-2); border-radius:10px; background:var(--at-surface); transition:border-color .12s, box-shadow .12s; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command-field:focus-within { border-color:var(--at-accent-line); box-shadow:0 0 0 3px var(--at-accent-soft); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command textarea { min-height:40px; padding:7px 8px; border:0; background:transparent; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command textarea:focus-visible { box-shadow:none; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command-field .ai-terminal-btn { height:32px; min-width:0; padding:0 12px; border-radius:7px; font-size:var(--fs-meta); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-images { gap:2px; font-size:var(--fs-micro); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-images .ai-terminal-key { height:26px; min-width:0; padding:0 8px; border-color:transparent; background:transparent; color:var(--at-ink-3); font-size:var(--fs-meta); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-images .ai-terminal-key:hover:not(:disabled) { background:var(--hover); color:var(--at-ink); }
+
+/* One tool strip: the pinned slash commands, then the terminal keys as small keycaps. It scrolls sideways when the
+   column is narrow; every key stays in the Tab order. */
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-toolstrip { display:flex; flex-wrap:nowrap; align-items:center; gap:10px; min-width:0; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; padding:2px 28px 2px 0;
+  /* The strip fades out at its right edge, so a cut key reads as "more this way"; the end padding lets the last key
+     scroll clear of the fade. */
+  -webkit-mask-image:linear-gradient(to left, transparent, var(--at-ink) 28px); mask-image:linear-gradient(to left, transparent, var(--at-ink) 28px); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-toolstrip > * { flex:none; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-toolstrip :is(.ai-terminal-slash-bar, .ai-terminal-keys) { flex-wrap:nowrap; gap:3px; padding:0; overflow:visible; }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-toolstrip .ai-terminal-slash-bar + .ai-terminal-keys { padding-left:10px; border-left:1px solid var(--at-line); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-toolstrip .ai-terminal-key { height:24px; min-width:28px; padding:0 7px; border-color:transparent; border-radius:5px; background:var(--hover); color:var(--at-ink-2); font-size:var(--fs-micro); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-toolstrip .ai-terminal-key:hover:not(:disabled) { border-color:transparent; background:var(--selected); color:var(--at-ink); }
+.ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-toolstrip .ai-terminal-key[aria-pressed="true"] { background:var(--at-accent-soft); color:var(--at-ink); }
+
+/* The shared shell and the session footer close the column as one quiet line each. 「세션 종료」 is red only on hover. */
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-shared-shell { border:0; border-radius:0; background:transparent; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-shared-shell-head { padding:0; gap:6px; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-shared-shell-head > span { font-size:var(--fs-micro); }
+/* r5 (2026-12-01): on the desktop rail the shell toggle is one compact control — its description line is read by assistive
+ * tech through aria-describedby but not drawn (it pushed the footer out of the 1280×800 split view). The phone keeps it. */
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-shared-shell-head > .workroom-shared-shell-description { display:none; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-session-footer { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:0 -16px -10px; padding:6px 10px 6px 16px; border-top:1px solid var(--at-line); background:var(--sunken, var(--at-bg)); font-size:var(--fs-meta); }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-session-footer > * { flex:1 1 100%; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-session-footer > .workroom-session-metrics { flex:1 1 auto; justify-content:flex-start; gap:4px 10px; margin:0; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-session-footer > .workroom-session-actions { flex:0 0 auto; gap:2px; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-session-footer p { margin:0; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-session-actions button { min-height:28px; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-session-footer .ai-terminal-btn--danger { color:var(--at-ink-3); }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-session-footer .ai-terminal-btn--danger:hover:not(:disabled) { background:var(--at-danger-soft); color:var(--at-danger); }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-context-usage { min-height:28px; padding:0 8px; border-color:transparent; font-size:var(--fs-meta); }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-context-usage:hover { background:var(--hover); }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-context-meter { width:48px; height:4px; }
+.ai-terminal-panel.ai-terminal-panel--rail .workroom-model-command { height:28px; }
+/* Long-term memory stays one quiet line under the workspace; opened, it scrolls inside a bounded drawer. */
+.ai-terminal-panel.ai-terminal-panel--rail > .ai-terminal-memory-drawer { margin:0; padding:0 16px; border-top:1px solid var(--at-line); }
+.ai-terminal-panel.ai-terminal-panel--rail > .ai-terminal-memory-drawer > summary { min-height:30px; padding-top:0; line-height:30px; color:var(--at-ink-3); font-size:var(--fs-meta); }
+.ai-terminal-panel.ai-terminal-panel--rail > .ai-terminal-memory-drawer[open] { max-height:40dvh; overflow:auto; }
+
+.ai-terminal-mobile-files { margin: 8px 0; min-width: 0; }
+.ai-terminal-mobile-files-dialog {
+  box-sizing: border-box; width: min(640px, calc(100% - 24px)); max-height: calc(100dvh - 24px); padding: 16px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--bg-card); color: var(--ink);
+  overflow: auto; overscroll-behavior: contain;
+}
+.ai-terminal-mobile-files-dialog::backdrop { background: var(--scrim); }
+.ai-terminal-mobile-files-dialog h2 { margin: 0; font-size: 17px; }
+.ai-terminal-mobile-files-tabs, .ai-terminal-mobile-files-heading, .ai-terminal-mobile-files-lanes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ai-terminal-mobile-files-heading { justify-content: space-between; }
+.ai-terminal-mobile-files .ai-terminal-btn, .ai-terminal-mobile-files-dialog .ai-terminal-btn,
+.ai-terminal-btn.ai-terminal-mobile-files-trigger { min-width: 44px; min-height: 44px; touch-action: manipulation; }
+.ai-terminal-mobile-files .ai-terminal-btn { overflow-wrap: anywhere; text-align: start; }
+.ai-terminal-mobile-files .ai-terminal-select { box-sizing: border-box; display: block; width: 100%; min-height: 44px; font-size: 16px; margin-top: 4px; }
+.ai-terminal-mobile-files-search { display: flex; align-items: end; gap: 8px; }
+.ai-terminal-mobile-files-search label { flex: 1; min-width: 0; }
+.ai-terminal-mobile-files-content { border: 1px solid var(--line); border-radius: 12px; margin-top: 8px; padding: 10px; overflow-wrap: anywhere; }
+.ai-terminal-mobile-files-content ul { list-style: none; padding: 0; }
+.ai-terminal-mobile-files-content li { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--line); }
+.ai-terminal-mobile-files-preview pre { box-sizing: border-box; max-height: min(34vh, 320px); max-width: 100%; overflow: auto; white-space: pre; font-size: 13px; margin: 6px 0 0; }
+
+/* ux-a (2026-12-01) — the desktop rail's calm chrome. Everything here needs a fine pointer and a window at least as wide as
+   the rail (WORKROOM_RAIL_MIN_WIDTH = 880), and the panel marks itself `data-desk-chrome` only in a local pop-out, so the
+   phone and the narrower strip layout are untouched. Tokens only. */
+@media (pointer:fine) and (min-width:880px) {
+  /* Header: the title keeps its width; the buttons give way first. */
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-current > .ai-terminal-current-label { flex:0 1 auto; min-width:min(14em, 45%); }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-current > .ai-terminal-session-switcher { flex:0 1 320px; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"]:not([data-terminal-focus="on"]) .workroom-browser-frame[data-layout="terminal"] .workroom-browser-view-strip[data-terminal-tools] {
+    display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;min-width:0;
+  }
+  .ai-terminal-panel--rail[data-terminal-focus="on"] .workroom-browser-terminal-tools { display:none; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-rail-head-dot { flex:none; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-rail-head { display:flex; flex:0 1 auto; align-items:center; gap:2px; min-width:0; margin-left:auto; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-rail-head > .ai-terminal-btn { flex:0 1 auto; min-width:28px; overflow:hidden; white-space:nowrap; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] > .ai-terminal-head { display:none; }
+
+  /* 「⋯」 */
+  .ai-terminal-panel .workroom-header-menu { position:relative; flex:none; }
+  .ai-terminal-panel .workroom-header-menu-list { position:absolute; z-index:40; top:calc(100% + 4px); right:0; display:flex; flex-direction:column; gap:1px; min-width:232px; padding:4px;
+    border:1px solid var(--at-line-2); border-radius:10px; background:var(--at-surface); box-shadow:var(--shadow-lg); font-size:var(--fs-meta); font-weight:500; }
+  .ai-terminal-panel .workroom-header-menu-item { display:flex; align-items:center; gap:8px; width:100%; min-height:30px; padding:0 10px; border:0; border-radius:6px; background:transparent; color:var(--at-ink); font:inherit; text-align:left; cursor:pointer; }
+  .ai-terminal-panel .workroom-header-menu-item:is(:hover, :focus-visible):not(:disabled) { background:var(--hover); }
+  .ai-terminal-panel .workroom-header-menu-item:focus-visible { outline:2px solid var(--focus-ring, var(--at-accent)); outline-offset:-2px; }
+  .ai-terminal-panel .workroom-header-menu-item:disabled { color:var(--at-ink-3); cursor:default; }
+  .ai-terminal-panel .workroom-header-menu-item--danger:not(:disabled) { color:var(--at-danger); }
+  .ai-terminal-panel .workroom-header-menu-item--danger:is(:hover, :focus-visible):not(:disabled) { background:var(--at-danger-soft); }
+  .ai-terminal-panel .workroom-header-menu-row { display:flex; align-items:center; gap:2px; padding:2px 6px 2px 10px; }
+  .ai-terminal-panel .workroom-header-menu-caption { flex:1 1 auto; color:var(--at-ink-2); }
+  .ai-terminal-panel .workroom-header-menu-section { padding:2px 4px; }
+  .ai-terminal-panel .workroom-header-menu-separator { height:1px; margin:4px 2px; background:var(--at-line); }
+
+  /* The answer card, just above the composer. */
+  .ai-terminal-panel .workroom-answer-card { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:6px 8px 6px 12px; border:1px solid var(--at-accent-line); border-radius:10px; background:var(--at-accent-soft); }
+  .ai-terminal-panel .workroom-answer-question { flex:1 1 auto; min-width:0; margin:0; color:var(--at-ink); font-size:var(--fs-meta); font-weight:600; }
+  .ai-terminal-panel .workroom-answer-choices { display:flex; flex-wrap:wrap; gap:6px; }
+  .ai-terminal-panel .workroom-answer-choice { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:0 12px; border:1px solid var(--at-line-2); border-radius:7px; background:var(--at-surface); color:var(--at-ink); font:inherit; font-size:var(--fs-meta); cursor:pointer; }
+  .ai-terminal-panel .workroom-answer-choice > kbd { color:var(--at-ink-3); font:500 var(--fs-micro)/1 var(--at-mono); }
+  .ai-terminal-panel .workroom-answer-choice[data-tone="primary"] { border-color:transparent; background:var(--at-accent); color:var(--on-accent); font-weight:650; }
+  .ai-terminal-panel .workroom-answer-choice[data-tone="primary"] > kbd { color:inherit; opacity:.75; }
+  .ai-terminal-panel .workroom-answer-choice[data-tone="secondary"] { border-style:dashed; color:var(--at-ink-2); }
+  .ai-terminal-panel .workroom-answer-choice:hover:not(:disabled) { border-color:var(--at-accent-line); }
+  .ai-terminal-panel .workroom-answer-choice:focus-visible { outline:2px solid var(--at-accent); outline-offset:2px; }
+
+  /* The folded key strip: only its toggle, plus 1/2/3 · Esc while an answer is needed. */
+  .ai-terminal-panel--rail .ai-terminal-keys-desk { display:flex; flex:0 0 auto; align-items:center; gap:8px; min-width:0; }
+  .ai-terminal-panel--rail .ai-terminal-keys-desk > .ai-terminal-toolstrip { flex:1 1 auto; }
+  .ai-terminal-panel--rail .ai-terminal-keys-desk-toggle { flex:none; height:24px; margin-left:auto; padding:0 8px; border-color:transparent; background:transparent; color:var(--at-ink-3); font-size:var(--fs-micro); }
+  .ai-terminal-panel--rail .ai-terminal-keys-desk-toggle:hover:not(:disabled) { background:var(--hover); color:var(--at-ink); }
+  .ai-terminal-panel--rail .ai-terminal-keys--answer { display:flex; gap:3px; }
+  .ai-terminal-panel--rail .ai-terminal-keys--answer .ai-terminal-key { height:24px; min-width:28px; padding:0 7px; border-color:transparent; border-radius:5px; background:var(--hover); color:var(--at-ink-2); font-size:var(--fs-micro); }
+  /* An overflowing strip fades at the edge it continues past (watchScrollFade), so nothing is clipped silently. */
+  .ai-terminal-panel--rail .ai-terminal-keys-desk .ai-terminal-toolstrip:not([data-scroll-fade]) { -webkit-mask-image:none; mask-image:none; padding-right:0; }
+  .ai-terminal-panel--rail .ai-terminal-keys-desk .ai-terminal-toolstrip[data-scroll-fade="start"] { -webkit-mask-image:linear-gradient(to right, transparent, var(--at-ink) 28px); mask-image:linear-gradient(to right, transparent, var(--at-ink) 28px); }
+  .ai-terminal-panel--rail .ai-terminal-keys-desk .ai-terminal-toolstrip[data-scroll-fade="both"] { -webkit-mask-image:linear-gradient(to right, transparent, var(--at-ink) 28px, var(--at-ink) calc(100% - 28px), transparent); mask-image:linear-gradient(to right, transparent, var(--at-ink) 28px, var(--at-ink) calc(100% - 28px), transparent); }
+
+  /* The composer: 「+」 for attachments, 「보내기」 in the accent once there is something to send, errors under it. */
+  .ai-terminal-panel--rail .ai-terminal-attach--compact { flex:0 0 auto; }
+  .ai-terminal-panel--rail .ai-terminal-attach--compact .ai-terminal-attach-plus { width:28px; padding:0; justify-content:center; }
+  .ai-terminal-panel--rail .ai-terminal-attach-items { min-width:200px; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command-field .ai-terminal-start { background:var(--hover); color:var(--at-ink-3); }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command-field .ai-terminal-start.ai-terminal-start--ready:not(:disabled) { background:var(--at-accent); color:var(--on-accent); }
+  .ai-terminal-panel--rail .ai-terminal-composer-error { display:flex; flex-wrap:wrap; align-items:flex-start; gap:2px 8px; padding:6px 6px 6px 10px; border-radius:8px; background:var(--at-danger-soft); color:var(--at-danger); font-size:var(--fs-meta); }
+  .ai-terminal-panel--rail .ai-terminal-composer-error-text { flex:1 1 auto; min-width:0; margin:0; line-height:24px; }
+  .ai-terminal-panel--rail .ai-terminal-composer-error-more { order:3; flex:1 1 100%; color:var(--at-ink-2); }
+  .ai-terminal-panel--rail .ai-terminal-composer-error-more > summary { width:max-content; cursor:pointer; color:var(--at-ink-2); }
+  .ai-terminal-panel--rail .ai-terminal-composer-error-more > p { margin:4px 0; overflow-wrap:anywhere; font-family:var(--at-mono); font-size:var(--fs-micro); }
+  .ai-terminal-panel--rail .ai-terminal-composer-error > .ai-terminal-btn { order:2; flex:none; width:24px; height:24px; border:0; background:transparent; color:inherit; }
+
+  /* The rail: 「+ 새 세션」 at its top; an ended row says how it ended and offers 「다시 열기」. */
+  .ai-terminal-panel--rail .ai-terminal-rail-new-session { display:flex; align-items:center; gap:8px; width:100%; height:32px; margin:0 0 6px; padding:0 10px; border:1px solid var(--at-line-2); border-radius:8px; background:transparent; color:var(--at-ink); font:inherit; font-size:var(--fs-meta); font-weight:600; cursor:pointer; }
+  .ai-terminal-panel--rail .ai-terminal-rail-new-session:hover:not(:disabled) { background:var(--hover); }
+  .ai-terminal-panel--rail .ai-terminal-rail-new-session:focus-visible { outline:2px solid var(--at-accent); outline-offset:2px; }
+  .ai-terminal-panel--rail .ai-terminal-rail-new-session > kbd { margin-left:auto; color:var(--at-ink-3); font:500 var(--fs-micro)/1 var(--at-mono); }
+  .ai-terminal-panel--rail .ai-terminal-tab-row { display:flex; align-items:center; gap:2px; min-width:0; }
+  .ai-terminal-panel--rail .ai-terminal-tab-row > .ai-terminal-tab { flex:1 1 auto; min-width:0; }
+  .ai-terminal-panel--rail .ai-terminal-tab-action { flex:none; height:24px; padding:0 6px; border:0; border-radius:5px; background:transparent; color:var(--at-ink-2); font:inherit; font-size:var(--fs-micro); cursor:pointer; }
+  .ai-terminal-panel--rail .ai-terminal-tab-action:hover { background:var(--hover); color:var(--at-ink); }
+
+  /* Focus mode — 터미널 집중, and by default any window under 760px tall (below): the key strip folds to its toggle, no
+     hint, no shared-shell row, no memory line, and a one-line composer. */
+  .ai-terminal-panel--rail[data-desk-focus="on"] :is(.workroom-shared-shell, .ai-terminal-command > .ai-terminal-hint:not([data-testid="workroom-answer-pending"])),
+  /* While 터미널 직접 입력 is on, its off switch lives in the strip — keep the strip so the person can leave it. The
+     1/2/3·Esc answer keys are already the minimal fallback for an unreadable question, so they are never hidden. */
+  .ai-terminal-panel--rail[data-desk-focus="on"]:not([data-raw]) .ai-terminal-toolstrip,
+  .ai-terminal-panel--rail[data-desk-focus="on"] > .ai-terminal-memory-drawer:not([open]) { display:none; }
+  .ai-terminal-panel--rail[data-desk-focus="on"] .ai-terminal-command textarea { min-height:32px; height:32px; padding-block:5px; }
+
+  /* The @/# usage line is behind 「?」 here (and in the placeholder); only the 「?」 and any chips stay on that row. */
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command-head > span:first-child { display:none; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command-head { justify-content:flex-end; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command-field:has(> .ai-terminal-attach--compact) { grid-template-columns:auto minmax(0,1fr) auto; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command-field > textarea { flex:1 1 auto; min-width:0; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command-field > .ai-terminal-attach--compact { flex:none; align-self:flex-end; margin:0 0 3px 2px; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command-field > .ai-terminal-attach--compact .ai-terminal-image-chips { max-width:40vw; }
+  /* Focus mode moves the browser's view switch into the header row and drops the 「?」 row: the terminal gets the height. */
+  .ai-terminal-panel--rail[data-desk-focus="on"] .ai-terminal-body { position:relative; gap:6px; }
+  .ai-terminal-panel--rail[data-desk-focus="on"] .workroom-session-footer { padding-block:4px; }
+  .ai-terminal-panel--rail[data-desk-focus="on"] .workroom-browser-frame[data-layout="terminal"] .workroom-browser-tabs { position:absolute; z-index:2; top:9px; right:180px; }
+  .ai-terminal-panel--rail[data-desk-focus="on"] .ai-terminal-command-head:not(:has(.ai-terminal-route-chip, select), .workroom-browser-frame[data-layout="browser"] .ai-terminal-command-head) { display:none; }
+
+  /* Browser-only view: the composer is its one-line input, so the page slot can grow. */
+  .ai-terminal-panel--rail .workroom-browser-frame[data-layout="browser"] :is(.ai-terminal-attach, .ai-terminal-keys-desk, .ai-terminal-command > .ai-terminal-hint:not([data-testid="workroom-inline-ime-hint"],[role="status"],[role="alert"])) { display:none; }
+  .ai-terminal-panel--rail .workroom-browser-frame[data-layout="browser"] .ai-terminal-command textarea { min-height:32px; height:32px; }
+  .ai-terminal-panel--rail[data-desk-focus="on"] .workroom-browser-frame[data-layout="browser"] .ai-terminal-command > .ai-terminal-hint:is([data-testid="workroom-inline-ime-hint"],[role="status"],[role="alert"]) { display:block; }
+
+  /* Dark themes: the terminal surface gets its own 1px edge. */
+  :root:not([data-app-theme="gray"]):not([data-app-theme="light"]) .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-surface { border:1px solid var(--at-line-2); }
+
+  /* 「+ 새 세션」 card */
+  .ai-terminal-desk-sheet-backdrop { position:fixed; inset:0; z-index:60; display:flex; align-items:flex-start; justify-content:center; padding:10vh 16px 16px; background:var(--scrim); }
+  .ai-terminal-panel.ai-terminal-desk-sheet { display:flex; flex-direction:column; gap:10px; width:min(560px, 100%); max-height:80vh; overflow:auto; padding:14px 16px; border:1px solid var(--at-line-2); border-radius:14px; background:var(--at-surface); box-shadow:var(--shadow-lg); }
+  .ai-terminal-desk-sheet-head { display:flex; align-items:center; gap:8px; }
+  .ai-terminal-desk-sheet-head > h2 { margin:0; font-size:var(--fs-body); font-weight:650; }
+  .ai-terminal-desk-sheet-head > .ai-terminal-btn { margin-left:auto; }
+  .ai-terminal-desk-sheet .ai-terminal-desk-sheet-request { width:100%; min-height:96px; resize:vertical; }
+  .ai-terminal-desk-sheet-chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--at-ink-3); }
+  .ai-terminal-desk-chip > .ai-terminal-select { height:28px; border-radius:999px; font-size:var(--fs-meta); }
+  .ai-terminal-desk-sheet-context { margin-left:auto; }
+  .ai-terminal-desk-sheet-advanced > summary { width:max-content; color:var(--at-ink-2); font-size:var(--fs-meta); cursor:pointer; }
+  .ai-terminal-desk-sheet-advanced[open] { display:flex; flex-direction:column; gap:8px; }
+  .ai-terminal-desk-sheet-foot { display:flex; align-items:center; gap:10px; }
+  .ai-terminal-desk-sheet-window { display:inline-flex; align-items:center; gap:6px; color:var(--at-ink-2); font-size:var(--fs-meta); }
+  .ai-terminal-desk-sheet-foot > .ai-terminal-hint { margin-left:auto; }
+  .ai-terminal-panel.ai-terminal-desk-sheet .ai-terminal-start.ai-terminal-start--ready:not(:disabled) { background:var(--at-accent); color:var(--on-accent); }
+}
+/* The default for a short desktop window (under 760px tall) is focus mode's lighter chrome. */
+@media (pointer:fine) and (min-width:880px) and (max-height:759px) {
+  .ai-terminal-panel--rail[data-desk-chrome="on"] :is(.workroom-shared-shell, .ai-terminal-command > .ai-terminal-hint:not([data-testid="workroom-inline-ime-hint"],[role="status"],[role="alert"])),
+  .ai-terminal-panel--rail[data-desk-chrome="on"] > .ai-terminal-memory-drawer:not([open]) { display:none; }
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command textarea { min-height:32px; height:32px; padding-block:5px; }
+}
+
+/* wr-type (2026-12-01) — one calm type scale and a 4pt rhythm for the desktop Workroom.
+   Three steps only: title 15px (the session's name — the one thing a person reads first), body 13px (the composer, the
+   rail's session rows), meta 12px (every label, button, chip and hint). Nothing is smaller than meta, and there is no
+   second, dimmer gray for text: muted text is --ink-2. The steps are tokens on the roots of the desktop Workroom
+   surfaces — the rail panel, the 「+ 새 세션」 card and the main app's session dialog — so the older --fs-* rules inside
+   them follow without being rewritten, and the phone (coarse pointer or narrow) never matches. Heights land on 4px:
+   header 44, rail rows 32, footer 40, composer field 48. docs/claude/workroom.md 「데스크톱 워크룸 글자 세 단계」. */
+@media (pointer:fine) and (min-width:880px) {
+  .ai-terminal-panel.ai-terminal-panel--rail, .ai-terminal-panel.ai-terminal-desk-sheet, .workroom-session-dialog {
+    --wr-fs-title:15px; --wr-fs-body:13px; --wr-fs-meta:12px;
+    --fs-body:var(--wr-fs-body); --fs-meta:var(--wr-fs-meta); --fs-micro:var(--wr-fs-meta);
+    /* No tiny gray: the third ink is the second one here (it was used only for small captions and counts). */
+    --ink-3:var(--ink-2);
+  }
+  /* Disabled menu items lost their dimmer ink above; they say "unavailable" by opacity like every other disabled control. */
+  .ai-terminal-panel .workroom-header-menu-item:disabled { opacity:.5; }
+
+  /* Title: the session header's name. The buttons in that bar keep the meta step (they set it themselves). */
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current { box-sizing:border-box; min-height:44px; padding:8px 8px 8px 16px; border-bottom:0; box-shadow:inset 0 -1px 0 var(--at-line); font-size:var(--wr-fs-title); font-weight:650; }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current .ai-terminal-session-switcher .ai-terminal-select { font-size:var(--wr-fs-meta); }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-owner { font-size:var(--wr-fs-meta); }
+  .ai-terminal-panel.ai-terminal-panel--rail .workroom-shared-shell-head > span,
+  .ai-terminal-panel.ai-terminal-panel--rail .workroom-shared-shell-toolbar label,
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-memory-drawer > summary,
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-caption,
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command-head,
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-hint,
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-btn,
+  .ai-terminal-panel.ai-terminal-panel--rail .workroom-memory-chip,
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-finder-group { font-size:var(--wr-fs-meta); }
+  /* One weight for labels, one for names: the 「응답 필요」 count no longer shouts in 900. */
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-attention * { font-weight:inherit; }
+
+  /* The rail on 4pt: 32px rows and actions, 8/12px gaps between the blocks. */
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list { padding:12px 8px; }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list h3 { margin:0 8px 4px; letter-spacing:0; }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-ended-toggle { margin:0 0 8px 2px; }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-new-session { margin:0 0 8px; }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-session-list .ai-terminal-tab,
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-attention { height:32px; min-height:32px; }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-group + .ai-terminal-tab-group { margin-top:12px; }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-tab-group-title { padding:4px 8px; }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-rail-heading { letter-spacing:0; }
+
+  /* Composer: lines of 20px with 5px above and below, so the field (4px inset, 1px edge) is 40, 60, 80px for 1, 2, 3 lines. */
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command textarea { min-height:30px; padding-block:5px; line-height:20px; }
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-command-field .ai-terminal-btn { height:30px; }
+  .ai-terminal-panel.ai-terminal-panel--rail[data-desk-focus="on"] .ai-terminal-command textarea,
+  .ai-terminal-panel.ai-terminal-panel--rail .workroom-browser-frame[data-layout="browser"] .ai-terminal-command textarea { min-height:30px; height:30px; padding-block:5px; }
+
+  /* Browser-only view hides the 「+」, so its two-column composer must not keep the three-column grid: the request box took
+     the 「+」's auto column (~170px) and 「보내기」 stretched across the rest (seen at 1000×700 before wr-type). */
+  .ai-terminal-panel.ai-terminal-panel--rail .workroom-browser-frame[data-layout="browser"] .ai-terminal-command-field { grid-template-columns:minmax(0, 1fr) auto; }
+  .ai-terminal-panel.ai-terminal-panel--rail .workroom-browser-frame[data-layout="browser"] .ai-terminal-command-field:has(.ai-terminal-image-chips) { grid-template-columns:auto minmax(0, 1fr) auto; }
+  .ai-terminal-panel.ai-terminal-panel--rail .workroom-browser-frame[data-layout="browser"] .ai-terminal-attach--compact:has(.ai-terminal-image-chips) { display:flex; }
+  .ai-terminal-panel.ai-terminal-panel--rail .workroom-browser-frame[data-layout="browser"] .ai-terminal-attach--compact > .ai-terminal-capture-menu { display:none; }
+
+  /* Keep idle help beside the input. Active chips, receipts, errors and open help keep their own space. */
+  .ai-terminal-panel--rail[data-desk-chrome="on"] .workroom-browser-frame:is([data-layout="terminal"], [data-layout="browser"])
+  .ai-terminal-command:has(> .ai-terminal-command-head > .ai-terminal-command-help[aria-expanded="false"]):not(:has(> :not(.ai-terminal-command-head, .ai-terminal-command-field), .ai-terminal-command-head > :not(span:first-child, .ai-terminal-command-help))) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+    > .ai-terminal-command-field {grid-area:1 / 1;}
+    > .ai-terminal-command-head {grid-area:1 / 2;}
+  }
+
+  /* Footer: 40px — the 1px line is drawn inside, not added to the height. Focus mode keeps its 36px. */
+  .ai-terminal-panel.ai-terminal-panel--rail .workroom-session-footer.workroom-session-footer--line { padding:6px 8px 6px 16px; border-top:0; box-shadow:inset 0 1px 0 var(--at-line); }
+  .ai-terminal-panel.ai-terminal-panel--rail[data-desk-focus="on"] .workroom-session-footer.workroom-session-footer--line { padding-block:4px; }
+
+  /* The browser bar inside the Workroom (ux-c): its labels on the same three steps; the address keeps the body step. */
+  .ai-terminal-panel.ai-terminal-panel--rail :is(.wb-tab-main, .wb-omnibox-hint, .wb-bookmark-note, .wb-pill, .wb-menu-item, .wb-menu-label, .wb-confirm-text, .wb-text-btn) { font-size:var(--wr-fs-meta); }
+  .ai-terminal-panel.ai-terminal-panel--rail .wb-tab-monogram { width:16px; height:16px; font-size:var(--wr-fs-meta); }
+  .ai-terminal-panel.ai-terminal-panel--rail :is(.wb-bar .wb-omnibox-input, .wb-omnibox-display) { font-size:var(--wr-fs-body); }
+
+  /* The 「+ 새 세션」 card's heading is a title. */
+  .ai-terminal-desk-sheet-head > h2 { font-size:var(--wr-fs-title); }
+
+  /* The session dialog: one bar. The device and × sit at the end of the session header (headerSlot). */
+  .ai-terminal-panel .ai-terminal-header-slot { display:contents; }
+  /* In that bar the view controls (order 3) come first, then another Mac's 「세션 기억하기…」, then the device and ×. */
+  .ai-terminal-panel.ai-terminal-panel--rail .ai-terminal-current > .ai-terminal-context-actions { order:4; flex:none; display:flex; gap:2px; }
+  .workroom-session-dialog-headbar { order:5; display:inline-flex; flex:none; align-items:center; gap:8px; min-width:0; max-width:40%; margin-left:4px; padding-left:8px; border-left:1px solid var(--at-line); font-size:var(--wr-fs-meta); font-weight:500; color:var(--at-ink-2); }
+  .workroom-session-dialog-headbar > :is(.workroom-session-dialog-device, .workroom-session-dialog-saved) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .workroom-session-dialog-headbar > .workroom-session-dialog-saved { color:var(--at-ink); }
+  .workroom-session-dialog-headbar > .session-directory-button { flex:none; width:28px; min-width:28px; height:28px; min-height:28px; padding:0; border-color:transparent; background:transparent; color:var(--at-ink-2); }
+  .workroom-session-dialog-headbar > .session-directory-button:hover { background:var(--hover); color:var(--at-ink); }
+  /* Another Mac's panel head (「워크룸」 and a caption) is not a second bar either; an error in it still shows. */
+  .workroom-session-dialog-content .ai-terminal-panel.ai-terminal-panel--rail > .ai-terminal-head:not(:has([role="alert"])) { display:none; }
+  /* …but its OPS routing line (「여기서 시작하는 작업은 OPS 워크룸의 …」) is kept, under the session header. */
+  .workroom-session-dialog-content .ai-terminal-ops-hint-line { display:block; flex:none; padding:4px 0; box-shadow:inset 0 -1px 0 var(--at-line); }
+  .workroom-session-dialog-content .ai-terminal-ops-hint-line:empty { display:none; }
+  .workroom-session-dialog-content .ai-terminal-ops-hint-line > .ai-terminal-hint { margin:0; padding:0; font-size:var(--wr-fs-meta); line-height:16px; color:var(--at-ink-2); }
+  /* When the dialog keeps its own bar (no session yet, a disconnected device), it uses the same steps. */
+  .workroom-session-dialog-header > div > strong { font-size:var(--wr-fs-title); }
+  .workroom-session-dialog-header > div > span, .workroom-session-dialog .session-directory-notice { font-size:var(--wr-fs-meta); }
+}
+/* Closed terminal tools share a row, including the four fallback answer keys. Expanded tools keep their space. */
+@media (pointer:fine) and (min-width:880px) and (min-height:760px) {
+  .ai-terminal-panel--rail[data-desk-chrome="on"]:not([data-desk-focus="on"]) .workroom-browser-frame[data-layout="terminal"]
+  .ai-terminal-secondary-tools:has(> .ai-terminal-keys-desk:not([data-open])):not(:has(.workroom-shared-shell-content)) {
+    display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;
+  }
+}
+@media (pointer:fine) and (min-width:880px) and (max-height:759px) {
+  .ai-terminal-panel.ai-terminal-panel--rail[data-desk-chrome="on"] .ai-terminal-command textarea { min-height:30px; height:30px; padding-block:5px; }
+}
+
+/* uxp-pa (2026-12-01) — the phone session view and its 「새 작업」 sheet. Every rule here is scoped to the phone layers
+   (.ai-terminal-session-view, .ai-terminal-new-task-sheet, the overview) or to a coarse pointer; the desktop rail
+   (data-desk-chrome) is untouched. Colours are tokens only. */
+
+/* 「⋯」 — one grouped bottom sheet of full-width 44px rows (보기 · 이 작업 · 세션). The header holding it rises above the dock
+   while it is open, so the sheet covers the composer instead of sliding under it. */
+.ai-terminal-panel.ai-terminal-session-view[data-menu="open"] .ai-terminal-session-view-bar { z-index: 9; }
+/* 「⋯」 stays above the sheet's backdrop, so tapping it again closes the sheet as before (uxp-pa fix). */
+.ai-terminal-panel.ai-terminal-session-view[data-menu="open"] .ai-terminal-view-menu-toggle { position: relative; z-index: 9; }
+.ai-terminal-panel.ai-terminal-session-view .workroom-phone-sheet {
+  position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 9;
+  gap: 2px; max-height: calc(var(--workroom-view-height, 100dvh) - 112px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  /* Fixed to the screen, so it pads the side insets itself (the view's own padding does not reach it). */
+  padding-top: 4px; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px));
+  border: 1px solid var(--at-line-2); border-bottom: 0; border-radius: 16px 16px 0 0; background: var(--at-surface);
+  box-shadow: var(--shadow-lg);
+}
+/* The dimmed screen under the sheet is a real element (uxp-pa fix): it takes the tap that closes the sheet, so nothing under it
+   (the terminal, the back button) receives that tap. Under the sheet (z 9), over the rest of the raised header. */
+.ai-terminal-panel.ai-terminal-session-view .workroom-phone-sheet-backdrop {
+  /* z 8 counts only inside the raised header's stacking context (under the sheet's 9), not against the app's modal scrims. */
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 8; background: color-mix(in srgb, var(--at-bg) 55%, transparent); touch-action: none;
+}
+@container workroom (min-width: 700px) {
+  .ai-terminal-panel.ai-terminal-session-view .workroom-phone-sheet { left: auto; right: max(8px, env(safe-area-inset-right, 0px)); width: min(460px, calc(100% - 16px)); bottom: 8px; border-bottom: 1px solid var(--at-line-2); border-radius: 16px; }
+}
+.workroom-phone-sheet-handle { align-self: center; width: 36px; height: 4px; margin: 4px 0 2px; border-radius: 999px; background: var(--at-line-2); }
+.workroom-phone-sheet-group { display: grid; gap: 4px; min-width: 0; padding: 6px 0; }
+.workroom-phone-sheet-group + .workroom-phone-sheet-group { border-top: 1px solid var(--at-line); }
+.workroom-phone-sheet-heading { margin: 0; padding: 2px 4px; color: var(--at-ink-3); font-size: 12px; font-weight: 700; letter-spacing: .02em; }
+.workroom-phone-sheet-rows { display: grid; gap: 4px; min-width: 0; }
+.ai-terminal-panel .workroom-phone-sheet-rows > .ai-terminal-btn,
+.ai-terminal-panel .workroom-phone-sheet-rows > .workroom-settings > summary {
+  display: flex; align-items: center; width: 100%; min-height: 44px; justify-content: flex-start; padding: 0 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; font-size: 15px; touch-action: manipulation;
+}
+.ai-terminal-panel .workroom-phone-sheet-rows > .workroom-settings { width: 100%; }
+.ai-terminal-panel .workroom-phone-sheet-rows > .workroom-settings > summary { border: 1px solid var(--at-line); border-radius: 8px; color: var(--at-ink); font-weight: 600; }
+.ai-terminal-panel .workroom-phone-sheet-rows > .ai-terminal-btn { height: auto; color: var(--at-ink); }
+.workroom-phone-sheet-stepper { display: flex; align-items: center; gap: 6px; min-height: 44px; padding-left: 12px; }
+.workroom-phone-sheet-caption { flex: 1 1 auto; min-width: 0; color: var(--at-ink); font-size: 15px; }
+.ai-terminal-panel .workroom-phone-sheet-stepper .ai-terminal-btn { flex: none; min-width: 44px; min-height: 44px; justify-content: center; touch-action: manipulation; }
+.ai-terminal-panel .workroom-phone-sheet-rows > .workroom-phone-sheet-end { margin-top: 6px; border-color: color-mix(in srgb, var(--at-danger) 45%, transparent); color: var(--at-danger); font-weight: 700; }
+
+/* The header: an 「오프라인」 chip beside the owner, and a one-line banner under the bar. */
+.ai-terminal-session-view-owner-line { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+.ai-terminal-session-view-owner-line > .ai-terminal-tab-owner { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-terminal-session-view-title:has(.ai-terminal-session-switcher) > .ai-terminal-session-view-owner-line { position: absolute; top: 3px; inset-inline-start: 5px; max-width: calc(100% - 40px); z-index: 1; pointer-events: none; }
+.ai-terminal-offline-chip { flex: none; padding: 0 6px; border: 1px solid rgb(var(--warn-rgb, 245 158 11) / .5); border-radius: 999px; background: rgb(var(--warn-rgb, 245 158 11) / .14); color: var(--at-ink); font-size: 11px; font-weight: 700; line-height: 16px; }
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-offline { padding: 6px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Offline: the composer dims and 전송 is off (nothing is queued from the view). */
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-dock[data-offline] .ai-terminal-command-field { opacity: .55; }
+
+/* Labeled answers above the composer. */
+.workroom-phone-answer-card { display: grid; gap: 6px; min-width: 0; padding: 8px 10px; border: 1px solid var(--at-accent-line); border-radius: 12px; background: var(--at-accent-soft); }
+.workroom-phone-answer-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ai-terminal-panel .workroom-phone-answer-stop { flex: none; min-height: 44px; min-width: 44px; padding: 0 12px; background: transparent; color: var(--at-ink-2); font-size: 14px; touch-action: manipulation; }
+/* M3 C6: what happened to the answer the card sent (src/workroomAnswerSend.ts) — one line, with 「다시 답하기」 only when unknown. */
+.ai-terminal-panel .workroom-phone-answer-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--at-ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.ai-terminal-panel .workroom-phone-answer-status[data-phase="unknown"] { color: var(--at-danger); }
+.ai-terminal-panel .workroom-phone-answer-again { min-height: 44px; padding: 0 12px; font-size: 13px; touch-action: manipulation; }
+.workroom-phone-answer-question { flex: 1 1 auto; margin: 0; min-width: 0; overflow: hidden; color: var(--at-ink); font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.ai-terminal-panel .workroom-phone-answer-choice { width: 100%; min-height: 44px; justify-content: flex-start; padding: 0 12px; background: var(--at-surface); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; touch-action: manipulation; }
+.ai-terminal-panel .workroom-phone-answer-choice[data-tone="primary"]:not(:disabled) { border-color: var(--at-accent); color: var(--at-ink); font-weight: 700; }
+.ai-terminal-panel .workroom-phone-answer-choice[data-tone="secondary"] { color: var(--at-ink-2); }
+
+/* The composer: one tools row (사진·파일 · ⌨︎ 키 · ?) over the field; the field never resizes by drag on touch. */
+.ai-terminal-phone-compose-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ai-terminal-panel .ai-terminal-phone-compose-tools > .ai-terminal-btn { min-height: 44px; flex: none; touch-action: manipulation; }
+.ai-terminal-panel .ai-terminal-phone-compose-tools > [data-testid="workroom-command-help"] { margin-left: auto; }
+.ai-terminal-panel .ai-terminal-phone-keys-toggle { padding: 0 12px; font-family: var(--font-sans, inherit); }
+.ai-terminal-panel .ai-terminal-phone-keys-toggle[aria-pressed="true"] { border-color: var(--at-accent-line); background: var(--at-accent-soft); }
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-phone-compose-tools .ai-terminal-remote-attach-plus {
+  width: auto; max-width: none; gap: 4px; padding: 0 12px 0 10px; border-color: var(--at-accent-line); background: var(--at-accent-soft); color: var(--at-ink); font-weight: 650;
+}
+.ai-terminal-remote-attach-caption { font-size: 14px; white-space: nowrap; }
+@media (pointer: coarse) {
+  .ai-terminal-panel.ai-terminal-session-view .ai-terminal-command textarea,
+  .ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-textarea { resize: none; }
+}
+/* 전송 takes the accent once there is something to send. */
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-command--docked .ai-terminal-start.ai-terminal-start--ready:not(:disabled) { border-color: var(--at-accent); background: var(--at-accent); color: var(--on-accent, var(--at-bg)); }
+/* Pending attachments: a strip of 44px thumbnails, each with its ✕. */
+.ai-terminal-panel.ai-terminal-session-view .ai-terminal-remote-attach-chips .ai-terminal-image-chip img { width: 40px; height: 40px; border-radius: 6px; }
+
+/* 「새 출력 ↓」 docks at the bottom right just above the composer, off the text. */
+.ai-terminal-output-pill-row { display: flex; justify-content: flex-end; min-width: 0; }
+.ai-terminal-panel .ai-terminal-output-pill.ai-terminal-output-pill--docked { position: static; transform: none; min-height: 44px; border-color: var(--at-accent-line); background: var(--at-term); color: var(--at-accent); }
+
+/* 「새 작업」: the request first, project and AI as compact rows, 「승인 묻지 않기」 as a switch row. */
+.ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-new-task-request { min-height: 132px; }
+.ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-new-task-fields--rows { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-new-task-fields--rows .ai-terminal-field { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; column-gap: 8px; row-gap: 2px; }
+.ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-new-task-fields--rows .ai-terminal-field > .ai-terminal-hint { display: none; }
+.ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-new-task-fields--rows .ai-terminal-field > :is(.ai-terminal-caption, [role="alert"]) { grid-column: 2; }
+.ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-new-task-fields--rows :is(.ai-terminal-label, .ai-terminal-field-head) { color: var(--at-ink-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* On a phone the label sits over its select (uxp-pa fix): a 112px label column left the project's name cut at about 60% —
+   「AgentsToZ-OPS · 총괄(아젠투」 — in the one field that picks where the task runs. */
+@media (max-width: 460px) {
+  .ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-new-task-fields--rows .ai-terminal-field { grid-template-columns: minmax(0, 1fr); }
+  .ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-new-task-fields--rows .ai-terminal-field > :is(.ai-terminal-caption, [role="alert"]) { grid-column: 1; }
+  .ai-terminal-panel.ai-terminal-new-task-sheet .ai-terminal-new-task-fields--rows :is(.ai-terminal-label, .ai-terminal-field-head) { font-size: 13px; }
+}
+.ai-terminal-new-task-ops-line { margin: 0; }
+.ai-terminal-switch-row { display: flex; align-items: center; gap: 4px; min-width: 0; padding-left: 12px; border: 1px solid var(--at-line-2); border-radius: 10px; }
+.ai-terminal-switch-label { display: flex; flex: 1 1 auto; align-items: center; gap: 10px; min-width: 0; min-height: 44px; color: var(--at-ink); font-size: 15px; cursor: pointer; }
+.ai-terminal-switch-label input[role="switch"] {
+  appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 44px; height: 26px; margin: 0; border-radius: 999px;
+  background: var(--at-line-2); cursor: pointer; transition: background-color .15s ease;
+}
+.ai-terminal-switch-label input[role="switch"]::before { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--at-ink); transition: transform .15s ease; }
+.ai-terminal-switch-label input[role="switch"]:checked { background: var(--at-accent); }
+.ai-terminal-switch-label input[role="switch"]:checked::before { transform: translateX(18px); }
+.ai-terminal-switch-label input[role="switch"]:focus-visible { outline: 2px solid var(--at-accent); outline-offset: 2px; }
+.ai-terminal-switch-label input[role="switch"]:disabled { opacity: .5; cursor: default; }
+/* The reason (often what to do — update the Mac app) wraps in full: a phone shows no title tooltip (uxp-pa fix). */
+.ai-terminal-new-task-attach-off { margin: 0; white-space: normal; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .ai-terminal-switch-label input[role="switch"], .ai-terminal-switch-label input[role="switch"]::before { transition: none; } }
+
+/* The overview: one 「더보기」 row under the session rows. */
+.ai-terminal-panel .ai-terminal-overview-more-toggle { width: 100%; min-height: 44px; justify-content: flex-start; gap: 6px; color: var(--at-ink-2); }
+.ai-terminal-overview-more-body { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ai-terminal-overview-more-body .ai-terminal-ended-toggle { margin-top: 0; }
+
+/* Keep output navigation outside the text and the PTY sizing box. */
+.ai-terminal-output-edges { display:inline-flex; flex:none; align-items:center; gap:3px; }
+.ai-terminal-panel .ai-terminal-output-edges .ai-terminal-btn { white-space:nowrap; min-height:30px; padding-inline:8px; }
+.ai-terminal-body:has(.workroom-browser-frame[data-layout="browser"]) .ai-terminal-output-edges { display:none; }
+.ai-terminal-local-actions { display:flex; align-items:center; justify-content:space-between; flex:none; gap:4px; }
+.ai-terminal-local-actions:empty, .ai-terminal-panel[data-terminal-focus="on"] .ai-terminal-local-actions { display:none; }
+.ai-terminal-secondary-tools { display:contents; }

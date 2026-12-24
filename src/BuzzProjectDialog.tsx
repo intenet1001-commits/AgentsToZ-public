@@ -12,7 +12,8 @@ import {
   X,
 } from "lucide-react";
 import { isTauri } from "./lib/env";
-import { DEFAULT_BUZZ_RELAY_URL, isBuzzChannelId } from "./buzzProjectContract";
+import { BUZZ_EFFORT_NOTE, DEFAULT_BUZZ_RELAY_URL, isBuzzChannelId } from "./buzzProjectContract";
+import { useAppLanguage } from "./useAppLanguage";
 
 type BuzzBinding = {
   relayUrl: string;
@@ -104,6 +105,7 @@ function StatusDot({ ok, label }: { ok: boolean | null; label: string }) {
 }
 
 export function BuzzProjectDialog({ portId, projectName, onClose, onToast }: BuzzProjectDialogProps) {
+  const [lang] = useAppLanguage();
   const [status, setStatus] = useState<BuzzStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -249,6 +251,8 @@ export function BuzzProjectDialog({ portId, projectName, onClose, onToast }: Buz
           <div className="rounded-xl border border-cyan-300/15 bg-cyan-300/[0.045] px-4 py-3 text-xs leading-5 text-zinc-300">
             <strong className="text-cyan-200">로컬 앱 연동</strong> · Hostinger 없이 로컬 Buzz 앱을 쓰되, 이 기기의 localhost relay 또는 Buzz hosted community와 프로젝트 장기기억을 연결합니다. 채널은 대화 공간이고, 실제 작업 기준은 아래 프로젝트 폴더와 memory ID입니다.
           </div>
+          {/* 「에포트 자동」 cannot reach a Buzz agent (src/buzzProjectContract.ts BUZZ_EFFORT_NOTE): say so, never stay silent. */}
+          <p data-testid="buzz-effort-note" className="m-0 rounded-lg border border-[rgb(var(--surface-highlight-rgb))]/[0.07] px-3 py-2 text-[11px] leading-4 text-zinc-400">{BUZZ_EFFORT_NOTE[lang] ?? BUZZ_EFFORT_NOTE.en}</p>
 
           {loading && !status ? (
             <div className="flex items-center justify-center gap-2 py-12 text-sm text-zinc-400"><Loader2 className="h-4 w-4 animate-spin" />로컬 Buzz 상태 확인 중…</div>

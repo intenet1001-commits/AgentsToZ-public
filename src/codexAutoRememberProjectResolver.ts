@@ -15,6 +15,11 @@ interface MemoryIdentity {
 export interface AutoRememberProjectResolverDependencies {
   readRegistered(): Promise<readonly RegisteredProjectMemoryCandidate[]>;
   detectIdentity(path: string): Promise<MemoryIdentity>;
+  /**
+   * A project an automatic save must never write (the shared OPS Control folder: its memory changes only
+   * through a reviewed candidate — memory audit 2026-11-06). Excluded projects resolve to null.
+   */
+  excluded?(projectRoot: string): boolean;
 }
 
 async function canonicalDirectory(path: unknown): Promise<string | null> {
@@ -94,6 +99,7 @@ export async function prepareAutoRememberProjectResolver(
     if (!identity?.exists || !identity.config?.memoryId) return null;
     const resolution = resolveRegistered(cwd);
     if (!resolution.ok || resolution.canonicalPath !== identity.projectRoot) return null;
+    if (deps.excluded?.(resolution.canonicalPath)) return null;
     const memoryId = identity.config.memoryId;
     const project: CodexAutoRememberProject = {
       projectId: resolution.id,

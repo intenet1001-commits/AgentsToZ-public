@@ -24,6 +24,11 @@ const openMore = async page => {
   const toggle = page.getByTestId('remote-workroom-more-toggle');
   if (await toggle.count() && await toggle.isVisible() && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
 };
+/** A phone's one project list is the 「프로젝트·폴더」 tab: the connected Mac's live list (2026-11-24). */
+const openProjectList = async page => {
+  await page.locator('nav.workspace-navigation [data-workspace-tab="projects"]').click();
+  await page.getByTestId('remote-project-source-live').waitFor({ state: 'visible', timeout: 15_000 });
+};
 
 const root = resolve(process.argv[2] || 'dist-portal');
 const shots = process.argv[3] || '';
@@ -219,8 +224,9 @@ try {
     const pill = page.getByTestId('remote-connection-state');
     const liveness = page.getByTestId('remote-host-liveness');
     await page.waitForFunction(() => document.querySelector('[data-testid="remote-connection-state"]')?.textContent === '연결됨', null, { timeout: 20_000 });
+    // A phone opens 워크룸 on its sessions: 「더 보기」 offers 「대화 세션」 only as the way back from another pane (2026-11-24).
     await openMore(page);
-    await page.getByRole('button', { name: '워크룸 이어가기', exact: true }).click();
+    assert.equal(await page.getByRole('button', { name: '대화 세션', exact: true }).count(), 0);
     await page.getByTestId('workroom-remote-no-sessions').waitFor({ timeout: 15_000 });
     assert.match(await text(liveness), /응답 중/);
     assert.equal(await page.locator('.remote-alert').count(), 0, `a clean start: ${await page.locator('.remote-alert').allTextContents()}`);
@@ -375,8 +381,7 @@ try {
     const dialogs = [];
     page.on('dialog', dialog => { dialogs.push(dialog.message()); void dialog.accept(); });
     await page.waitForFunction(() => document.querySelector('[data-testid="remote-connection-state"]')?.textContent === '연결됨', null, { timeout: 20_000 });
-    await openMore(page);
-    await page.getByRole('button', { name: '프로젝트 관리', exact: true }).click();
+    await openProjectList(page);
     const start = page.locator('[data-action="start"]').first();
     await start.waitFor({ timeout: 15_000 });
 
@@ -449,8 +454,9 @@ try {
     const mac = await fixtureMac({ withSession: true });
     const { context, page, errors } = await openPortal(browser, mac);
     await page.waitForFunction(() => document.querySelector('[data-testid="remote-connection-state"]')?.textContent === '연결됨', null, { timeout: 20_000 });
+    // A phone opens 워크룸 on its sessions: 「더 보기」 offers 「대화 세션」 only as the way back from another pane (2026-11-24).
     await openMore(page);
-    await page.getByRole('button', { name: '워크룸 이어가기', exact: true }).click();
+    assert.equal(await page.getByRole('button', { name: '대화 세션', exact: true }).count(), 0);
     await page.locator('.ai-terminal-tab').first().waitFor({ timeout: 20_000 });
     await page.locator('.ai-terminal-tab').first().click();
     const composer = page.getByLabel('워크룸 입력');

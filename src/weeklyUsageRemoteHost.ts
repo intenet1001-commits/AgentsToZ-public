@@ -14,28 +14,29 @@ export const WEEKLY_USAGE_REMOTE_WAIT_MS = 2_000;
  * cache, and waits for it at most `waitMs`. A refresh still running keeps going in the background and serves the next read.
  * Before the first refresh has finished the answer is empty — 「확인 중」, never a guessed figure. `status()` itself is the
  * existing API, untouched; its Codex read keeps its own 30 s cache and in-flight sharing, so phones add no spawns beyond it.
+ * The snapshot keeps the `status()` rows themselves: each read cuts them to what that phone reads (`extended` adds Grok Bot).
  */
-export function createWeeklyUsageRemoteReader(deps: {status: () => Promise<WeeklyUsage[]>; now?: () => number; freshMs?: number; waitMs?: number}): () => Promise<RemoteWeeklyUsageRow[]> {
+export function createWeeklyUsageRemoteReader(deps: {status: () => Promise<WeeklyUsage[]>; now?: () => number; freshMs?: number; waitMs?: number}): (extended?: boolean) => Promise<RemoteWeeklyUsageRow[]> {
   const now = deps.now ?? Date.now, freshMs = deps.freshMs ?? WEEKLY_USAGE_REMOTE_FRESH_MS, waitMs = deps.waitMs ?? WEEKLY_USAGE_REMOTE_WAIT_MS;
-  let snapshot: {rows: RemoteWeeklyUsageRow[]; at: number} | null = null;
+  let snapshot: {items: WeeklyUsage[]; at: number} | null = null;
   let refreshing: Promise<void> | null = null;
   const refresh = (): Promise<void> => {
     if (refreshing) return refreshing;
     // Callbacks only (never a synchronous step): the clean-up below must run after `task` exists.
     const task: Promise<void> = Promise.resolve()
       .then(() => deps.status())
-      .then(items => { snapshot = {rows: toRemoteWeeklyUsage(items), at: now()}; },
+      .then(items => { snapshot = {items: Array.isArray(items) ? [...items] : [], at: now()}; },
         () => { /* Keep the last snapshot: an unreadable provider is already an empty row inside status(). */ })
       .finally(() => { if (refreshing === task) refreshing = null; });
     refreshing = task;
     return task;
   };
-  return async () => {
+  return async (extended = false) => {
     if (!snapshot || now() - snapshot.at >= freshMs) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try { await Promise.race([refresh(), new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs); })]); }
       finally { if (timer) clearTimeout(timer); }
     }
-    return snapshot?.rows ?? [];
+    return snapshot ? toRemoteWeeklyUsage(snapshot.items, extended) : [];
   };
 }

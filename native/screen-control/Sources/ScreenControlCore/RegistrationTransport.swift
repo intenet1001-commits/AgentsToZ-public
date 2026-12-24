@@ -44,8 +44,7 @@ public final class PendingRegistration: Sendable {
     public func approve() async throws {
         guard decided.claim() else { return }
         defer { framed.cancel() }
-        try await framed.send(RegistrationWire.reply(try await RegistrationApproval.make(for: acceptance.record,
-                                                                                         purpose: acceptance.purpose, signer: signer)))
+        try await framed.send(RegistrationWire.reply(try await acceptance.approval(signer: signer)))
     }
 
     public func refuse() async {
@@ -156,6 +155,39 @@ public enum RegistrationClient {
                                  purpose: RegistrationPurpose, attestation: Data, attestationKeyID: Data,
                                  showSAS: @escaping @Sendable (String) async -> Void,
                                  timeout: Duration, decisionTimeout: Duration) async throws -> (mac: PinnedMac, approval: Data) {
+        guard record.communityInviteBinding == nil else { throw RegistrationError.wrongPurpose }
+        return try await exchangeVerified(over: framed, record: record, code: code, attestation: attestation,
+            attestationKeyID: attestationKeyID, timeout: timeout, decisionTimeout: decisionTimeout,
+            acknowledge: { bytes in
+                let (sas, mac) = try RegistrationAcknowledgement.open(bytes, for: record, code: code, purpose: purpose)
+                await showSAS(sas)
+                return mac
+            }, verifyApproval: { mac, bytes in RegistrationApproval.isValid(bytes, for: record, mac: mac, purpose: purpose) })
+    }
+
+    /// The native caller first obtains the expected issuer digest, profile and Screen key through its approved workspace.
+    /// A new device key can be saved only after both the reviewed proposal and the Mac's final signature are accepted.
+    public static func registerCommunity(over framed: any ScreenFrameTransport, record: RegistrationRecord,
+            invite: CommunityRegistrationInvite, expectedMac: Data, expectedDigest: Data, expectedProfileID: String,
+            attestation: Data, attestationKeyID: Data,
+            review: @escaping @Sendable (CommunityRegistrationProposal) async throws -> Void,
+            timeout: Duration = .seconds(10), decisionTimeout: Duration = .seconds(180)) async throws -> CommunityRegistrationProposal {
+        guard invite.macFingerprint == expectedMac, invite.anchorDigest == expectedDigest,
+              record.communityInviteBinding == invite.binding else { framed.cancel(); throw RegistrationError.mismatch }
+        return try await exchangeVerified(over: framed, record: record, code: invite.code, attestation: attestation,
+            attestationKeyID: attestationKeyID, timeout: timeout, decisionTimeout: decisionTimeout,
+            acknowledge: { bytes in
+                let proposal = try invite.openAcknowledgement(bytes, for: record, expectedProfileID: expectedProfileID)
+                try await review(proposal)
+                return proposal
+            }, verifyApproval: { proposal, bytes in proposal.verifiesMacApproval(bytes) }).mac
+    }
+
+    private static func exchangeVerified<Verified: Sendable>(over framed: any ScreenFrameTransport,
+            record: RegistrationRecord, code: RegistrationCode, attestation: Data, attestationKeyID: Data,
+            timeout: Duration, decisionTimeout: Duration,
+            acknowledge: @escaping @Sendable (Data) async throws -> Verified,
+            verifyApproval: @escaping @Sendable (Verified, Data) -> Bool) async throws -> (mac: Verified, approval: Data) {
         framed.setMaxFrame(RegistrationWire.maxFrame)
         let deadline = OSAllocatedUnfairLock(initialState: ContinuousClock.now + timeout)
         let watchdog = Task {
@@ -173,15 +205,14 @@ public enum RegistrationClient {
         do {
             try await framed.send(LengthPrefixed.encode([record.encoded(), RegistrationProof.proof(for: record, code: code),
                                                          attestation, attestationKeyID]))
-            let (sas, mac) = try RegistrationAcknowledgement.open(try RegistrationWire.open(try await framed.receive()),
-                                                                  for: record, code: code, purpose: purpose)
+            let acknowledgement = try RegistrationWire.open(try await framed.receive())
             deadline.withLock { $0 = .now + decisionTimeout }
-            await showSAS(sas)
+            let verified = try await acknowledge(Data(acknowledgement))
+            try Task.checkCancellation()
             let approval = try RegistrationWire.open(try await framed.receive())
-            guard RegistrationApproval.isValid(approval, for: record, mac: mac, purpose: purpose) else {
-                throw RegistrationError.badAcknowledgement
-            }
-            return (mac, Data(approval))
+            guard verifyApproval(verified, Data(approval)) else { throw RegistrationError.badAcknowledgement }
+            try Task.checkCancellation()
+            return (verified, Data(approval))
         } catch let error as RegistrationError {
             throw error
         } catch {

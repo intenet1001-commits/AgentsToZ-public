@@ -152,6 +152,8 @@ export function RemoteVocComposer({ prefill, onClose, onDismiss, onSubmit, canUs
     {photoNotice && <p className="remote-voc-hint" role="status">{photoNotice}</p>}
     {progress && <p className="remote-voc-progress" role="status"><Loader2 className="remote-spin" aria-hidden="true" />{progress}</p>}
     {error && <p className="remote-voc-error" role="alert">{error}</p>}
+    {/* A phone shows no title tooltip, so say why 「워크룸으로 VOC 처리」 is off where it can be read. */}
+    {!canUseWorkroom && <p className="remote-voc-hint" data-testid="remote-voc-workroom-reason">워크룸으로 처리하려면 Mac에 연결되어 있어야 합니다. 지금은 「보내기」로 남겨 두면 됩니다.</p>}
     <footer>
       <button type="button" data-testid="remote-voc-send" disabled={!!busy} onClick={() => void submit('send')}>
         {busy === 'send' ? <Loader2 className="remote-spin" aria-hidden="true" /> : <Send aria-hidden="true" />}보내기</button>

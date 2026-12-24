@@ -47,12 +47,13 @@ test('a launch list puts the two variants next to Hermes, and every id resolves 
   expect(parseHermesVariant('claude')).toBe('claude');
 });
 
-test('the phone keeps one Hermes item: the Workroom picker only grows variants on this Mac', () => {
-  // The host-only start option cannot ride a wire request, so a relay/LAN surface must not offer it at all.
+test('the phone offers variants only from its own Mac\'s answer (wr-start-choice, 2026-12-01)', () => {
+  // Before 2026-12-01 the phone kept one Hermes item. Now its list grows only after its Mac answered `launch-choices`
+  // (tests/remote-launch-choices.test.ts); without an answer it is still the four AIs, and the local view stays local.
   const panel = readFileSync(new URL('../src/AiTerminalPanel.tsx', import.meta.url), 'utf8');
-  expect(panel).toContain('(remote?[...AI_TERMINAL_AGENTS]:[...WORKROOM_LAUNCH_CHOICES])');
+  expect(panel).toContain('remote?remoteLaunchChoiceItems(remoteChoicesHere?remoteLaunchChoices:null)');
   expect(panel).toContain('useHermesVariants(remote?null:sessions.length,!remote)');
-  expect(panel).toContain("const launchVariant=!remote&&agent==='hermes'?hermesVariant:null;");
+  expect(panel).toContain("const launchVariant=!remote?(agent==='hermes'?hermesVariant:null):remoteChoicesHere?remoteLaunchVariant(agent,hermesVariant,remoteLaunchChoices):null;");
 });
 
 test('a session is read back as its variant from the model it was launched with', () => {
@@ -139,8 +140,12 @@ test('the start option is this Mac\'s only: it is split off before the shared DT
   expect(() => splitHermesVariantStart({...start, agent: 'codex', hermesVariant: 'codex'})).toThrow(/Hermes 워크룸을 새로 시작/);
   expect(() => splitHermesVariantStart({operation: 'write', sessionId: 's', data: 'x', hermesVariant: 'codex'})).toThrow(/Hermes 워크룸을 새로 시작/);
   expect(() => splitHermesVariantStart({...start, resumeFrom: 'session-abc-1', hermesVariant: 'claude'})).toThrow(/다시 시작/);
-  // The shared request DTO never learns the key: a remote request carrying it is rejected whole (phone normalizer).
-  expect(() => normalizeAiTerminalRequest({...start, hermesVariant: 'codex'})).toThrow();
+  // Since wr-start-choice (2026-12-01) the shared DTO knows the enum on a new Hermes start only (a phone sends it after
+  // `launch-choices`; the service takes it from a remote authority only) — never a free string, another AI or a restart.
+  expect(normalizeAiTerminalRequest({...start, hermesVariant: 'codex'}).hermesVariant).toBe('codex');
+  expect(() => normalizeAiTerminalRequest({...start, hermesVariant: 'gpt-6.1-sol'})).toThrow();
+  expect(() => normalizeAiTerminalRequest({...start, agent: 'codex', hermesVariant: 'codex'})).toThrow();
+  expect(() => normalizeAiTerminalRequest({...start, resumeFrom: 'session-abc-1', hermesVariant: 'codex'})).toThrow();
   expect(normalizeAiTerminalRequest(start)).toMatchObject({operation: 'start', agent: 'hermes'});
   expect(Object.keys(normalizeAiTerminalRequest(start))).not.toContain('hermesVariant');
 });
@@ -155,4 +160,17 @@ test('a view from the host is normalized, and a broken one still offers both ite
   expect(broken.items.map(item => item.variant)).toEqual(['claude', 'codex']);
   expect(broken.items.every(item => item.available)).toBe(true);
   expect(broken).toMatchObject({sessions: [], checked: false});
+});
+
+test('the plain Hermes sessions the host names stay session IDs only, at most 64, and an older host names none', () => {
+  const view = normalizeHermesVariantView({checked: true, sessions: [{sessionId: 'session-variant-1', variant: 'claude'}],
+    plainSessions: ['session-plain-1', '', 7, null, {sessionId: 'session-plain-9'}, 'session-plain-1', 'session-variant-1', 'x'.repeat(161), 'session-plain-2']});
+  // A session the host also names a variant is not taken for plain: the two lists never share a session.
+  expect(view.plainSessions).toEqual(['session-plain-1', 'session-plain-2']);
+  expect(normalizeHermesVariantView({plainSessions: Array.from({length: 100}, (_, i) => `session-plain-${i}`)}).plainSessions).toHaveLength(64);
+  // An older host sends no list and a broken one something else: nothing is named plain, so a plain press starts anew.
+  for (const plainSessions of [undefined, 'session-plain-1', {0: 'session-plain-1'}, 7]) expect(normalizeHermesVariantView({checked: true, plainSessions}).plainSessions).toEqual([]);
+  // A surface that asks nothing (a phone over the relay or LAN) names no session either way.
+  const client = readFileSync(new URL('../src/hermesVariantsClient.ts', import.meta.url), 'utf8');
+  expect(client).toContain('{items: [], sessions: [], plainSessions: [], checked: false}');
 });

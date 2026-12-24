@@ -185,7 +185,8 @@ describe('배선', () => {
   });
 
   test('가이드 모드와 배타적이다 — 둘 다 전체 화면 오버레이다', () => {
-    expect(appSource).toContain('setVocMode(v => !v); setGuideMode(false);');
+    const toggle = appSource.slice(appSource.indexOf('data-testid="voc-toggle"'));
+    expect(toggle.slice(0, toggle.indexOf('</button>'))).toMatch(/setVocMode\(\w+ => !\w+\);\s*setGuideMode\(false\);/);
   });
 
   test('대상 선택 규칙을 가이드 모드와 공유한다', () => {

@@ -220,16 +220,20 @@ export async function verifyPromptGuideUi(browser, targetUrl, check) {
         check(`Local: 가이드 ${zoom * 100}% 기본 창에서 대화상자·입력·버튼 가로 넘침 없음`, dialog.okay, JSON.stringify(dialog));
         await page.getByTestId('prompt-guide-close').click();
         await page.locator(`[data-testid="sidebar-project-row"][data-project-id="${PROJECT_ID}"]`).getByText(PROJECT_NAME, { exact: true }).click();
+        // The project code sits in the folded 프로젝트 정보 row (2026-11-06).
+        const projectInfo = page.getByTestId('detail-project-info');
+        if (!await projectInfo.evaluate(element => element.open)) await projectInfo.getByTestId('detail-project-info-toggle').click();
         await page.getByTestId('meta-copy-project-name-code').click();
         check(`Local: 프로젝트명+해시 ${zoom * 100}% 버튼은 한 줄로 복사`,
           (await test.clipboard()).at(-1) === `#${PROJECT_NAME} [로컬프로젝트해시: ABC12345]`);
-        // 「도구 및 설정 → 도구·연결」: 기본 규격 명령 두 개가 같은 test id로 남고, 올리면 본문 미리보기가 뜬다.
+        // 「도구 및 설정 → AI 대화·도구」: 기본 규격 명령 두 개가 같은 test id로 남고, 올리면 본문 미리보기가 뜬다.
         await page.locator('details.workspace-tools > summary', { hasText: '도구 및 설정' }).click();
+        await page.getByTestId('workspace-tools-collaboration').locator(':scope > summary').click();
         const vocCommand = page.getByTestId('voc-workflow-prompt-copy');
         await vocCommand.waitFor({ state: 'visible' });
         await vocCommand.hover();
         await page.getByTestId('prompt-preview').waitFor({ state: 'visible' });
-        check(`Local: ${zoom * 100}% 도구·연결의 기본 규격 명령 두 개 유지 + 마우스 오버 미리보기`,
+        check(`Local: ${zoom * 100}% AI 대화·도구의 기본 규격 명령 두 개 유지 + 마우스 오버 미리보기`,
           await page.getByTestId('git-sync-workflow-prompt-copy').isVisible()
           && /미처리 VOC/.test(await page.getByTestId('prompt-preview-body').textContent()));
         await page.mouse.move(2, 2);

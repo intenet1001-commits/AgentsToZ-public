@@ -47,10 +47,19 @@ private Keychain에 저장한다. 후보 키가 사라졌는데 기록이 남아
 요구하지 않는다. Main 프로세스 세대가 끝나면 활성 lease를 끝낸다.
 
 벽시계와 uptime 양쪽의 만료를 검사하고, uptime 역행·사람이 제어 중인 상태를 거절한다.
-Control의 중단 및 기존 standing-off는 공통 인증도 끈다. 로컬 off는 마지막 설치 revision까지
-영속적으로 막으므로 같은 정책의 새 lease가 자동으로 되살리지 못한다. 재등록·다시 허용은
-관리자가 새 revision에 승인한 정책이 필요하다. 저장 실패 때는 즉시 RAM 권한을 끝내고 후보 개인 키
-삭제를 시도하며, 실패를 `community-disable-unconfirmed`로 보고한다. 이를 저장 완료로 표시하지 않는다.
+공통 인증을 끄는 사람의 동작은 Control 설정·메뉴의 **「커뮤니티 연결 끄기…」 하나뿐이다**(확인 대화상자를 거친다).
+컴퓨터 유즈 「중단」·「모두 중단」·상시 허용 끄기(`scope-standing-off`)는 **컴퓨터 제어만** 멈추고 커뮤니티 등록은
+그대로 둔다(2026-11-06). 예전에는 「중단」이 조용히 로컬 off를 남겨, 사람이 모르는 사이 대화·작업·팀 요청까지
+관리 기기 승인 없이는 되살릴 수 없게 됐다. 다른 Mac에서 이 Mac 화면을 조작하는 일(CommunityReceive)은 여전히
+상시 허용 키를 매번 다시 읽어 확인하므로 「중단」 뒤에는 계속 거절된다.
+
+로컬 off는 마지막 설치 revision까지 영속적으로 막으므로 같은 정책의 새 lease가 자동으로 되살리지 못한다.
+다시 켜려면 Viewer에서 다시 요청하고 관리자가 새 revision에 승인한 정책이 필요하다. 「끄기」는 상태 막대
+에이전트가 아닌 설정 창 Control 실행에서 눌러도 된다 — XPC를 받는 실행은 요청마다 저장된 기록을 다시 읽어,
+**같은 등록**(profile·device·공개 키·agentDevice)의 더 높은 off 울타리를 받아들인다(`adoptOffFence`). 울타리는
+올라가기만 하고, 다른 등록의 기록·더 오래된 기록·읽지 못한 저장소는 울타리를 낮추지 못한다. 저장 실패 때는
+즉시 RAM 권한을 끝내고 후보 개인 키 삭제를 시도하며, 실패를 `community-disable-unconfirmed`로 보고한다.
+이를 저장 완료로 표시하지 않는다.
 
 ## 검증과 적용 범위
 
@@ -84,6 +93,15 @@ UUID 요청 ID에 결속된 단일 pending이며, Main 응답만으로 권한이
 누른 경우에만 Control의 LAContext가 실행되고, 성공 후 현재 Main 세대·issuer revision·binding·wall clock과
 uptime 60초 기한·CAS를 재검사해 직접 커밋한다. 승인 API나 JS 승인 boolean은 없다. Main 종료·취소·만료의
 늦은 인증은 폐기한다. 재시작 뒤 미완료 review는 unknown이며 자동 재요청하지 않는다. 실제 연결에는 재인증하지 않는다.
+
+**다시 등록(2026-11-14, 수신 프로토콜 2).** 정책은 binding(프로필·커뮤니티·enrollment·기기·Control 키·키 epoch의 해시)에
+묶인다. 이 Mac이 다시 등록되면 저장된 정책은 다른 binding을 가리켜 아무것도 허용하지 않고, 정책이 있으므로 bootstrap은 다시
+돌지 않는다. `community-receive-status` 요청이 `receiveProtocolVersion: 2`를 실으면 응답에 `rebindable`
+(커뮤니티 설정됨·현재 임대 있음·정책 있음·binding 다름)이 한 키 더 붙고 `receiveProtocolVersion`은 2다. 필드가 없는 요청에는
+기존 v1 모양을 그대로 답한다 — 옛 Main의 읽기는 정확한 키 집합과 버전 1만 받는다. 옛 Control은 그 필드를 `invalid-request`
+(notDispatched)로 거절하고, 새 Main은 같은 읽기를 v1 모양으로 다시 묻는다(읽기라서만 허용되는 재요청). `rebindable`이면 Main은
+기존 review를 보낼 수 있고, Control의 같은 LAContext 승인(새 등록을 켠다는 문구)이 성공해야 `changing`이 새 binding으로
+커밋한다. binding이 바뀌면 허용은 상속하지 않고 막은 기기·끊은 연결은 모두 상속한다. 자동으로 켜는 경로는 없다.
 
 수신 peer는 감사된 Main이 구성한 `rcu_<실제 portal UUID>_<인증된 instance32hex>_<nonce UUID>`에
 결속한다. 매 Native 원격 요청과 실제 action guard에서 현재 policy와 standing을 다시 검사한다. 일반 caller

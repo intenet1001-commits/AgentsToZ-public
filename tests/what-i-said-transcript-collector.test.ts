@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { claudeProjectSlug } from "../src/sessionTranscript";
 import { runWhatISaidExplicitBackfill } from "../src/whatISaidExplicitBackfill";
 import {
+  antigravityHistoryExcerpt,
   collectWhatISaidTranscripts,
   exactWhatISaidWorktreeRoots,
   whatISaidCollectionScope,
@@ -88,6 +89,21 @@ function writeCodex(base: string, file: string, cwd: string, records: unknown[])
 }
 
 describe("What-I-said transcript collector", () => {
+  test('a Codex subagent rollout in the project is excluded from collection', () => {
+    const input=setup();
+    enableWhatISaidCapture({...input,now:"2026-08-30T11:50:00Z"});
+    const event={type:"event_msg",timestamp:"2026-08-30T12:00:00Z",payload:{type:"user_message",message:"Internal delegated task"}};
+    const path=writeCodex(input.codexSessionsDir,"subagent.jsonl",input.projectRoot,[event]);
+    writeFileSync(path, [
+      line({type:"session_meta",payload:{cwd:input.projectRoot,source:{subagent:{thread_spawn:{}}}}}),
+      line(event),
+    ].join("\n")+"\n");
+    utimesSync(path,new Date("2026-08-30T12:05:00Z"),new Date("2026-08-30T12:05:00Z"));
+    const result=collectWhatISaidTranscripts({...input,now:"2026-08-30T12:10:00Z"});
+    expect(result.stored).toBe(0);
+    expect(result.unreadable).toBe(0);
+  });
+
   test('captures completed Codex UserMessage items once, withholding malformed items and excluding injected context', () => {
     const input = setup();
     enableWhatISaidCapture({ ...input, retention: 'forever', now: '2026-08-30T10:00:00Z' });
@@ -1158,3 +1174,107 @@ describe("What-I-said transcript collector", () => {
 function advanceForFixture(input: ReturnType<typeof setup>, scannedThrough: string): void {
   advanceWhatISaidScan({ ...input, scannedThrough });
 }
+
+/**
+ * 2026-11-06 (user: 「안티그래비티 없는것도 추가해야겠네」): agy keeps one prompt history for every folder,
+ * `{display, timestamp (ms), workspace}` per line. Ownership is the line's own workspace, as a Claude row's cwd is.
+ */
+describe("Antigravity (agy) prompt history", () => {
+  function writeAgyHistory(parent: string, records: unknown[]): string {
+    const path = join(parent, "agy-history.jsonl");
+    writeFileSync(path, `${records.map(record => typeof record === "string" ? record : line(record)).join("\n")}\n`);
+    const fresh = new Date("2026-08-30T12:05:00Z");
+    utimesSync(path, fresh, fresh);
+    return path;
+  }
+  const at = (iso: string) => Date.parse(iso);
+
+  test("captures only this project's typed prompts after consent, once", () => {
+    const input = setup();
+    enableWhatISaidCapture({ ...input, retention: "forever", now: "2026-08-30T10:00:00Z" });
+    const historyFile = writeAgyHistory(join(input.appDataDir, ".."), [
+      { display: "동의 전에 한 말", timestamp: at("2026-08-30T09:00:00Z"), workspace: input.projectRoot },
+      { display: "안티그래비티에서 한 요청", timestamp: at("2026-08-30T12:00:00Z"), workspace: input.projectRoot },
+      { display: "하위 폴더에서 한 요청", timestamp: at("2026-08-30T12:00:30Z"), workspace: join(input.projectRoot, "src") },
+      { display: "다른 저장소의 비공개 말", timestamp: at("2026-08-30T12:01:00Z"), workspace: input.unrelatedRoot },
+      { display: "폴더를 모르는 말", timestamp: at("2026-08-30T12:01:30Z") },
+      { display: "/model", timestamp: at("2026-08-30T12:02:00Z"), workspace: input.projectRoot },
+      { display: "", timestamp: at("2026-08-30T12:02:30Z"), workspace: input.projectRoot },
+    ]);
+    const collect = () => collectWhatISaidTranscripts({
+      ...input, worktreeRoots: [input.projectRoot], now: "2026-08-30T12:20:00Z",
+      includeAntigravity: true, antigravityHistoryFile: historyFile,
+    });
+    expect(collect()).toMatchObject({ stored: 2, ownershipRejected: 2, withheld: 1, unreadable: 0 });
+    expect(collect()).toMatchObject({ stored: 0, duplicates: 0, withheld: 0 });
+    const entries = listWhatISaidEntries({ ...input, now: "2026-08-30T12:21:00Z" }).items;
+    expect(entries.map(item => [item.agent, item.text, item.recordedAt])).toEqual([
+      ["antigravity", "안티그래비티에서 한 요청", "2026-08-30T12:00:00.000Z"],
+      ["antigravity", "하위 폴더에서 한 요청", "2026-08-30T12:00:30.000Z"],
+    ]);
+  });
+
+  test("stays off unless the host includes it, and then picks up what was already written", () => {
+    const input = setup();
+    enableWhatISaidCapture({ ...input, retention: "forever", now: "2026-08-30T10:00:00Z" });
+    const historyFile = writeAgyHistory(join(input.appDataDir, ".."), [
+      { display: "기다린 요청", timestamp: at("2026-08-30T12:00:00Z"), workspace: input.projectRoot },
+    ]);
+    const off = collectWhatISaidTranscripts({ ...input, worktreeRoots: [input.projectRoot], now: "2026-08-30T12:20:00Z", antigravityHistoryFile: historyFile });
+    expect(off).toMatchObject({ stored: 0, unreadable: 0 });
+    // Off never moved the history cursor, so turning it on later still finds the prompt (the regular pass reads from
+    // the consent instant, so a scan that advanced in between does not hide it either).
+    const on = collectWhatISaidTranscripts({ ...input, worktreeRoots: [input.projectRoot], now: "2026-08-30T12:30:00Z", includeAntigravity: true, antigravityHistoryFile: historyFile });
+    expect(on).toMatchObject({ stored: 1, unreadable: 0 });
+  });
+
+  test("a missing history file is not a failure", () => {
+    const input = setup();
+    enableWhatISaidCapture({ ...input, retention: "forever", now: "2026-08-30T10:00:00Z" });
+    const result = collectWhatISaidTranscripts({
+      ...input, worktreeRoots: [input.projectRoot], now: "2026-08-30T12:20:00Z",
+      includeAntigravity: true, antigravityHistoryFile: join(input.appDataDir, "no-such-history.jsonl"),
+    });
+    expect(result).toMatchObject({ stored: 0, unreadable: 0, pendingFiles: 0, scanAdvanced: true });
+  });
+
+  test("an explicit backfill brings in this project's earlier agy prompts, and a scope with agy differs", () => {
+    const input = setup();
+    enableWhatISaidCapture({ ...input, retention: "forever", now: "2026-08-30T10:00:00Z" });
+    const historyFile = writeAgyHistory(join(input.appDataDir, ".."), [
+      { display: "동의 전에 한 말", timestamp: at("2026-08-30T09:00:00Z"), workspace: input.projectRoot },
+      { display: "다른 저장소의 말", timestamp: at("2026-08-30T09:10:00Z"), workspace: input.unrelatedRoot },
+    ]);
+    const options = { includeAntigravity: true, antigravityHistoryFile: historyFile };
+    expect(collectWhatISaidTranscripts({ ...input, ...options, worktreeRoots: [input.projectRoot], now: "2026-08-30T12:20:00Z" }))
+      .toMatchObject({ stored: 0, skippedBeforeEnabled: 0 });
+    expect(collectWhatISaidTranscripts({ ...input, ...options, worktreeRoots: [input.projectRoot], now: "2026-08-30T12:21:00Z", backfill: true }))
+      .toMatchObject({ stored: 1, ownershipRejected: 1, unreadable: 0 });
+    expect(listWhatISaidEntries({ ...input, now: "2026-08-30T12:22:00Z" }).items.map(item => [item.agent, item.text]))
+      .toEqual([["antigravity", "동의 전에 한 말"]]);
+    const scope = (extra: object) => whatISaidCollectionScope({ ...input, worktreeRoots: [input.projectRoot], ...extra });
+    expect(scope(options)).not.toBe(scope({}));
+    expect(scope({ includeAntigravity: false, antigravityHistoryFile: historyFile })).toBe(scope({}));
+  });
+
+  test("line reader: ownership first, then the prompt", () => {
+    const input = setup();
+    const app = join(input.projectRoot, "app");
+    mkdirSync(app);
+    mkdirSync(`${app}-other`);
+    const roots = [app];
+    const since = "2026-08-30T10:00:00.000Z";
+    const ok = { display: "고쳐 줘", timestamp: at("2026-08-30T11:00:00Z"), workspace: app };
+    expect(antigravityHistoryExcerpt(ok, since, roots)).toEqual({ kind: "owned", excerpt: { role: "user", recordedAt: "2026-08-30T11:00:00.000Z", text: "고쳐 줘" } });
+    expect(antigravityHistoryExcerpt({ ...ok, workspace: `${app}-other` }, since, roots)).toEqual({ kind: "foreign" });
+    expect(antigravityHistoryExcerpt({ ...ok, workspace: "main/app" }, since, roots)).toEqual({ kind: "foreign" });
+    expect(antigravityHistoryExcerpt({ ...ok, workspace: 7 }, since, roots)).toEqual({ kind: "foreign" });
+    // A foreign line is never inspected further, so its malformed body cannot even leave a receipt.
+    expect(antigravityHistoryExcerpt({ display: 7, workspace: input.unrelatedRoot }, since, roots)).toEqual({ kind: "foreign" });
+    expect(antigravityHistoryExcerpt({ ...ok, display: "   " }, since, roots)).toEqual({ kind: "malformed" });
+    expect(antigravityHistoryExcerpt({ ...ok, timestamp: "2026-08-30" }, since, roots)).toEqual({ kind: "malformed" });
+    expect(antigravityHistoryExcerpt({ ...ok, display: "/model gemini" }, since, roots)).toMatchObject({ kind: "owned", excerpt: { text: "/model gemini" } });
+    expect(antigravityHistoryExcerpt({ ...ok, display: "/help" }, since, roots)).toEqual({ kind: "owned", excerpt: null });
+    expect(antigravityHistoryExcerpt({ ...ok, timestamp: at("2026-08-30T09:59:59Z") }, since, roots)).toEqual({ kind: "owned", excerpt: null });
+  });
+});

@@ -39,6 +39,17 @@ export function whatISaidPromptFingerprint(text: string): string {
     .digest('hex');
 }
 
+/**
+ * Prompts AgentsToZ writes itself (helper sessions, team members, duty, thread resume, error reports) open with a fixed
+ * 「[AgentsToZ …]」 mark. They reach the agent as an ordinary user message, so without this they were listed as
+ * 「직접 입력」 on the phone's 내가 한 말 (2026-12-12 device check: the effort helper's launch prompt). The mark is the
+ * evidence; the label only decides 아젠투지 전달 vs 직접 입력 and grants nothing.
+ */
+const AGENTSTOZ_MACHINE_PROMPT = /^\[AgentsToZ (?:에포트 도우미|오류 보고|업무 스레드 이어가기|AI 대직 · [^\]\n]{1,120}|팀 작전 · [^\]\n]{1,120})\]/u;
+export function isAgentsToZMachinePrompt(text: string): boolean {
+  return AGENTSTOZ_MACHINE_PROMPT.test(text.trimStart());
+}
+
 function validIso(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value));
 }
@@ -118,6 +129,7 @@ export class WhatISaidPromptOriginRegistry {
   }
 
   classify(prompt: string, recordedAt: string, delivery: WhatISaidPromptDelivery = 'unknown'): WhatISaidPromptOrigin {
+    if (isAgentsToZMachinePrompt(prompt)) return 'agentstoz';
     this.#load();
     if (!this.#ready || !this.#evidenceAvailableSince || !validIso(recordedAt)) return 'unknown';
     if (delivery === 'automated') return 'unknown';

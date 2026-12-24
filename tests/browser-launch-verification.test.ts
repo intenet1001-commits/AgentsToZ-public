@@ -4,6 +4,7 @@ import {
   browserLaunchDeadlineMs,
   classifyBrowserLaunch,
 } from '../src/browserLaunchVerification';
+import { buildPreferredBrowserLaunch } from '../src/browserProfilesServer';
 
 describe('browser launch verification', () => {
   test('a clean exit is the only unconditional success for a launcher helper', () => {
@@ -57,4 +58,20 @@ describe('open-in-chrome contract', () => {
   test('the phone receives the launch reason rather than the generic refusal', () => {
     expect(apiSource).toContain("code === 'BROWSER_LAUNCH_FAILED' || code === 'BROWSER_LAUNCH_NOT_VERIFIED'");
   });
+});
+
+test('opening a preferred browser on macOS uses the bounded launch verdict and the exact Ego Lite bundle', () => {
+  const address = 'http://127.0.0.1:5173/?next=%ED%95%9C%EA%B8%80#preview';
+  expect(buildPreferredBrowserLaunch({platform:'darwin',browser:'ego-lite',url:address})).toEqual({
+    command:'/usr/bin/open', args:['-b','com.citrolabs.ego.lite',address],
+  });
+  const source = readFileSync(new URL('../api-server.ts', import.meta.url), 'utf8');
+  const endpoint = source.slice(source.indexOf('"/api/open-browser"'), source.indexOf('"/api/open-in-chrome"'));
+  expect(endpoint).toContain("await launchBrowserVerified([launch.command, ...launch.args], 'helper')");
+  expect(endpoint).toContain('code: verdict.code, error: verdict.error');
+  expect(endpoint).not.toContain('await child.exited');
+  // Ego Lite is the default on a Mac that may not have it. Only a definite refusal goes on to the system browser: after an
+  // unverified open the address may still appear, and a second browser would open it twice.
+  expect(endpoint).toContain("verdict.code === 'BROWSER_LAUNCH_FAILED' && browser === 'ego-lite' && fallbackToSystem === true");
+  expect(endpoint.match(/launchBrowserVerified\(/g)?.length).toBe(2);
 });

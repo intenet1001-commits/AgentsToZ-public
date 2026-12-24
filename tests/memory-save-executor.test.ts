@@ -14,6 +14,7 @@ import {executeAutomaticMemorySave,type MemorySaveExecution} from '../src/memory
 import {acquireWorkspaceDirectoryLease,type WorkspaceLease} from '../src/workspaceLease';
 import {saveDigest} from '../src/memorySaveContract';
 const roots:string[]=[],leases:WorkspaceLease[]=[];
+const fixtureFreeBytes=4n*1024n**3n;
 afterEach(()=>{for(const lease of leases.splice(0))lease.release();for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});});
 async function fixture(){
  const base=realpathSync(mkdtempSync(join(tmpdir(),'memory-executor-')));roots.push(base);
@@ -38,7 +39,7 @@ async function fixture(){
  expect(reader.sources).toHaveLength(1);saves.observeBatch(reader.sources);
  const c:MemorySaveExecution={root,appDataRoot:app,workspaceLease,stagingLease,saves,sessions,sources:[{source:reader.sources[0]!,binding,path,transcriptRoot}],
   provider:{agent:'claude',bindingDigest,ready:async()=>true,propose:async()=>{throw new Error('missing fixture proposal');}},readKey:async()=>randomBytes(32),
-  validateRegistration:async()=>({memoryId,canonicalRoot:root}),preflight:async()=>{}};
+  validateRegistration:async()=>({memoryId,canonicalRoot:root}),preflight:async()=>{},probeFreeDiskBytes:async()=>fixtureFreeBytes};
  let calls=0,input:Buffer|undefined,originalInput='';
  c.provider.propose=async b=>{calls++;input=b;originalInput=b.toString();
   const prepared=prepareProjectMemoryUpdate({folderPath:root},{text:'',stats:{excerpts:0,claudeConsidered:0,claudeMatched:0,claudeUnreadable:0,claudeOwnershipRejected:0,codexConsidered:0,codexMatched:0,codexUnreadable:0,codexOwnedUnreadable:0}});
@@ -64,6 +65,26 @@ test('completed JSONL passes through encrypted prompt and one proposal into docu
  for(const name of readdirSync(join(f.c.appDataRoot,'memory-save-inputs')))expect(readFileSync(join(f.c.appDataRoot,'memory-save-inputs',name),'utf8')).not.toContain('Prefer verified project evidence.');
  await expect(executeAutomaticMemorySave(f.c)).rejects.toThrow();expect(f.calls()).toBe(1);
 },20_000);
+
+test('insufficient space is checked before opening an automatic save or running the provider',async()=>{
+ const f=await fixture();
+ f.c.probeFreeDiskBytes=async()=>0n;
+ await expect(executeAutomaticMemorySave(f.c)).rejects.toThrow('Memory disk admission: free-space-low');
+ expect(f.calls()).toBe(0);
+ expect(f.c.saves.openJob(f.memoryId)).toBeNull();
+ expect(readMemoryDocument(f.root,join(f.root,'.agent-memory/CORE.md'))).toBe(f.before);
+});
+
+test('a drop in free space after input staging stops before creating the provider attempt',async()=>{
+ const f=await fixture();let probes=0;
+ f.c.probeFreeDiskBytes=async()=>++probes===1?fixtureFreeBytes:0n;
+ await expect(executeAutomaticMemorySave(f.c)).rejects.toThrow('Memory disk admission: free-space-low');
+ expect(probes).toBe(2);
+ expect(f.calls()).toBe(0);
+ const db=new Database(f.c.saves.path,{readonly:true});try{
+  expect(db.query('SELECT count(*) AS n FROM save_auto_attempts').get()).toEqual({n:0});
+ }finally{db.close();}
+});
 
 test('provider failure is permanently fenced and is never retried automatically',async()=>{
  const f=await fixture();let calls=0;f.c.provider.propose=async()=>{calls++;throw new Error('provider disconnected');};

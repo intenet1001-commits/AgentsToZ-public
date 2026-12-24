@@ -8,7 +8,7 @@ import Security
 /// The floating session bar (docs/design/mac-to-mac-2026-11-01/DESIGN.md 「부록 A」): while a device or another Mac
 /// watches or controls this Mac, a bar like the Control bar says who, whether it only watches or controls, for how
 /// long and until when, when this Mac's own input has paused remote input, and the end-session key; and gives the
-/// person 「끊기」, 「보기만」, 「직접 하기」 and 「다시 넘기기」. It shows for any session and finds the device's kind in the
+/// person 「끊기」, 「보기만」, 「원격 입력 멈추기」 and 「다시 넘기기」. It shows for any session and finds the device's kind in the
 /// session's peer class and registered model. Phone and Mac sessions both take their hold from the service's
 /// `ScreenMacHold` (DESIGN 부록 A).
 ///
@@ -68,7 +68,8 @@ final class ScreenSessionBar: NSObject, NSWindowDelegate {
         let state = ScreenSessionBarState(
             kind: session.peerClass == .controller ? .mac : ScreenDeviceKind(model: session.deviceModel), name: session.deviceName, access: access,
             elapsed: Date().timeIntervalSince(session.since),
-            limit: service.sessionDeadline.map { ScreenSessionLimit(deadline: $0, now: .now) }, hotKey: EndSessionHotKey.label)
+            limit: service.sessionDeadline.map { ScreenSessionLimit(deadline: $0, now: .now) }, hotKey: EndSessionHotKey.label,
+            receivedFiles: service.receivedFiles.count)
         if let current = notice, current.until <= Date() { notice = nil }
         view.show(ScreenSessionBarText.present(state, notice: notice?.notice))
         // `isFloatingPanel` resets the level, and other apps' panels at the same level ordered later cover it: both are
@@ -135,12 +136,24 @@ final class ScreenSessionBar: NSObject, NSWindowDelegate {
 
     @objc private func pressed(_ sender: ScreenSessionBarView.PillButton) {
         guard let action = sender.barAction else { return }
+        let eventMarker = NSApp.currentEvent?.cgEvent?.getIntegerValueField(.eventSourceUserData)
+        guard action.acceptsScreenInjectedPress(eventMarker == LocalInputMonitor.injectedEventMarker) else {
+            Self.log.notice("session bar: take-over ignored from remote Screen input")
+            // The other side sees this bar in the picture. Tell them where remote control happens.
+            notice = (.takeOverFromRemote, Date().addingTimeInterval(4))
+            update()
+            return
+        }
         // One line per press, so a report that the bar did nothing can be told apart from a click that never reached it.
         Self.log.notice("session bar: \(action.rawValue, privacy: .public) pressed")
         switch action {
         case .end: service.disconnect()
         case .viewOnly: service.lowerSessionToView()
         case .takeOver: service.pauseRemoteInput()
+        case .files:
+            // Only the files this session saved, selected in their folder; nothing opens or runs.
+            let saved = service.receivedFiles.filter { FileManager.default.fileExists(atPath: $0.path) }
+            if !saved.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(saved) }
         case .handBack:
             let refusal = Self.handBackRefusal(NSApp.currentEvent, bar: panel, pill: sender)
             Task { [weak self] in

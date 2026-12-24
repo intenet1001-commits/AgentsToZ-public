@@ -46,10 +46,16 @@ describe('remote control mobile page reconnection', () => {
     expect(REMOTE_CONTROL_MOBILE_JS).toMatch(/reconnectAttempts\s*=\s*0/);
   });
 
-  test('preserves the session token across a closed tab, not just a dropped socket', () => {
-    // 탭이 닫혀도 남아야 한다 — 호스트가 30일짜리 세션을 복구해도 폰이 자기 토큰을 잊으면
+  test('preserves the pairing across a closed tab, not just a dropped socket', () => {
+    // 탭이 닫혀도 남아야 한다 — 호스트가 30일짜리 세션을 복구해도 폰이 자기 몫을 잊으면
     // 아침에 QR을 다시 스캔해야 한다. iOS는 백그라운드 탭을 스스로 버리기도 한다.
-    expect(REMOTE_CONTROL_MOBILE_JS).toContain('localStorage.setItem(SESSION_STORAGE_KEY');
+    // 남는 것은 Mac 신원에 묶인 페어링 기록이다(HOST_BINDING_STORAGE_KEY). 세션 토큰 자체는 더 이상 쓰지 않는다 —
+    // 예전 페이지가 남긴 것을 한 번 읽어 올리고 지울 뿐이다(docs/claude/remote-lan.md).
+    expect(REMOTE_CONTROL_MOBILE_JS).toContain('localStorage.setItem(HOST_BINDING_STORAGE_KEY');
+    expect(REMOTE_CONTROL_MOBILE_JS).toContain('localStorage.getItem(HOST_BINDING_STORAGE_KEY)');
+    expect(REMOTE_CONTROL_MOBILE_JS).toContain('localStorage.removeItem(HOST_BINDING_STORAGE_KEY)');
+    expect(REMOTE_CONTROL_MOBILE_JS).toContain('sessionStorage.removeItem(HOST_BINDING_STORAGE_KEY)');
+    expect(REMOTE_CONTROL_MOBILE_JS).not.toContain('setItem(SESSION_STORAGE_KEY');
     expect(REMOTE_CONTROL_MOBILE_JS).toContain('localStorage.getItem(SESSION_STORAGE_KEY)');
     // 해제는 두 저장소 모두에서 이뤄져야 한다. 한쪽만 지우면 지운 토큰이 되살아난다.
     expect(REMOTE_CONTROL_MOBILE_JS).toContain('localStorage.removeItem(SESSION_STORAGE_KEY)');

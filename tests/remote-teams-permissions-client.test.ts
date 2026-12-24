@@ -39,6 +39,18 @@ describe('remote Teams local permissions client',()=>{
       {...state,projects:[{...state.projects[0],name:'가'.repeat(81)}]},
     ])expect(()=>parseRemoteTeamsPermissions(value)).toThrow(RemoteTeamsPermissionsError);
   });
+  test('a newer Main says whether the consent is missing or unreadable and how many allowances are stored',()=>{
+    for(const consent of ['active','missing','unknown'] as const){
+      const value={...state,configured:consent==='active',consent,storedAllowed:2};
+      expect(parseRemoteTeamsPermissions(value)).toEqual(value);
+    }
+    for(const value of [
+      {...state,consent:'maybe',storedAllowed:0},{...state,consent:'active',storedAllowed:-1},{...state,consent:'active',storedAllowed:1.5},
+      {...state,consent:'active'},{...state,storedAllowed:0},
+      // The two must agree: an active consent is a configured one, and nothing else is.
+      {...state,configured:false,consent:'active',storedAllowed:0},{...state,configured:true,consent:'missing',storedAllowed:0},
+    ])expect(()=>parseRemoteTeamsPermissions(value)).toThrow(RemoteTeamsPermissionsError);
+  });
   test('CAS and consent refusals never replay the selection',async()=>{
     for(const code of ['REMOTE_TEAMS_REVISION_CONFLICT','REMOTE_TEAMS_PROJECT_CHANGED','REMOTE_TEAMS_CONSENT_REQUIRED']){
       let calls=0;const request=createRemoteTeamsPermissionsRequester({native:()=>true,invoke:async()=>{calls++;return {status:409,body:{code,error:'private server detail'}};}});

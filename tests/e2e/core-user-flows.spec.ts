@@ -170,6 +170,8 @@ async function testDeploymentAndLocalhost(context: BrowserContext) {
     await page.waitForFunction(() => !(document.querySelector('[data-testid="detail-browser-localhost"]') as HTMLButtonElement | null)?.disabled);
     assert(await noPortBrowser.isEnabled(), '빈 포트 자동 설정 직후 로컬 미리보기 활성');
 
+    await page.locator('.workspace-sidebar-footer > .workspace-tools > summary').click();
+    await page.getByTestId('workspace-tools-data').locator(':scope > summary').click();
     const deploy = page.locator('[data-testid="deployment-open-selected"]');
     await deploy.waitFor({ state: 'visible' });
     await page.waitForFunction(() => !(document.querySelector('[data-testid="deployment-open-selected"]') as HTMLButtonElement | null)?.disabled);
@@ -188,6 +190,8 @@ async function testVocFastDrag(context: BrowserContext) {
   for (const zoom of [0.8, 1.25, 2]) {
     const page = await openApp(context, zoom);
     try {
+      await page.locator('.workspace-sidebar-footer > .workspace-tools > summary').click();
+      await page.getByTestId('workspace-tools-support').locator(':scope > summary').click();
       await page.locator('[data-testid="voc-toggle"]').click();
       await page.locator('[data-testid="voc-banner"]').waitFor({ state: 'visible' });
 

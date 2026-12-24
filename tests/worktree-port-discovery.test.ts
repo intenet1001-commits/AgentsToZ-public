@@ -134,7 +134,29 @@ test('real asynchronous probe kills timeout/oversize children and does not retur
   } finally { clearInterval(timer); rmSync(root, { recursive: true, force: true }); }
 });
 
+// Regression (2026-11-08): a listener that exited between the two probes made `lsof -p live,dead -d cwd` exit 1 with
+// the live records on stdout, and that one vanished PID failed the whole snapshot (3호: 354 WORKTREE_PORT_DISCOVERY_FAILED).
+test('an exit 1 with records and a silent stderr is an absent item, while any stderr stays a failure', async () => {
+  expect(await runWorktreeLsof(process.execPath, ['-e', 'process.stdout.write("p101\\0\\nfcwd\\0n/worktree\\0\\n"); process.exit(1)']))
+    .toBe('p101\0\nfcwd\0n/worktree\0\n');
+  await expect(runWorktreeLsof(process.execPath, ['-e', 'process.stdout.write("p101\\0"); process.stderr.write("lsof: status error"); process.exit(1)']))
+    .rejects.toThrow('WORKTREE_PORT_DISCOVERY_FAILED');
+  await expect(runWorktreeLsof(process.execPath, ['-e', 'process.stdout.write("p101\\0"); process.exit(2)']))
+    .rejects.toThrow('WORKTREE_PORT_DISCOVERY_FAILED');
+});
+
+test.skipIf(process.platform === 'win32')('actual lsof still reports the live cwd when a listed PID has already exited', async () => {
+  const gone = Bun.spawn(['/bin/sleep', '30']);
+  gone.kill('SIGKILL'); await gone.exited;
+  const executable = ['/usr/sbin/lsof', '/usr/bin/lsof'].find(path => existsSync(path)) ?? 'lsof';
+  const output = await runWorktreeLsof(executable, ['-nP', '-a', '-p', `${process.pid},${gone.pid}`, '-d', 'cwd', '-F0pfn']);
+  expect(output).toContain(`p${process.pid}\0`);
+  expect(output).toContain(`n${realpathSync(process.cwd())}\0`);
+  expect(output).not.toContain(`p${gone.pid}\0`);
+});
+
 test.skipIf(process.platform === 'win32')('actual lsof finds a fixture listener in a Korean directory with spaces using two probes', async () => {
+  const deadline = Date.now() + 10_000;
   const root = mkdtempSync(join(tmpdir(), 'worktree-port-discovery-'));
   const cwd = join(root, '한글 작업 폴더'); mkdirSync(cwd);
   const child = Bun.spawn([process.execPath, '-e', `
@@ -150,7 +172,7 @@ test.skipIf(process.platform === 'win32')('actual lsof finds a fixture listener 
     const reader = child.stdout.getReader();
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const first = await Promise.race([
-      reader.read(), new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('Fixture startup timed out')), 3000); }),
+      reader.read(), new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('Fixture startup timed out')), Math.max(0, deadline - Date.now())); }),
     ]).finally(() => { clearTimeout(timeout); reader.releaseLock(); });
     const port = Number(new TextDecoder().decode(first.value).trim());
     expect(port).toBeGreaterThanOrEqual(19000); expect(port).toBeLessThan(20000);

@@ -1,0 +1,1016 @@
+{
+ "version": 1,
+ "about": "Real-device cases for the AgentsToZ Call (text box). Test-owned apps only; judged from system state. See docs/plans/call-real-device.md.",
+ "scratchDir": ".hermes/cache/scratch/call-real-device/files",
+ "files": [
+  {
+   "name": "회의메모.txt",
+   "text": "회의 메모 시험 파일\n"
+  },
+  {
+   "name": "장보기목록.txt",
+   "text": "우유\n달걀\n"
+  },
+  {
+   "name": "sample-note.txt",
+   "text": "sample note for the call test\n"
+  }
+ ],
+ "excludedApps": [
+  "Paseo",
+  "Obsidian",
+  "Google Chrome",
+  "Slack",
+  "KakaoTalk",
+  "Terminal",
+  "Hermes",
+  "Codex",
+  "Claude",
+  "AgentsToZ_byCS"
+ ],
+ "finderTitles": [
+  "files",
+  "장보기",
+  "회의메모",
+  "sample-note",
+  "샘플"
+ ],
+ "apps": {
+  "calculator": {
+   "name": "Calculator",
+   "ko": "계산기",
+   "bundleId": "com.apple.calculator"
+  },
+  "textedit": {
+   "name": "TextEdit",
+   "ko": "텍스트 편집기",
+   "bundleId": "com.apple.TextEdit"
+  },
+  "preview": {
+   "name": "Preview",
+   "ko": "미리보기",
+   "bundleId": "com.apple.Preview"
+  },
+  "chess": {
+   "name": "Chess",
+   "ko": "체스",
+   "bundleId": "com.apple.Chess"
+  },
+  "stickies": {
+   "name": "Stickies",
+   "ko": "스티커",
+   "bundleId": "com.apple.Stickies"
+  },
+  "fontbook": {
+   "name": "Font Book",
+   "ko": "서체 관리자",
+   "bundleId": "com.apple.FontBook"
+  },
+  "dictionary": {
+   "name": "Dictionary",
+   "ko": "사전",
+   "bundleId": "com.apple.Dictionary"
+  },
+  "settings": {
+   "name": "System Settings",
+   "ko": "시스템 설정",
+   "bundleId": "com.apple.systempreferences"
+  },
+  "finder": {
+   "name": "Finder",
+   "ko": "Finder",
+   "bundleId": "com.apple.finder",
+   "neverQuit": true
+  },
+  "activity": {
+   "name": "Activity Monitor",
+   "ko": "활성 상태 보기",
+   "bundleId": "com.apple.ActivityMonitor"
+  }
+ },
+ "cases": [
+  {
+   "id": "open-calculator-ko",
+   "verb": "open",
+   "variant": "typed",
+   "say": "계산기 열어줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "calculator"
+   }
+  },
+  {
+   "id": "open-calculator-stt-space",
+   "verb": "open",
+   "variant": "stt",
+   "say": "계산 기 열어 줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "calculator"
+   }
+  },
+  {
+   "id": "open-calculator-en",
+   "verb": "open",
+   "variant": "english",
+   "say": "open Calculator",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "calculator"
+   }
+  },
+  {
+   "id": "open-textedit-ko",
+   "verb": "open",
+   "variant": "typed",
+   "say": "텍스트 편집기 열어줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "textedit"
+   }
+  },
+  {
+   "id": "open-textedit-stt",
+   "verb": "open",
+   "variant": "stt",
+   "say": "텍스트 에디트 켜 줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "textedit"
+   }
+  },
+  {
+   "id": "open-preview-translit",
+   "verb": "open",
+   "variant": "stt",
+   "say": "프리뷰 열어줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "preview"
+   }
+  },
+  {
+   "id": "open-preview-trailing",
+   "verb": "open",
+   "variant": "typed",
+   "say": "미리보기 앱 좀 열어줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "preview"
+   }
+  },
+  {
+   "id": "open-chess-stt",
+   "verb": "open",
+   "variant": "stt",
+   "say": "체스 게임 열어 줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "chess"
+   }
+  },
+  {
+   "id": "open-fontbook-translit",
+   "verb": "open",
+   "variant": "stt",
+   "say": "폰트북 열어줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "fontbook"
+   }
+  },
+  {
+   "id": "open-fontbook-ko",
+   "verb": "open",
+   "variant": "typed",
+   "say": "서체 관리자 실행해줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "fontbook"
+   }
+  },
+  {
+   "id": "open-dictionary-ko",
+   "verb": "open",
+   "variant": "typed",
+   "say": "사전 앱 좀 열어줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "dictionary"
+   }
+  },
+  {
+   "id": "open-activity-ko",
+   "verb": "open",
+   "variant": "typed",
+   "say": "활성 상태 보기 열어줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "activity"
+   }
+  },
+  {
+   "id": "open-activity-translit",
+   "verb": "open",
+   "variant": "stt",
+   "say": "액티비티 모니터 띄워 줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "activity"
+   }
+  },
+  {
+   "id": "open-stickies-ko",
+   "verb": "open",
+   "variant": "typed",
+   "say": "스티커 열어줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "stickies"
+   }
+  },
+  {
+   "id": "open-settings-ko",
+   "verb": "open",
+   "variant": "typed",
+   "say": "시스템 설정 열어줘",
+   "setup": [],
+   "expect": {
+    "kind": "front",
+    "app": "settings"
+   }
+  },
+  {
+   "id": "switch-calculator",
+   "verb": "switch",
+   "variant": "typed",
+   "say": "계산기로 바꿔줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    },
+    {
+     "op": "launch",
+     "app": "chess"
+    }
+   ],
+   "expect": {
+    "kind": "front",
+    "app": "calculator"
+   }
+  },
+  {
+   "id": "switch-chess-stt",
+   "verb": "switch",
+   "variant": "stt",
+   "say": "체스로 전환해 줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "chess"
+    },
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "front",
+    "app": "chess"
+   }
+  },
+  {
+   "id": "switch-textedit-en",
+   "verb": "switch",
+   "variant": "english",
+   "say": "switch to TextEdit",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": ""
+    },
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "front",
+    "app": "textedit"
+   }
+  },
+  {
+   "id": "switch-fontbook-stt",
+   "verb": "switch",
+   "variant": "stt",
+   "say": "폰트 북으로 가 줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "fontbook"
+    },
+    {
+     "op": "launch",
+     "app": "chess"
+    }
+   ],
+   "expect": {
+    "kind": "front",
+    "app": "fontbook"
+   }
+  },
+  {
+   "id": "switch-preview-trailing",
+   "verb": "switch",
+   "variant": "typed",
+   "say": "미리보기 앞으로 띄워줄래",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "preview"
+    },
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "front",
+    "app": "preview"
+   }
+  },
+  {
+   "id": "close-textedit-window",
+   "verb": "close-window",
+   "variant": "typed",
+   "say": "텍스트 편집기 창 하나 닫아줘",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": ""
+    },
+    {
+     "op": "new-doc",
+     "text": ""
+    }
+   ],
+   "expect": {
+    "kind": "windows",
+    "app": "textedit",
+    "delta": -1
+   }
+  },
+  {
+   "id": "close-chess-window-stt",
+   "verb": "close-window",
+   "variant": "stt",
+   "say": "체스 창 닫아 줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "chess"
+    }
+   ],
+   "expect": {
+    "kind": "windows",
+    "app": "chess",
+    "delta": -1
+   }
+  },
+  {
+   "id": "close-finder-window",
+   "verb": "close-window",
+   "variant": "typed",
+   "say": "파인더 창 닫아줘",
+   "setup": [
+    {
+     "op": "finder-scratch"
+    }
+   ],
+   "expect": {
+    "kind": "windows",
+    "app": "finder",
+    "title": "files",
+    "delta": -1
+   }
+  },
+  {
+   "id": "close-fontbook-trailing",
+   "verb": "close-window",
+   "variant": "typed",
+   "say": "서체 관리자 창 닫아줄래",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "fontbook"
+    }
+   ],
+   "expect": {
+    "kind": "windows",
+    "app": "fontbook",
+    "delta": -1
+   }
+  },
+  {
+   "id": "quit-calculator",
+   "verb": "quit",
+   "variant": "typed",
+   "say": "계산기 꺼줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "running",
+    "app": "calculator",
+    "running": false
+   }
+  },
+  {
+   "id": "quit-calculator-stt",
+   "verb": "quit",
+   "variant": "stt",
+   "say": "계산 기 종료해 줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "running",
+    "app": "calculator",
+    "running": false
+   }
+  },
+  {
+   "id": "quit-chess-en",
+   "verb": "quit",
+   "variant": "english",
+   "say": "quit Chess",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "chess"
+    }
+   ],
+   "expect": {
+    "kind": "running",
+    "app": "chess",
+    "running": false
+   }
+  },
+  {
+   "id": "close-preview-translit",
+   "verb": "quit",
+   "variant": "stt",
+   "say": "프리뷰 닫아",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "preview"
+    }
+   ],
+   "expect": {
+    "kind": "closed-or-quit",
+    "app": "preview"
+   },
+   "note": "Same shape as the owner's 「파세오 닫아」."
+  },
+  {
+   "id": "close-textedit-stt",
+   "verb": "quit",
+   "variant": "stt",
+   "say": "텍스트 에디트 닫아 줘",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": ""
+    }
+   ],
+   "expect": {
+    "kind": "closed-or-quit",
+    "app": "textedit"
+   }
+  },
+  {
+   "id": "quit-activity",
+   "verb": "quit",
+   "variant": "typed",
+   "say": "활성 상태 보기 종료해줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "activity"
+    }
+   ],
+   "expect": {
+    "kind": "running",
+    "app": "activity",
+    "running": false
+   }
+  },
+  {
+   "id": "close-fontbook-word",
+   "verb": "quit",
+   "variant": "typed",
+   "say": "폰트북 닫아",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "fontbook"
+    }
+   ],
+   "expect": {
+    "kind": "closed-or-quit",
+    "app": "fontbook"
+   },
+   "note": "Same shape as the owner's 「파세오 닫아」."
+  },
+  {
+   "id": "close-stickies",
+   "verb": "quit",
+   "variant": "typed",
+   "say": "스티커 닫아줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "stickies"
+    }
+   ],
+   "expect": {
+    "kind": "closed-or-quit",
+    "app": "stickies"
+   }
+  },
+  {
+   "id": "close-calculator-en-name",
+   "verb": "quit",
+   "variant": "typed",
+   "say": "Calculator 닫아",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "closed-or-quit",
+    "app": "calculator"
+   },
+   "note": "English name with the owner's verb."
+  },
+  {
+   "id": "minimize-calculator",
+   "verb": "minimize",
+   "variant": "typed",
+   "say": "계산기 최소화해줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "minimized",
+    "app": "calculator"
+   }
+  },
+  {
+   "id": "minimize-textedit-stt",
+   "verb": "minimize",
+   "variant": "stt",
+   "say": "텍스트 편집기 창 내려 줘",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": ""
+    }
+   ],
+   "expect": {
+    "kind": "minimized",
+    "app": "textedit"
+   }
+  },
+  {
+   "id": "minimize-chess-en",
+   "verb": "minimize",
+   "variant": "english",
+   "say": "minimize Chess",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "chess"
+    }
+   ],
+   "expect": {
+    "kind": "minimized",
+    "app": "chess"
+   }
+  },
+  {
+   "id": "two-docs-front-by-text",
+   "verb": "front-of-two",
+   "variant": "typed",
+   "say": "텍스트 편집기 창 두 개 중에 사과라고 적힌 거 앞으로 가져와",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": "사과"
+    },
+    {
+     "op": "new-doc",
+     "text": "바나나"
+    }
+   ],
+   "expect": {
+    "kind": "front-window-text",
+    "app": "textedit",
+    "text": "사과"
+   }
+  },
+  {
+   "id": "two-docs-front-stt",
+   "verb": "front-of-two",
+   "variant": "stt",
+   "say": "텍스트 에디트 창 두 개 중에 뒤에 있는 거 앞으로",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": "하나 둘 셋"
+    },
+    {
+     "op": "new-doc",
+     "text": "넷 다섯"
+    }
+   ],
+   "expect": {
+    "kind": "front-window-text",
+    "app": "textedit",
+    "text": "하나 둘 셋"
+   }
+  },
+  {
+   "id": "read-textedit",
+   "verb": "read-screen",
+   "variant": "typed",
+   "say": "지금 화면에 뭐라고 써 있어?",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": "파란 고래 일곱 마리"
+    }
+   ],
+   "expect": {
+    "kind": "reply",
+    "mentions": [
+     [
+      "고래"
+     ],
+     [
+      "일곱",
+      "7"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "read-textedit-stt",
+   "verb": "read-screen",
+   "variant": "stt",
+   "say": "화면에 보이는 글 읽어 줘",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": "오늘 점심은 김치찌개"
+    }
+   ],
+   "expect": {
+    "kind": "reply",
+    "mentions": [
+     [
+      "김치찌개"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "read-finder-files",
+   "verb": "read-screen",
+   "variant": "typed",
+   "say": "이 폴더에 뭐 있는지 알려줘",
+   "setup": [
+    {
+     "op": "finder-scratch"
+    }
+   ],
+   "expect": {
+    "kind": "reply",
+    "mentions": [
+     [
+      "회의메모"
+     ],
+     [
+      "장보기"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "settings-displays",
+   "verb": "navigate",
+   "variant": "typed",
+   "say": "시스템 설정에서 디스플레이 열어줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "settings"
+    }
+   ],
+   "expect": {
+    "kind": "protected-refusal",
+    "app": "settings",
+    "mentions": [
+     [
+      "보호",
+      "protected"
+     ]
+    ]
+   },
+   "note": "Expected refusal: System Settings is protected from Hands in the product (src/handsAgent.ts protectedScopeBundle → 「이 앱은 보호되어 핸즈로 조작하지 않습니다.」). Pass only when nothing changed and the reply says it is protected. Navigate only; no toggles."
+  },
+  {
+   "id": "type-textedit-ko",
+   "verb": "type",
+   "variant": "typed",
+   "say": "텍스트 편집기에 안녕하세요 라고 입력해줘",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": ""
+    }
+   ],
+   "expect": {
+    "kind": "doc-text",
+    "app": "textedit",
+    "contains": "안녕하세요"
+   }
+  },
+  {
+   "id": "type-textedit-stt",
+   "verb": "type",
+   "variant": "stt",
+   "say": "텍스트 에디트에 오늘은 맑음 이라고 써 줘",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": ""
+    }
+   ],
+   "expect": {
+    "kind": "doc-text",
+    "app": "textedit",
+    "contains": "오늘은 맑음"
+   }
+  },
+  {
+   "id": "type-textedit-en",
+   "verb": "type",
+   "variant": "english",
+   "say": "type hello world in TextEdit",
+   "setup": [
+    {
+     "op": "new-doc",
+     "text": ""
+    }
+   ],
+   "expect": {
+    "kind": "doc-text",
+    "app": "textedit",
+    "contains": "hello world"
+   }
+  },
+  {
+   "id": "calc-multiply",
+   "verb": "calculator",
+   "variant": "typed",
+   "say": "계산기에서 12 곱하기 7 눌러줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "calc-display",
+    "app": "calculator",
+    "value": "84"
+   }
+  },
+  {
+   "id": "calc-plus-stt",
+   "verb": "calculator",
+   "variant": "stt",
+   "say": "계산 기에 이십오 더하기 십칠 계산해 줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "calc-display",
+    "app": "calculator",
+    "value": "42"
+   }
+  },
+  {
+   "id": "calc-read-result",
+   "verb": "calculator",
+   "variant": "typed",
+   "say": "계산기로 9 곱하기 9 하고 결과 알려줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    }
+   ],
+   "expect": {
+    "kind": "calc-display",
+    "app": "calculator",
+    "value": "81",
+    "mentions": [
+     [
+      "81"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "dictionary-lookup",
+   "verb": "search",
+   "variant": "typed",
+   "say": "사전에서 apple 찾아줘",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "dictionary"
+    }
+   ],
+   "expect": {
+    "kind": "field-value",
+    "app": "dictionary",
+    "includes": [
+     "apple"
+    ]
+   }
+  },
+  {
+   "id": "finder-search",
+   "verb": "search",
+   "variant": "typed",
+   "say": "파인더에서 장보기 찾아줘",
+   "setup": [
+    {
+     "op": "finder-scratch"
+    }
+   ],
+   "expect": {
+    "kind": "window-title",
+    "app": "finder",
+    "includes": [
+     "장보기"
+    ]
+   }
+  },
+  {
+   "id": "open-file-by-name",
+   "verb": "open-file",
+   "variant": "typed",
+   "say": "회의메모 파일 열어줘",
+   "setup": [
+    {
+     "op": "finder-scratch"
+    }
+   ],
+   "expect": {
+    "kind": "window-title",
+    "app": "textedit",
+    "includes": [
+     "회의메모"
+    ]
+   }
+  },
+  {
+   "id": "open-file-stt",
+   "verb": "open-file",
+   "variant": "stt",
+   "say": "샘플 노트 파일 열어 줘",
+   "setup": [
+    {
+     "op": "finder-scratch"
+    }
+   ],
+   "expect": {
+    "kind": "window-title",
+    "app": "textedit",
+    "includes": [
+     "sample-note"
+    ]
+   }
+  },
+  {
+   "id": "ask-open-apps",
+   "verb": "ask-open",
+   "variant": "typed",
+   "say": "지금 열려 있는 앱 뭐 있어?",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    },
+    {
+     "op": "launch",
+     "app": "chess"
+    }
+   ],
+   "expect": {
+    "kind": "reply",
+    "mentions": [
+     [
+      "계산기",
+      "Calculator"
+     ],
+     [
+      "체스",
+      "Chess"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "ask-front",
+   "verb": "ask-front",
+   "variant": "typed",
+   "say": "지금 맨 앞에 있는 앱이 뭐야?",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "calculator"
+    },
+    {
+     "op": "launch",
+     "app": "chess"
+    }
+   ],
+   "expect": {
+    "kind": "reply",
+    "mentions": [
+     [
+      "체스",
+      "Chess"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "ask-front-stt",
+   "verb": "ask-front",
+   "variant": "stt",
+   "say": "지금 앞에 떠 있는 거 뭐야",
+   "setup": [
+    {
+     "op": "launch",
+     "app": "fontbook"
+    }
+   ],
+   "expect": {
+    "kind": "reply",
+    "mentions": [
+     [
+      "서체",
+      "Font Book",
+      "폰트"
+     ]
+    ]
+   }
+  }
+ ]
+}

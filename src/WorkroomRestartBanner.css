@@ -28,6 +28,19 @@
   .workroom-restart-rows li { grid-template-columns:minmax(0,1fr); }
 }
 
+/* Desktop (fine pointer, 2026-11-30 window review): one header row — title left, actions right — and the sentence under it.
+   In a 1120×780 pop-out the four-row card took ~115px above a ~230px terminal. The dismiss hint repeats the 「닫기」
+   tooltip, so it is not drawn here. The confirm step and the expanded rows still span the full width. */
+@media (min-width:641px) and (pointer:fine) {
+  .workroom-restart-banner:not(.workroom-restart-banner--phone) { grid-template-columns:minmax(0,1fr) auto; gap:4px 12px; margin:8px 0; padding:8px 12px; }
+  .workroom-restart-banner:not(.workroom-restart-banner--phone) > * { grid-column:1 / -1; }
+  .workroom-restart-banner:not(.workroom-restart-banner--phone) > .workroom-restart-head { grid-column:1; grid-row:1; }
+  .workroom-restart-banner:not(.workroom-restart-banner--phone) > .workroom-restart-actions { grid-column:2; grid-row:1; flex-wrap:nowrap; justify-content:flex-end; }
+  .workroom-restart-banner:not(.workroom-restart-banner--phone) .workroom-restart-actions > .workroom-restart-hint { display:none; }
+  .workroom-restart-banner:not(.workroom-restart-banner--phone) > .workroom-restart-text { font-size:12px; }
+  .workroom-restart-banner:not(.workroom-restart-banner--phone) .workroom-restart-btn { min-height:30px; padding:4px 10px; }
+}
+
 /* The phone (w14, Build B): folded to one 44px button with 16px text; rows and buttons are 44px tap targets. */
 .workroom-restart-banner--phone { gap:6px; padding:6px 12px; font-size:16px; }
 .workroom-restart-collapsed { display:flex; align-items:center; gap:8px; width:100%; min-height:44px; padding:6px 0; border:0; background:transparent;

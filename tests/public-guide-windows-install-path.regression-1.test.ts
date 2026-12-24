@@ -10,7 +10,7 @@ describe('public guide Windows install path', () => {
   test('links the official latest release and names the exact installer pattern', () => {
     const guide = source('src/onboarding-guide-main.tsx');
 
-    expect(guide).toContain('`${PUBLIC_REPOSITORY_URL}/releases/latest`');
+    expect(guide).toContain('`${OFFICIAL_DOWNLOADS_REPOSITORY_URL}/releases/latest`');
     expect(guide).toContain('href={WINDOWS_RELEASES_URL}');
     expect(guide).toContain('최신 Windows 설치 파일 열기');
     expect(guide).toContain('AgentsToZ_byCS_<버전>_x64-setup.exe');

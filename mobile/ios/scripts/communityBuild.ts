@@ -1,25 +1,41 @@
 import {constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, fstatSync, readSync, realpathSync, writeFileSync} from 'node:fs';
 import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
-import {COMMUNITY_CONFIG_INFO_KEY, readCommunityBuildConfig, serializeCommunityBuildConfig, type CommunityBuildConfig} from '../../../scripts/communityBuildConfig';
-import {assertSealedCommunityBuildConfig, sealMainCommunityBuildConfig} from '../../../scripts/mainCommunityBuildConfig';
+import {COMMUNITY_CONFIG_INFO_KEY, COMMUNITY_RUNTIME_TRUST_INFO_KEY, readCommunityBuildConfig, serializeCommunityBuildConfig, type CommunityBuildConfig} from '../../../scripts/communityBuildConfig';
+import {assertCommunityBuildMode, sealMainCommunityBuildConfig} from '../../../scripts/mainCommunityBuildConfig';
 import {screenPushEndpoint} from '../../../scripts/screenPushEndpoint';
 
-export type IOSCommunityBuildOptions = Readonly<{config:CommunityBuildConfig; team?:string; bundleId:string; output?:string;pushEndpoint?:string}>;
+export type IOSCommunityBuildOptions = Readonly<{config?:CommunityBuildConfig; runtimeCommunity?:true; runtimePushEntitlement?:true; team?:string; bundleId:string; output?:string;pushEndpoint?:string}>;
+export const IOS_RUNTIME_WORKROOM_PUSH_INFO_KEY = 'AgentsToZCommunityWorkroomPush';
 const bundles = new Set(['com.intenet.agentstoz.mobile', 'com.intenet.agentstoz.mobile.dev', 'com.intenet.agentstoz.mobile.testflight']);
 function fail(code:string):never {throw Error(code);}
 
 /** A build-only development artifact. This command has no install, launch, account-update or upload mode. */
 export function parseIOSCommunityBuildOptions(args:readonly string[]):IOSCommunityBuildOptions {
   const values = new Map<string,string>();
+  let runtimeCommunity = false;
+  let runtimePushEntitlement = false;
   for (let i=0;i<args.length;i++) {
-    const flag=args[i]!, value=args[++i];
+    const flag = args[i]!;
+    if (flag === '--runtime-community') {
+      if (runtimeCommunity) fail('IOS_COMMUNITY_BUILD_OPTIONS');
+      runtimeCommunity = true;
+      continue;
+    }
+    if (flag === '--runtime-push-entitlement') {
+      if (runtimePushEntitlement) fail('IOS_COMMUNITY_BUILD_OPTIONS');
+      runtimePushEntitlement = true;
+      continue;
+    }
+    const value = args[++i];
     if (!['--community-config','--team','--bundle','--output','--push-endpoint'].includes(flag) || values.has(flag) || !value || value.startsWith('--')) fail('IOS_COMMUNITY_BUILD_OPTIONS');
     values.set(flag,value);
   }
   const input=values.get('--community-config');
-  if (!input || !isAbsolute(input)) fail('IOS_COMMUNITY_CONFIG_REQUIRED');
+  if (runtimeCommunity === !!input || (input && !isAbsolute(input))) fail('IOS_COMMUNITY_CONFIG_REQUIRED');
   const team=values.get('--team'), bundleId=values.get('--bundle')??'com.intenet.agentstoz.mobile', output=values.get('--output');
   if (team!==undefined && !/^[A-Z0-9]{10}$/.test(team)) fail('IOS_COMMUNITY_TEAM');
+  if (runtimeCommunity && (bundleId !== 'com.intenet.agentstoz.mobile' || values.has('--push-endpoint'))) fail('IOS_PUBLIC_COMMUNITY_CONFIGURATION');
+  if (runtimePushEntitlement && !runtimeCommunity) fail('IOS_PUBLIC_COMMUNITY_CONFIGURATION');
   if (!bundles.has(bundleId)) fail('IOS_COMMUNITY_BUNDLE');
   if (output!==undefined && (!isAbsolute(output) || resolve(output)!==output || basename(output)==='.' || basename(output)==='..')) fail('IOS_COMMUNITY_OUTPUT');
   let pushEndpoint:string|undefined;
@@ -28,7 +44,8 @@ export function parseIOSCommunityBuildOptions(args:readonly string[]):IOSCommuni
     try{const parsed=screenPushEndpoint(value);if(!parsed||parsed!==value)fail('IOS_COMMUNITY_PUSH_ENDPOINT');pushEndpoint=parsed;}
     catch{fail('IOS_COMMUNITY_PUSH_ENDPOINT');}
   }
-  return Object.freeze({config:readCommunityBuildConfig(input),bundleId,...(team?{team}:{}),...(output?{output}:{}),...(pushEndpoint?{pushEndpoint}:{})});
+  return Object.freeze({...(input ? {config:readCommunityBuildConfig(input)} : {runtimeCommunity:true as const}),bundleId,
+    ...(runtimePushEntitlement?{runtimePushEntitlement:true as const}:{}),...(team?{team}:{}),...(output?{output}:{}),...(pushEndpoint?{pushEndpoint}:{})});
 }
 
 /** Xcode receives no inherited Swift flags, signing overrides, community settings or runtime credentials. */
@@ -59,18 +76,24 @@ function plistFromBytes(bytes:Buffer):Record<string,unknown> {
 export function readIOSBuildPlist(path:string):Record<string,unknown> {return plistFromBytes(readRegular(path));}
 
 /** Copy the original once; neither the checked-in plist nor a previously signed app is modified. */
-export function prepareIOSCommunityInfoPlist(source:string,destination:string,config:CommunityBuildConfig,pushEndpoint?:string):void {
+export function prepareIOSCommunityInfoPlist(source:string,destination:string,config:CommunityBuildConfig | undefined,pushEndpoint?:string,runtimeCommunity=false,runtimeWorkroomPush=false):void {
   if(!isAbsolute(source)||!isAbsolute(destination)||resolve(source)===resolve(destination)||existsSync(destination))fail('IOS_COMMUNITY_SNAPSHOT');
   const original=readRegular(source),info=plistFromBytes(original);
-  if(Object.hasOwn(info,COMMUNITY_CONFIG_INFO_KEY)||Object.hasOwn(info,'AgentsToZScreenCommunityQA')||Object.hasOwn(info,'AgentsToZCommunityQA'))fail('IOS_COMMUNITY_QA_OR_SEALED_SOURCE');
+  if (runtimeCommunity ? config || pushEndpoint !== undefined : !config) fail('IOS_COMMUNITY_CONFIG_REQUIRED');
+  if(runtimeWorkroomPush&&!runtimeCommunity)fail('IOS_PUBLIC_COMMUNITY_CONFIGURATION');
+  if(Object.hasOwn(info,COMMUNITY_RUNTIME_TRUST_INFO_KEY)||Object.hasOwn(info,COMMUNITY_CONFIG_INFO_KEY)||Object.hasOwn(info,'AgentsToZScreenCommunityQA')||Object.hasOwn(info,'AgentsToZCommunityQA')||Object.hasOwn(info,IOS_RUNTIME_WORKROOM_PUSH_INFO_KEY))fail('IOS_COMMUNITY_QA_OR_SEALED_SOURCE');
   writeFileSync(destination,original,{mode:0o600,flag:'wx'});
-  sealMainCommunityBuildConfig(destination,config);
+  sealMainCommunityBuildConfig(destination,config,runtimeCommunity);
   // Always resolve the original build-setting placeholder explicitly. Absent selection remains off.
   const selected=pushEndpoint===undefined?'':screenPushEndpoint(pushEndpoint);
   if(selected===null||pushEndpoint!==undefined&&selected!==pushEndpoint)fail('IOS_COMMUNITY_PUSH_ENDPOINT');
   const pushed=Bun.spawnSync(['/usr/bin/plutil',Object.hasOwn(info,'AgentsToZScreenPushURL')?'-replace':'-insert','AgentsToZScreenPushURL','-string',selected,destination],{stdin:'ignore',stdout:'pipe',stderr:'pipe'});
   if(pushed.exitCode!==0||readIOSBuildPlist(destination).AgentsToZScreenPushURL!==selected)fail('IOS_COMMUNITY_PUSH_SEAL');
-  assertSealedCommunityBuildConfig(destination,config);
+  if(runtimeWorkroomPush){
+    const marked=Bun.spawnSync(['/usr/bin/plutil','-insert',IOS_RUNTIME_WORKROOM_PUSH_INFO_KEY,'-bool','YES',destination],{stdin:'ignore',stdout:'pipe',stderr:'pipe'});
+    if(marked.exitCode!==0||readIOSBuildPlist(destination)[IOS_RUNTIME_WORKROOM_PUSH_INFO_KEY]!==true)fail('IOS_COMMUNITY_PUSH_SEAL');
+  }
+  assertCommunityBuildMode(destination,config,runtimeCommunity);
 }
 
 function privateDirectory(path:string):void {
@@ -114,8 +137,11 @@ export function assertIOSCommunityPushProfile(xml:string,team:string,bundleId:st
 
 export function assertIOSCommunityBuiltBundle(app:string,options:IOSCommunityBuildOptions,source:string,version:number,buildId:string):void {
   const infoPath=join(app,'Info.plist'),info=readIOSBuildPlist(infoPath),share=readIOSBuildPlist(join(app,'PlugIns/AgentsToZShare.appex/Info.plist'));
-  assertSealedCommunityBuildConfig(infoPath,options.config);
+  if (options.runtimeCommunity && (options.config || options.pushEndpoint || options.bundleId !== 'com.intenet.agentstoz.mobile')) fail('IOS_PUBLIC_COMMUNITY_CONFIGURATION');
+  assertCommunityBuildMode(infoPath,options.config,options.runtimeCommunity === true);
+  if(Object.hasOwn(share,COMMUNITY_RUNTIME_TRUST_INFO_KEY))fail('IOS_COMMUNITY_BUNDLE_IDENTITY');
   if(info.AgentsToZScreenPushURL!==(options.pushEndpoint??'')||Object.hasOwn(share,'AgentsToZScreenPushURL'))fail('IOS_COMMUNITY_PUSH_SEAL');
+  if(info[IOS_RUNTIME_WORKROOM_PUSH_INFO_KEY]!==options.runtimePushEntitlement||Object.hasOwn(share,IOS_RUNTIME_WORKROOM_PUSH_INFO_KEY))fail('IOS_COMMUNITY_PUSH_SEAL');
   for(const key of ['AgentsToZScreenCommunityQA','AgentsToZCommunityQA']) if(Object.hasOwn(info,key)||Object.hasOwn(share,key))fail('IOS_COMMUNITY_QA_BUNDLE');
   if(info.CFBundleIdentifier!==options.bundleId||info.CFBundlePackageType!=='APPL'||info.AgentsToZSourceCommit!==source
     ||info.AgentsToZReleaseChannel!=='community-device-qa'||info.CFBundleShortVersionString!==`${version}.0.0`||info.CFBundleVersion!==buildId
@@ -134,16 +160,18 @@ export interface IOSCommunityBuildDependencies {
 
 export async function executeIOSCommunityBuild(root:string,args:readonly string[],deps:IOSCommunityBuildDependencies) {
   const options=parseIOSCommunityBuildOptions(args),source=deps.source();
+  const pushEnabled = options.runtimePushEntitlement === true || options.pushEndpoint !== undefined;
   if(!/^[0-9a-f]{40}$/.test(source.commit)||!Number.isSafeInteger(source.version)||source.version<1)fail('IOS_COMMUNITY_SOURCE');
   const project=readRegular(join(root,'mobile/ios/AgentsToZMobile.xcodeproj/project.pbxproj')).toString();
   if(project.includes('SCREEN_COMMUNITY_QA')||!project.includes('INFOPLIST_FILE = "$(AGENTSTOZ_APP_INFO_PLIST)";'))fail('IOS_COMMUNITY_BUILD_CONFIGURATION');
   const team=deps.team(options.team),env=iosCommunityBuildEnvironment(deps.env),output=outputDirectory(root,options.output);
   const snapshot=join(output,'App-Info.public-community.plist');
-  prepareIOSCommunityInfoPlist(join(root,'mobile/ios/App/Info.plist'),snapshot,options.config,options.pushEndpoint);
+  prepareIOSCommunityInfoPlist(join(root,'mobile/ios/App/Info.plist'),snapshot,options.config,options.pushEndpoint,
+    options.runtimeCommunity === true,options.runtimePushEntitlement === true);
   const timestamp=deps.now();if(!Number.isFinite(timestamp.getTime()))fail('IOS_COMMUNITY_BUILD_TIME');
   const buildId=timestamp.toISOString().replace(/[-:T]/g,'').slice(2,14);
   await deps.run(['bun','--env-file=/dev/null',join(root,'mobile/ios/scripts/build-portal-web.ts')],{cwd:root,env,log:join(output,'portal-build.log')});
-  const plan=iosCommunityXcodeArguments(root,output,snapshot,options.bundleId,team,source.commit,source.version,buildId,options.pushEndpoint!==undefined);
+  const plan=iosCommunityXcodeArguments(root,output,snapshot,options.bundleId,team,source.commit,source.version,buildId,pushEnabled);
   await deps.run(plan,{cwd:root,env,log:join(output,'device-build.log')});
   const app=join(output,'DerivedData/Build/Products/Debug-iphoneos/AgentsToZMobile.app');
   assertIOSCommunityBuiltBundle(app,options,source.commit,source.version,buildId);
@@ -151,8 +179,8 @@ export async function executeIOSCommunityBuild(root:string,args:readonly string[
   const signature=await deps.run(['codesign','--display','--verbose=4',app],{cwd:root,env});
   if(!signature.split(/\r?\n/).includes(`TeamIdentifier=${team}`)||!/^Authority=Apple Development:/m.test(signature)||/^Signature=adhoc$/m.test(signature))fail('IOS_COMMUNITY_DEVELOPMENT_SIGNATURE');
   const entitlements=await deps.run(['codesign','--display','--entitlements','-','--xml',app],{cwd:root,env});
-  assertIOSCommunityPushEntitlements(entitlements,options.bundleId,options.pushEndpoint!==undefined);
-  if(options.pushEndpoint){
+  assertIOSCommunityPushEntitlements(entitlements,options.bundleId,pushEnabled);
+  if(pushEnabled){
     const profile=join(app,'embedded.mobileprovision');readRegular(profile);
     assertIOSCommunityPushProfile(await deps.run(['security','cms','-D','-i',profile],{cwd:root,env}),team,options.bundleId);
   }
@@ -160,9 +188,9 @@ export async function executeIOSCommunityBuild(root:string,args:readonly string[
   assertIOSCommunityBuiltBundle(app,options,source.commit,source.version,buildId);
   const current=deps.source();if(current.commit!==source.commit||current.version!==source.version)fail('IOS_COMMUNITY_SOURCE_CHANGED');
   const receipt=Object.freeze({app,output,sourceCommit:source.commit,version:`${source.version}.0.0`,buildId,bundleId:options.bundleId,team,
-    community:JSON.parse(serializeCommunityBuildConfig(options.config)) as CommunityBuildConfig,pushEndpoint:options.pushEndpoint??null,
-    pushEntitlementVerified:true,pushEnvironment:options.pushEndpoint?'development':null,
-    signed:true,communitySealedBeforeSigning:true,developmentBuildOnly:true,officialRelease:false,testFlightReady:false,installed:false,launched:false,uploaded:false});
+    community:options.config ? JSON.parse(serializeCommunityBuildConfig(options.config)) as CommunityBuildConfig : null,runtimeCommunity:options.runtimeCommunity === true,pushEndpoint:options.pushEndpoint??null,
+    pushEntitlementVerified:true,runtimeWorkroomPush:options.runtimePushEntitlement === true,pushEnvironment:pushEnabled?'development':null,
+    signed:true,communitySealedBeforeSigning:!!options.config,developmentBuildOnly:true,officialRelease:false,testFlightReady:false,installed:false,launched:false,uploaded:false});
   writeFileSync(join(output,'community-device-build.receipt.json'),JSON.stringify(receipt,null,2)+'\n',{mode:0o600,flag:'wx'});
   return receipt;
 }

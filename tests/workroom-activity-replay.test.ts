@@ -3,9 +3,10 @@ import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {
   WORKROOM_ACTIVITY_SAMPLE_MS, WORKROOM_NEEDS_ANSWER_STABLE_MS, WORKROOM_TURN_FINISHED_QUIET_MS,
-  initialWorkroomActivityTracker, reduceWorkroomActivity, workroomSampleInputs, workroomSampleWantsRows,
-  type WorkroomActivityInput, type WorkroomActivityTracker, type WorkroomSampleMemory,
+  initialWorkroomActivityTracker, parseWorkroomTurnCompletions, reduceWorkroomActivity, workroomSampleInputs, workroomSampleWantsRows,
+  type WorkroomActivityInput, type WorkroomActivityReason, type WorkroomActivityTracker, type WorkroomSampleMemory,
 } from '../src/aiTerminalActivity';
+import {initialWorkroomNotifyMemory, stepWorkroomNotify, type WorkroomNotification} from '../src/workroomNotifyPolicy';
 
 /**
  * Every recorded real-CLI session (Claude Code 2.1.301, Codex 0.162.1 — see tests/fixtures/workroom-activity and
@@ -27,12 +28,16 @@ interface Fixture {
 const loadFixtures = () => readdirSync(FIXTURE_DIR).filter(f => f.endsWith('.json')).sort()
   .map(file => ({file, data: JSON.parse(readFileSync(join(FIXTURE_DIR, file), 'utf8')) as Fixture}));
 
-interface Transition {at: number; state: string; exact: boolean; source: string}
+interface Transition {at: number; state: string; exact: boolean; source: string; turn: number; since: number; reason?: WorkroomActivityReason}
 /** The turn end markers a transcript tail would report (Claude end_turn, Codex task_complete). */
 const turnEnds = (fixture: Fixture) => fixture.transcript.filter(line => fixture.cli === 'claude'
   ? line.type === 'assistant' && line.stopReason === 'end_turn' : line.type === 'event_msg' && line.subtype === 'task_complete');
 
-function replay(fixture: Fixture, options: {offset?: number; transcript?: boolean; sampleMs?: number} = {}) {
+/**
+ * `failure`: the turn's end line is the CLI's error row instead (S06), read `lateMs` after the recorded end line (a CLI
+ * that retried before giving up writes it later, after the screen went quiet).
+ */
+function replay(fixture: Fixture, options: {offset?: number; transcript?: boolean; sampleMs?: number; failure?: {reason: WorkroomActivityReason; lateMs: number}} = {}) {
   const sampleMs = options.sampleMs ?? WORKROOM_ACTIVITY_SAMPLE_MS;
   // Rebuild every screen: the first frame is whole, later ones carry only the rows that changed.
   let rows: string[] = [];
@@ -44,16 +49,17 @@ function replay(fixture: Fixture, options: {offset?: number; transcript?: boolea
   const startAt = fixture.actions.find(a => a.action === 'start')!.t;
   const closeAt = fixture.actions.find(a => a.action === 'close')!.t;
   const inputs = fixture.actions.filter(a => a.action === 'input');
-  const ends = options.transcript === false ? [] : turnEnds(fixture);
+  const ends = options.transcript === false ? [] : turnEnds(fixture).map(end => options.failure ? {...end, seenAt: end.seenAt + options.failure.lateMs} : end);
 
   let tracker: WorkroomActivityTracker = initialWorkroomActivityTracker(startAt);
   const memory: WorkroomSampleMemory = {startedAt: startAt};
-  const transitions: Transition[] = [{at: startAt, state: 'starting', exact: true, source: 'screen'}];
+  const transitions: Transition[] = [{at: startAt, state: 'starting', exact: true, source: 'screen', turn: 0, since: startAt}];
   let turn = 0;
   const apply = (input: WorkroomActivityInput) => {
     const result = reduceWorkroomActivity(tracker, input);
     tracker = result.tracker;
-    if (result.changed) transitions.push({at: input.at, state: tracker.activity.state, exact: tracker.activity.exact, source: tracker.activity.source});
+    if (result.changed) transitions.push({at: input.at, state: tracker.activity.state, exact: tracker.activity.exact, source: tracker.activity.source,
+      turn: tracker.activity.turn, since: tracker.activity.since, ...(tracker.activity.reason ? {reason: tracker.activity.reason} : {})});
   };
   const lastBefore = <T extends {t: number}>(list: T[], t: number) => { let found: T | undefined; for (const item of list) { if (item.t > t) break; found = item; } return found; };
   let nextInput = 0, nextEnd = 0;
@@ -71,7 +77,8 @@ function replay(fixture: Fixture, options: {offset?: number; transcript?: boolea
     // The sweep then tails transcripts: an end line already on disk is reported in this sweep.
     while (nextEnd < ends.length && ends[nextEnd]!.seenAt <= tick) {
       const end = ends[nextEnd++]!;
-      apply({type: 'transcript', at: tick, turn, key: `end:${end.seenAt}`, completedAt: end.writtenAtApprox ?? end.seenAt});
+      apply({type: 'transcript', at: tick, turn, key: `end:${end.seenAt}`, completedAt: (end.writtenAtApprox ?? end.seenAt) + (options.failure?.lateMs ?? 0),
+        ...(options.failure ? {reason: options.failure.reason} : {})});
     }
   }
   return transitions;
@@ -184,4 +191,68 @@ describe('activity replay on real CLI recordings', () => {
       }
     }
   });
+});
+
+/**
+ * S06: a turn that ended on the CLI's own error row. The recorded rows (tests/fixtures/workroom-activity/claude-errors.jsonl,
+ * redacted from real Claude Code 2.1.215–2.1.352 transcripts on this Mac; codex-errors.jsonl follows omher's parser — no
+ * Codex error row was recorded here) replace the recorded end line of every Claude and Codex session. The calibrated
+ * sequences stay; the end is exact with the CLI's reason, and the person never reads the heuristic 「응답이 멈췄습니다」 —
+ * also when the error row lands after the screen went quiet (the 3 s heuristic end came first).
+ */
+const ERROR_ROWS = (file: string) => readFileSync(join(FIXTURE_DIR, file), 'utf8');
+const claudeReasons = parseWorkroomTurnCompletions('claude', ERROR_ROWS('claude-errors.jsonl')).map(end => end.reason!);
+const codexReasons = parseWorkroomTurnCompletions('codex', ERROR_ROWS('codex-errors.jsonl')).flatMap(end => end.reason ? [end.reason] : []);
+const notificationsOf = (transitions: Transition[], until: number) => {
+  let memory = initialWorkroomNotifyMemory();
+  const sent: WorkroomNotification[] = [];
+  const events = transitions.slice(1);
+  for (let now = transitions[0]!.at, next = 0; now <= until; now += 250) {
+    while (next < events.length && events[next]!.at <= now) {
+      const event = events[next++]!;
+      const step = stepWorkroomNotify(memory, {type: 'event', now, event: {sessionId: 'session-replay', state: event.state as any, since: event.since, turn: event.turn, exact: event.exact, ...(event.reason ? {reason: event.reason} : {})}});
+      memory = step.memory; sent.push(...step.notifications);
+    }
+    const tick = stepWorkroomNotify(memory, {type: 'tick', now});
+    memory = tick.memory; sent.push(...tick.notifications);
+  }
+  return sent;
+};
+
+describe('activity replay: a turn that ended on the CLI\'s error row (S06)', () => {
+  test('the recorded error rows parse to their reasons; retries and subagents end nothing', () => {
+    expect(claudeReasons.map(reason => reason.kind)).toEqual(['limit', 'limit', 'auth', 'transient', 'other']);
+    expect(claudeReasons[0]!.resetsAt).toBe(1797292800_000);
+    expect(claudeReasons[1]!.resetsAt).toBeUndefined();
+    expect(codexReasons.map(reason => reason.kind)).toEqual(['limit', 'auth']);
+  });
+  for (const {file, data} of fixtures) {
+    const name = file.replace(/\.json$/, '');
+    const reasons = data.cli === 'claude' ? claudeReasons : codexReasons;
+    for (const reason of reasons) for (const lateMs of [0, WORKROOM_TURN_FINISHED_QUIET_MS + 2 * WORKROOM_ACTIVITY_SAMPLE_MS]) {
+      test(`${name}: ${reason.kind} read ${lateMs ? 'after the screen went quiet' : 'on time'}`, () => {
+        for (const offset of OFFSETS) {
+          const run = replay(data, {offset, failure: {reason, lateMs}});
+          const label = `${name} ${reason.kind} offset ${offset} late ${lateMs}`;
+          const finish = run.at(-1)!;
+          expect(finish.state, label).toBe('turn-finished');
+          expect(finish.exact, label).toBe(true);
+          expect(finish.source, label).toBe('transcript');
+          expect(finish.reason, label).toEqual(reason);
+          // The calibrated states before the end are unchanged (a late row may follow the heuristic end it replaces).
+          const before = sequence(run).slice(0, lateMs ? -2 : -1);
+          const expected = EXPECTED[name]!.slice(0, -1);
+          expect(matches(before, expected), `${label}: ${sequence(run).join(' → ')}`).toBe(true);
+          const notices = notificationsOf(run, finish.at + 20_000).filter(n => n.kind === 'turn-finished');
+          expect(notices.some(n => n.text.includes('응답이 멈췄')), label).toBe(false);
+          if (reason.kind === 'transient') expect(notices, label).toEqual([]);
+          else {
+            expect(notices.length, label).toBe(1);
+            expect(notices[0]!.reason?.kind, label).toBe(reason.kind);
+            expect(notices[0]!.text, label).not.toContain('끝났');
+          }
+        }
+      });
+    }
+  }
 });

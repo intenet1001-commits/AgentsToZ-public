@@ -1,5 +1,6 @@
 // The bundle files of AgentsToZ Control.app (native/computer-use/CONTRACT.md section 11): Info.plist, its own
 // LaunchAgent and the signing entitlements. Shared by the packaging script and the checks; writes nothing itself.
+import {communityKeychainAccessGroups} from './communityBuildConfig';
 export const CONTROL_TEAM_ID = 'DA8QKAQ2C9';
 export const CONTROL_BUNDLE_ID = 'com.intenet.agentstozbycs.control';
 export const CONTROL_APP_NAME = 'AgentsToZ Control';
@@ -49,11 +50,14 @@ export function controlLaunchAgentPlist(): string {
 /**
  * The Secure Enclave approval key lives in the data protection keychain, which needs the app's own access group;
  * a Developer ID provisioning profile for the bundle ID must allow these (embedded as Contents/embedded.provisionprofile).
+ * A `--runtime-community` Control (`runtime`) also holds the shared anchor group, second: Control's own group stays the
+ * default for every item it already has, and it alone writes the anchor record (Phase 1 D4). Without `runtime` the output
+ * is byte for byte what it was before.
  */
-export function controlEntitlements(): string {
+export function controlEntitlements(runtime = false): string {
   return xml(`  <key>com.apple.application-identifier</key><string>${CONTROL_TEAM_ID}.${CONTROL_BUNDLE_ID}</string>
   <key>com.apple.developer.team-identifier</key><string>${CONTROL_TEAM_ID}</string>
-  <key>keychain-access-groups</key><array><string>${CONTROL_TEAM_ID}.${CONTROL_BUNDLE_ID}</string></array>
+  <key>keychain-access-groups</key>${communityKeychainAccessGroups(`${CONTROL_TEAM_ID}.${CONTROL_BUNDLE_ID}`, runtime)}
 `);
 }
 

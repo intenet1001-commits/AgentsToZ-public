@@ -8,8 +8,8 @@ import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {
   FIXTURE_DISPLAY_PORT, FIXTURE_NAMES, FIXTURE_PROJECTS, JOURNEY_PHASES, fixtureRegisteredProjects, type HostSnapshot, type JourneyPhase, type JourneyReceipt, controlAckName, evaluateJourneyReceipts,
-  closeReasonLabel, firewallBlockReason, isPairRefusal, parseControlRequestName, parseHostArgs, parseReceipts, phaseProblems, pickEn0Address, redactPairTokens,
-  tapServeOptions, tappedMessageType, type TransportEvent,
+  closeReasonLabel, firewallBlockReason, isPairMessageType, isPairRefusal, isRestoreMessageType, parseControlRequestName, parseHostArgs, parseReceipts, phaseProblems, pickEn0Address, redactPairTokens,
+  TAPPED_MESSAGE_TYPES, tapServeOptions, tappedMessageType, type TransportEvent,
 } from '../mobile/ios/scripts/lan-journey-host';
 import {
   J1_LAN_TEST, devicePlanProblems, laneOutcomeFromCheckUi, lanJourneyPreconditions, lanListenerProblemsFor, supervisorReadyPort,
@@ -140,6 +140,35 @@ describe('the transport tap', () => {
     expect(JSON.stringify(events)).not.toContain('secret');
     expect(isPairRefusal(events[2]!)).toBe(true);
     expect(isPairRefusal(events[4]!)).toBe(false);
+  });
+
+  test('the page\'s handshake by proof is counted as the same pairing and resume, and nothing of the frame is kept', () => {
+    // docs/claude/remote-lan.md: the page sends pairing.begin / session.resume; a page from before sent the tokens.
+    expect([...TAPPED_MESSAGE_TYPES]).toEqual(['controller.pair', 'pairing.begin', 'session.restore', 'session.resume', 'session.end']);
+    expect(['controller.pair', 'pairing.begin', 'session.restore', 'session.resume', 'session.end', 'pairing.proof'].map(isPairMessageType)).toEqual([true, true, false, false, false, false]);
+    expect(['controller.pair', 'pairing.begin', 'session.restore', 'session.resume', 'session.end', 'session.resume.proof'].map(isRestoreMessageType)).toEqual([false, false, true, true, false, false]);
+    const {events, options} = tapped();
+    const first = {id: 'one'};
+    const second = {id: 'two'};
+    const third = {id: 'three'};
+    options.websocket.message!(first, JSON.stringify({type: 'pairing.begin', clientKey: 'public-key-value'}));
+    options.websocket.message!(first, JSON.stringify({type: 'pairing.proof', proof: 'secret-proof-value'}));
+    options.websocket.close!(first, 1008, 'INVALID_PAIRING');
+    options.websocket.message!(second, JSON.stringify({type: 'session.resume', handle: 'secret-handle-value', clientKey: 'public-key-value'}));
+    options.websocket.message!(second, JSON.stringify({type: 'session.resume.proof', proof: 'secret-proof-value'}));
+    options.websocket.close!(second, 1012, 'remote control restarting');
+    options.websocket.message!(third, JSON.stringify({type: 'pairing.begin', clientKey: 'public-key-value'}));
+    options.websocket.close!(third, 1008, 'PAIRING_EXPIRED');
+    expect(events).toEqual([
+      {kind: 'message', socket: 1, type: 'pairing.begin'},
+      {kind: 'close', socket: 1, code: 1008, reason: 'INVALID_PAIRING', pairAttempt: true, restoreAttempt: false},
+      {kind: 'message', socket: 2, type: 'session.resume'},
+      {kind: 'close', socket: 2, code: 1012, reason: 'remote control restarting', pairAttempt: false, restoreAttempt: true},
+      {kind: 'message', socket: 3, type: 'pairing.begin'},
+      {kind: 'close', socket: 3, code: 1008, reason: 'PAIRING_EXPIRED', pairAttempt: true, restoreAttempt: false},
+    ]);
+    expect(JSON.stringify(events)).not.toContain('value');
+    expect(events.map(isPairRefusal)).toEqual([false, true, false, false, false, true]);
   });
 
   test('only a pairing socket closed 1008 with a pairing error is a refusal; an observer error changes nothing', () => {
@@ -337,6 +366,28 @@ describe('the journey verdict from the host receipts', () => {
     ];
     for (const [name, change] of cases) expect({name, failed: withChange(change).length > 0}).toEqual({name, failed: true});
   });
+
+  test('the same journey walked by the page that pairs and resumes by proof passes, and fails the same ways', () => {
+    // What the current page puts on the wire for the same two steps (the journey above is a page from before).
+    const current = (rows: JourneyReceipt[]) => rows.map(row => row.type === 'controller.pair' ? {...row, type: 'pairing.begin'} : row.type === 'session.restore' ? {...row, type: 'session.resume'} : row);
+    const verdict = evaluateJourneyReceipts(current(journey()));
+    expect(verdict.problems).toEqual([]);
+    expect(verdict.counts).toMatchObject({listenerRestarts: 1, sessionRestores: 1, pairAttempts: 2, pairRefusals: 1});
+    const cases: Array<[string, (rows: JourneyReceipt[]) => JourneyReceipt[]]> = [
+      ['no session.resume', rows => rows.filter(row => row.type !== 'session.resume')],
+      ['resume paired again', rows => rows.map(row => row.type === 'session.resume' ? {...row, type: 'pairing.begin'} : row)],
+      ['resume paired again the older way', rows => rows.map(row => row.type === 'session.resume' ? {...row, type: 'controller.pair'} : row)],
+      ['no first pairing', rows => rows.filter(row => !(row.type === 'pairing.begin' && row.socket === 1))],
+      ['a second pairing before the list', insertBefore('control.phase', 'listed', {kind: 'lan.message', socket: 9, type: 'controller.pair'})],
+      ['no session.end', rows => rows.filter(row => row.type !== 'session.end')],
+      ['replay not refused', rows => rows.filter(row => row.kind !== 'lan.pair')],
+    ];
+    for (const [name, change] of cases) expect({name, failed: withChange(rows => change(current(rows))).length > 0}).toEqual({name, failed: true});
+    // A handshake's later frames are not pairings or resumes of their own.
+    const withProofs = current(journey()).flatMap(row => row.type === 'pairing.begin' ? [row, {...row, type: 'pairing.proof'}] : row.type === 'session.resume' ? [row, {...row, type: 'session.resume.proof'}] : [row])
+      .map((row, index) => ({...row, seq: index + 1}));
+    expect(evaluateJourneyReceipts(withProofs).counts).toMatchObject({sessionRestores: 1, pairAttempts: 2});
+  });
 });
 
 function plan(args: string[], env: Record<string, string> = {}) {
@@ -346,16 +397,19 @@ function plan(args: string[], env: Record<string, string> = {}) {
 
 describe('check-ui.py count table (--plan runs nothing)', () => {
   const tests = (outcomes: Record<string, string>) => outcomes;
-  test('simulator: test20 and test30 pass, with the host started before the tests', () => {
+  test('simulator: LAN and both invitation checks pass, with the host started before the tests', () => {
     const result = plan([]);
     expect(result.code).toBe(0);
     const parsed = JSON.parse(result.out);
     expect(parsed.lanJourney).toBe(true);
-    expect(parsed.expected).toEqual({passed: 3, skipped: 1, tests: tests({
+    expect(parsed.expected).toEqual({passed: 6, skipped: 1, tests: tests({
       test00OnboardingAcceptsKoreanInputAndRejectsUnsupportedAddress: 'passed',
-      test10PersonalWorkspaceSettingsTabsAndColdLaunch: 'skipped',
+      test01FirstLaunchExplainsWorkroomAlerts: 'passed',
+      test02FirstLaunchExplainsCommunityAvailability: 'passed',
+      test40PersonalWorkspaceSettingsTabsAndColdLaunch: 'skipped',
       [J1_LAN_TEST]: 'passed',
       test30MacControllerInviteIsRejectedByDeviceRegistration: 'passed',
+      test31ForgedCommunityPhoneLinkShowsNoEnrollmentAction: 'passed',
     })});
     const commands = (parsed.commands as string[][]).map(command => command.join(' '));
     const host = commands.findIndex(command => command.includes('lan-journey-host.ts supervise'));
@@ -369,14 +423,17 @@ describe('check-ui.py count table (--plan runs nothing)', () => {
     expect(devicePlanProblems(parsed)).not.toEqual([]);
   });
 
-  test('a journey that cannot run here skips test20 (1 pass / 2 skip), or is blocked with --require-lan-journey', () => {
+  test('a journey that cannot run here skips test20, or is blocked with --require-lan-journey', () => {
     const plain = JSON.parse(plan([]).out);
     expect(plain.requireLanJourney).toBe(false);
-    expect(plain.expectedIfLanBlocked).toEqual({passed: 2, skipped: 2, tests: {
+    expect(plain.expectedIfLanBlocked).toEqual({passed: 5, skipped: 2, tests: {
       test00OnboardingAcceptsKoreanInputAndRejectsUnsupportedAddress: 'passed',
-      test10PersonalWorkspaceSettingsTabsAndColdLaunch: 'skipped',
+      test01FirstLaunchExplainsWorkroomAlerts: 'passed',
+      test02FirstLaunchExplainsCommunityAvailability: 'passed',
+      test40PersonalWorkspaceSettingsTabsAndColdLaunch: 'skipped',
       [J1_LAN_TEST]: 'skipped',
       test30MacControllerInviteIsRejectedByDeviceRegistration: 'passed',
+      test31ForgedCommunityPhoneLinkShowsNoEnrollmentAction: 'passed',
     }});
     const required = JSON.parse(plan(['--require-lan-journey', '--lan-address', '192.168.0.2']).out);
     expect(required.requireLanJourney).toBe(true);
@@ -387,24 +444,42 @@ describe('check-ui.py count table (--plan runs nothing)', () => {
     expect(plan(['--screen-gestures', '--require-lan-journey']).code).not.toBe(0);
   });
 
+  test('the public runtime first-use lane builds only a simulator target from its generated capability plist', () => {
+    const result = plan(['--public-runtime','--device-type','iPhone 13 Pro Max'], {AGENTSTOZ_IOS_PORTAL_URL:'https://example.test'});
+    expect(result.code).toBe(0);
+    const parsed = JSON.parse(result.out);
+    expect(parsed).toMatchObject({actualIPhone:false,anonymousPortal:false,lanJourney:false,expectedIfLanBlocked:null,
+      expected:{passed:3,skipped:0,tests:{test01FirstLaunchExplainsWorkroomAlerts:'passed',
+        test02FirstLaunchExplainsCommunityAvailability:'passed',test31ForgedCommunityPhoneLinkShowsNoEnrollmentAction:'passed'}}});
+    const commands = (parsed.commands as string[][]).map(command => command.join(' '));
+    expect(commands[0]).toContain('prepareIOSCommunityInfoPlist');
+    expect(commands[1]).toContain('AGENTSTOZ_APP_INFO_PLIST=<evidence>/PublicRuntime-Info.plist');
+    expect(commands[2]).toContain('iPhone 13 Pro Max');
+    expect(commands.join('\n')).not.toMatch(/devicectl|allowProvisioningUpdates|lan-journey-host.ts|archivePath/);
+    expect(plan(['--public-runtime','--device',DEVICE]).code).not.toBe(0);
+    expect(plan(['--public-runtime','--require-lan-journey']).code).not.toBe(0);
+  });
+
   test('check-ui-suite.py still runs the normal lane without --require-lan-journey (a blocked journey skips, not exit 78)', () => {
     const suite = readFileSync(join(REPO_ROOT, 'mobile/ios/scripts/check-ui-suite.py'), 'utf8');
     expect(suite).not.toContain('--require-lan-journey');
     const runner = readFileSync(CHECK_UI, 'utf8');
     // The test step keeps its 600 s limit (the device build's 900 s is older and unrelated).
-    expect(runner).toMatch(/"-resultBundlePath", str\(result\), \*only_boundary\], timeout=600, log="test\.log"/);
+    expect(runner).toMatch(/"-resultBundlePath", str\(result\), \*selection\], timeout=600, log="test\.log"/);
   });
 
-  test('device: test20 skips and no host starts; 1 pass / 2 skip, 2 / 1 with a portal', () => {
+  test('device: test20 skips, no host starts, and the forged phone invite check is still required', () => {
     const device = JSON.parse(plan(['--device', DEVICE]).out);
     expect(device.lanJourney).toBe(false);
-    expect(device.expected).toMatchObject({passed: 1, skipped: 3});
+    expect(device.expected).toMatchObject({passed: 2, skipped: 5});
+    expect(device.expected.tests.test02FirstLaunchExplainsCommunityAvailability).toBe('skipped');
     expect(device.expected.tests[J1_LAN_TEST]).toBe('skipped');
+    expect(device.expected.tests.test31ForgedCommunityPhoneLinkShowsNoEnrollmentAction).toBe('passed');
     expect(devicePlanProblems(device)).toEqual([]);
     const withPortal = JSON.parse(plan(['--device', DEVICE], {AGENTSTOZ_IOS_PORTAL_URL: 'https://portal.example'}).out);
-    expect(withPortal.expected).toMatchObject({passed: 2, skipped: 2});
+    expect(withPortal.expected).toMatchObject({passed: 3, skipped: 4});
     const simulatorPortal = JSON.parse(plan([], {AGENTSTOZ_IOS_PORTAL_URL: 'https://portal.example'}).out);
-    expect(simulatorPortal.expected).toMatchObject({passed: 4, skipped: 0});
+    expect(simulatorPortal.expected).toMatchObject({passed: 7, skipped: 0});
   });
 
   test('gesture-only fallback keeps 7 / 0 and starts no host; LAN options only apply to the normal simulator lane', () => {
@@ -441,7 +516,12 @@ describe('test20 is simulator-only and never pastes or scans', () => {
   });
 
   test('it never taps the paste button or the QR scanner, and reads the URL from the journey folder', () => {
-    expect(swift).not.toMatch(/pasteConnectLink"\]\.tap|scanConnectionQR"\]\.tap|startConnectionQR"\]\.tap/);
+    expect(body).not.toMatch(/pasteConnectLink"\]\.tap|scanConnectionQR"\]\.tap|startConnectionQR"\]\.tap/);
+    expect(swift).not.toMatch(/pasteConnectLink"\]\.tap|scanConnectionQR"\]\.tap/);
+    // The one scanner tap in the file is test00's, simulator-only: the camera-less sheet's 「주소 직접 입력」 (2026-12-21).
+    expect(swift.match(/startConnectionQR"\]\.tap\(\)/g)?.length).toBe(1);
+    const test00 = swift.slice(swift.indexOf('func test00'), swift.indexOf('\n    func ', swift.indexOf('func test00')));
+    expect(test00).toMatch(/#if targetEnvironment\(simulator\)\n[^#]*startConnectionQR"\]\.tap\(\)[^#]*#else\n/);
     expect(body).toContain('AGENTSTOZ_LAN_JOURNEY_DIR');
     expect(swift).toContain('appendingPathComponent("pairing-url")');
     expect(body.includes('#pair=" +')).toBe(false);

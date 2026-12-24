@@ -1,11 +1,15 @@
-//! One app-owned power assertion, shared by main and voice windows. Never persisted or auto-enabled.
+//! One app-owned power assertion, shared by main and voice windows. Only 연중무휴 is remembered (always_on.rs):
+//! a person who chose it gets it back after an app restart, update or reboot; timed sessions are never saved.
 //! The optional closed-lid hold (lid.rs) is a system-wide switch that outlives the process, so every path that
 //! ends or replaces a session releases it explicitly, and the worker drops it when the battery or temperature says so.
+//! A remembered 연중무휴 only comes back once the app runs, so starting it also opens the app at login (login_item.rs).
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
 
+mod always_on;
 mod lid;
+mod login_item;
 mod power;
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -15,6 +19,15 @@ pub(crate) struct LidStatus {
     granted: bool,
     /** off · active · lowBattery (nearly empty: the Mac may sleep normally again) · hot (stopped for this
      *  session) · external (another app already holds the switch; never touched) */
+    state: &'static str,
+    error: Option<String>,
+}
+
+/** 「Mac을 다시 켜면 앱 자동으로 열기」: the main app's login item, a setting of its own (login_item.rs). */
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LoginItemStatus {
+    /** on · off · approval (registered; System Settings must allow it) · unsupported (Windows, Linux, `tauri dev`) */
     state: &'static str,
     error: Option<String>,
 }
@@ -29,6 +42,7 @@ pub(crate) struct Status {
     /** Active with no end time ("연중무휴") until stopped or the app exits. */
     always_on: bool,
     lid: LidStatus,
+    login_item: LoginItemStatus,
 }
 
 /** The closed-lid part of a session. Only `Held` owns the system switch. */
@@ -36,7 +50,7 @@ pub(crate) struct Status {
 enum Lid { Off, Held, LowBattery, Hot, External }
 struct Session<L> {
     _lease: L,
-    /** None: always on. Never persisted, so an app restart still starts switched off. */
+    /** None: always on, the only kind remembered across restarts (`always_on::Choice`). */
     deadline: Option<(Instant, u64)>,
     keep_display_on: bool,
     lid: Lid,
@@ -49,17 +63,29 @@ struct State<L> {
     /** A grant or revoke is waiting on the macOS password sheet; no new hold may start meanwhile. */
     granting: bool,
     lid_error: Option<String>,
+    login: login_item::Seen,
 }
-struct Service<L> { state: Mutex<State<L>>, changed: Condvar, host: Arc<dyn lid::Host> }
+struct Service<L> {
+    state: Mutex<State<L>>, changed: Condvar, host: Arc<dyn lid::Host>, store: Option<Store<L>>,
+    login: Arc<dyn login_item::System>,
+}
+/** Where 연중무휴 is remembered and how a restored session takes its power lease. */
+struct Store<L> { file: always_on::File, acquire: fn(bool) -> Result<L, String> }
 type NativeService = Service<power::Lease>;
 static SERVICE: OnceLock<Arc<NativeService>> = OnceLock::new();
 fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 }
 
 impl<L: Send + 'static> Service<L> {
+    /** Tests that are not about the login item run where there is none, like Windows. */
+    #[cfg(test)]
     fn new(notify: impl Fn(Status) + Send + 'static, host: Arc<dyn lid::Host>) -> Arc<Self> {
+        Self::with_store(notify, host, None, Arc::new(login_item::fake::Fake::new(login_item::State::Unsupported)))
+    }
+    fn with_store(notify: impl Fn(Status) + Send + 'static, host: Arc<dyn lid::Host>, store: Option<Store<L>>, login: Arc<dyn login_item::System>) -> Arc<Self> {
         let service = Arc::new(Self {
-            state: Mutex::new(State { session: None, revision: 0, closed: false, granted: None, granting: false, lid_error: None }),
-            changed: Condvar::new(), host,
+            state: Mutex::new(State { session: None, revision: 0, closed: false, granted: None, granting: false, lid_error: None,
+                login: login_item::Seen::unknown() }),
+            changed: Condvar::new(), host, store, login,
         });
         let worker = service.clone();
         std::thread::spawn(move || {
@@ -67,7 +93,17 @@ impl<L: Send + 'static> Service<L> {
             // A marker from an earlier run means that run left the switch on; sessions never persist, so restore it.
             // Skipped if a window already started a session: its marker is live, not left over.
             if state.session.is_none() { state.lid_error = worker.host.recover().err(); }
-            state.granted = Some(worker.host.granted()); state.revision += 1;
+            state.granted = Some(worker.host.granted());
+            state.login.observe(worker.login.status());
+            if let Some(choice) = if state.session.is_none() { worker.restore(&mut state) } else { None } {
+                // A 연중무휴 chosen before the login-item step existed gets that step once, as if started now. The
+                // person's own choice is written back unchanged apart from the mark, so a later 「끄기」 is not undone.
+                if !choice.login_item {
+                    state.login = login_item::on_always_on_start(worker.login.as_ref());
+                    worker.write_choice(Some(always_on::Choice { login_item: true, ..choice }));
+                }
+            }
+            state.revision += 1;
             let status = worker.status(&state); drop(state); notify(status);
             state = worker.state.lock().unwrap_or_else(|e| e.into_inner());
             while !state.closed {
@@ -101,7 +137,8 @@ impl<L: Send + 'static> Service<L> {
             always_on: state.session.as_ref().is_some_and(|s| s.deadline.is_none()),
             lid: LidStatus { supported: self.host.supported(), granted: state.granted.unwrap_or(false),
                 state: match lid { Lid::Off => "off", Lid::Held => "active", Lid::LowBattery => "lowBattery", Lid::Hot => "hot", Lid::External => "external" },
-                error: state.lid_error.clone() } }
+                error: state.lid_error.clone() },
+            login_item: LoginItemStatus { state: state.login.state.name(), error: state.login.error.clone() } }
     }
     /** Every session that ends or is replaced passes through here, so a held switch is never orphaned. */
     fn end(&self, state: &mut State<L>, old: Option<Session<L>>) {
@@ -144,14 +181,45 @@ impl<L: Send + 'static> Service<L> {
         if let Some(session) = state.session.as_mut() { session.lid = next; }
         state.lid_error = error; state.revision += 1; true
     }
+    /** Brings back a remembered 연중무휴. The lid part needs the grant and the same battery and heat checks as a fresh
+     *  start; when it cannot be held the session still continues without it and says why. A lease that fails keeps the
+     *  choice for the next start instead of erasing what the person asked for. Returns the choice it brought back. */
+    fn restore(&self, state: &mut State<L>) -> Option<always_on::Choice> {
+        let store = self.store.as_ref()?;
+        let choice = store.file.read()?;
+        let lease = match (store.acquire)(choice.keep_display_on) {
+            Ok(lease) => lease,
+            Err(error) => { state.lid_error = Some(format!("연중무휴를 다시 켜지 못했어요: {error}")); return None; }
+        };
+        let lid = if !choice.closed_lid { Lid::Off }
+            else if !self.host.supported() || !state.granted.unwrap_or(false) {
+                state.lid_error = Some("덮개 닫힘 근무 허용이 없어 연중무휴만 다시 켰어요.".into()); Lid::Off
+            } else { match self.arm() { Ok(lid) => lid, Err(error) => { state.lid_error = Some(error); Lid::Off } } };
+        state.session = Some(Session { _lease: lease, deadline: None, keep_display_on: choice.keep_display_on, lid });
+        Some(choice)
+    }
+    /** The person's own choice, not the app's lifetime, decides what is remembered: exiting keeps it. Every 연중무휴
+     *  written here has had its login-item step in the same `set`. */
+    fn remember(&self, request: &Request, keep_display_on: bool, closed_lid: bool) {
+        self.write_choice(matches!(request, Request::AlwaysOn).then_some(always_on::Choice { keep_display_on, closed_lid, login_item: true }));
+    }
+    fn write_choice(&self, choice: Option<always_on::Choice>) {
+        let Some(store) = self.store.as_ref() else { return };
+        if let Err(error) = store.file.write(choice) { eprintln!("[work-mode] 연중무휴 기억 실패: {error}"); }
+    }
     #[cfg(test)]
     fn tick(&self) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         self.expire(&mut state) | self.guard(&mut state)
     }
+    /** Every read also asks the system about the login item, so an approval made in System Settings shows on the next
+     *  focus. Reading never registers anything. */
     fn read(&self) -> Status {
+        let login = self.login.status();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        self.expire(&mut state); self.status(&state)
+        self.expire(&mut state);
+        if state.login.observe(login) { state.revision += 1; }
+        self.status(&state)
     }
     fn set(&self, request: Request, display: bool, closed_lid: bool, acquire: impl FnOnce(bool) -> Result<L, String>) -> Result<Status, String> {
         let mut state = self.state.lock().map_err(|_| "근무 모드 상태를 읽지 못했습니다.")?;
@@ -165,6 +233,8 @@ impl<L: Send + 'static> Service<L> {
         }
         // Acquire first: a failed replacement must not discard the running mode.
         let lease = match request { Request::Stop => None, _ => Some(acquire(display)?) };
+        // Only a new 연중무휴 touches the login item; re-applying a running one leaves the person's own switch alone.
+        let fresh = matches!(request, Request::AlwaysOn) && !state.session.as_ref().is_some_and(|s| s.deadline.is_none());
         // Carry an existing hold instead of flipping the system switch off and on.
         let carried = wants && state.session.as_ref().is_some_and(|s| s.lid == Lid::Held);
         let lid = if !wants { Lid::Off } else if carried { Lid::Held } else { self.arm()? };
@@ -173,8 +243,20 @@ impl<L: Send + 'static> Service<L> {
         let old = std::mem::replace(&mut state.session, session);
         // A fresh or carried hold proves sudo works now, so an older lid error no longer describes the switch.
         if carried || lid == Lid::Held { state.lid_error = None; } else { self.end(&mut state, old); }
+        self.remember(&request, display, wants);
+        // After the session is in place: a refused login item is shown, never a reason to undo the start.
+        if fresh { state.login = login_item::on_always_on_start(self.login.as_ref()); }
         state.revision += 1;
         self.changed.notify_one(); Ok(self.status(&state))
+    }
+    /** The person's own 「자동으로 열기」 switch. It never starts or ends a session. */
+    fn set_login_item(&self, on: bool) -> Result<Status, String> {
+        let seen = login_item::change(self.login.as_ref(), on)?;
+        let mut state = self.state.lock().map_err(|_| "근무 모드 상태를 읽지 못했습니다.")?;
+        state.login = seen; state.revision += 1; Ok(self.status(&state))
+    }
+    fn open_login_item_settings(&self) -> Result<(), String> {
+        if self.login.open_settings() { Ok(()) } else { Err(login_item::UNSUPPORTED.into()) }
     }
     /** The password sheet blocks for as long as the person takes, so the state lock is not held across it. */
     fn change_grant(&self, revoke: bool, prompt: &str) -> Result<Status, String> {
@@ -199,11 +281,14 @@ impl<L: Send + 'static> Service<L> {
 fn service(app: &tauri::AppHandle) -> &'static Arc<NativeService> {
     SERVICE.get_or_init(|| {
         let app = app.clone();
-        let marker = crate::legacy_app_data_dir().unwrap_or_else(|_| std::env::temp_dir()).join("work-mode-closed-lid.owner");
-        Service::new(move |status| { let _ = app.emit("work-mode:changed", status); }, Arc::new(lid::Native::new(marker)))
+        let data = crate::legacy_app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
+        let marker = data.join("work-mode-closed-lid.owner");
+        let store = Store { file: always_on::File::new(data.join(always_on::FILE_NAME)), acquire: power::Lease::acquire };
+        Service::with_store(move |status| { let _ = app.emit("work-mode:changed", status); }, Arc::new(lid::Native::new(marker)), Some(store),
+            Arc::new(login_item::Native))
     })
 }
-/** Started with the app so a switch left on by a crashed run is restored before any window asks. */
+/** Started with the app so a switch left on by a crashed run is restored, and a remembered 연중무휴 resumed, before any window asks. */
 pub(crate) fn init(app: &tauri::AppHandle) { service(app); }
 fn authorize(label: &str) -> Result<(), String> {
     if matches!(label, "main" | "voice-dock") { Ok(()) }
@@ -241,11 +326,25 @@ pub(crate) async fn set_closed_lid_grant(app: tauri::AppHandle, window: tauri::W
     let status = blocking(move || service.change_grant(!granted, &prompt)).await?;
     let _ = app.emit("work-mode:changed", &status); Ok(status)
 }
+/** 「자동으로 열기 켜기·끄기」. SMAppService talks to a system daemon, so it runs off the UI thread like the rest. */
+#[tauri::command]
+pub(crate) async fn set_login_item(app: tauri::AppHandle, window: tauri::Window, enabled: bool) -> Result<Status, String> {
+    authorize(window.label())?; let service = service(&app).clone();
+    let status = blocking(move || service.set_login_item(enabled)).await?;
+    let _ = app.emit("work-mode:changed", &status); Ok(status)
+}
+/** Only asks System Settings to show Login Items; macOS reports nothing back, so the screen says it asked. */
+#[tauri::command]
+pub(crate) async fn open_login_item_settings(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
+    authorize(window.label())?; let service = service(&app).clone();
+    blocking(move || service.open_login_item_settings()).await
+}
 pub(crate) fn shutdown() { if let Some(service) = SERVICE.get() { service.shutdown(); } }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use login_item::fake::Fake as LoginItems;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     struct Lease(Arc<AtomicUsize>);
     impl Drop for Lease { fn drop(&mut self) { self.0.fetch_sub(1, SeqCst); } }
@@ -282,8 +381,8 @@ mod tests {
     fn stepped_service(host: Arc<Fake>) -> Arc<Service<Lease>> {
         Arc::new(Service {
             state: Mutex::new(State { session: None, revision: 1, closed: false,
-                granted: Some(lid::Host::granted(host.as_ref())), granting: false, lid_error: None }),
-            changed: Condvar::new(), host,
+                granted: Some(lid::Host::granted(host.as_ref())), granting: false, lid_error: None, login: login_item::Seen::unknown() }),
+            changed: Condvar::new(), host, store: None, login: Arc::new(login_item::fake::Fake::new(login_item::State::Unsupported)),
         })
     }
     /** The worker announces its startup recovery once; tests that count notifications skip it. */
@@ -445,6 +544,147 @@ mod tests {
         assert!(first.lid.granted); assert_eq!(first.lid.state, "off");
         assert_eq!(host.releases.load(SeqCst), 1); assert!(!host.on.load(SeqCst)); assert!(!host.marker.load(SeqCst));
         service.shutdown();
+    }
+    static RESTORED: AtomicUsize = AtomicUsize::new(0);
+    struct Restored;
+    impl Drop for Restored { fn drop(&mut self) { RESTORED.fetch_sub(1, SeqCst); } }
+    fn restored(_: bool) -> Result<Restored, String> { RESTORED.fetch_add(1, SeqCst); Ok(Restored) }
+    fn store(name: &str, acquire: fn(bool) -> Result<Restored, String>) -> (Store<Restored>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("agentstoz-work-mode-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); let path = dir.join(always_on::FILE_NAME);
+        (Store { file: always_on::File::new(path.clone()), acquire }, path)
+    }
+    /** One app run: start, let the worker finish its startup (and any restore), hand back the first status. */
+    fn run(host: Arc<Fake>, store: Store<Restored>) -> (Arc<Service<Restored>>, Status) {
+        run_with(host, store, Arc::new(LoginItems::new(login_item::State::Unsupported)))
+    }
+    fn run_with(host: Arc<Fake>, store: Store<Restored>, login: Arc<LoginItems>) -> (Arc<Service<Restored>>, Status) {
+        let (send, receive) = std::sync::mpsc::channel();
+        let service = Service::with_store(move |status| { let _ = send.send(status); }, host, Some(store), login);
+        let first = receive.recv_timeout(Duration::from_secs(2)).unwrap(); (service, first)
+    }
+    /** RESTORED is shared, so the restart scenarios run in one test, one after another. */
+    #[test]
+    fn always_on_comes_back_after_a_restart_until_the_person_ends_it() {
+        // Chosen once with the screen kept on and the lid: an exit (update, reboot) keeps the choice and the next run resumes it.
+        let host = mac(); let (first, path) = store("resume", restored);
+        let (service, start) = run(host.clone(), first); assert!(!start.always_on, "nothing remembered yet");
+        service.set(Request::AlwaysOn, true, true, restored).unwrap();
+        service.shutdown(); assert_eq!(RESTORED.load(SeqCst), 0); assert!(!host.on.load(SeqCst), "exiting still lets go of the lid switch");
+        assert!(path.exists(), "exiting is not the person ending it");
+        let (again, resumed) = run(host.clone(), reopen(&path, restored));
+        assert!(resumed.always_on); assert!(resumed.keep_display_on); assert_eq!(resumed.lid.state, "active");
+        assert_eq!(RESTORED.load(SeqCst), 1); assert!(host.on.load(SeqCst));
+        // 「지금 퇴근」 forgets: the run after that starts switched off.
+        again.set(Request::Stop, false, false, |_| panic!("stop must not acquire")).unwrap(); assert!(!path.exists());
+        again.shutdown();
+        let (off, start) = run(host.clone(), reopen(&path, restored));
+        assert!(!start.always_on); assert_eq!(RESTORED.load(SeqCst), 0);
+        // Switching to a timed session also forgets: a deadline is never carried over a restart.
+        off.set(Request::AlwaysOn, false, false, restored).unwrap(); assert!(path.exists());
+        off.set(request(30, false).unwrap(), false, false, restored).unwrap(); assert!(!path.exists());
+        off.shutdown(); assert_eq!(RESTORED.load(SeqCst), 0);
+
+        // The grant was removed in between: 연중무휴 comes back without the lid and says why.
+        let host = mac(); let (first, path) = store("no-grant", restored);
+        let (service, _) = run(host.clone(), first);
+        service.set(Request::AlwaysOn, false, true, restored).unwrap(); service.shutdown();
+        host.granted.store(false, SeqCst);
+        let (service, resumed) = run(host.clone(), reopen(&path, restored));
+        assert!(resumed.always_on); assert_eq!(resumed.lid.state, "off"); assert!(resumed.lid.error.unwrap().contains("허용"));
+        assert_eq!(host.holds.load(SeqCst), 1, "no hold without the grant");
+        service.shutdown(); assert_eq!(RESTORED.load(SeqCst), 0);
+
+        // The power request itself fails at startup: nothing runs, the reason is shown, and the choice waits for the next start.
+        fn refused(_: bool) -> Result<Restored, String> { Err("assertion denied".into()) }
+        let (first, path) = store("refused", restored);
+        let (service, _) = run(windows(), first);
+        service.set(Request::AlwaysOn, false, false, restored).unwrap(); service.shutdown();
+        let (service, start) = run(windows(), reopen(&path, refused));
+        assert!(!start.always_on); assert!(start.lid.error.unwrap().contains("다시 켜지 못했어요")); assert!(path.exists());
+        service.shutdown(); assert_eq!(RESTORED.load(SeqCst), 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+        // 2026-11-22: a 연중무휴 saved before the login-item step existed. The first run after the update gives it that
+        // step once; the choice is written back with only the mark added, and the person's later 「끄기」 holds.
+        let (_, path) = store("before-login-item", restored);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"version":1,"keepDisplayOn":true,"closedLid":false}"#).unwrap();
+        let login = Arc::new(LoginItems::new(login_item::State::Off));
+        let (service, resumed) = run_with(windows(), reopen(&path, restored), login.clone());
+        assert!(resumed.always_on); assert_eq!(resumed.login_item.state, "on"); assert_eq!(login.calls(), (1, 0));
+        assert_eq!(always_on::File::new(path.clone()).read(), Some(always_on::Choice { keep_display_on: true, closed_lid: false, login_item: true }));
+        assert_eq!(service.set_login_item(false).unwrap().login_item.state, "off"); service.shutdown();
+        let (service, again) = run_with(windows(), reopen(&path, restored), login.clone());
+        assert!(again.always_on); assert_eq!(again.login_item.state, "off");
+        assert_eq!(login.calls(), (1, 1), "an ordinary restart is not a new start: the person's 「끄기」 stays");
+        service.shutdown(); assert_eq!(RESTORED.load(SeqCst), 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+    /** A service whose worker has finished its startup reading, on a Mac without the lid grant. */
+    fn with_login(login: Arc<LoginItems>) -> (Arc<Service<Lease>>, std::sync::mpsc::Receiver<Status>) {
+        let (send, receive) = std::sync::mpsc::channel();
+        let service = Service::with_store(move |status| { let _ = send.send(status); }, windows(), None, login); started(&receive);
+        (service, receive)
+    }
+    #[test]
+    fn starting_always_on_opens_the_app_at_login_and_nothing_else_changes_it() {
+        let count = Arc::new(AtomicUsize::new(0)); let login = Arc::new(LoginItems::new(login_item::State::Off));
+        let (service, _events) = with_login(login.clone());
+        assert_eq!(service.read().login_item.state, "off");
+        // A timed session is not a promise about reboots.
+        let timed = service.set(request(60, false).unwrap(), false, false, |_| acquire(&count)).unwrap();
+        assert_eq!((timed.login_item.state, login.calls()), ("off", (0, 0)));
+        let on = service.set(Request::AlwaysOn, false, false, |_| acquire(&count)).unwrap();
+        assert!(on.always_on); assert_eq!(on.login_item.state, "on"); assert!(on.login_item.error.is_none()); assert_eq!(login.calls(), (1, 0));
+        // The person's own switch, while 연중무휴 keeps running; re-applying it does not switch it back on.
+        let off = service.set_login_item(false).unwrap();
+        assert!(off.always_on); assert_eq!(off.login_item.state, "off"); assert!(off.revision > on.revision);
+        assert_eq!(service.set(Request::AlwaysOn, true, false, |_| acquire(&count)).unwrap().login_item.state, "off");
+        assert_eq!(login.calls(), (1, 1));
+        // 「지금 퇴근」 leaves it as it is; the next new 연중무휴 turns it on again.
+        assert_eq!(service.set(Request::Stop, false, false, |_| panic!("stop must not acquire")).unwrap().login_item.state, "off");
+        assert_eq!(service.set(Request::AlwaysOn, false, false, |_| acquire(&count)).unwrap().login_item.state, "on");
+        let stopped = service.set(Request::Stop, false, false, |_| panic!("stop must not acquire")).unwrap();
+        assert!(!stopped.always_on); assert_eq!(stopped.login_item.state, "on", "퇴근 never unregisters it");
+        service.set(request(30, false).unwrap(), false, false, |_| acquire(&count)).unwrap();
+        assert_eq!(login.calls(), (2, 1));
+        service.shutdown(); assert_eq!(count.load(SeqCst), 0);
+    }
+    #[test]
+    fn a_pending_approval_is_shown_and_never_registered_again() {
+        let count = Arc::new(AtomicUsize::new(0)); let login = Arc::new(LoginItems::new(login_item::State::Off));
+        *login.after_register.lock().unwrap() = login_item::State::Approval;
+        let (service, _events) = with_login(login.clone());
+        assert_eq!(service.set(Request::AlwaysOn, false, false, |_| acquire(&count)).unwrap().login_item.state, "approval");
+        service.set(Request::Stop, false, false, |_| panic!("stop must not acquire")).unwrap();
+        assert_eq!(service.set(Request::AlwaysOn, false, false, |_| acquire(&count)).unwrap().login_item.state, "approval");
+        for _ in 0..5 { assert_eq!(service.read().login_item.state, "approval"); }
+        assert_eq!(login.calls(), (1, 0), "one registration, then only readings");
+        service.open_login_item_settings().unwrap(); assert_eq!(login.opened.load(SeqCst), 1);
+        // Allowed in System Settings: the next reading (a window gaining focus) shows it, as a new revision.
+        let before = service.read().revision; *login.state.lock().unwrap() = login_item::State::On;
+        let approved = service.read(); assert_eq!(approved.login_item.state, "on"); assert!(approved.revision > before);
+        assert_eq!(login.calls(), (1, 0)); service.shutdown();
+    }
+    #[test]
+    fn a_refused_login_item_keeps_always_on_running_and_says_why() {
+        let count = Arc::new(AtomicUsize::new(0)); let login = Arc::new(LoginItems::new(login_item::State::Off));
+        *login.refuse.lock().unwrap() = Some("Operation not permitted".into());
+        let (service, _events) = with_login(login.clone());
+        let on = service.set(Request::AlwaysOn, true, false, |_| acquire(&count)).unwrap();
+        assert!(on.always_on); assert!(on.keep_display_on); assert_eq!(count.load(SeqCst), 1);
+        assert_eq!(on.login_item.state, "off"); assert!(on.login_item.error.as_deref().unwrap().contains("Operation not permitted"));
+        assert!(service.read().login_item.error.is_some(), "still off, so the reason stays");
+        // Windows, Linux and `tauri dev`: nothing to switch, nothing to show, and work mode is unaffected.
+        let (plain, _events) = with_login(Arc::new(LoginItems::new(login_item::State::Unsupported)));
+        assert_eq!(plain.set(Request::AlwaysOn, false, false, |_| acquire(&count)).unwrap().login_item.state, "unsupported");
+        assert!(plain.set_login_item(true).is_err()); assert!(plain.open_login_item_settings().is_err());
+        plain.shutdown(); service.shutdown(); assert_eq!(count.load(SeqCst), 0);
+    }
+    /** The next app run reads the same file; unlike `store` it never clears it. */
+    fn reopen(path: &std::path::Path, acquire: fn(bool) -> Result<Restored, String>) -> Store<Restored> {
+        Store { file: always_on::File::new(path.to_path_buf()), acquire }
     }
     #[test]
     #[cfg(target_os = "macos")]

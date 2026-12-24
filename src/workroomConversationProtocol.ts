@@ -1,5 +1,6 @@
 import { normalizeAiTerminalResponse, type AiTerminalAgent, type AiTerminalSummary } from './aiTerminalProtocol';
 import { cliAccountId } from './cliAccountProtocol';
+import { normalizeWorkroomHistoryTurns, WORKROOM_HISTORY_TURNS_CURSOR, WORKROOM_HISTORY_TURNS_DESKTOP_FIT, type WorkroomHistoryTurns } from './workroomHistoryTurnsProtocol';
 
 export const WORKROOM_HISTORY_PATH = '/api/agent-runtime/terminals/history';
 export const WORKROOM_HISTORY_VERSION = 'workroom-history-v1' as const;
@@ -47,7 +48,8 @@ export const WORKROOM_RESUME_UNSETTLED_REASON = '앞서 보낸 이어 열기의 
 export type WorkroomHistoryRequest = { protocolVersion: typeof WORKROOM_HISTORY_VERSION } & (
   /** `detail` (w14): the answer also says, per row, whether it can be opened (`availability`). An older sidecar refuses
    *  the flag; the new panel then asks without it. */
-  | { operation: 'list'; archived: boolean; before?: string; detail?: true }
+  | { operation: 'list'; archived: boolean; before?: string; detail?: true; targetId?: string; includeWorktrees?: true }
+  | { operation: 'sessions.get'; sessions: {targetId:string;sessionId:string}[] }
   | { operation: 'restart.list' }
   | { operation: 'restart.dismiss'; storeInstanceId: string; offerId: string; expectedRevision: number; requestId: string }
   | { operation: 'resume.settle'; storeInstanceId: string; conversationId: string; expectedRevision: number; requestId: string }
@@ -55,6 +57,9 @@ export type WorkroomHistoryRequest = { protocolVersion: typeof WORKROOM_HISTORY_
   | { operation: 'resume.review'; storeInstanceId: string; conversationId: string; expectedRevision: number }
   | { operation: 'resume.execute'; storeInstanceId: string; conversationId: string; expectedRevision: number; reviewId: string; requestId: string; cols: number; rows: number }
   | { operation: 'resume.status'; storeInstanceId: string; requestId: string }
+  /** M5: a saved conversation's earlier turns, every segment (src/workroomHistoryTurnsProtocol.ts). An older sidecar refuses
+   *  the operation (400); the desktop then keeps its own view. */
+  | { operation: 'turns'; conversationId: string; before?: string }
 );
 export interface WorkroomHistoryResult {
   protocolVersion: typeof WORKROOM_HISTORY_VERSION;
@@ -68,6 +73,8 @@ export interface WorkroomHistoryResult {
   restart?: WorkroomRestartOffer | null;
   /** Only on `list` with `detail`: whether each listed conversation can be opened, from what this Mac already knows. */
   availability?: Record<string, WorkroomRestartAvailability>;
+  /** Only on `turns` (a new operation): an old client never asks, so never sees it. A local answer, not a phone DTO. */
+  turns?: WorkroomHistoryTurns;
 }
 const id = (x: unknown): x is string => typeof x === 'string' && /^[A-Za-z0-9_-]{8,160}$/.test(x);
 const positive = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) > 0;
@@ -82,7 +89,8 @@ export function workroomTitle(value: unknown): value is string {
 export function normalizeWorkroomHistoryRequest(value: unknown): WorkroomHistoryRequest {
   const r = value as WorkroomHistoryRequest;
   const fields: Record<string, string[]> = {
-    list: ['archived', 'before', 'detail'],
+    list: ['archived', 'before', 'detail', 'targetId', 'includeWorktrees'],
+    'sessions.get': ['sessions'],
     rename: ['conversationId', 'expectedRevision', 'requestId', 'storeInstanceId', 'title'],
     archive: ['conversationId', 'expectedRevision', 'requestId', 'storeInstanceId'],
     unarchive: ['conversationId', 'expectedRevision', 'requestId', 'storeInstanceId'],
@@ -92,11 +100,19 @@ export function normalizeWorkroomHistoryRequest(value: unknown): WorkroomHistory
     'restart.list': [],
     'restart.dismiss': ['storeInstanceId', 'offerId', 'expectedRevision', 'requestId'],
     'resume.settle': ['conversationId', 'expectedRevision', 'storeInstanceId', 'requestId'],
+    turns: ['conversationId', 'before'],
   };
   if (!r || typeof r !== 'object' || Array.isArray(r) || r.protocolVersion !== WORKROOM_HISTORY_VERSION
     || !Object.hasOwn(fields, r.operation) || Object.keys(r).some(k => !['operation', 'protocolVersion', ...fields[r.operation]!].includes(k))) throw new Error('대화 기록 요청 형식을 확인하세요.');
   if (r.operation === 'list') {
-    if (typeof r.archived !== 'boolean' || r.before !== undefined && (!id(r.before)) || r.detail !== undefined && r.detail !== true) throw new Error('대화 기록 페이지를 확인하세요.');
+    if (typeof r.archived !== 'boolean' || r.targetId !== undefined && !id(r.targetId) || r.before !== undefined && !id(r.before)
+      || r.detail !== undefined && r.detail !== true
+      || r.includeWorktrees !== undefined && (r.includeWorktrees !== true || !id(r.targetId))) throw new Error('대화 기록 페이지를 확인하세요.');
+  } else if (r.operation === 'sessions.get') {
+    if(!Array.isArray(r.sessions)||r.sessions.length>24||r.sessions.some(s=>!s||typeof s!=='object'
+      ||Object.keys(s).length!==2||!id(s.sessionId)||!id(s.targetId)))throw new Error('프로젝트와 세션을 확인하세요.');
+  } else if (r.operation === 'turns') {
+    if (!id(r.conversationId) || r.before !== undefined && (typeof r.before !== 'string' || !WORKROOM_HISTORY_TURNS_CURSOR.test(r.before))) throw new Error('지난 대화 기록 요청을 확인하세요.');
   } else if (r.operation === 'restart.list') {
     // No fields: the host decides what was running before the restart.
   } else if (r.operation === 'restart.dismiss') {
@@ -124,7 +140,7 @@ export function normalizeWorkroomConversation(value: unknown): WorkroomConversat
 export function normalizeWorkroomHistoryResult(value: unknown): WorkroomHistoryResult {
   const r=value as WorkroomHistoryResult;
   if(!r||typeof r!=='object'||Array.isArray(r)||r.protocolVersion!==WORKROOM_HISTORY_VERSION||!id(r.storeInstanceId)
-    ||Object.keys(r).some(k=>!['protocolVersion','storeInstanceId','records','nextBefore','record','review','resume','restart','availability'].includes(k)))throw new Error('대화 기록 응답을 확인하세요.');
+    ||Object.keys(r).some(k=>!['protocolVersion','storeInstanceId','records','nextBefore','record','review','resume','restart','availability','turns'].includes(k)))throw new Error('대화 기록 응답을 확인하세요.');
   if(r.restart!==undefined&&r.restart!==null)normalizeWorkroomRestartOffer(r.restart);
   if(r.availability!==undefined&&(!r.availability||typeof r.availability!=='object'||Array.isArray(r.availability)||Object.keys(r.availability).length>WORKROOM_HISTORY_PAGE_SIZE
     ||Object.entries(r.availability).some(([key,value])=>!id(key)||!(WORKROOM_RESTART_AVAILABILITY as readonly string[]).includes(value as string))))throw new Error('대화 기록 응답을 확인하세요.');
@@ -138,7 +154,8 @@ export function normalizeWorkroomHistoryResult(value: unknown): WorkroomHistoryR
     if(Object.keys(v).some(k=>!['state','session'].includes(k))||!['completed','unknown','rejected','not-recorded'].includes(v.state))throw new Error('대화 재개 결과를 확인하세요.');
     if(v.session)normalizeAiTerminalResponse({session:v.session});
   }
-  return {...r,...(r.records?{records:r.records.map(normalizeWorkroomConversation)}:{}),...(r.record?{record:normalizeWorkroomConversation(r.record)}:{})};
+  return {...r,...(r.records?{records:r.records.map(normalizeWorkroomConversation)}:{}),...(r.record?{record:normalizeWorkroomConversation(r.record)}:{}),
+    ...(r.turns!==undefined?{turns:normalizeWorkroomHistoryTurns(r.turns,WORKROOM_HISTORY_TURNS_DESKTOP_FIT)}:{})};
 }
 
 const RESTART_ROW_KEYS = ['id','targetId','agent','title','accountLabel','createdAt','updatedAt','revision','availability','bypass'];

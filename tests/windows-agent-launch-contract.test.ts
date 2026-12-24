@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { windowsHermesExecutableCandidates } from '../src/windowsAgentExecutable';
+import { parseWindowsStoreCodexProbe, windowsHermesExecutableCandidates } from '../src/windowsAgentExecutable';
 import { buildWindowsCmdAgentCommand } from '../src/orcaFloatingTerminal';
 
 const apiSource = readFileSync(new URL('../api-server.ts', import.meta.url), 'utf8');
@@ -11,6 +11,37 @@ const supervisorSource = readFileSync(
 );
 
 describe('native Windows agent launch contract', () => {
+  test('uses the registered Microsoft Store Codex only as a fallback for a locally installed CLI', () => {
+    const start = apiSource.indexOf('function resolveAgentBin(');
+    const windows = apiSource.slice(start, apiSource.indexOf('  const home = homedir();', start));
+    const packageLookup = windows.indexOf('resolveWindowsStoreCodexExecutable()');
+    expect(windows.indexOf('unwrapWindowsAgentShim(found, name)')).toBeGreaterThan(0);
+    expect(packageLookup).toBeGreaterThan(windows.indexOf('unwrapWindowsAgentShim(found, name)'));
+    expect(windows).toContain("name === 'codex' && Date.now() >= windowsStoreCodexRetryAt");
+  });
+
+  test('accepts only the signed Codex executable in the registered Store package layout', () => {
+    const programFiles = 'C:\\Program Files';
+    const packagePath = 'OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe';
+    const usual = `${programFiles}\\WindowsApps\\${packagePath}`;
+    const otherVolume = `D:\\WindowsApps\\${packagePath}`;
+    const output = (path: string, status = 'Valid', signer = 'OpenAI OpCo, LLC') =>
+      `PATH=${path}\r\nSTATUS=${status}\r\nSUBJECT=CN="${signer}"\r\n`;
+    expect(parseWindowsStoreCodexProbe(output(usual), programFiles)).toBe(usual);
+    expect(parseWindowsStoreCodexProbe(output(otherVolume), programFiles)).toBe(otherVolume);
+    expect(parseWindowsStoreCodexProbe(output(usual, 'NotSigned'), programFiles)).toBeNull();
+    expect(parseWindowsStoreCodexProbe(output(usual, 'Valid', 'Another Publisher'), programFiles)).toBeNull();
+    for (const path of [
+      `C:\\Users\\Person\\WindowsApps\\${packagePath}`,
+      `WindowsApps\\${packagePath}`,
+      usual.replace('2p2nqsd0c76g0', 'wrong-publisher'),
+      usual.replace('codex.exe', 'other.exe'),
+      usual.replace('resources\\', 'resources\\..\\resources\\'),
+      `${usual}:stream`,
+    ]) expect(parseWindowsStoreCodexProbe(output(path), programFiles)).toBeNull();
+    expect(parseWindowsStoreCodexProbe(`${output(usual)}PATH=${otherVolume}`, programFiles)).toBeNull();
+  });
+
   test('double-quotes executable paths with spaces for cmd.exe', () => {
     expect(buildWindowsCmdAgentCommand(
       'codex',
@@ -43,7 +74,7 @@ describe('native Windows agent launch contract', () => {
     expect(apiSource).toContain("const codexCli = terminalAgentCli('codex', bypass);");
     expect(apiSource).toContain("const agyCli = terminalAgentCli('agy', bypass);");
     expect(apiSource).toContain("const claudeCmd = terminalAgentCli('claude', false);");
-    expect(apiSource).toContain("const hermesCmd = terminalAgentCli('hermes', false);");
+    expect(apiSource).toContain("const hermesCmd = terminalAgentCli('hermes', false, variant.args);");
     expect(apiSource).toContain("const command = `${terminalAgentCli('claude', bypass === true)} agents`;");
     expect(rustSource).toContain('fn windows_cmd_agent_command(executable: &str, arguments: &str) -> String');
     expect(rustSource).toContain('native_terminal_agent_command("codex"');

@@ -6,6 +6,7 @@ export function sourceDevProcessEnvironment(
   const env = {...inherited};
   delete env.PORTMGR_BUNDLED_SIDECAR;
   delete env.PORTMGR_PARENT_PID;
+  delete env.PORTMGR_WINDOWS_OWNER_PIPE;
   delete env.PORTMGR_ORCHESTRATION_MISSION_TEST_KEY;
   delete env.PORTMGR_WHAT_I_SAID_TEST_KEY;
   for (const key of Object.keys(env)) {

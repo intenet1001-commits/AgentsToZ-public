@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { MobileWorkspaceResult } from '../src/mobileWorkspaceProtocol';
 import { REMOTE_CONTROL_PROTOCOL_VERSION } from '../src/remoteControlCore';
 import {
   REMOTE_CONTROL_RELAY_SCHEMA_VERSION,
@@ -9,12 +10,14 @@ import {
 import {
   EXTENDED_CAPABILITY_RETRY_MS,
   REMOTE_CONTROL_ACTION_RESULT_ATTEMPTS,
-  REMOTE_CONTROL_HOST_SILENT_MS,
+  REMOTE_CONTROL_STATUS_REFRESH_MS, REMOTE_CONTROL_HOST_SILENT_MS,
   REMOTE_CONTROL_HOST_UPDATE_REQUIRED,
+  REMOTE_CONTROL_FEATURES_UNKNOWN,
   REMOTE_CONTROL_ACTION_RESULT_POLL_MS,
   REMOTE_CONTROL_INTERACTIVE_TERMINAL_POLL_MS,
   REMOTE_CONTROL_BACKGROUND_HOST_POLL_MS,
   REMOTE_CONTROL_SELECTED_HOST_POLL_MS,
+  TERMINAL_QUEUE_LIMIT,
   RemoteControlRelayController,
   RemoteControlRelayControllerManager,
   type RemoteControlRelayControllerTransport,
@@ -29,8 +32,13 @@ import {
   importRemoteControlRelayPublicKey,
 } from '../src/remoteControlRelayCrypto';
 import { AGENT_RUNTIME_PROTOCOL_VERSION } from '../src/agentRuntimeProtocol';
+import { REMOTE_CONTROL_SEQUENCE_LOST_CODE, REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE } from '../src/remoteControlSequenceLost';
 import { REMOTE_CONTROL_TASK_TRANSPORT_VERSION } from '../src/remoteControlTaskProtocol';
+import { ScreenWorkroomBridgeError } from '../src/remoteControlScreenDirectTransport';
+import { RemoteControlRelayRpcError } from '../src/remoteControlRelayRpcClient';
+import { SCREEN_WORKROOM_REAUTH_TEXT } from '../src/remoteControlScreenText';
 import { AGENT_RUNTIME_CONVERSATION_PROTOCOL_VERSION } from '../src/agentRuntimeConversationProtocol';
+import approvalFixture from './fixtures/workroom-peer-approval-v1.json';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -102,9 +110,20 @@ class FakeControllerTransport implements RemoteControlRelayControllerTransport {
     }
   }
   pollHook: (() => Promise<void>) | null = null;
+  receiveCalls = 0;
+  /**
+   * The relay's receive passes the same membership check as its status (`require_member_session`): a revoked or expired
+   * session is refused with ACCESS_DENIED. Set `sessionEnded` for an expiry the fake's clock-free status cannot see.
+   */
+  sessionEnded = false;
   async receiveEnvelopes(_hostId: string, _sessionId: string, after: string) {
+    this.receiveCalls += 1;
     if (this.receiveError) throw this.receiveError;
+    // A held call reaches the relay when released: the membership check runs then.
     await this.pollHook?.();
+    if (this.approvalState === 'revoked' || this.sessionEnded) {
+      throw Object.assign(new Error('REMOTE_CONTROL_SESSION_ACCESS_DENIED'), { code: 'REMOTE_CONTROL_SESSION_ACCESS_DENIED' });
+    }
     return this.deliveries.filter(delivery => BigInt(delivery.relaySequence) > BigInt(after));
   }
   async acknowledge(_hostId: string, _sessionId: string, through: string) { this.acks.push(through); }
@@ -461,7 +480,8 @@ describe('hosted authenticated controller workflow', () => {
       now: () => now,
       randomUuid: () => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     });
-    expect(resumed.status()).toMatchObject({ state: 'online', hostName: '내 Mac' });
+    expect(controller.status().projectListReceived).toBe(true);
+    expect(resumed.status()).toMatchObject({ state: 'online', hostName: '내 Mac', projectListReceived: false });
     expect(transport.claimPublicKeys).toHaveLength(1);
     await resumed.refresh();
     transport.onSend = async envelope => {
@@ -497,6 +517,7 @@ describe('hosted authenticated controller workflow', () => {
       });
     };
     await resumed.sendAction('projects.list', undefined, 0);
+    expect(resumed.status()).toMatchObject({ projectListReceived: true, projectCount: 0, nextPage: null });
     expect(transport.sent.at(-1)?.sequence).toBe(2);
     expect(transport.claimPublicKeys).toHaveLength(1);
   });
@@ -639,7 +660,7 @@ describe('hosted authenticated controller workflow', () => {
 });
 
 describe('a request the Mac never answers must not wedge the controller', () => {
-  async function connected(options: { sleep?: (ms: number) => Promise<void> } = {}) {
+  async function connected(options: { sleep?: (ms: number) => Promise<void>; approve?: boolean } = {}) {
     const host = await generateRemoteControlRelayKeyPair();
     const hostPublicKey = await exportRemoteControlRelayPublicKey(host.publicKey);
     const transport = new FakeControllerTransport(
@@ -681,7 +702,8 @@ describe('a request the Mac never answers must not wedge the controller', () => 
       direction: 'host-to-controller',
       usages: ['encrypt'],
     });
-    const deliver = async (relaySequence: string, sequence: number, message: unknown) => {
+    // `envelopeExpiresAt`: a test that moves the clock past the pairing window still gets the Mac's later answers.
+    const deliver = async (relaySequence: string, sequence: number, message: unknown, envelopeExpiresAt = pairingExpiresAt) => {
       transport.deliveries.push({
         relaySequence,
         envelope: await encryptRemoteControlRelayEnvelope({
@@ -692,14 +714,14 @@ describe('a request the Mac never answers must not wedge the controller', () => 
             sessionId,
             controllerId,
             sequence,
-            expiresAt: pairingExpiresAt,
+            expiresAt: envelopeExpiresAt,
           },
           plaintext: encoder.encode(JSON.stringify(message)),
           now: clock,
         }),
       });
     };
-    transport.approvalState = 'approved';
+    if (options.approve !== false) transport.approvalState = 'approved';
     await controller.refresh();
     return { controller, transport, deliver, hostReceive, setClock: (value: number) => { clock = value; } };
   }
@@ -756,6 +778,31 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     expect(controller.status().supportedFeatures).toEqual(supportedFeatures);
   }
 
+  test.each(['begin', 'begin-any'] as const)('Workroom peer approval %s expires quickly and only accepts its own response', async operation => {
+    const { controller, transport, deliver, hostReceive } = await connected();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    const requestId = '66220000-0000-4000-8000-000000000001';
+    const otherId = '66220000-0000-4000-8000-000000000002';
+    const challenge = { ...approvalFixture.challenge, hostId, controllerSessionId: sessionId, requesterDeviceId: controllerId, requestId };
+    const body = { challenge, signature: 'A'.repeat(86) };
+    const begin = operation === 'begin-any' ? { operation, workroomSessionId: challenge.workroomSessionId }
+      : { operation, workroomSessionId: challenge.workroomSessionId, approverKeyFingerprint: challenge.approverKeyFingerprint };
+    let count = 0;
+    transport.onSend = async envelope => {
+      count++;
+      expect(Date.parse(envelope.expiresAt)).toBe(now + 30_000);
+      const request = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({ key: hostReceive, envelope, now })));
+      expect(request).toEqual({
+        type: 'workroom-peer-approval.request', requestId, sessionToken: ready.sessionToken, ...begin,
+      });
+      await deliver('2', 2, { type: 'workroom-peer-approval.result', requestId: otherId, ok: false, error: 'refused' });
+      await deliver('3', 3, { type: 'workroom-peer-approval.result', requestId, ok: true, body });
+    };
+    expect(await controller.sendWorkroomPeerApproval(begin, requestId)).toEqual({ type: 'workroom-peer-approval.result', requestId, ok: true, body });
+    expect(count).toBe(1);
+  });
+
   test('new Codex action is blocked for old hosts and preserves the caller request id for an advertised host', async () => {
     const connection = await connected();
     const {controller, transport, deliver, hostReceive} = connection;
@@ -794,6 +841,29 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     await expect(controller.probeSupportedFeatures(false, true)).rejects.toThrow('temporary network failure');
     expect(controller.status().supportedFeatures).toEqual(['workspace-v1']);
     expect(controller.status().extendedCapabilitiesChecked).toBe(false);
+  });
+
+  // iPhone 17 Pro, TestFlight 3059 on a 3061 Mac (2026-11-23): right after the Mac renewed the session the manifest is
+  // unknown, and a workspace read in that gap said 「연결한 Mac 앱을 업데이트하세요」 — the home's agent list then showed the
+  // older feeds for the rest of the page. Unknown is its own refusal; only a known manifest without the feature is 「update」.
+  test('a workspace request before the manifest is known is refused as unknown, not as an older Mac, and sends nothing', async () => {
+    const connection = await connected();
+    const {controller, transport, deliver} = connection;
+    await deliver('1', 1, ready); await controller.refresh();
+    expect(controller.status().supportedFeatures).toBeNull();
+    let sent = 0;
+    transport.onSend = async () => { sent++; };
+    const request = {operation: 'workspace', requestId: '11111111-1111-4111-8111-111111111111', targetId: 'project-a',
+      workspace: {action: 'agents.list'}} as never;
+    const unknown = await controller.sendTerminal(request).catch(error => error);
+    expect(unknown).toBeInstanceOf(Error);
+    expect((unknown as {code?: string}).code).toBe(REMOTE_CONTROL_FEATURES_UNKNOWN);
+    expect((unknown as Error).message).not.toContain('업데이트');
+    expect(sent).toBe(0);
+    await advertiseFeatures(connection, ['codex-new-receipt-v1']);
+    transport.onSend = async () => { sent++; };
+    await expect(controller.sendTerminal(request)).rejects.toThrow('연결한 Mac 앱을 업데이트하세요.');
+    expect(sent).toBe(0);
   });
 
   // 2026-11-01: one dropped extended answer left 기록 → 공통기억·기기 기억 saying 「Mac 앱을 업데이트」 for the whole session,
@@ -965,11 +1035,8 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     // relay round trip. A tap inside that window used to throw ACTION_IN_PROGRESS on a healthy
     // connection, and the portal rendered that as "check the Mac and your internet".
     let releasePoll!: () => void;
-    const originalStatus = transport.status.bind(transport);
-    transport.status = async (...args: Parameters<typeof originalStatus>) => {
-      await new Promise<void>(resume => { releasePoll = resume; });
-      return originalStatus(...args);
-    };
+    // S7: within 5 s of its last status read an approved session's poll only receives — that relay call is the one held.
+    transport.pollHook = async () => { transport.pollHook = null; await new Promise<void>(resume => { releasePoll = resume; }); };
     const polling = controller.refresh();
     while (!releasePoll) await Promise.resolve();
 
@@ -994,6 +1061,44 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     releasePoll();
     await polling;
     await expect(tap).resolves.toMatchObject({ok:true,projects:[]});
+  });
+
+  test('a capped background read lets the lane go after its own polls; its late answer is dropped by id (S5)', async () => {
+    const connection=await connected();
+    const {controller,transport,deliver,hostReceive}=connection;
+    await deliver('1',1,ready);await controller.refresh();
+    await advertiseFeatures(connection,['workspace-v1']);
+    let sequence=50,polls=0;const sent:string[]=[];
+    let deliverOnPoll:number|null=null,heldReply:(()=>Promise<void>)|null=null;
+    transport.pollHook=async()=>{polls++;if(deliverOnPoll!==null&&polls>=deliverOnPoll&&heldReply){const reply=heldReply;heldReply=null;await reply();}};
+    transport.onSend=async envelope=>{
+      let message:any;try{message=JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({key:hostReceive,envelope,now})));}catch{return;}
+      if(message.type==='terminal.request'){
+        sent.push(message.request.requestId);
+        const reply=async()=>{sequence++;await deliver(String(sequence),sequence,{type:'terminal.result',requestId:message.request.requestId,ok:true,body:{kind:'workspace',action:'workroom.status'}});};
+        // The saved anchor's read: the Mac does not answer in time (asleep, or restarted with new ids).
+        if(message.request.requestId==='hint-read'||message.request.requestId==='pressed-read')heldReply=reply;else await reply();
+      }else if(message.type==='action.request'){
+        sent.push('page0');
+        sequence++;await deliver(String(sequence),sequence,{type:'action.result',actionId:message.actionId,ok:true,projects:[],page:0,projectCount:0,nextPage:null});
+      }
+    };
+    const read=(requestId:string)=>({operation:'workspace' as const,requestId,targetId:'saved-anchor',workspace:{action:'workroom.status' as const,sessionId:'test-session'}});
+    const before=polls;
+    await expect(controller.sendTerminal(read('hint-read'),undefined,{resultAttempts:6})).rejects.toThrow('터미널 응답을 확인하지 못했습니다');
+    // Six result polls, not sixty: the lane is free again.
+    expect(polls-before).toBe(6);
+    expect(controller.status()).toMatchObject({busy:false});
+    // The answer comes late, while page 0 is being asked: matched by requestId, it is dropped and fails nothing.
+    deliverOnPoll=polls+1;
+    await expect(controller.sendAction('projects.list',undefined,0)).resolves.toMatchObject({ok:true});
+    await expect(controller.sendTerminal(read('fresh-read'))).resolves.toMatchObject({kind:'workspace'});
+    expect(controller.status().error).toBeNull();
+    // Nothing was sent twice: a new read is a new request.
+    expect(sent).toEqual(['hint-read','page0','fresh-read']);
+    // The cap is a background read's only: a pressed read keeps the full wait (its answer on the 10th poll still lands).
+    deliverOnPoll=polls+10;
+    await expect(controller.sendTerminal(read('pressed-read'),undefined,{pressed:true,resultAttempts:2})).resolves.toMatchObject({kind:'workspace'});
   });
 
   test('a tap waiting on Workroom polling goes before the next background read', async () => {
@@ -1030,6 +1135,68 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     releaseFirst();
     await Promise.all([first,tap,second]);
     expect(order).toEqual(['read-first','tap','read-second']);
+  });
+
+  test('a Workroom submission keeps its original envelope and reply after the relay loses its acknowledgement', async () => {
+    const {controller,transport,deliver,hostReceive}=await connected();
+    await deliver('1',1,ready);await controller.refresh();
+    const accepted=new Set<string>();
+    let writes=0;
+    const receipt={id:'same-workroom-draft',state:'written' as const,storeId:'receipt-store',epoch:'store-epoch',revision:1};
+    transport.onSend=async envelope=>{
+      const message=JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({key:hostReceive,envelope,now})));
+      expect(message.request.submission.id).toBe(receipt.id);
+      if(accepted.has(envelope.messageId))return;
+      accepted.add(envelope.messageId);writes++;
+      await deliver('2',2,{type:'terminal.result',requestId:message.request.requestId,ok:true,body:{submission:receipt}});
+      throw new TypeError('Load failed');
+    };
+    const sentBefore=transport.sent.length;
+    await expect(controller.sendTerminal({operation:'submission',requestId:'same-terminal-request',sessionId:'same-workroom',
+      submission:{phase:'single',id:receipt.id,bytes:1,digest:'a'.repeat(64),data:'DQ=='}})).resolves.toEqual({submission:receipt});
+    const sent=transport.sent.slice(sentBefore);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toEqual(sent[1]);
+    expect(writes).toBe(1);
+    expect(controller.snapshot()!.pendingOutbound).toBeNull();
+  });
+
+  test('a Workroom submission recovers a lost result read without sending a second envelope', async () => {
+    let restore=()=>{};
+    const {controller,transport,deliver}=await connected({sleep:async()=>restore()});
+    await deliver('1',1,ready);await controller.refresh();
+    const receipt={id:'submitted-draft',state:'written' as const,storeId:'receipt-store',epoch:'store-epoch',revision:1};
+    restore=()=>{transport.receiveError=null;};
+    transport.onSend=async()=>{
+      await deliver('2',2,{type:'terminal.result',requestId:'read-after-reconnect',ok:true,body:{submission:receipt}});
+      transport.receiveError=new TypeError('Load failed');
+    };
+    const sentBefore=transport.sent.length;
+    await expect(controller.sendTerminal({operation:'submission',requestId:'read-after-reconnect',sessionId:'same-workroom',
+      submission:{phase:'single',id:receipt.id,bytes:1,digest:'a'.repeat(64),data:'DQ=='}})).resolves.toEqual({submission:receipt});
+    expect(transport.sent).toHaveLength(sentBefore+1);
+  });
+
+  test('a Workroom tap continues after a preceding terminal read stalled in the outbox', async () => {
+    const {controller,transport,deliver,hostReceive}=await connected();
+    await deliver('1',1,ready);await controller.refresh();
+    let read:RemoteControlRelayEnvelope|undefined;
+    let sequence=1;
+    const receipt={id:'draft-after-read',state:'written' as const,storeId:'receipt-store',epoch:'store-epoch',revision:1};
+    transport.onSend=async envelope=>{
+      const {request}=JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({key:hostReceive,envelope,now})));
+      if(request.operation==='read'&&!read){read=envelope;throw new TypeError('Load failed');}
+      if(request.operation==='read')expect(envelope).toEqual(read!);
+      sequence++;
+      await deliver(String(sequence),sequence,{type:'terminal.result',requestId:request.requestId,ok:true,
+        body:request.operation==='read'?{sessions:[]}:{submission:receipt}});
+    };
+    await expect(controller.sendTerminal({operation:'read',requestId:'stalled-read',sessionId:'same-workroom',after:0})).rejects.toMatchObject({code:'REMOTE_CONTROL_REQUEST_UNSENT'});
+    const result=await controller.sendTerminal({operation:'submission',requestId:'tap-behind-read',sessionId:'same-workroom',
+      submission:{phase:'single',id:receipt.id,bytes:1,digest:'a'.repeat(64),data:'DQ=='}});
+    expect(result).toEqual({submission:receipt});
+    expect(read).toBeDefined();
+    expect(transport.sent.slice(-3).map(e=>e.sequence)).toEqual([2,2,3]);
   });
 
   test('concurrent Workroom callers serialize without dropping or replaying keys', async () => {
@@ -1216,24 +1383,105 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     await expect(controller.sendTerminal({operation:'list',requestId:'after-error'})).resolves.toEqual({sessions:[]});
   });
 
+  test('retiring a queued history list frees its slot before the running request completes', async () => {
+    const connection=await connected();
+    const {controller,transport,deliver,hostReceive}=connection;
+    await deliver('1',1,ready);await controller.refresh();
+    await advertiseFeatures(connection,['workspace-v1']);
+    const gate=Promise.withResolvers<void>(), firstSent=Promise.withResolvers<void>();
+    const sent:string[]=[];
+    let sequence=2;
+    transport.onSend=async envelope=>{
+      const message=JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({key:hostReceive,envelope,now})));
+      if(message.type!=='terminal.request')return;
+      sent.push(message.request.requestId);
+      if(sent.length===1){firstSent.resolve();await gate.promise;}
+      sequence++;
+      await deliver(String(sequence),sequence,{type:'terminal.result',requestId:message.request.requestId,ok:true,
+        body:{kind:'workspace',action:'history.list',history:{records:[],nextBefore:null}}});
+    };
+    const history=(requestId:string,targetId:string)=>({operation:'workspace' as const,requestId,targetId,
+      workspace:{action:'history.list' as const,history:{}}});
+    const runningAbort=new AbortController();
+    const running=controller.sendTerminal(history('history-already-sent','A'.repeat(43)),undefined,{historyReadSignal:runningAbort.signal});
+    await firstSent.promise;
+    const staleAborts=Array.from({length:TERMINAL_QUEUE_LIMIT-1},()=>new AbortController());
+    const stale=staleAborts.map((abort,index)=>controller.sendTerminal(history('history-retired-'+index,'A'.repeat(43)),undefined,{historyReadSignal:abort.signal})
+      .then(()=>null,error=>error));
+    let current:Promise<MobileWorkspaceResult>|undefined;
+    try{
+      await expect(controller.sendTerminal(history('history-while-queue-full','B'.repeat(43)))).rejects.toThrow('대기 중인 원격 입력이 많습니다');
+      runningAbort.abort();
+      for(const abort of staleAborts)abort.abort();
+      // A project selection can queue the new view in the same render as it aborts the old view.
+      current=controller.sendTerminal(history('history-current','B'.repeat(43)));
+      void current.catch(()=>{});
+      const beforeRelease=await Promise.race([Promise.all(stale),Bun.sleep(750).then(()=>null)]);
+      expect(beforeRelease).toEqual(staleAborts.map(abort=>abort.signal.reason));
+      expect(sent).toEqual(['history-already-sent']);
+    }finally{gate.resolve();await Promise.allSettled([running,...stale,...(current?[current]:[])]);}
+    await expect(running).resolves.toMatchObject({action:'history.list'});
+    await expect(current!).resolves.toMatchObject({action:'history.list'});
+    expect(sent).toEqual(['history-already-sent','history-current']);
+  });
+
+  test('a pressed weekly refresh goes ahead of queued reads without changing the encrypted request shape', async () => {
+    const connection = await connected();
+    const {controller, transport, deliver, hostReceive} = connection;
+    await deliver('1', 1, ready); await controller.refresh();
+    await advertiseFeatures(connection, ['workspace-v1']);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let sequence = 2;
+    const order: string[] = [];
+    const wire = new Map<string, any>();
+    transport.onSend = async envelope => {
+      const message = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({key: hostReceive, envelope, now})));
+      if (message.type !== 'terminal.request') return;
+      order.push(message.request.requestId);
+      wire.set(message.request.requestId, message);
+      await gate;
+      sequence += 1;
+      await deliver(String(sequence), sequence, {type: 'terminal.result', requestId: message.request.requestId, ok: true,
+        body: message.request.operation === 'list' ? {sessions: []} : {kind: 'workspace', action: 'usage.weekly', weeklyUsage: []}});
+    };
+    const weekly = (requestId: string) => ({operation: 'workspace' as const, requestId, targetId: 'C'.repeat(43),
+      workspace: {action: 'usage.weekly' as const, weeklyExtended: true as const}});
+    const queued = [
+      controller.sendTerminal({operation: 'list', requestId: 'poll-in-flight'}),
+      controller.sendTerminal({operation: 'list', requestId: 'poll-queued'}),
+      controller.sendTerminal(weekly('weekly-automatic')),
+    ];
+    expect(controller.status().requesting).toBe(false);
+    const pressed = controller.sendTerminal(weekly('weekly-pressed'), undefined, {pressed: true});
+    expect(controller.status().requesting).toBe(true);
+    release();
+    await Promise.all([...queued, pressed]);
+    expect(order).toEqual(['poll-in-flight', 'weekly-pressed', 'poll-queued', 'weekly-automatic']);
+    const message = wire.get('weekly-pressed');
+    expect(message).toEqual({...wire.get('weekly-automatic'), request: weekly('weekly-pressed')});
+    expect(Object.keys(message).sort()).toEqual(['request', 'sessionToken', 'type']);
+  });
+
   test('a waiting terminal close gets the next relay slot before another background refresh', async () => {
     let resumeWait!: () => void;
     const {controller,transport,deliver,hostReceive}=await connected({
       sleep:()=>new Promise<void>(resolve=>{resumeWait=resolve;}),
     });
     await deliver('1',1,ready);await controller.refresh();
-    const originalStatus=transport.status.bind(transport);
     let releasePoll!:()=>void;
-    transport.status=async()=>{await new Promise<void>(resolve=>{releasePoll=resolve;});return originalStatus();};
+    // S7: the poll within 5 s of its status read only receives; that receive is the call held.
+    transport.pollHook=async()=>{transport.pollHook=null;await new Promise<void>(resolve=>{releasePoll=resolve;});};
     const poll=controller.refresh();
+    while(!releasePoll)await Promise.resolve();
     const close=controller.sendTerminal({operation:'close',requestId:'terminal-close-458',sessionId:'terminal-session-458'});
     releasePoll();await poll;
-    transport.status=originalStatus;
-    const statusCalls=transport.statusCalls;
+    const statusCalls=transport.statusCalls,receiveCalls=transport.receiveCalls;
     const competingRefresh=controller.refresh();
     await competingRefresh;
-    // The periodic reader must not retake the released slot ahead of the user's waiting tap.
+    // The periodic reader must not retake the released slot ahead of the user's waiting tap (neither relay call).
     expect(transport.statusCalls).toBe(statusCalls);
+    expect(transport.receiveCalls).toBe(receiveCalls);
     let sent=0;
     transport.onSend=async envelope=>{
       const message=JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({key:hostReceive,envelope,now})));
@@ -1241,8 +1489,9 @@ describe('a request the Mac never answers must not wedge the controller', () => 
       await deliver('2',2,{type:'terminal.result',requestId:message.request.requestId,ok:true,body:{sessions:[]}});
     };
     resumeWait();await expect(close).resolves.toEqual({sessions:[]});expect(sent).toBe(1);
-    // A successful command releases its reservation; later refreshes still run.
-    await controller.refresh();expect(transport.statusCalls).toBe(statusCalls+1);
+    // A successful command releases its reservation; later refreshes still run (S7: within 5 s, as a receive alone).
+    const receivesBefore=transport.receiveCalls;
+    await controller.refresh();expect(transport.receiveCalls).toBe(receivesBefore+1);
   });
 
   test('a tap that waited out the poll is re-judged, not sent on stale preconditions', async () => {
@@ -1257,11 +1506,8 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     expect(controller.status().state).toBe('online');
 
     let releasePoll!: () => void;
-    const originalStatus = transport.status.bind(transport);
-    transport.status = async (...args: Parameters<typeof originalStatus>) => {
-      await new Promise<void>(resume => { releasePoll = resume; });
-      return originalStatus(...args);
-    };
+    // S7: within 5 s of its last status read an approved session's poll only receives — that relay call is the one held.
+    transport.pollHook = async () => { transport.pollHook = null; await new Promise<void>(resume => { releasePoll = resume; }); };
     const polling = controller.refresh();
     while (!releasePoll) await Promise.resolve();
 
@@ -1425,6 +1671,172 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     expect(answered).toBe(2);
   });
 
+  describe('S7: an approved session reads the relay status every 5 s, not every poll', () => {
+    const answerActions = (connection: Awaited<ReturnType<typeof connected>>) => {
+      let relay = 1;
+      connection.transport.onSend = async envelope => {
+        const request = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({ key: connection.hostReceive, envelope, now }))) as { actionId?: string };
+        if (!request.actionId) return;
+        relay += 1;
+        await connection.deliver(String(relay), relay, { type: 'action.result', actionId: request.actionId, ok: true, projects: [], page: 0, projectCount: 0, nextPage: null });
+      };
+    };
+
+    /** Two phones have their own keys (and so their own SAS); everything else must match. */
+    const sameSession = ({ controllerKeyFingerprint: _key, sasCode: _sas, ...rest }: ReturnType<RemoteControlRelayController['status']>) => rest;
+
+    test('between reads the poll only receives; a request\'s own stale-status read serves the poll too (never two in 5 s)', async () => {
+      const connection = await connected();
+      const { controller, transport, deliver, setClock } = connection;
+      await deliver('1', 1, ready); await controller.refresh();
+      setClock(now + 5_000); await controller.refresh();
+      const statusCalls = transport.statusCalls, receiveCalls = transport.receiveCalls;
+      for (let second = 1; second <= 4; second += 1) { setClock(now + 5_000 + second * 1_000); await controller.refresh(); }
+      expect(transport.statusCalls).toBe(statusCalls);
+      expect(transport.receiveCalls).toBe(receiveCalls + 4);
+      setClock(now + 10_000); await controller.refresh();
+      expect(transport.statusCalls).toBe(statusCalls + 1);
+
+      answerActions(connection);
+      setClock(now + 15_000);
+      await controller.sendAction('projects.list', undefined, 0);
+      expect(transport.statusCalls).toBe(statusCalls + 2);
+      for (let second = 1; second <= 4; second += 1) { setClock(now + 15_000 + second * 1_000); await controller.refresh(); }
+      expect(transport.statusCalls).toBe(statusCalls + 2);
+      expect(controller.status()).toMatchObject({ state: 'online', error: null });
+    });
+
+    test('a session still waiting for approval keeps the 1 s status read', async () => {
+      const { controller, transport, setClock } = await connected({ approve: false });
+      expect(controller.status().state).not.toBe('online');
+      const statusCalls = transport.statusCalls;
+      for (let second = 1; second <= 3; second += 1) { setClock(now + second * 1_000); await controller.refresh(); }
+      expect(transport.statusCalls).toBe(statusCalls + 3);
+    });
+
+    test('a revocation ends the session on the next poll, through the receive, with the same words as the status read', async () => {
+      const viaReceive = await connected();
+      await viaReceive.deliver('1', 1, ready); await viaReceive.controller.refresh();
+      const statusCalls = viaReceive.transport.statusCalls;
+      viaReceive.transport.approvalState = 'revoked';
+      await expect(viaReceive.controller.refresh()).resolves.toMatchObject({ state: 'closed', error: '이 Mac에서 원격제어 연결을 종료했습니다.' });
+      // One status read names why; nothing else is retried.
+      expect(viaReceive.transport.statusCalls).toBe(statusCalls + 1);
+
+      const viaStatus = await connected();
+      await viaStatus.deliver('1', 1, ready); await viaStatus.controller.refresh();
+      viaStatus.transport.approvalState = 'revoked';
+      viaStatus.setClock(now + 5_000);
+      await viaStatus.controller.refresh();
+      expect(sameSession(viaReceive.controller.status())).toEqual(sameSession(viaStatus.controller.status()));
+      expect(viaReceive.controller.snapshot()).toEqual(viaStatus.controller.snapshot());
+    });
+
+    test('an expiry closes on time from the last status, and one the relay ends early closes through the receive', async () => {
+      const onTime = await connected();
+      await onTime.deliver('1', 1, ready);
+      onTime.transport.sessionExpiresAt = new Date(now + 3_000).toISOString();
+      await onTime.controller.refresh();
+      const relayCalls = onTime.transport.statusCalls + onTime.transport.receiveCalls;
+      onTime.setClock(now + 3_000);
+      await expect(onTime.controller.refresh()).resolves.toMatchObject({ state: 'closed', error: '원격제어 연결 시간이 만료되었습니다.' });
+      expect(onTime.transport.statusCalls + onTime.transport.receiveCalls).toBe(relayCalls);
+
+      const early = await connected();
+      await early.deliver('1', 1, ready); await early.controller.refresh();
+      early.transport.sessionEnded = true;
+      early.transport.sessionExpiresAt = new Date(now - 1_000).toISOString();
+      await expect(early.controller.refresh()).resolves.toMatchObject({ state: 'closed', error: '원격제어 연결 시간이 만료되었습니다.' });
+    });
+
+    test('a removed member gets the same answer as before: the receive and the status refuse alike', async () => {
+      const removed = () => Object.assign(new Error('REMOTE_CONTROL_MEMBER_REQUIRED'), { code: 'REMOTE_CONTROL_MEMBER_REQUIRED' });
+      const outcome = async (statusWindowPassed: boolean) => {
+        const connection = await connected();
+        await connection.deliver('1', 1, ready); await connection.controller.refresh();
+        connection.transport.status = async () => { throw removed(); };
+        connection.transport.receiveError = removed();
+        if (statusWindowPassed) connection.setClock(now + 5_000);
+        const error = await connection.controller.refresh().then(() => null, caught => caught);
+        // The last-seen differs by path and says nothing about the refusal: the reused status applies its relay stamp before
+        // the receive refuses; a refused status read leaves the previous value.
+        const { hostLastSeenAt: _seen, ...status } = sameSession(connection.controller.status());
+        return { error: (error as Error | null)?.message, status };
+      };
+      const viaReceive = await outcome(false);
+      expect(viaReceive.error).toBe('REMOTE_CONTROL_MEMBER_REQUIRED');
+      expect(viaReceive).toEqual(await outcome(true));
+    });
+
+    test('an answer counts as the Mac being up only until the next poll, which applies the relay stamp it reuses', async () => {
+      const { controller, transport, deliver, setClock } = await connected();
+      await deliver('1', 1, ready); await controller.refresh();
+      const silentStamp = new Date(now - 10 * 60_000).toISOString();
+      transport.hostLastSeenAt = silentStamp;
+      setClock(now + 5_000);
+      await controller.refresh();
+      expect(controller.status().hostLastSeenAt).toBe(silentStamp);
+      setClock(now + 6_000);
+      // An authenticated answer nobody waits for: decrypted (the proof), then ignored.
+      await deliver('2', 2, { type: 'action.result', actionId: 'not-waited-for', ok: true, projects: [], page: 0, projectCount: 0, nextPage: null });
+      await controller.refresh();
+      // The decrypted message is proof for this poll...
+      expect(controller.status().hostLastSeenAt).toBe(new Date(now + 6_000).toISOString());
+      const statusCalls = transport.statusCalls;
+      setClock(now + 7_000);
+      await controller.refresh();
+      // ...and the next poll (no status read: S7) puts the relay's stamp back, as every poll did before.
+      expect(transport.statusCalls).toBe(statusCalls);
+      expect(controller.status().hostLastSeenAt).toBe(silentStamp);
+    });
+
+    test('a refused status read never makes a Mac that just answered look silent (review 2026-12-05)', async () => {
+      const connection = await connected();
+      const { controller, transport, deliver, setClock } = connection;
+      await deliver('1', 1, ready);
+      transport.hostLastSeenAt = new Date(now).toISOString();
+      await controller.refresh();
+      // Over a minute later the relay refuses its status RPC (the relay is reachable: a refusal, not a dropped fetch),
+      // while send and receive keep working and the Mac answers.
+      const refused = () => Object.assign(new Error('RELAY_REQUEST_FAILED'), { code: 'RELAY_REQUEST_FAILED' });
+      transport.status = async () => { transport.statusCalls += 1; throw refused(); };
+      // Requests run back to back (refresh() skips itself meanwhile); each answer is the proof the Mac is up.
+      answerActions(connection);
+      const answeredAt = now + REMOTE_CONTROL_HOST_SILENT_MS + 10_000;
+      for (const at of [now + 30_000, now + REMOTE_CONTROL_HOST_SILENT_MS, answeredAt]) {
+        setClock(at);
+        await expect(controller.sendAction('projects.list', undefined, 0)).resolves.toBeDefined();
+        expect(controller.status().hostLastSeenAt).toBe(new Date(at).toISOString());
+      }
+      // The next poll comes within 5 s of that refused attempt. The status it holds was read over a minute ago: it must not
+      // be reused, and the poll's own refused read leaves the answer's stamp in place.
+      setClock(answeredAt + 1_000);
+      await controller.refresh().catch(() => null);
+      const seen = controller.status().hostLastSeenAt;
+      expect(seen).not.toBeNull();
+      expect(answeredAt + 1_000 - Date.parse(seen!)).toBeLessThanOrEqual(REMOTE_CONTROL_HOST_SILENT_MS);
+      expect(controller.status().hostLastSeenAt).toBe(new Date(answeredAt).toISOString());
+    });
+
+    test('a Mac that stops is seen as silent within 65 s (60 s of silence plus at most one 5 s status window)', async () => {
+      const { controller, transport, deliver, setClock } = await connected();
+      await deliver('1', 1, ready);
+      const stoppedAt = now + 20_000;
+      let silentAt: number | null = null;
+      for (let clock = now; clock <= now + 120_000 && silentAt === null; clock += 1_000) {
+        setClock(clock);
+        // The relay stamps the host row on every Mac poll (here once a second) until it stops.
+        transport.hostLastSeenAt = new Date(Math.min(clock, stoppedAt)).toISOString();
+        await controller.refresh();
+        const seen = controller.status().hostLastSeenAt;
+        if (seen && clock - Date.parse(seen) > REMOTE_CONTROL_HOST_SILENT_MS) silentAt = clock;
+      }
+      expect(silentAt).not.toBeNull();
+      expect(silentAt! - stoppedAt).toBeGreaterThan(REMOTE_CONTROL_HOST_SILENT_MS);
+      expect(silentAt! - stoppedAt).toBeLessThanOrEqual(REMOTE_CONTROL_HOST_SILENT_MS + REMOTE_CONTROL_STATUS_REFRESH_MS);
+    });
+  });
+
   test('a stale last-seen is re-read between queued requests, so an answering Mac is not refused as asleep (2026-10-02)', async () => {
     // refresh() skips itself while a request is in flight; with requests queued back to back the phone
     // kept an old last-seen, said 「N분째 응답 없음」 and refused every action as if the Mac slept.
@@ -1432,11 +1844,13 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     await deliver('1', 1, ready);
     await controller.refresh();
     transport.hostLastSeenAt = new Date(now - REMOTE_CONTROL_HOST_SILENT_MS - 1_000).toISOString();
+    // S7: a poll within 5 s of the last status read only receives; the next one reads the status again.
+    setClock(now + 5_000);
     await controller.refresh();
     await expect(controller.sendAction('projects.list', undefined, 0)).rejects.toThrow(/절전 상태이거나/);
     // The Mac is polling again, but nothing calls refresh() (the UI is busy with queued reads).
-    setClock(now + 6_000);
-    transport.hostLastSeenAt = new Date(now + 5_000).toISOString();
+    setClock(now + 11_000);
+    transport.hostLastSeenAt = new Date(now + 10_000).toISOString();
     let relay = 1;
     transport.onSend = async envelope => {
       const request = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({ key: hostReceive, envelope, now }))) as { actionId?: string };
@@ -1460,11 +1874,8 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     await advertiseFeatures(connection, ['tasks-v1']);
 
     let releasePoll!: () => void;
-    const originalStatus = transport.status.bind(transport);
-    transport.status = async (...args: Parameters<typeof originalStatus>) => {
-      await new Promise<void>(resume => { releasePoll = resume; });
-      return originalStatus(...args);
-    };
+    // S7: within 5 s of its last status read an approved session's poll only receives — that relay call is the one held.
+    transport.pollHook = async () => { transport.pollHook = null; await new Promise<void>(resume => { releasePoll = resume; }); };
     const polling = controller.refresh();
     while (!releasePoll) await Promise.resolve();
 
@@ -1794,6 +2205,363 @@ describe('a request the Mac never answers must not wedge the controller', () => 
     });
     await expect(controller.refresh()).rejects.toThrow(/REMOTE_CONTROL_RELAY_(STALE_SEQUENCE|MESSAGE_REPLAY)/);
   });
+
+  test('a refusal past a lost sequence repairs itself with one pairing checkpoint instead of asking for a new QR (2026-11-18)', async () => {
+    // 3호, 2026-11-16: the Mac slept, one of the phone's reads expired unread at the relay, and every later message was
+    // refused as REMOTE_CONTROL_SEQUENCE_LOST for two days. The phone had handed that read over successfully, so its own
+    // expired-outbox path never fired; it showed 「새 QR을 스캔」. Now it answers the refusal with the checkpoint.
+    const { controller, transport, deliver, hostReceive } = await connected();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    const decrypt = async (envelope: (typeof transport.sent)[number]) =>
+      JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({ key: hostReceive, envelope, now }))) as Record<string, unknown>;
+    transport.onSend = async envelope => {
+      const request = await decrypt(envelope);
+      if (request.type === 'controller.pair') return;
+      await deliver('2', 2, { type: 'action.result', actionId: request.actionId, ok: false,
+        error: { code: REMOTE_CONTROL_SEQUENCE_LOST_CODE, message: REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE } });
+      // A second refusal for an older message, queued behind the first: it must not close the session.
+      await deliver('3', 3, { type: 'error', code: REMOTE_CONTROL_SEQUENCE_LOST_CODE, message: REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE });
+    };
+    await controller.sendAction('projects.list', undefined, 0).catch(() => undefined);
+    await controller.refresh();
+    const last = transport.sent[transport.sent.length - 1]!;
+    const before = transport.sent[transport.sent.length - 2]!;
+    expect(await decrypt(last)).toMatchObject({ type: 'controller.pair', token: pairingSecret });
+    expect(last.sequence).toBe(before.sequence + 1);
+    const pairs = (await Promise.all(transport.sent.map(decrypt))).filter(message => message.type === 'controller.pair');
+    expect(pairs.length).toBe(2); // the first pairing at connect, and exactly one checkpoint
+    expect(controller.status().state).not.toBe('closed');
+    expect(JSON.stringify(controller.status())).not.toContain('새 QR');
+    expect(JSON.stringify(controller.status())).toContain('연결을 다시 맞추는 중');
+
+    // The Mac accepts the checkpoint and answers session.ready: the phone is online again, and says what did not run.
+    transport.onSend = null;
+    await deliver('4', 4, { ...ready, sessionToken: 'U'.repeat(43) });
+    await controller.refresh();
+    expect(controller.status().state).toBe('online');
+    expect(JSON.stringify(controller.status())).toContain('필요하면 다시 보내세요');
+  });
+
+  // iPhone 13 Pro Max, TestFlight 4006, 2026-12-07: back after more than ten minutes in the background, the native bridge refused
+  // every call with REMOTE_CONTROL_SCREEN_WORKROOM_REAUTH (not sent — Face ID is due). The first read was kept as if it had been
+  // delivered, and every later request said 「앞서 보낸 요청의 결과를 Mac이 아직 보내지 않았습니다… 실행 중일 수 있으니」 until a rebind.
+  const REAUTH = 'REMOTE_CONTROL_SCREEN_WORKROOM_REAUTH';
+  const faceIdDue = (transport: FakeControllerTransport) => {
+    const reauth = () => new ScreenWorkroomBridgeError(REAUTH);
+    transport.status = async () => { throw reauth(); };
+    transport.onSend = async () => { throw reauth(); };
+  };
+  const faceIdPassed = (transport: FakeControllerTransport) => {
+    delete (transport as { status?: unknown }).status;
+    transport.onSend = null;
+  };
+  const MAY_HAVE_RUN = /실행 중일 수|실행됐을 수|이미 전달됐을 수도|이미 실행됐을/;
+
+  test('Face ID due on the Screen bridge: a read that was never sent does not lock later requests (iPhone 13, 2026-12-07)', async () => {
+    const { controller, transport, deliver } = await connected();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    faceIdDue(transport);
+    const first = await controller.sendTerminal({ operation: 'list', requestId: 'after-return-1' }).catch(error => error);
+    expect(first.code).toBe(REAUTH);
+    // Held, not lost: it goes once after Face ID, so the person is told not to send it again.
+    expect(first.message).toContain(SCREEN_WORKROOM_REAUTH_TEXT);
+    expect(first.message).toContain('한 번만');
+    expect(first.message).not.toMatch(/실행 중일 수|휴대폰 네트워크/);
+    const sent = transport.sent.length;
+    const second = await controller.sendTerminal({ operation: 'list', requestId: 'after-return-2' }).catch(error => error);
+    expect(second.message).not.toContain('실행 중일 수 있으니');
+    expect(second.code).toBe(REAUTH);
+    // S5: the Face ID sentence, never the phone-network one (the phone has a network; only the tap on the card fixes this).
+    expect(second.message).toBe(SCREEN_WORKROOM_REAUTH_TEXT);
+    expect(second.message).not.toContain('휴대폰 네트워크');
+    // Refused before anything was encrypted: no second envelope, no sequence used.
+    expect(transport.sent).toHaveLength(sent);
+    await controller.refresh().catch(() => null);
+    expect(controller.status().state).toBe('online');
+    expect(controller.status().error ?? '').not.toContain('실행 중일 수 있으니');
+    // A tap is refused the same way — Face ID, not 「Mac이 응답하지 않습니다」 and not a request still running.
+    const tap = await controller.sendAction('project.status', 'C'.repeat(43)).catch(error => error);
+    expect(tap.code).toBe(REAUTH);
+    expect(transport.sent).toHaveLength(sent);
+  });
+
+  test('Face ID due is said before anything is encrypted, not as a sleeping Mac', async () => {
+    const { controller, transport, deliver, setClock } = await connected();
+    transport.hostLastSeenAt = new Date(now).toISOString();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    // Two minutes later the status reads are refused (Face ID due), so the Mac's last-seen stamp is two minutes old.
+    setClock(now + 2 * 60_000);
+    faceIdDue(transport);
+    const before = transport.sent.length;
+    const tap = await controller.sendAction('git.commit', 'C'.repeat(43)).catch(error => error);
+    expect(tap.code).toBe(REAUTH);
+    expect(tap.message).toBe(SCREEN_WORKROOM_REAUTH_TEXT);
+    expect(tap.message).not.toContain('Mac이 응답하지 않습니다');
+    const read = await controller.sendTerminal({ operation: 'list', requestId: 'while-face-id-due' }).catch(error => error);
+    expect(read.code).toBe(REAUTH);
+    expect(transport.sent).toHaveLength(before);
+    expect(controller.snapshot()!.pendingOutbound).toBeNull();
+    // Face ID passed: the very next request asks the status again (no 5 s wait on the refused read) and goes.
+    faceIdPassed(transport);
+    transport.hostLastSeenAt = new Date(now + 2 * 60_000).toISOString();
+    transport.onSend = async () => {
+      await deliver('2', 2, { type: 'terminal.result', requestId: 'after-face-id', ok: true, body: { sessions: [] } }, expiresAt);
+    };
+    await expect(controller.sendTerminal({ operation: 'list', requestId: 'after-face-id' })).resolves.toEqual({ sessions: [] });
+    expect(transport.sent).toHaveLength(before + 1);
+  });
+
+  test('after the Face ID rebind the held read goes once, exactly as stored', async () => {
+    const { controller, transport, deliver, hostReceive } = await connected();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    faceIdDue(transport);
+    await controller.sendTerminal({ operation: 'list', requestId: 'after-return-1' }).catch(() => null);
+    await controller.sendTerminal({ operation: 'list', requestId: 'after-return-2' }).catch(() => null);
+    await controller.refresh().catch(() => null);
+    const held = transport.sent.at(-1)!;
+    expect(transport.sent.filter(envelope => envelope.sequence === held.sequence)).toHaveLength(1);
+    // Face ID passed: the rebind's refresh reads the status again and flushes the stored envelope.
+    faceIdPassed(transport);
+    let relay = 1;
+    transport.onSend = async envelope => {
+      const message = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({ key: hostReceive, envelope, now })));
+      relay += 1;
+      await deliver(String(relay), relay, { type: 'terminal.result', requestId: message.request.requestId, ok: true, body: { sessions: [] } });
+    };
+    await controller.refresh();
+    // An exact duplicate: same message id, sequence, nonce and ciphertext — never re-encrypted.
+    expect(transport.sent.at(-1)).toEqual(held);
+    expect(transport.sent.at(-1)!.messageId).toBe(transport.sent.at(-2)!.messageId);
+    expect(transport.sent.filter(envelope => envelope.messageId === held.messageId)).toHaveLength(2);
+    expect(controller.snapshot()!.pendingOutbound).toBeNull();
+    expect(controller.status().state).toBe('online');
+    await expect(controller.sendTerminal({ operation: 'list', requestId: 'after-face-id' })).resolves.toEqual({ sessions: [] });
+    expect(transport.sent.at(-1)!.sequence).toBe(held.sequence + 1);
+    expect(controller.status().state).toBe('online');
+    expect(controller.status().error ?? '').not.toMatch(MAY_HAVE_RUN);
+  });
+
+  test('a request after Face ID, before any poll, sends the held envelope first, unchanged', async () => {
+    const { controller, transport, deliver, hostReceive } = await connected();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    faceIdDue(transport);
+    const typed = await controller.sendTerminal({ operation: 'input', requestId: 'typed-while-due', sessionId: 'test-session', data: 'hello' }).catch(error => error);
+    expect(typed.code).toBe(REAUTH);
+    const held = transport.sent.at(-1)!;
+    faceIdPassed(transport);
+    let relay = 1;
+    const answered: string[] = [];
+    transport.onSend = async envelope => {
+      const message = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({ key: hostReceive, envelope, now })));
+      answered.push(message.request.requestId);
+      relay += 1;
+      await deliver(String(relay), relay, { type: 'terminal.result', requestId: message.request.requestId, ok: true, body: { sessions: [] } });
+    };
+    await expect(controller.sendTerminal({ operation: 'list', requestId: 'after-face-id' })).resolves.toEqual({ sessions: [] });
+    expect(answered).toEqual(['typed-while-due', 'after-face-id']);
+    expect(transport.sent.at(-2)).toEqual(held);
+    expect(transport.sent.filter(envelope => envelope.messageId === held.messageId)).toHaveLength(2);
+    expect(transport.sent.at(-1)!.sequence).toBe(held.sequence + 1);
+  });
+
+  test('a read held for Face ID past its ten minutes is not re-encrypted, and nothing says it may have run', async () => {
+    const { controller, transport, deliver, hostReceive, setClock } = await connected();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    faceIdDue(transport);
+    await controller.sendTerminal({ operation: 'list', requestId: 'after-return-1' }).catch(() => null);
+    const held = transport.sent.at(-1)!;
+    setClock(now + 11 * 60_000);
+    faceIdPassed(transport);
+    transport.onSend = async envelope => {
+      const message = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({ key: hostReceive, envelope, now: now + 11 * 60_000 })));
+      if (message.type === 'controller.pair') await deliver('2', 2, { ...ready, sessionToken: 'U'.repeat(43) }, expiresAt);
+    };
+    await controller.refresh();
+    expect(transport.sent.filter(envelope => envelope.messageId === held.messageId)).toHaveLength(1);
+    expect(transport.sent.at(-1)!.sequence).toBe(held.sequence + 1);
+    expect(controller.status().state).toBe('online');
+    expect(controller.status().error ?? '').not.toMatch(MAY_HAVE_RUN);
+  });
+
+  for (const minutes of [10.5, 12]) {
+    test(`a tap held for Face ID past its delivery expiry (${minutes} min) is said not to have been sent (S4)`, async () => {
+      const { controller, transport, deliver, hostReceive, setClock } = await connected();
+      await deliver('1', 1, ready);
+      await controller.refresh();
+      faceIdDue(transport);
+      const tap = await controller.sendAction('git.commit', 'C'.repeat(43)).catch(error => error);
+      expect(tap.code).toBe(REAUTH);
+      const held = transport.sent.at(-1)!;
+      const later = now + minutes * 60_000;
+      setClock(later);
+      faceIdPassed(transport);
+      transport.onSend = async envelope => {
+        const message = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({ key: hostReceive, envelope, now: later })));
+        if (message.type === 'controller.pair') await deliver('2', 2, { ...ready, sessionToken: 'U'.repeat(43) }, expiresAt);
+      };
+      await controller.refresh();
+      const error = controller.status().error ?? '';
+      expect(error).toContain('보내지 않았');
+      expect(error).not.toMatch(MAY_HAVE_RUN);
+      expect(error).not.toContain('오프라인');
+      // The held tap itself never went again; its sequence was closed by one pairing checkpoint.
+      expect(transport.sent.filter(envelope => envelope.messageId === held.messageId)).toHaveLength(1);
+      expect(transport.sent.at(-1)!.sequence).toBe(held.sequence + 1);
+      expect(controller.status().state).toBe('online');
+    });
+  }
+
+  test('a read whose delivery is unknown is never worded as a request that may be running; a write still is', async () => {
+    const { controller, transport, deliver } = await connected();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    transport.onSend = async () => { throw new ScreenWorkroomBridgeError('RELAY_REQUEST_FAILED'); };
+    const first = await controller.sendTerminal({ operation: 'list', requestId: 'read-outcome-unknown' }).catch(error => error);
+    expect(first.code).toBe('RELAY_REQUEST_FAILED');
+    const held = transport.sent.at(-1)!;
+    const second = await controller.sendTerminal({ operation: 'list', requestId: 'read-after-unknown' }).catch(error => error);
+    expect(second).toBeInstanceOf(Error);
+    expect(second.message).not.toContain('실행 중일 수 있으니');
+    expect(second.message).toContain('조회');
+    expect(transport.sent.at(-1)).toBe(held);
+    // The next poll sends the same stored envelope once more, unchanged: the relay takes an exact duplicate.
+    transport.onSend = null;
+    await controller.refresh();
+    expect(transport.sent.at(-1)).toEqual(held);
+    expect(controller.snapshot()!.pendingOutbound).toBeNull();
+    // Typed input whose delivery is unknown keeps the warning: it may be running on the Mac.
+    transport.onSend = async () => { throw new ScreenWorkroomBridgeError('RELAY_REQUEST_FAILED'); };
+    await controller.sendTerminal({ operation: 'input', requestId: 'typed-outcome-unknown', sessionId: 'test-session', data: 'hello' }).catch(() => null);
+    const afterWrite = await controller.sendTerminal({ operation: 'list', requestId: 'read-after-write' }).catch(error => error);
+    expect(afterWrite.message).toContain('실행 중일 수 있으니');
+  });
+
+  // Review 2026-12-08 (outbox-exactly-once): the held envelope's flush after Face ID ran without `#busy`, so a poll that started
+  // meanwhile flushed the same outbox too. An expired envelope then got two different pairing checkpoints at one sequence; the
+  // relay refuses the second (DEDUPE_MISMATCH), and every later poll re-sent it and failed before reading session.ready.
+  test('the held flush after Face ID and a poll never put two different envelopes at one sequence', async () => {
+    for (let hops = 0; hops < 40; hops += 1) {
+      const { controller, transport, deliver, setClock } = await connected();
+      await deliver('1', 1, ready);
+      await controller.refresh();
+      faceIdDue(transport);
+      await controller.sendTerminal({ operation: 'list', requestId: 'after-return-1' }).catch(() => null);
+      const held = transport.sent.at(-1)!;
+      setClock(now + 11 * 60_000);
+      faceIdPassed(transport);
+      // The relay keeps one message per sender sequence; only an exact duplicate is taken again.
+      const stored = new Map<number, string>();
+      transport.onSend = async envelope => {
+        const bytes = JSON.stringify(envelope);
+        const prior = stored.get(envelope.sequence);
+        if (prior !== undefined && prior !== bytes) throw Object.assign(new Error('REMOTE_CONTROL_DEDUPE_MISMATCH'), { code: 'REMOTE_CONTROL_DEDUPE_MISMATCH' });
+        stored.set(envelope.sequence, bytes);
+      };
+      // A poll starts `hops` microtasks after the first status read that Face ID let through.
+      const statusRead = FakeControllerTransport.prototype.status;
+      let fired = false;
+      transport.status = async function (this: FakeControllerTransport) {
+        const result = await statusRead.call(this);
+        if (!fired) {
+          fired = true;
+          void (async () => { for (let i = 0; i < hops; i += 1) await Promise.resolve(); await controller.refresh().catch(() => null); })();
+        }
+        return result;
+      };
+      await controller.sendTerminal({ operation: 'list', requestId: 'after-face-id' }).catch(() => null);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const at = (sequence: number) => new Set(transport.sent.filter(envelope => envelope.sequence === sequence).map(envelope => JSON.stringify(envelope)));
+      expect({ hops, checkpoints: at(held.sequence + 1).size }).toEqual({ hops, checkpoints: 1 });
+      // The checkpoint went once; the Mac's answer to it is read and the session goes on.
+      await deliver('2', 2, { ...ready, sessionToken: 'U'.repeat(43) }, expiresAt);
+      for (let poll = 1; poll <= 2; poll += 1) {
+        setClock(now + 11 * 60_000 + poll * 1_000);
+        await controller.refresh().catch(() => null);
+      }
+      expect({ hops, outbox: controller.snapshot()!.pendingOutbound, state: controller.status().state })
+        .toEqual({ hops, outbox: null, state: 'online' });
+      expect(controller.status().error ?? '').not.toContain('DEDUPE');
+    }
+  });
+
+  // Review 2026-12-08 (native-tests): the Screen bridge's RELAY_CONNECTION_FAILED means 「not sent, no channel to the Mac」 (the
+  // phone's Wi‑Fi slept, or it is away from the Mac's Wi‑Fi). It is held like a network failure — never 「sent, awaiting its
+  // answer」 — and said for this connection, not as the phone's network.
+  test('a bridge 「not sent」 is held, said as the Mac out of reach, and later goes once, unchanged', async () => {
+    const { controller, transport, deliver } = await connected();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    transport.onSend = async () => { throw new ScreenWorkroomBridgeError('RELAY_CONNECTION_FAILED'); };
+    const first = await controller.sendTerminal({ operation: 'input', requestId: 'typed-out-of-reach', sessionId: 'test-session', data: 'hello' }).catch(error => error);
+    expect(first.code).toBe('REMOTE_CONTROL_REQUEST_UNSENT');
+    expect(first.message).toContain('같은 Wi‑Fi');
+    expect(first.message).not.toContain('휴대폰 네트워크');
+    const held = transport.sent.at(-1)!;
+    const second = await controller.sendTerminal({ operation: 'list', requestId: 'after-out-of-reach' }).catch(error => error);
+    expect(second.code).toBe('REMOTE_CONTROL_REQUEST_UNSENT_AHEAD');
+    expect(second.message).not.toContain('실행 중일 수 있으니');
+    expect(second.message).not.toContain('휴대폰 네트워크');
+    expect(second.message).toContain('같은 Wi‑Fi');
+    expect(transport.sent.at(-1)).toBe(held);
+    // Back in reach: the poll sends the very same envelope once more, never a re-encrypted one.
+    transport.onSend = null;
+    await controller.refresh();
+    expect(transport.sent.at(-1)).toEqual(held);
+    expect(transport.sent.filter(envelope => envelope.sequence === held.sequence).map(envelope => JSON.stringify(envelope)))
+      .toEqual([JSON.stringify(held), JSON.stringify(held)]);
+    expect(controller.snapshot()!.pendingOutbound).toBeNull();
+  });
+
+  test('the internet relay\'s RELAY_CONNECTION_FAILED while online stays outcome-unknown: never held, never 「not run」', async () => {
+    const { controller, transport, deliver, setClock } = await connected();
+    await deliver('1', 1, ready);
+    await controller.refresh();
+    // The fetch may have reached the relay before it failed (remoteControlRelayRpcClient.ts): not this bridge's 「not sent」.
+    transport.onSend = async () => { throw new RemoteControlRelayRpcError('RELAY_CONNECTION_FAILED'); };
+    const tap = await controller.sendAction('git.commit', 'C'.repeat(43)).catch(error => error);
+    expect(tap.code).toBe('RELAY_CONNECTION_FAILED');
+    expect(controller.status().unsentRequest).toBe(false);
+    const after = await controller.sendTerminal({ operation: 'input', requestId: 'typed-after', sessionId: 'test-session', data: 'x' }).catch(error => error);
+    expect(after.code).not.toBe('REMOTE_CONTROL_REQUEST_UNSENT_AHEAD');
+    transport.onSend = null;
+    setClock(now + 11.5 * 60_000);
+    await controller.refresh().catch(() => null);
+    const notice = controller.status().error ?? '';
+    expect(notice).toContain('이미 전달됐을 수도');
+    expect(notice).not.toContain('실행되지 않았으니');
+  });
+
+  // Review 2026-12-08: a pairing checkpoint's own sends say nothing about the person's request. A tap whose outcome is unknown,
+  // whose envelope expired into a checkpoint the bridge then refused before sending, is still 「may have been delivered」.
+  for (const refusal of ['RELAY_CONNECTION_FAILED', REAUTH]) {
+    test(`a checkpoint refused by the bridge (${refusal}) never turns an unknown tap into 「not run」`, async () => {
+      const { controller, transport, deliver, setClock } = await connected();
+      await deliver('1', 1, ready);
+      await controller.refresh();
+      transport.onSend = async () => { throw new ScreenWorkroomBridgeError('RELAY_REQUEST_FAILED'); };
+      const tap = await controller.sendAction('git.commit', 'C'.repeat(43)).catch(error => error);
+      expect(tap.code).toBe('RELAY_REQUEST_FAILED');
+      // Expired at 10.5 minutes: a checkpoint replaces it, and the bridge refuses that before it leaves the phone.
+      transport.onSend = async () => { throw new ScreenWorkroomBridgeError(refusal); };
+      setClock(now + 10.5 * 60_000);
+      await controller.refresh().catch(() => null);
+      expect(controller.snapshot()!.pendingOutbound!.sequence).toBe(transport.sent.at(-1)!.sequence);
+      // The tap's own lock is released at 11.5 minutes, in whatever words the outbox can honestly give.
+      transport.onSend = null;
+      transport.status = FakeControllerTransport.prototype.status;
+      setClock(now + 11.5 * 60_000);
+      await controller.refresh().catch(() => null);
+      const notice = controller.status().error ?? '';
+      expect(notice).toContain('이미 전달됐을 수도');
+      expect(notice).not.toContain('실행되지 않았으니');
+    });
+  }
 });
 
 describe('several Macs remembered side by side', () => {
@@ -1900,7 +2668,9 @@ describe('several Macs remembered side by side', () => {
         manager.markRefreshed(dueHostId, tick);
       }
     }
-    expect(second.transport.statusCalls).toBeGreaterThan(first.transport.statusCalls);
+    // S7: an approved session's poll reads the status every 5 s and otherwise only receives — count both relay calls.
+    const polls = (transport: FakeControllerTransport) => transport.statusCalls + transport.receiveCalls;
+    expect(polls(second.transport)).toBeGreaterThan(polls(first.transport));
     expect(first.controller.status()).toMatchObject({ state: 'online', hostName: '내 Mac' });
     expect(first.controller.snapshot()).toEqual(firstSnapshot);
 
@@ -1949,11 +2719,12 @@ describe('an action waits for the Mac to finish', () => {
       expiresAt: pairingExpiresAt,
     });
     const transport = new FakeControllerTransport(hostPublicKey, hostFingerprint);
+    let clock = now;
     const controller = new RemoteControlRelayController({
       transport,
       pairingUrl,
       controllerName: '내 iPhone',
-      now: () => now,
+      now: () => clock,
       randomUuid: uuidSequence(),
       sleep: async ms => { sleeps.push(ms); },
     });
@@ -2012,7 +2783,9 @@ describe('an action waits for the Mac to finish', () => {
     }];
     await controller.refresh();
     expect(controller.status().state).toBe('online');
-    return { controller, transport, hostReceive, hostSend };
+    // S7: an approved session's poll reuses the status it read within 5 s; this makes the next poll read it again.
+    const statusWindowPassed = () => { clock += REMOTE_CONTROL_STATUS_REFRESH_MS; };
+    return { controller, transport, hostReceive, hostSend, statusWindowPassed };
   }
 
   test('a reply that lands two polls later is a success, not a lost Mac', async () => {
@@ -2105,9 +2878,10 @@ describe('an action waits for the Mac to finish', () => {
 
   test('a Mac the relay says has been silent is refused at once, not after the full budget', async () => {
     const sleeps: number[] = [];
-    const { controller, transport } = await onlineController(sleeps);
+    const { controller, transport, statusWindowPassed } = await onlineController(sleeps);
     // The relay stamps the host row on every poll, so a long gap is evidence.
     transport.hostLastSeenAt = new Date(now - REMOTE_CONTROL_HOST_SILENT_MS - 1_000).toISOString();
+    statusWindowPassed();
     await controller.refresh();
     const sentBefore = transport.sent.length;
     await expect(controller.sendAction('start', 'C'.repeat(43))).rejects.toThrow(/절전 상태이거나/);
@@ -2123,8 +2897,9 @@ describe('an action waits for the Mac to finish', () => {
   test('an unknown or recent last-seen never blocks a Mac that is answering', async () => {
     for (const hostLastSeenAt of [null, new Date(now - 5_000).toISOString()]) {
       const sleeps: number[] = [];
-      const { controller, transport, hostReceive, hostSend } = await onlineController(sleeps);
+      const { controller, transport, hostReceive, hostSend, statusWindowPassed } = await onlineController(sleeps);
       transport.hostLastSeenAt = hostLastSeenAt;
+      statusWindowPassed();
       await controller.refresh();
       transport.onSend = async envelope => {
         const request = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({

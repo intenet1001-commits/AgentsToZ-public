@@ -17,9 +17,24 @@ export interface ComputerUseRecoveryStore {
   unresolved(bundleId: string): ComputerUseRecoveryRecord[];
   blockedByScope?(bundleId:string):boolean;
 }
-export type ScopedRecoveryOperation='scope-click'|'scope-type-text'|'scope-key'|'scope-scroll'|'scope-drag'|'scope-focus-app';
-export interface ScopedRecoveryEntry {scope:ComputerUseScope;operation:ScopedRecoveryOperation;requestId:string;sessionId:string;lane:string}
+/** Every v2 input recorded before it is sent. scope-act joined 2026-11-16: an older ledger's CHECK is rebuilt to take it. */
+export const SCOPED_RECOVERY_OPERATIONS=['scope-click','scope-type-text','scope-key','scope-scroll','scope-drag','scope-focus-app','scope-act'] as const;
+export type ScopedRecoveryOperation=typeof SCOPED_RECOVERY_OPERATIONS[number];
+const SCOPE_OPERATIONS_SQL=SCOPED_RECOVERY_OPERATIONS.map(op=>`'${op}'`).join(',');
+/** The scope table's CHECK before scope-act (2026-11-16), as every earlier version wrote it. */
+const PRIOR_SCOPE_CHECK=/CHECK\s*\(\s*operation\s+IN\s*\(\s*'scope-click'\s*,\s*'scope-type-text'\s*,\s*'scope-key'\s*,\s*'scope-scroll'\s*,\s*'scope-drag'\s*,\s*'scope-focus-app'\s*\)\s*\)/i;
+const CURRENT_SCOPE_CHECK=new RegExp(`CHECK\\s*\\(\\s*operation\\s+IN\\s*\\(\\s*${SCOPED_RECOVERY_OPERATIONS.map(op=>`'${op}'`).join('\\s*,\\s*')}\\s*\\)\\s*\\)`,'i');
+/**
+ * `target` (desktop grants only): the one app an aimed action went to — act, focus-app, or an input with applicationId,
+ * which Control lands only in that app. Its unknown result then holds that app, not the whole Mac (2026-11-18): one lost
+ * answer in Slack used to stop every app until a person reached the Mac's settings.
+ */
+export interface ScopedRecoveryEntry {scope:ComputerUseScope;operation:ScopedRecoveryOperation;requestId:string;sessionId:string;lane:string;target?:string}
 export interface ScopedRecoveryRecord {id:string;scopeKind:'desktop'|'application';bundleId:string|null;operation:ScopedRecoveryOperation;requestId:string;sessionId:string;lane:string;state:'unknown'|'reviewed';createdAt:number;reviewedAt:number|null}
+export interface ComputerUseApplicationClaim {
+  id:string;bundleId:string;ownerKey:string;label:string;source:'live'|'use';person:0|1;
+}
+export const COMPUTER_USE_APPLICATION_CLAIM_LIMIT=64;
 export const COMPUTER_USE_RECOVERY_LIMITS = {rows: 128, reviewedRetentionMs: 30 * 86_400_000} as const;
 const L = COMPUTER_USE_RECOVERY_LIMITS;
 const token = (v: unknown, max: number) => typeof v === 'string' && v.length <= max && /^[A-Za-z0-9_.-]+$/.test(v);
@@ -64,13 +79,30 @@ export class ComputerUseRecovery implements ComputerUseRecoveryStore {
       } else if (!current.test(table.sql)) throw Error('알 수 없는 복구 기록 스키마입니다.');
       this.db.exec('CREATE INDEX IF NOT EXISTS computer_use_actions_app ON computer_use_actions(bundleId, state)');
       this.db.exec(`CREATE TABLE IF NOT EXISTS computer_use_scope_actions(id TEXT PRIMARY KEY,scopeKind TEXT NOT NULL CHECK(scopeKind IN ('desktop','application')),bundleId TEXT,
-        operation TEXT NOT NULL CHECK(operation IN ('scope-click','scope-type-text','scope-key','scope-scroll','scope-drag','scope-focus-app')),
+        operation TEXT NOT NULL CHECK(operation IN (${SCOPE_OPERATIONS_SQL})),
         requestId TEXT NOT NULL,sessionId TEXT NOT NULL,lane TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('unknown','reviewed')),createdAt INTEGER NOT NULL,reviewedAt INTEGER,
         CHECK((scopeKind='desktop' AND bundleId IS NULL) OR (scopeKind='application' AND bundleId IS NOT NULL)));
         CREATE INDEX IF NOT EXISTS computer_use_scope_actions_overlap ON computer_use_scope_actions(scopeKind,bundleId,state);`);
       const scopeColumns=this.db.query('PRAGMA table_info(computer_use_scope_actions)').all() as {name:string}[];
       const expectedScope=['id','scopeKind','bundleId','operation','requestId','sessionId','lane','state','createdAt','reviewedAt'];
       if(scopeColumns.length!==expectedScope.length||scopeColumns.some((column,index)=>column.name!==expectedScope[index]))throw Error('알 수 없는 범위 복구 기록 열이 있어 안전하게 열 수 없습니다.');
+      // A ledger from before scope-act keeps every row (unknown ones above all) in a table rebuilt with the wider CHECK.
+      const scopeTable=this.db.query("SELECT sql FROM sqlite_master WHERE type='table' AND name='computer_use_scope_actions'").get() as {sql:string};
+      if(PRIOR_SCOPE_CHECK.test(scopeTable.sql)){
+        const rebuilt=scopeTable.sql.replace(/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?computer_use_scope_actions["`\]]?/i,'CREATE TABLE computer_use_scope_actions_migrating')
+          .replace(PRIOR_SCOPE_CHECK,`CHECK(operation IN (${SCOPE_OPERATIONS_SQL}))`);
+        if(rebuilt===scopeTable.sql||!rebuilt.startsWith('CREATE TABLE computer_use_scope_actions_migrating')||!CURRENT_SCOPE_CHECK.test(rebuilt))throw Error('범위 복구 기록 스키마를 안전하게 갱신할 수 없습니다.');
+        const cols=expectedScope.join(',');
+        this.db.exec(rebuilt);
+        this.db.exec(`INSERT INTO computer_use_scope_actions_migrating(${cols}) SELECT ${cols} FROM computer_use_scope_actions;
+          DROP TABLE computer_use_scope_actions; ALTER TABLE computer_use_scope_actions_migrating RENAME TO computer_use_scope_actions;
+          CREATE INDEX IF NOT EXISTS computer_use_scope_actions_overlap ON computer_use_scope_actions(scopeKind,bundleId,state);`);
+      }else if(!CURRENT_SCOPE_CHECK.test(scopeTable.sql))throw Error('알 수 없는 범위 복구 기록 스키마입니다.');
+      this.db.exec(`CREATE TABLE IF NOT EXISTS computer_use_receive_restrictions (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), version TEXT NOT NULL, settings TEXT NOT NULL);`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS computer_use_application_claims (
+        bundleId TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, ownerKey TEXT NOT NULL, label TEXT NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('live','use')), person INTEGER NOT NULL CHECK(person IN (0,1)));`);
     }).immediate(); } catch (error) { this.db.close(); throw error; }
   }
   private now() {return (this.options.now ?? Date.now)();}
@@ -115,26 +147,53 @@ export class ComputerUseRecovery implements ComputerUseRecoveryStore {
   blockedByScope(bundleId:string):boolean {
     return !!this.db.query("SELECT 1 FROM computer_use_scope_actions WHERE state='unknown' AND (scopeKind='desktop' OR bundleId=?) LIMIT 1").get(String(bundleId).toLowerCase());
   }
-  /** Whether an earlier unknown v1 or v2 action overlaps this requested scope. */
-  unresolvedScope(value:ComputerUseScope):boolean {
-    const scope=parseComputerUseScope(value),desktop=scope.kind==='desktop',bundle=desktop?'':scope.application.bundleId.toLowerCase();
-    const legacy=desktop?this.db.query("SELECT 1 FROM computer_use_actions WHERE state='unknown' LIMIT 1").get():this.db.query("SELECT 1 FROM computer_use_actions WHERE state='unknown' AND bundleId=? LIMIT 1").get(bundle);
+  /** Whether an earlier unknown v1 or v2 action overlaps an action reaching one app (`bundle`) or anywhere (`null`). */
+  private unresolvedReach(bundle:string|null):boolean {
+    const legacy=bundle===null?this.db.query("SELECT 1 FROM computer_use_actions WHERE state='unknown' LIMIT 1").get():this.db.query("SELECT 1 FROM computer_use_actions WHERE state='unknown' AND bundleId=? LIMIT 1").get(bundle);
     if(legacy)return true;
-    return !!(desktop?this.db.query("SELECT 1 FROM computer_use_scope_actions WHERE state='unknown' LIMIT 1").get():this.db.query("SELECT 1 FROM computer_use_scope_actions WHERE state='unknown' AND (scopeKind='desktop' OR bundleId=?) LIMIT 1").get(bundle));
+    return !!(bundle===null?this.db.query("SELECT 1 FROM computer_use_scope_actions WHERE state='unknown' LIMIT 1").get():this.db.query("SELECT 1 FROM computer_use_scope_actions WHERE state='unknown' AND (scopeKind='desktop' OR bundleId=?) LIMIT 1").get(bundle));
+  }
+  /** Whether an earlier unknown v1 or v2 action overlaps an action of this scope (a desktop action may reach any app). */
+  unresolvedScope(value:ComputerUseScope):boolean {
+    const scope=parseComputerUseScope(value);
+    return this.unresolvedReach(scope.kind==='desktop'?null:scope.application.bundleId.toLowerCase());
+  }
+  /**
+   * A fresh observation under a live grant settles the scoped unknowns it overlaps (2026-11-18, the person's decision:
+   * 「애초에 컴퓨터유즈 동의를 받았으니 컴퓨터유즈가 작동을 했어야」). The person consented when the grant opened, so
+   * the AI looks again instead of waiting for a review. Nothing is resent: the unknown request ID stays spent, and the
+   * next action is a new one decided on this observation. A whole-Mac grant settles every scoped row, an app grant the
+   * whole-Mac rows and its own app's. The rows are kept as reviewed (the review screen's metadata, no schema change);
+   * legacy v1 rows are not touched — their host has its own in-flight rows in that table.
+   */
+  settleObservedScope(value:ComputerUseScope):ScopedRecoveryRecord[] {
+    const scope=parseComputerUseScope(value),now=this.now();
+    return this.db.transaction(()=>{
+      const rows=(scope.kind==='desktop'
+        ?this.db.query(`SELECT id,scopeKind,bundleId,operation,requestId,sessionId,lane,state,createdAt,reviewedAt FROM computer_use_scope_actions WHERE state='unknown' AND createdAt<=?`).all(now)
+        :this.db.query(`SELECT id,scopeKind,bundleId,operation,requestId,sessionId,lane,state,createdAt,reviewedAt FROM computer_use_scope_actions WHERE state='unknown' AND createdAt<=? AND (scopeKind='desktop' OR bundleId=?)`).all(now,scope.application.bundleId.toLowerCase())) as ScopedRecoveryRecord[];
+      for(const row of rows)this.db.query("UPDATE computer_use_scope_actions SET state='reviewed',reviewedAt=? WHERE id=? AND state='unknown'").run(now,row.id);
+      return rows;
+    }).immediate();
   }
   /** One immediate transaction checks both v1 and v2 ledgers before recording the scoped dispatch. */
   beginScope(entry:ScopedRecoveryEntry):string {
     const scope=parseComputerUseScope(entry?.scope);
-    if(!['scope-click','scope-type-text','scope-key','scope-scroll','scope-drag','scope-focus-app'].includes(entry.operation)||!token(entry.requestId,128)||!token(entry.sessionId,160)||!token(entry.lane,64))throw Error('복구 기록 항목이 올바르지 않습니다.');
-    const id=randomUUID(),now=this.now(),bundle=scope.kind==='application'?scope.application.bundleId.toLowerCase():null;
+    if(!(SCOPED_RECOVERY_OPERATIONS as readonly string[]).includes(entry?.operation)||!token(entry.requestId,128)||!token(entry.sessionId,160)||!token(entry.lane,64))throw Error('복구 기록 항목이 올바르지 않습니다.');
+    if(entry.target!==undefined&&(scope.kind!=='desktop'||!token(entry.target,200)))throw Error('복구 기록 항목이 올바르지 않습니다.');
+    const id=randomUUID(),now=this.now(),bundle=scope.kind==='application'?scope.application.bundleId.toLowerCase():entry.target?.toLowerCase()??null;
     this.db.transaction(()=>{
       this.db.query("DELETE FROM computer_use_scope_actions WHERE state='reviewed' AND reviewedAt<=?").run(now-L.reviewedRetentionMs);
-      if(this.unresolvedScope(scope))throw Object.assign(Error('이 범위에 결과를 모르는 작업이 이미 있습니다.'),{code:'unresolved'});
+      if(this.unresolvedReach(bundle))throw Object.assign(Error('이 범위에 결과를 모르는 작업이 이미 있습니다.'),{code:'unresolved'});
+      // A request ID once sent with an unknown outcome is never sent again, also under a later grant (whose own receipts
+      // start empty): its row stays, unknown or settled by an observe, for the review retention. A new action takes a new ID.
+      if(this.db.query("SELECT 1 FROM computer_use_scope_actions WHERE requestId=? AND sessionId=? LIMIT 1").get(entry.requestId,entry.sessionId))
+        throw Object.assign(Error('결과를 모른 채 이미 보낸 requestId입니다. 다시 보내지 말고 새 requestId를 쓰세요.'),{code:'request-spent'});
       const count=()=>Number((this.db.query('SELECT COUNT(*) AS n FROM computer_use_scope_actions').get() as {n:number}).n);
       const excess=count()-L.rows+1;if(excess>0)this.db.query("DELETE FROM computer_use_scope_actions WHERE id IN (SELECT id FROM computer_use_scope_actions WHERE state='reviewed' ORDER BY reviewedAt LIMIT ?)").run(excess);
       if(count()>=L.rows)throw Error('결과를 확인하지 못한 컴퓨터 제어 작업이 너무 많습니다.');
       this.db.query("INSERT INTO computer_use_scope_actions(id,scopeKind,bundleId,operation,requestId,sessionId,lane,state,createdAt,reviewedAt) VALUES(?,?,?,?,?,?,?,'unknown',?,NULL)")
-        .run(id,scope.kind,bundle,entry.operation,entry.requestId,entry.sessionId,entry.lane,now);
+        .run(id,bundle===null?'desktop':'application',bundle,entry.operation,entry.requestId,entry.sessionId,entry.lane,now);
     }).immediate();return id;
   }
   settleScope(id:string){this.db.query("DELETE FROM computer_use_scope_actions WHERE id=? AND state='unknown'").run(id);}
@@ -149,5 +208,45 @@ export class ComputerUseRecovery implements ComputerUseRecoveryStore {
     return this.db.query(`UPDATE computer_use_actions SET state='reviewed', reviewedAt=? WHERE id=? AND state='unknown'`)
       .run(this.now(), id).changes === 1;
   }
+  /** The sidecar's restrictive overlay. The existing FULL-sync writer transaction also serializes separate runtimes. */
+  receiveRestrictions(): {version:string;settings:string}|null {
+    return this.db.query('SELECT version, settings FROM computer_use_receive_restrictions WHERE singleton=1').get() as {version:string;settings:string}|null;
+  }
+  changeReceiveRestrictions(update:(current:{version:string;settings:string}|null)=>string|null):boolean {
+    return this.db.transaction(() => {
+      const settings=update(this.receiveRestrictions());
+      if(settings===null)return false;
+      this.db.query(`INSERT INTO computer_use_receive_restrictions(singleton,version,settings) VALUES(1,?,?)
+        ON CONFLICT(singleton) DO UPDATE SET version=excluded.version, settings=excluded.settings`).run(randomUUID(),settings);
+      return true;
+    }).immediate();
+  }
+  // This local table stores ownership metadata only. App input always requires a new native grant after restart.
+  applicationClaim(bundleId:string):ComputerUseApplicationClaim|null{
+    return this.db.query<ComputerUseApplicationClaim,[string]>('SELECT * FROM computer_use_application_claims WHERE bundleId=?').get(bundleId);
+  }
+  applicationClaims():ComputerUseApplicationClaim[]{
+    return this.db.query<ComputerUseApplicationClaim,[]>('SELECT * FROM computer_use_application_claims ORDER BY rowid').all();
+  }
+  applicationClaimCount(){
+    return this.db.query<{count:number},[]>('SELECT COUNT(*) AS count FROM computer_use_application_claims').get()!.count;
+  }
+  claimApplication(claim:ComputerUseApplicationClaim){
+    return this.db.transaction(()=>{
+      const current=this.applicationClaim(claim.bundleId);
+      if(current)return current.ownerKey===claim.ownerKey&&current.person===0;
+      if(this.applicationClaimCount()>=COMPUTER_USE_APPLICATION_CLAIM_LIMIT)return false;
+      this.db.query('INSERT INTO computer_use_application_claims(bundleId,id,ownerKey,label,source,person) VALUES(?,?,?,?,?,0)')
+        .run(claim.bundleId,claim.id,claim.ownerKey,claim.label,claim.source);
+      return true;
+    }).immediate();
+  }
+  markApplicationClaimTakenBack(id:string){
+    this.db.query('UPDATE computer_use_application_claims SET person=1 WHERE id=?').run(id);
+  }
+  releaseApplicationClaim(id:string){
+    this.db.query('DELETE FROM computer_use_application_claims WHERE id=?').run(id);
+  }
+  clearApplicationClaims(){this.db.exec('DELETE FROM computer_use_application_claims');}
   close() {this.db.close();}
 }

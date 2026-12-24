@@ -62,6 +62,7 @@ export class ComputerCallerRegistry {
     if (typeof credential !== 'string' || !/^[a-f0-9]{64}$/.test(credential)) return null;
     this.reap(); return this.entries.get(digest(credential))?.caller ?? null;
   }
+  retireCredential(credential: string) {this.end(digest(credential));}
   /** Ends every credential of a session, for example when its Workroom closes, including objects already handed out. */
   retire(sessionId: string) {for (const [k, e] of this.entries) if (e.caller.sessionId === sessionId) this.end(k);}
 }

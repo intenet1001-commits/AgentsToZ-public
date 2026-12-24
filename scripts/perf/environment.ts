@@ -74,6 +74,7 @@ export function record(input: {
   reproducible: boolean;
   notes?: string;
   regressionFloor?: number;
+  regressionRatio?: number;
   data: Sampled;
 }): PerfMeasurement {
   if (!input.data.samples.length) throw new Error(`no samples for: ${input.method.slice(0, 60)}`);
@@ -84,6 +85,7 @@ export function record(input: {
     reproducible: input.reproducible,
     notes: input.notes,
     regressionFloor: input.regressionFloor,
+    regressionRatio: input.regressionRatio,
     loadavg: input.data.loadavg,
   });
 }

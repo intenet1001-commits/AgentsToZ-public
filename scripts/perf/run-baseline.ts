@@ -4,23 +4,25 @@
  *   bun run perf:baseline                                   # 측정 → docs/perf/baseline.json 덮어쓰기
  *   bun run perf:baseline -- --compare docs/perf/baseline.json   # 측정 → 기준과 비교(파일은 쓰지 않음)
  *
- * 선택: --samples N(기본 5) · --only sidecar,workroom,community,remote,ui · --out <path>
+ * 선택: --samples N(기본 5) · --only sidecar,workroom,community,remote,agents,ui,longsession,coldpath · --out <path>
  *       --ratio 1.5(회귀 비율) · --real-cli(실제 claude/codex 첫 출력, 비교 대상 아님) · --keep(스크래치 보존)
  *
  * 비교의 종료 코드: reproducible 측정 중 하나라도 「중앙값 > 기준×ratio 그리고 증가분 > floor」면 1.
  * 실기·설치본·외부 CLI 측정은 보여 주기만 한다. 측정 방법과 안전 경계는 각 모듈 머리 주석에 있다:
- *   sidecar.ts(A·D) · workroom.ts(B·D) · community.ts(C) · ui-lists.mjs(E) · stats.ts(통계·비교·스키마)
+ *   sidecar.ts(A·D) · workroom.ts(B·D) · community.ts(C) · ui-lists.mjs(E) · workroom-long-session.mjs(F) · remote-cold-path.ts(G) · stats.ts(통계·비교·스키마)
+ * ⚠️ longsession·coldpath는 자기 기준 파일이 있다 — `--only` 하나로 돌릴 때는 `--out`/`--compare`에 그 파일을 준다.
  */
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {REPO_ROOT, captureEnvironment, load, log, record, sampled} from './environment';
 import {compareBaselines, formatComparison, PERF_BASELINE_SCHEMA_VERSION, validateBaseline, type PerfBaseline, type PerfMeasurement} from './stats';
-import {buildProjectsFixture, measureRemoteProjectList, measureSidecarStart} from './sidecar';
+import {buildProjectsFixture, measureRemoteAgentsList, measureRemoteProjectList, measureSidecarStart} from './sidecar';
 import {measureRealCliFirstOutput, measureWorkroomRead, measureWorkroomStart} from './workroom';
 import {measureCommunityControl} from './community';
+import {measureColdPath} from './remote-cold-path';
 
-const GROUPS = ['sidecar', 'workroom', 'community', 'remote', 'ui'] as const;
+const GROUPS = ['sidecar', 'workroom', 'community', 'remote', 'agents', 'ui', 'longsession', 'coldpath'] as const;
 type Group = typeof GROUPS[number];
 
 function parseArgs(argv: string[]) {
@@ -74,6 +76,51 @@ async function measureUi(scratch: string, samples: number): Promise<Record<strin
   };
 }
 
+/** (F) 긴 세션 — 5만 줄 빠른 출력을 Mac 패널과 휴대폰 세션 화면이 받는 동안의 프레임·조각 처리·따라잡기·메모리·다시 열기. */
+async function measureLongSession(scratch: string, samples: number): Promise<Record<string, PerfMeasurement>> {
+  log('F 긴 세션 — 하네스 빌드(프로덕션 React, 압축 없음)');
+  const dist = join(scratch, 'long-session-dist');
+  const build = Bun.spawnSync([join(REPO_ROOT, 'node_modules', '.bin', 'vite'), 'build', '--config', join(REPO_ROOT, 'scripts', 'perf', 'workroom-long-session', 'vite.config.ts'), '--outDir', dist],
+    {cwd: REPO_ROOT, stdout: 'pipe', stderr: 'pipe'});
+  if (build.exitCode !== 0) throw new Error(`long-session build failed: ${build.stderr.toString().slice(-1500)}`);
+  // 표본 하나가 Mac·휴대폰 각각 10초 넘게 걸린다 — 기본 5를 3으로 줄인다(--samples로 바꿀 수 있다: 3 이상).
+  const n = Math.min(samples, 3);
+  log(`F Playwright(chromium) — 5만 줄 × Mac·휴대폰, 표본 ${n}`);
+  let raw = '';
+  const data = await sampled(async () => {
+    const child = Bun.spawnSync([process.execPath, join(REPO_ROOT, 'scripts', 'perf', 'workroom-long-session.mjs'), dist, String(n)], {cwd: REPO_ROOT, stdout: 'pipe', stderr: 'pipe', timeout: 900_000});
+    if (child.exitCode !== 0) throw new Error(`workroom-long-session failed: ${child.stderr.toString().slice(-1500)}`);
+    raw = child.stdout.toString().trim().split('\n').at(-1) ?? '';
+    return [];
+  });
+  const r = JSON.parse(raw) as {lines: number; intervalMs: number; bursts: number; results: Array<Record<string, number> & {surface: string}>};
+  const where = `격리 빌드(scripts/perf/workroom-long-session) + 실제 AiTerminalPanel + 가짜 호스트(사이드카와 같은 1MB 보관·8.5KB 쪽·스냅샷) + Playwright chromium, 3001·CLI 없음. 출력 ${r.lines.toLocaleString()}줄(${r.bursts}묶음 × ${r.intervalMs}ms, 묶음마다 상태줄 다시 그리기).`;
+  const out: Record<string, PerfMeasurement> = {};
+  for (const surface of ['desktop', 'phone'] as const) {
+    const rows = r.results.filter(row => row.surface === surface);
+    if (!rows.length) continue;
+    const pick = (key: string) => ({samples: rows.map(row => Number(row[key])), loadavg: data.loadavg});
+    const label = surface === 'desktop' ? 'Mac 패널(1440×900)' : '휴대폰 세션 화면(390×844, remote)';
+    const prefix = `workroom.long.${surface}`;
+    out[`${prefix}.catch-up`] = record({method: `${where} ${label}: 호스트가 마지막 줄을 붙인 때부터 그 표식이 패널 xterm에 보일 때까지.`, reproducible: true, regressionFloor: 50, regressionRatio: 1.2,
+      notes: surface === 'phone' ? '휴대폰은 원격 읽기 간격(140ms)·쪽 크기(8.5KB) 때문에 초당 약 57KB가 한계다. 뒤처지면 현재 화면 스냅샷으로 건너뛴다(createTerminalReadPlan). 고치기 전 값은 docs/perf/workroom-long-session.before-fix.json.' : '',
+      data: pick('catchUpMs')});
+    out[`${prefix}.chunk-p95`] = record({method: `${where} ${label}: 스트림 동안 화면 xterm의 write 호출부터 그 콜백까지(조각 처리 시간)의 p95.`, reproducible: true, regressionFloor: 1, regressionRatio: 1.2, data: pick('chunkP95')});
+    out[`${prefix}.frame-p95`] = record({method: `${where} ${label}: 스트림 동안 rAF 프레임 간격의 p95(헤드리스 chromium, 60Hz 바닥 약 16.7ms).`, reproducible: true, regressionFloor: 2, regressionRatio: 1.2,
+      notes: '긴 프레임(>50ms)·Long Task는 아래 long-tasks에 따로 센다.', data: pick('frameP95')});
+    out[`${prefix}.long-tasks`] = record({unit: 'count', method: `${where} ${label}: 스트림~표식이 보일 때까지 50ms 이상 Long Task 수.`, reproducible: true, regressionRatio: 1.2,
+      notes: `최대 ${Math.max(...rows.map(row => row.longTaskMax)).toFixed(0)}ms.`, data: pick('longTaskCount')});
+    out[`${prefix}.heap`] = record({unit: 'MB', method: `${where} ${label}: 표식이 보인 뒤 강제 GC 두 번 뒤의 JS 힙 사용량(CDP Runtime.getHeapUsage).`, reproducible: true, regressionFloor: 2, regressionRatio: 1.2,
+      notes: `DOM 노드 ${rows.map(row => row.domNodes).join('/')}개. xterm 스크롤백은 2,000줄(휴대폰 읽기용 사본은 0)이라 줄 수와 함께 자라지 않아야 한다.`, data: pick('heapMB')});
+    out[`${prefix}.reopen-first-frame`] = record({method: `${where} ${label}: 패널을 숨겼다 다시 보일 때(읽기 커서 0부터)부터 마지막 표식이 xterm에 보일 때까지.`,
+      // Mac 쪽은 표본이 842~5,208ms로 흔들렸다(2026-11-30) — 20% 관문으로 쓸 수 없어 보여 주기만 한다.
+      reproducible: surface === 'phone', regressionFloor: 50, regressionRatio: 1.2,
+      notes: surface === 'phone' ? '휴대폰은 호스트의 현재 화면 스냅샷 두 쪽으로 시작한다.' : 'Mac은 보관된 1MB를 8.5KB 쪽으로 다시 읽는다(스크롤백 2,000줄을 그대로 보여 주려고 스냅샷을 쓰지 않는다). 표본이 크게 흔들려 비교 대상이 아니다(실패시키지 않는다).',
+      data: pick('reopenFirstFrameMs')});
+  }
+  return out;
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const loadStart = load();
@@ -81,7 +128,7 @@ async function main() {
   log(`스크래치 ${scratch} · 표본 ${options.samples} · ${[...options.groups].join(',')}`);
   const measurements: Record<string, PerfMeasurement> = {};
   try {
-    const fixture = options.groups.has('sidecar') || options.groups.has('remote') ? buildProjectsFixture(scratch) : null;
+    const fixture = options.groups.has('sidecar') || options.groups.has('remote') || options.groups.has('agents') ? buildProjectsFixture(scratch) : null;
     if (options.groups.has('sidecar')) Object.assign(measurements, await measureSidecarStart(scratch, options.samples, fixture));
     if (options.groups.has('workroom')) {
       Object.assign(measurements, await measureWorkroomStart(scratch, options.samples));
@@ -90,7 +137,10 @@ async function main() {
     }
     if (options.groups.has('community')) Object.assign(measurements, await measureCommunityControl(scratch, options.samples));
     if (options.groups.has('remote') && fixture) Object.assign(measurements, await measureRemoteProjectList(scratch, options.samples, fixture));
+    if (options.groups.has('agents') && fixture) Object.assign(measurements, await measureRemoteAgentsList(scratch, options.samples, fixture));
     if (options.groups.has('ui')) Object.assign(measurements, await measureUi(scratch, options.samples));
+    if (options.groups.has('longsession')) Object.assign(measurements, await measureLongSession(scratch, options.samples));
+    if (options.groups.has('coldpath')) Object.assign(measurements, await measureColdPath());
   } finally {
     if (!options.keep) rmSync(scratch, {recursive: true, force: true});
   }

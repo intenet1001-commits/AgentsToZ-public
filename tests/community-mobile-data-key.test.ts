@@ -38,8 +38,8 @@ test('a freshly authorized Main prepares a separate data key with no dialogue en
     expect(marker).toMatchObject({version:1,profileId:f.receiver.body.profileId,communityId:f.receiver.body.communityId,deviceId:f.receiver.body.deviceId});
     expect(raw).not.toContain(key.toString('base64'));expect(raw).not.toContain(key.toString('hex'));expect(statSync(f.paths.marker).mode&0o777).toBe(0o600);
     expect(readdirSync(f.root).some(n=>/dialogue|endpoint|prompt-guides|memory-save/.test(n))).toBe(false);
-    const ledger=new CommunityMobileControlLedger(f.root,f.receiver.body,key,()=>golden.now);key.fill(0);ledger.close();
-    const reopened=await prepareCommunityMobileDataKey(f.input);const next=new CommunityMobileControlLedger(f.root,f.receiver.body,reopened,()=>golden.now);next.close();reopened.fill(0);
+    const ledger=await CommunityMobileControlLedger.open(f.root,f.receiver.body,key,()=>golden.now);key.fill(0);ledger.close();
+    const reopened=await prepareCommunityMobileDataKey(f.input);const next=await CommunityMobileControlLedger.open(f.root,f.receiver.body,reopened,()=>golden.now);next.close();reopened.fill(0);
     expect(f.vault.creates).toBe(1);expect(existsSync(f.paths.pending)).toBe(false);
   }finally{f.close();}
 });
@@ -55,7 +55,7 @@ test('concurrent factories share the existing owned-file lock and create exactly
 
 test('lost or changed keys never regenerate after marker or ledger history exists',async()=>{
   const f=await fixture();try{
-    const key=await prepareCommunityMobileDataKey(f.input);const ledger=new CommunityMobileControlLedger(f.root,f.receiver.body,key,()=>golden.now);ledger.close();key.fill(0);
+    const key=await prepareCommunityMobileDataKey(f.input);const ledger=await CommunityMobileControlLedger.open(f.root,f.receiver.body,key,()=>golden.now);ledger.close();key.fill(0);
     const before=readFileSync(f.paths.marker);f.vault.present?.fill(0);f.vault.present=null;
     await expect(prepareCommunityMobileDataKey(f.input)).rejects.toThrow('MOBILE_DATA_KEY_MISSING');expect(f.vault.creates).toBe(1);
     f.vault.present=Buffer.alloc(32,9);await expect(prepareCommunityMobileDataKey(f.input)).rejects.toThrow('MOBILE_DATA_KEY_MISMATCH');
@@ -156,3 +156,20 @@ test('live and dead manual owner locks are never stolen, including an old mtime'
     expect(f.vault.reads).toBe(0);expect(f.vault.creates).toBe(0);
   }finally{release?.();f.close();}
 },10_000);
+
+// 2026-12-06: the host drops a failed preparation and the phone's next request prepares again. With the create failing
+// (on a Mac: no default keychain, where the add opened a keychain window), each phone request tried it once more.
+test('a create that fails is not tried again for a minute by the phone\'s next requests; then the key is made',async()=>{
+  const f=await fixture();try{
+    const create=f.vault.create.bind(f.vault);let failing=true;
+    f.vault.create=async()=>{if(failing){++f.vault.creates;throw Error('fixture: no default keychain');}return create();};
+    await expect(prepareCommunityMobileDataKey(f.input)).rejects.toThrow('MOBILE_DATA_KEY_UNAVAILABLE');
+    expect(f.vault.creates).toBe(1);
+    for(let request=0;request<4;request++){f.advance(14_000);await expect(prepareCommunityMobileDataKey(f.input)).rejects.toThrow('MOBILE_DATA_KEY_UNAVAILABLE');}
+    expect(f.vault.creates).toBe(1);
+    expect(existsSync(f.paths.marker)||existsSync(f.paths.pending)).toBe(false);
+    failing=false;f.advance(5_000);
+    const key=await prepareCommunityMobileDataKey(f.input);expect(key.length).toBe(32);key.fill(0);
+    expect(f.vault.creates).toBe(2);
+  }finally{f.close();}
+});

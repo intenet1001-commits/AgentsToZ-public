@@ -1,4 +1,4 @@
-export type WorktreePollingTab = "ports" | "runtime" | "terminal" | "portal" | "memory" | "common-memory" | "what-i-said";
+export type WorktreePollingTab = "ports" | "runtime" | "terminal" | "browser" | "portal" | "memory" | "common-memory" | "what-i-said";
 
 export function shouldRunRichWorktreePoll(
   activeTab: WorktreePollingTab,

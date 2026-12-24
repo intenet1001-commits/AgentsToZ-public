@@ -4,6 +4,11 @@ export interface PortLogRead {
   size: number;
 }
 
+export interface PortLogSnapshot {
+  lines: string[];
+  state: 'missing' | 'empty' | 'ready' | 'unavailable';
+}
+
 export const PORT_LOG_LINE_LIMIT = 500;
 export const PORT_LOG_RETAINED_BYTES = 512 * 1024;
 
@@ -29,13 +34,13 @@ export function retainPortLogLines(input: readonly string[]): string[] {
 export function startPortLogPolling(options: {
   portId: string;
   read: (portId: string, offset: number, signal: AbortSignal) => Promise<PortLogRead>;
-  onLines: (lines: string[]) => void;
+  onSnapshot: (snapshot: PortLogSnapshot) => void;
   onLoading: (loading: boolean) => void;
   schedule?: (callback: () => void) => () => void;
 }): () => void {
   let stopped = false;
   let offset = 0;
-  let lines: string[] = [];
+  let snapshot: PortLogSnapshot = { lines: [], state: 'empty' };
   let cancelTimer: (() => void) | undefined;
   const controller = new AbortController();
   const schedule = options.schedule ?? (callback => {
@@ -43,6 +48,11 @@ export function startPortLogPolling(options: {
     return () => clearTimeout(timer);
   });
   const parse = (text: string) => retainPortLogLines(text.split('\n').filter(Boolean));
+  const publish = (lines: string[], state: PortLogSnapshot['state']) => {
+    if (lines === snapshot.lines && state === snapshot.state) return;
+    snapshot = { lines, state };
+    options.onSnapshot(snapshot);
+  };
   const poll = async (initial: boolean) => {
     try {
       let data = await options.read(options.portId, initial ? 0 : offset, controller.signal);
@@ -52,26 +62,22 @@ export function startPortLogPolling(options: {
         data = await options.read(options.portId, 0, controller.signal);
         if (stopped) return;
       }
-      if (initial || rotated) {
-        lines = data.exists ? parse(data.content) : [];
-        if (data.exists && !lines.length) lines = ['(로그가 비어 있습니다)'];
-        if (!data.exists) lines = ['로그 파일이 아직 생성되지 않았습니다.', '', '서버를 이 앱에서 실행하면 로그가 기록됩니다.'];
-        offset = data.exists ? data.size : 0;
-        options.onLines(lines);
-      } else if (data.exists && data.size > offset) {
-        const added = parse(data.content);
-        if (added.length) {
-          lines = retainPortLogLines([...lines, ...added]);
-          options.onLines(lines);
+      if (!data.exists) {
+        offset = 0;
+        publish(snapshot.lines.length ? [] : snapshot.lines, 'missing');
+      } else {
+        const replace = initial || rotated;
+        let lines = replace ? [] : snapshot.lines;
+        if (replace || data.size > offset) {
+          const added = parse(data.content);
+          if (added.length) lines = lines.length ? retainPortLogLines([...lines, ...added]) : added;
         }
         offset = data.size;
+        publish(lines, lines.length ? 'ready' : 'empty');
       }
-    } catch (error) {
+    } catch {
       if (stopped) return;
-      if (initial) {
-        options.onLines(retainPortLogLines([`로그 읽기 실패: ${error}`]));
-        return;
-      }
+      if (initial) publish(snapshot.lines, 'unavailable');
       // A transient read failure keeps the last rendered window and cursor.
     } finally {
       if (initial && !stopped) options.onLoading(false);

@@ -24,3 +24,23 @@ test('only too many branches, nothing to delete', () => {
   const summary = summarizeGitBranchHygiene({defaultBranch: 'main', defaultRemoteRef: null, defaultReliable: true, now, observations: [obs('main', {checkedOut: true}), ...Array.from({length: 10}, (_, i) => obs('w' + i))]});
   expect(branchHygieneHeadline(summary)).toEqual({title: '로컬 브랜치가 많아요 11개', detail: '권장 8개 이하 · 지울 수 있는 병합 완료 브랜치는 없어요'});
 });
+
+// 2026-12-06: the counts came from the newest 200 branches per scope and the card never
+// said so (로컬 200 · origin 200 while the real totals were 493 · 279). Totals are now
+// true; when the per-branch detail is still capped (older Git), the card says how far it looked.
+test('a capped look says so; the counts are a lower bound', () => {
+  const summary = summarizeGitBranchHygiene({defaultBranch: 'main', defaultRemoteRef: 'origin/main', defaultReliable: true, now, truncated: true, totals: {local: 493, remote: 279}, observations: [
+    obs('main', {checkedOut: true}),
+    ...['a', 'b'].map(n => obs(n, {uniqueCommits: 0})),
+    obs('c', {lastCommitAt: new Date(now - 40 * day).toISOString()}),
+  ]});
+  expect(branchHygieneHeadline(summary)).toEqual({
+    title: '정리할 브랜치 3개 이상',
+    detail: '병합 완료 2 · 오래됨 1 · 로컬 브랜치 493개(권장 8개 이하) · 최근 바뀐 200개씩 확인',
+  });
+});
+
+test('a capped look with nothing found does not claim there is nothing to delete', () => {
+  const summary = summarizeGitBranchHygiene({defaultBranch: 'main', defaultRemoteRef: null, defaultReliable: true, now, truncated: true, totals: {local: 300, remote: 0}, observations: [obs('main', {checkedOut: true}), obs('w1')]});
+  expect(branchHygieneHeadline(summary)).toEqual({title: '로컬 브랜치가 많아요 300개', detail: '권장 8개 이하 · 최근 바뀐 200개씩 확인 · 그 안에는 지울 수 있는 병합 완료 브랜치가 없어요'});
+});

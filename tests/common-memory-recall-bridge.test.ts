@@ -138,3 +138,15 @@ describe('fences across every page',()=>{
     const empty=tempStore();expect(empty.fencedIds().size).toBe(0);expect(empty.hasUnfenced()).toBe(false);
   });
 });
+
+
+test('compatibility listing can reach every unfenced local group after the first page',async()=>{
+ const w=world();
+ for(let i=0;i<55;i++)await localGroup(w.local,`Local ${i}`,{entries:[]});
+ const first=(await w.migration().legacy({operation:'list',query:'',offset:0})).result;
+ const second=(await w.migration().legacy({operation:'list',query:'',offset:50})).result;
+ expect(first).toMatchObject({total:55,nextOffset:50});
+ expect(second).toMatchObject({total:55,nextOffset:null});
+ expect(second.memories).toHaveLength(5);
+ expect(new Set([...first.memories,...second.memories].map(m=>m.id)).size).toBe(55);
+});

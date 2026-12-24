@@ -24,7 +24,7 @@ try {
   assert.ok(react && reactDom);
   const opsId = '51c574e8-2109-4065-92e0-66523c206fe8';
   const memories = [
-    { memory_id: opsId, project_name: 'AgentsToZ-OPS', github_url: 'https://github.com/fixture/AgentsToZ-OPS' },
+    { memory_id: opsId, project_name: 'AgentsToZ-OPS', github_url: 'git@github.com:fixture/AgentsToZ-OPS.git' },
     { memory_id: '884575df-63c4-407c-8b43-860d1295e663', project_name: 'demo', github_url: null },
   ].map((entry, index) => ({ ...entry, id: `revision-${index}`, device_id: 'fixture-mac', device_name: 'Fixture Mac', content_hash: `${index}`.repeat(64), created_at: '2026-10-11T00:00:00Z' }));
   const html = `<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module">
@@ -46,8 +46,10 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   for (const width of [1100, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 1000 }, serviceWorkers: 'block' });
     const errors = [], blocked = [];
+    const repositoryUrl = 'https://github.com/fixture/AgentsToZ-OPS';
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
+      if (url.href === repositoryUrl) return route.fulfill({ body: 'Fixture repository' });
       if (url.origin !== origin) { blocked.push(url.origin); return route.abort(); }
       if (url.pathname === '/__ops-fixture') return route.fulfill({ contentType: 'text/html', body: html });
       if (url.pathname === '/__ops-fixture-data') {
@@ -71,6 +73,21 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     });
     assert.equal(await ops.getByTestId('portal-memory-purpose').textContent(), 'OPS 운영 기억');
     assert.equal(await page.locator('[data-memory-purpose="dev"]').textContent(), 'DEV 프로젝트 기억');
+    const repository = ops.getByRole('link', { name: '저장소', exact: true });
+    assert.equal(await repository.getAttribute('href'), repositoryUrl);
+    const [tab] = await Promise.all([page.waitForEvent('popup'), repository.click()]);
+    await tab.waitForURL(repositoryUrl);
+    await tab.close();
+
+    // Supply the installed desktop shell's IPC at click time, without launching a real browser.
+    await page.evaluate(() => {
+      window.__browserCalls = [];
+      window.__TAURI_INTERNALS__ = { invoke: async (command, args) => window.__browserCalls.push({ command, args }) };
+    });
+    await repository.click();
+    assert.deepEqual(await page.evaluate(() => window.__browserCalls.map(({ command, args }) => [command, args.url])), [['open_preferred_browser', repositoryUrl]]);
+    assert.equal(context.pages().length, 1);
+    await page.evaluate(() => { delete window.__TAURI_INTERNALS__; });
     await ops.getByTestId('portal-memory-connect-cloud').click();
     const guidance = page.getByTestId('remote-existing-memory-connection');
     await guidance.waitFor();
@@ -92,7 +109,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await mkdir(output, { recursive: true });
     await page.screenshot({ path: join(output, `ops-memory-cloud-${width}.png`), fullPage: true });
     await context.close();
-    console.log(`PASS: OPS directory and AWS guidance at ${width}px`);
+    console.log(`PASS: OPS directory, repository navigation and AWS guidance at ${width}px`);
   }
 } finally {
   await browser?.close();

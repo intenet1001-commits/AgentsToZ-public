@@ -4,19 +4,24 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {AiTerminalAgent,AiTerminalSummary} from './aiTerminalProtocol';
 import {WorkroomThreadStore,type StoredWorkroomThread} from './workroomThreadStore';
 import type {ServiceUseHost} from './serviceUseHost';
+import type {LiveReportPushHost} from './liveReportPushHost';
 import type {ServiceUseCall,ServiceUseOutcome} from './serviceUseProtocol';
-import {threadId,WorkroomThreadAdmissionError,normalizeWorkroomThreadRequest,workroomThreadText,type WorkroomThreadAction,type WorkroomThreadMessage,type WorkroomThreadRequest,type WorkroomThreadResult,type WorkroomThreadSummary} from './workroomThreadProtocol';
+import {readTeamBuilderDraft} from './workroomTeamInstruction';
+import {OPS_TASK_THREAD_PREFIX,threadId,WORKROOM_THREAD_REPORTS,WorkroomThreadAdmissionError,normalizeWorkroomThreadRequest,workroomThreadText,type WorkroomReport,type WorkroomReportDetail,type WorkroomThreadAction,type WorkroomThreadMessage,type WorkroomThreadRequest,type WorkroomThreadResult,type WorkroomThreadSummary} from './workroomThreadProtocol';
 
-export interface WorkroomThreadAccess {owner:string;active():boolean;readAll:boolean;targets?:ReadonlySet<string>;
+export interface WorkroomThreadAccess {owner:string;active():boolean;readAll:boolean;targets?:ReadonlySet<string>;reports?:boolean;
  /** Local, request-scoped context validation. Never supplied by a remote request. */
  withInputContext?<T>(operation:()=>Promise<T>,context?:{excludeWorkroomSessionId:string}):Promise<T>}
 export interface WorkroomThreadDependencies {
  store:WorkroomThreadStore;
+ push?:Pick<LiveReportPushHost,'request'>;
  use?:Pick<ServiceUseHost,'bind'|'execute'|'receipt'> & Partial<Pick<ServiceUseHost,'status'>>;
  resolve(targetId:string):Promise<{fingerprint:string;label?:string}>;
- start(id:string,targetId:string,agent:AiTerminalAgent,prompt:string,active:()=>boolean,fingerprint:string):Promise<{session?:AiTerminalSummary;written:boolean}>;
- reply(id:string,sessionId:string,text:string,revision:number,active:()=>boolean,fingerprint:string):Promise<{written:boolean}>;
+ /** `requester`: the owner who asked (`record.owner` at start, the replying `access.owner`) — the terminal writes as `thread:`. */
+ start(id:string,targetId:string,agent:AiTerminalAgent,prompt:string,active:()=>boolean,fingerprint:string,requester:string):Promise<{session?:AiTerminalSummary;written:boolean}>;
+ reply(id:string,sessionId:string,text:string,revision:number,active:()=>boolean,fingerprint:string,requester:string):Promise<{written:boolean}>;
  inspect(sessionId:string,targetId:string):{inputRevision:number;state:string};
+ teamCompletionVerified?(threadId:string,targetId:string,sessionId:string,resultText:string):boolean;
  open?(id:string,record:StoredWorkroomThread,active:()=>boolean):Promise<AiTerminalSummary|undefined>;
  ready?(session:AiTerminalSummary,active:()=>boolean):Promise<void>;
  /** Host transcript evidence only; UI/footer text is never scheduling authority. */
@@ -55,17 +60,19 @@ export class WorkroomThreadService {
  }
  private append(r:StoredWorkroomThread,m:WorkroomThreadMessage){if(r.messages.some(v=>v.id===m.id))return;r.messages.push({...m,seq:(r.messages.at(-1)?.seq??0)+1});r.updatedAt=this.clock();r.revision++;}
  /** Compare whole result text within this request, including consecutive bounded chunks. */
- private hasResultText(r:StoredWorkroomThread,text:string){
+ private resultMessageIds(r:StoredWorkroomThread,text:string):string[]|null{
   const start=r.messages.findLastIndex(m=>m.role==='user')+1;
   for(let i=start;i<r.messages.length;i++){
    let offset=0;
+   const ids:string[]=[];
    for(let j=i;j<r.messages.length;j++){
     const m=r.messages[j]!;
     if(m.role!=='assistant'||m.kind!=='result'||!text.startsWith(m.text,offset))break;
-    offset+=m.text.length;if(offset===text.length)return true;
+    ids.push(m.id);
+    offset+=m.text.length;if(offset===text.length)return ids;
    }
   }
-  return false;
+  return null;
  }
  private allowed(r:StoredWorkroomThread|null,targetId:string,access:WorkroomThreadAccess):asserts r is StoredWorkroomThread {
   if(!access.active()||!r||(r.targetId!==targetId&&!r.group?.members.some(m=>m.targetId===targetId))||!access.readAll&&r.owner!==access.owner)throw Error('이 프로젝트의 작업 스레드에 접근할 수 없습니다.');
@@ -85,6 +92,7 @@ export class WorkroomThreadService {
  async perform(action:WorkroomThreadAction,body:WorkroomThreadRequest,targetId:string,requestId:string,access:WorkroomThreadAccess):Promise<WorkroomThreadResult>{
   if(!threadId(requestId))throw Error('업무 요청 번호를 확인하세요.');
   const input=normalizeWorkroomThreadRequest(action,body);if(!access.active())throw Error('워크룸 연결을 확인하세요.');
+  if(action===WORKROOM_THREAD_REPORTS)return this.reports(input,targetId,access);
   if(input.projectState&&(!access.withInputContext||access.owner!=='local'))throw new WorkroomThreadAdmissionError('프로젝트 상태 첨부는 이 기기의 DEV 업무에서만 사용할 수 있습니다.');
   if(action==='workroom.threads.catalog'){
    await this.deps.resolve(targetId);
@@ -93,13 +101,16 @@ export class WorkroomThreadService {
    return {catalog:{tools:status?.tools??[],...(status?.actions?{actions:status.actions}:{}),executionReady:status?.readiness.executionReady??false,problem:status?.readiness.problem??(status?null:'이 기기의 USE 도구 목록을 확인할 수 없습니다.')}};
   }
   if(action==='workroom.threads.list'){
-   const binding=await this.deps.resolve(targetId),rows=await this.deps.store.list(targetId,access.owner,access.readAll,input.beforeThreadId),threads:WorkroomThreadSummary[]=[];let consumed=0;
+   const binding=await this.deps.resolve(targetId),rows=await this.deps.store.list(targetId,access.owner,access.readAll,input.beforeThreadId,input.pendingOnly),threads:WorkroomThreadSummary[]=[];let consumed=0;
    // A USE row whose app cannot be verified right now (closed app, changed action list, reissued code) stays listed:
    // the summary carries only the user's title and state, never app-produced text.
    for(const row of rows.slice(0,20)){if(row.serviceExecution){try{this.allowed(row,targetId,access);}catch{consumed++;continue;}}else if(row.group){try{await this.groupAccess(row,targetId,access);}catch{consumed++;continue;}}else if(row.fingerprint!==binding.fingerprint){consumed++;continue;}const summary=publicWorkroomThread(row);if(Buffer.byteLength(JSON.stringify([...threads,summary]))>6500)break;threads.push(summary);consumed++;}
    return {threads,nextThreadId:rows.length>consumed&&consumed>0?rows[consumed-1]!.id:null};
   }
-  if(action==='workroom.threads.create')try{return input.use?await this.createUse(requestId,targetId,input,access):input.targetIds?await this.createGroup(requestId,targetId,input,access):await this.create(requestId,targetId,input,access);}catch(error){if(error instanceof WorkroomThreadAdmissionError)return {refusal:{requestId,message:error.message}};throw error;}
+  if(action==='workroom.threads.create')try{
+   if(input.reportMode&&(!access.reports||!access.targets?.has(targetId)))throw new WorkroomThreadAdmissionError('이 업무에서는 모바일 완료 보고를 선택할 수 없습니다.');
+   return input.use?await this.createUse(requestId,targetId,input,access):input.targetIds?await this.createGroup(requestId,targetId,input,access):await this.create(requestId,targetId,input,access);
+  }catch(error){if(error instanceof WorkroomThreadAdmissionError)return {refusal:{requestId,message:error.message}};throw error;}
   const r=await this.deps.store.get(input.threadId!);this.allowed(r,targetId,access);
   if(input.projectState&&(r.group||r.groupParentId||r.serviceExecution))throw new WorkroomThreadAdmissionError('한 DEV 프로젝트의 업무에서 상태를 첨부하세요.');
   if(r.serviceExecution){
@@ -124,6 +135,53 @@ export class WorkroomThreadService {
   }
   return this.reply(r,input,requestId,access);
  }
+ private reportSummary(record:StoredWorkroomThread):WorkroomReport|null{
+  if(!record.reportMode||!record.completionReport)return null;
+  return {threadId:record.id,targetId:record.targetId,title:record.title,at:record.completionReport.at,mode:record.reportMode};
+ }
+ private async reports(input:WorkroomThreadRequest,targetId:string,access:WorkroomThreadAccess):Promise<WorkroomThreadResult>{
+  const targets=access.targets;
+  if(!access.reports||!targets?.has(targetId))throw Error('완료 보고를 보낸 Mac에 직접 연결하세요.');
+  if(input.push)return {push:this.deps.push?await this.deps.push.request(access.owner,input.push,access.active):{state:'unavailable'}};
+  if(!input.threadId){
+   const reports:WorkroomReport[]=[];
+   for(const record of await this.deps.store.unreadReports(access.owner,targets)){
+    const binding=await this.deps.resolve(record.targetId).catch(()=>null);
+    const report=this.reportSummary(record);
+    if(report&&binding?.fingerprint===record.fingerprint)reports.push(report);
+   }
+   if(!access.active())throw Error('완료 보고 연결 권한이 변경되었습니다.');
+   return {reports};
+  }
+  const record=await this.deps.store.get(input.threadId);
+  if(input.notificationMac){
+   const push=await this.deps.push?.request(access.owner,{operation:'status'},access.active);
+   if(push?.state!=='enabled'||push.mac!==input.notificationMac||!record||record.owner!==access.owner||!targets.has(record.targetId))throw Error('알림을 보낸 Mac과 보고 기록을 확인하세요.');
+   targetId=record.targetId;
+  }
+  const binding=await this.deps.resolve(targetId);
+  const detail=(row:StoredWorkroomThread|null):WorkroomReportDetail=>{
+   if(!access.active()||!row||row.targetId!==targetId||row.owner!==access.owner||row.fingerprint!==binding.fingerprint)throw Error('이 완료 보고의 연결을 확인하세요.');
+   const summary=this.reportSummary(row),receipt=row.completionReport;
+   if(!summary||!receipt)throw Error('저장된 완료 결과가 없습니다.');
+   const results=receipt.messageIds.map(id=>row.messages.find(message=>message.id===id&&message.role==='assistant'&&message.kind==='result'));
+   if(!results.length||results.some(message=>!message))throw Error('저장된 완료 결과를 확인하세요.');
+   const text=results.map(message=>message!.text).join('').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu,'').trim();
+   const parts=sharedThreadTextParts(text);
+   const preview=parts.length<=4?text:parts.slice(0,4).join('')+'\n\n[이어서 업무 스레드에서 확인하세요.]';
+   return {...summary,text:workroomThreadText(preview),sessionId:row.sessionId===receipt.sessionId&&!row.continuation&&row.state!=='closed'?row.sessionId:null,agent:row.agent};
+  };
+  const report=detail(record);
+  if(input.consent&&!record?.completionReport?.opened){
+   return {report:await this.deps.store.mutate(input.threadId,access.active,row=>{
+    const confirmed=detail(row);
+    if(row!.completionReport!.opened)return {record:row!,value:confirmed,unchanged:true};
+    row!.completionReport!.opened=true;
+    return {record:row!,value:confirmed};
+   })};
+  }
+  return {report};
+ }
  /** Access denial throws. A live bind that fails or differs is returned, so the stored row stays visible without its app text. */
  private async useCheck(r:StoredWorkroomThread,targetId:string,access:WorkroomThreadAccess):Promise<{changed:boolean;error:Error}|null>{
   this.allowed(r,targetId,access);
@@ -136,7 +194,7 @@ export class WorkroomThreadService {
  /** Titles, state and the user's own messages only: app results may belong to another app user or library. */
  private useUnverified(r:StoredWorkroomThread,check:{changed:boolean},before?:number){
   const text=check.changed?'앱 연결이 새로 발급됐거나 앱의 사용자·자료가 바뀌어 이전 연결의 앱 결과는 표시하지 않습니다. 결과는 앱에서 직접 확인하고 이 업무를 종료 표시하세요. 같은 작업을 자동으로 다시 실행하지 않습니다.'
-   :'지금 앱 연결을 확인할 수 없어 앱 결과는 표시하지 않습니다. 이 Mac에서 앱이 실행 중인지, 작업 세션 → USE 준비에서 연결을 확인한 뒤 다시 여세요. 같은 작업을 자동으로 다시 실행하지 않습니다.';
+   :'지금 앱 연결을 확인할 수 없어 앱 결과는 표시하지 않습니다. 이 Mac에서 앱이 실행 중인지, 장기기억 → 제품 사용·운영 → USE 활성화·준비에서 연결을 확인한 뒤 다시 여세요. 같은 작업을 자동으로 다시 실행하지 않습니다.';
   const notice={...this.message('usecheck_'+hash(r.id).slice(0,40),'system','notice',text),seq:(r.messages.at(-1)?.seq??0)+1};
   return this.page({...r,messages:[...r.messages.filter(m=>m.role!=='assistant'),notice]},before);
  }
@@ -279,11 +337,25 @@ export class WorkroomThreadService {
   return {...this.page((await this.deps.store.get(r.id))!),...(result?.refusal?{refusal:result.refusal}:{})};
  }
  private async create(id:string,targetId:string,input:WorkroomThreadRequest,access:WorkroomThreadAccess):Promise<WorkroomThreadResult>{
-  const intentHash=hash({targetId,owner:access.owner,agent:input.agent,text:input.text});
+  let reportTeamGoal:string|undefined;
+  if(input.reportMode&&input.text?.includes('agentstoz-team-selection')){
+   try{
+    const team=readTeamBuilderDraft(input.text);
+    if(team.members?.length&&team.goal.trim()&&this.deps.teamCompletionVerified)reportTeamGoal=team.goal.trim();
+   }catch{/* The original draft remains available for correction. */}
+   if(!reportTeamGoal)throw new WorkroomThreadAdmissionError('완료 보고에 연결할 팀 작전의 목표와 구성을 확인하세요.');
+  }
+  const intentHash=hash({targetId,owner:access.owner,agent:input.agent,text:input.text,...(input.reportMode?{reportMode:input.reportMode}:{})});
   const previous=await this.deps.store.get(id);if(previous){this.allowed(previous,targetId,access);if(previous.intentHash!==intentHash)throw Error('같은 요청 번호의 작업 내용이 바뀌었습니다.');return this.page(previous);}
   const resolved=await this.deps.resolve(targetId),at=this.clock();let admitted=false;
   await access.withInputContext?.(async()=>undefined);
-  const initial:StoredWorkroomThread={id,targetId,owner:access.owner,fingerprint:resolved.fingerprint,bootId:this.bootId,intentHash,title:input.text!.replace(/\s+/gu,' ').slice(0,80),agent:input.agent!,sessionId:null,state:'starting',revision:1,createdAt:at,updatedAt:at,messages:[{...this.message(id,'user','request',input.text!),seq:1}]};
+  const title=(reportTeamGoal??input.text!).replace(/\s+/gu,' ').slice(0,80);
+  const reporting:Pick<StoredWorkroomThread,'teamReport'|'reportMode'>={};
+  if(input.reportMode){
+   if(reportTeamGoal)reporting.teamReport={goal:reportTeamGoal,mode:input.reportMode};
+   else reporting.reportMode=input.reportMode;
+  }
+  const initial:StoredWorkroomThread={id,targetId,owner:access.owner,fingerprint:resolved.fingerprint,bootId:this.bootId,intentHash,title,agent:input.agent!,sessionId:null,state:'starting',revision:1,createdAt:at,updatedAt:at,messages:[{...this.message(id,'user','request',input.text!),seq:1}],...reporting};
   const record=await this.deps.store.mutate(id,access.active,current=>{if(current){this.allowed(current,targetId,access);if(current.intentHash!==intentHash)throw Error('같은 요청 번호의 작업 내용이 바뀌었습니다.');return {record:current,value:current};}admitted=true;return {record:initial,value:initial};},true);
   if(!admitted)return this.page(record);
   // Admission is durable before any CLI starts. The original ID's terminal launch receipt fences crashes as well.
@@ -297,7 +369,8 @@ export class WorkroomThreadService {
    const shared=record.groupParentId?await this.deps.store.get(record.groupParentId):null;
    const participant=shared?.group?.members.find(m=>m.threadId===record.id);
    const prompt=`${record.messages[0]!.text}\n\n${record.groupParentId?`[공동 업무] 참여: ${shared?.group?.members.map(m=>'@'+m.label).join(', ')}. 현재 담당: @${participant?.label??'현재 프로젝트'}. 본문의 @호출별 요청 중 자신의 담당 범위를 수행하세요. 여러 프로젝트가 각자 워크룸에서 이 업무를 수행합니다. 현재 프로젝트에서 맡은 작업만 수행하고 진행·질문·결과에는 현재 프로젝트를 분명히 밝혀 주세요. 다른 프로젝트의 기록은 공유 업무 문맥이며 다른 폴더에서 직접 실행하라는 지시가 아닙니다.\n\n`:''}[AgentsToZ 업무 스레드]\n이 워크룸은 커뮤니티 업무 스레드와 연결되어 있습니다. 진행 상황·사용자 질문·최종 결과를 agentstoz_use_publish_workroom_thread 도구로 남기세요. 질문은 kind=question으로 남기고 이 대화에서 사용자의 답을 기다리세요. 완료는 실제 수행·검증 근거와 함께 kind=result로 남기세요. 프로젝트 장기기억은 기존 저장 동의와 세션 기억하기 절차를 따릅니다.`;
-   const start=()=>this.deps.start(record.id,record.targetId,record.agent,prompt,access.active,record.fingerprint);
+   const reportInstruction=record.teamReport?'\n\n모바일 완료 보고를 신청했습니다. create_team의 goal에 위 목표 원문을 그대로 쓰세요. 팀원 보고와 팀 종료가 확인된 뒤에 최종 결과를 게시하고, 최종 답변 첫 줄에 이 작업의 teamId를 포함하세요.':'';
+   const start=()=>this.deps.start(record.id,record.targetId,record.agent,prompt+reportInstruction,access.active,record.fingerprint,record.owner);
    const outcome=access.withInputContext?await access.withInputContext(start):await start();
    await this.deps.store.mutate(record.id,()=>true,r=>{
     if(!r)throw Error('업무 스레드를 찾을 수 없습니다.');r.sessionId=outcome.session?.id??null;if(r.state!=='closed')r.state=outcome.written&&r.sessionId?'running':'unknown';r.messages[0]!.delivery=outcome.written?'written':'unknown';r.updatedAt=this.clock();r.revision++;
@@ -326,7 +399,7 @@ export class WorkroomThreadService {
   try{await this.deps.store.mutate(record.id,access.active,r=>{this.allowed(r,record.targetId,access);if(r.revision!==input.expectedRevision)throw new WorkroomThreadAdmissionError('스레드가 갱신되었습니다. 새 질문과 답변을 확인하고 다시 보내세요.');
    r.state='running';this.append(r,this.message(id,'user','reply',input.text!));return {record:r,value:null};},true);}catch(error){if(error instanceof WorkroomThreadAdmissionError)return {...this.page((await this.deps.store.get(record.id))!),refusal:{requestId:id,message:error.message}};throw error;}
   let written=false;
-  try{const reply=()=>this.deps.reply(id,record.sessionId!,input.text!,inspected.inputRevision,access.active,record.fingerprint);written=(access.withInputContext?await access.withInputContext(reply):await reply()).written;}
+  try{const reply=()=>this.deps.reply(id,record.sessionId!,input.text!,inspected.inputRevision,access.active,record.fingerprint,access.owner);written=(access.withInputContext?await access.withInputContext(reply):await reply()).written;}
   catch{/* The prepared answer remains visible, with an uncertain outcome. Never auto-replay. */}
   await this.deps.store.mutate(record.id,()=>true,r=>{if(!r)throw Error('스레드를 찾을 수 없습니다.');const m=r.messages.find(m=>m.id===id)!;m.delivery=written?'written':'unknown';if(r.state!=='closed'&&!r.messages.some(v=>v.seq>m.seq&&(v.kind==='question'||v.kind==='result')))r.state=written?'running':'unknown';r.revision++;r.updatedAt=this.clock();return {record:r,value:null};});
   return this.page((await this.deps.store.get(record.id))!);
@@ -356,7 +429,7 @@ export class WorkroomThreadService {
    await this.deps.ready?.(session,access.active);
    if(!access.active()||(await this.deps.resolve(record.targetId)).fingerprint!==record.fingerprint)throw Error('워크룸 재개 권한 또는 프로젝트가 변경되었습니다.');
    if(this.deps.inspect(session.id,record.targetId).inputRevision!==0)throw Error('새 워크룸에 다른 입력이 있습니다. 자동 전송하지 않습니다.');
-   const reply=()=>this.deps.reply(id,session!.id,prompt,0,access.active,record.fingerprint);
+   const reply=()=>this.deps.reply(id,session!.id,prompt,0,access.active,record.fingerprint,access.owner);
    written=(access.withInputContext?await access.withInputContext(reply,{excludeWorkroomSessionId:session.id}):await reply()).written;
   }catch{/* The recorded admission and CLI/history receipts fence an ambiguous open/write. */}
   await this.deps.store.mutate(record.id,()=>true,r=>{
@@ -459,6 +532,28 @@ export class WorkroomThreadService {
   });
   if(r.checkpoint?.state!=='saving')this.sessionLinks.delete(sessionId);
  }
+ /** The caller hint correlates team creation with an existing opt-in. Only the native final reply can publish a report. */
+ async teamCompletionRequest(sessionId:string,targetId:string,goal:string):Promise<string|undefined>{
+  const record=await this.forSession(sessionId);
+  if(!record||record.targetId!==targetId||record.teamReport?.goal!==goal.trim()
+    ||record.messages[0]?.delivery!=='written'||['closed','failed'].includes(record.state))return;
+  if((await this.deps.resolve(targetId)).fingerprint===record.fingerprint)return record.id;
+ }
+ /**
+  * The person's own team request behind a leader Workroom's create_team, when this host holds it: the work thread linked to
+  * that Workroom began with a team-builder draft (its versioned selection block, src/workroomTeamInstruction.ts) whose goal is
+  * exactly `goal`, delivered as written into this same target. `sessionIds`: the open conversations that draft picked.
+  * An OPS worker's thread (ops-…) is an AI's text, not the person's, and never counts. Undefined otherwise — say nothing.
+  */
+ async personTeamRequest(sessionId:string,targetId:string,goal:string):Promise<{at:string;sessionIds:string[]}|undefined>{
+  const record=await this.forSession(sessionId),first=record?.messages[0];
+  if(!record||record.id.startsWith('ops-')||record.id.startsWith(OPS_TASK_THREAD_PREFIX)||record.targetId!==targetId||!first||first.role!=='user'||first.kind!=='request'||first.delivery!=='written')return;
+  let draft:{goal:string;members?:{sessionId?:string}[]};
+  try{draft=readTeamBuilderDraft(first.text);}catch{return;}
+  if(!draft.members?.length||draft.goal.trim()!==goal.trim())return;
+  if((await this.deps.resolve(targetId)).fingerprint!==record.fingerprint)return;
+  return {at:first.at,sessionIds:draft.members.flatMap(member=>member.sessionId?[member.sessionId]:[])};
+ }
  /** Exact host-observed final reply. It cannot execute work, confirm uncertain delivery, or cross a newer input. */
  async completed(sessionId:string,completion:{key:string;resultText:string},revision:number,active:()=>boolean){
   const text=workroomTurnResultText(completion.resultText);if(!text||!active())return;
@@ -471,8 +566,26 @@ export class WorkroomThreadService {
    if(saved.completionResult?.sessionId===sessionId&&saved.completionResult.key===completion.key)return {record:saved,value:null};
    const request=saved.messages.findLast(m=>m.role==='user');
    if(!request||request.delivery!=='written')return {record:saved,value:null};
-   const published=this.hasResultText(saved,text);
-   if(!published)for(const [index,part] of sharedThreadTextParts(text).entries())this.append(saved,this.message('completion_'+hash([sessionId,completion.key,index]),'assistant','result',part));
+   // An OPS task's own submitted result (opsTaskResult) is its report. The worker's closing reply to that same request
+   // usually repeats or paraphrases it, so it only settles the turn instead of posting the report twice.
+   if(saved.opsTask&&saved.messages.some(m=>m.seq>request.seq&&m.role==='assistant'&&m.kind==='result'&&m.id.startsWith(OPS_RESULT_PREFIX))){
+    saved.completionResult={sessionId,inputRevision:revision,key:completion.key};if(saved.state!=='closed')saved.state='completed';saved.revision++;saved.updatedAt=this.clock();
+    return {record:saved,value:null};
+   }
+   let resultIds=this.resultMessageIds(saved,text);
+   if(!resultIds)resultIds=sharedThreadTextParts(text).map((part,index)=>{
+    const id='completion_'+hash([sessionId,completion.key,index]);
+    this.append(saved,this.message(id,'assistant','result',part));return id;
+   });
+   const candidate=saved.reportCandidate;
+   const mode=saved.teamReport?.mode??saved.reportMode;
+   if(mode&&!saved.completionReport&&candidate?.requestId===request.id&&candidate.inputRevision===revision&&candidate.sessionId===sessionId
+    &&(!saved.teamReport||this.deps.teamCompletionVerified?.(saved.id,saved.targetId,sessionId,text))){
+    saved.reportMode=mode;
+    saved.completionReport={messageIds:resultIds,sessionId,at:this.clock()};
+    delete saved.teamReport;
+    delete saved.reportCandidate;
+   }
    saved.completionResult={sessionId,inputRevision:revision,key:completion.key};saved.state='completed';saved.revision++;saved.updatedAt=this.clock();
    return {record:saved,value:null};
   });
@@ -483,10 +596,70 @@ export class WorkroomThreadService {
    const previous=current.messages.find(m=>m.id===id);if(previous){if(previous.text!==text||previous.kind!==kind)throw Error('같은 게시 번호의 내용이 변경되었습니다.');return {record:current,value:null};}
    // The explicit tool can race the host observation of the same final text.
    if(kind==='result'&&current.completionResult?.sessionId===sessionId&&current.completionResult.inputRevision===this.deps.inspect(sessionId,current.targetId).inputRevision){
-    if(this.hasResultText(current,text))return {record:current,value:null};
+    if(this.resultMessageIds(current,text))return {record:current,value:null};
    }
-   this.append(current,this.message(id,'assistant',kind,text));if(current.state!=='closed'&&(current.state!=='completed'||kind==='result'))current.state=kind==='result'?'completed':kind==='question'?'needs-answer':'running';return {record:current,value:null};});
+   this.append(current,this.message(id,'assistant',kind,text));
+   if((current.teamReport||current.reportMode)&&!current.completionReport&&!['closed','failed'].includes(current.state)){
+    if(kind==='question')delete current.reportCandidate;
+    const request=current.messages.findLast(message=>message.role==='user');
+    if(kind==='result'&&request?.delivery==='written'){
+     current.reportCandidate={requestId:request.id,sessionId,inputRevision:this.deps.inspect(sessionId,current.targetId).inputRevision};
+    }
+   }
+   if(current.state!=='closed'&&(current.state!=='completed'||kind==='result'))current.state=kind==='result'?'completed':kind==='question'?'needs-answer':'running';return {record:current,value:null};});
   return {threadId:r.groupParentId??r.id,recorded:true};
+ }
+ /**
+  * 2026-12-21 (the person's request: «reports belong in the 업무 스레드; the work runs in Workrooms or other agents, and the report
+  * and the follow-up instructions happen here»). A task this Mac's OPS runs — for another device, this Mac's own 전체방 or its
+  * phone — also shows as this Mac's own 업무 스레드 under the OPS project. The OPS queue already started the worker; this only
+  * links that running Workroom, so its question screens, its exit and the person's typed follow-ups are recorded as for any
+  * thread, and a reply here types into it (or reopens its saved conversation once the queue retired it).
+  * Owner `local`: another device never reads or types into it through a thread; its sender keeps its own receipt. Idempotent by ID.
+  */
+ async adoptOpsTask(input:{id:string;targetId:string;agent:AiTerminalAgent;sessionId:string;requestId:string;from:string;title:string;text:string;notice:string}):Promise<void>{
+  if(!input.id.startsWith(OPS_TASK_THREAD_PREFIX)||!threadId(input.id)||!threadId(input.sessionId))throw Error('OPS 업무 스레드 연결을 확인하세요.');
+  const resolved=await this.deps.resolve(input.targetId),at=this.clock();
+  const parts=sharedThreadTextParts(opsThreadPlain(input.text)||'(내용 없음)');
+  const title=opsThreadPlain(input.title).replace(/\s+/gu,' ');
+  const record:StoredWorkroomThread={id:input.id,targetId:input.targetId,owner:'local',fingerprint:resolved.fingerprint,bootId:this.bootId,
+   intentHash:hash(['ops-task',input.requestId]),title:Array.from(title||'OPS 작업').slice(0,80).join(''),agent:input.agent,sessionId:input.sessionId,
+   state:'running',revision:1,createdAt:at,updatedAt:at,opsTask:{requestId:input.requestId,from:Array.from(opsThreadPlain(input.from)).slice(0,120).join('')},
+   messages:[...parts.map((text,index)=>({...this.message(index?'part_'+hash([input.id,index]).slice(0,40):input.id,'user','request',text,'written'),seq:index+1})),
+    {...this.message('opsfrom_'+hash([input.id,'from']).slice(0,40),'system','notice',workroomThreadText(opsThreadPlain(input.notice))),seq:parts.length+1}]};
+  await this.deps.store.mutate(input.id,()=>true,prior=>prior?{record:prior,value:null,unchanged:true}:{record,value:null});
+  const saved=await this.deps.store.get(input.id);
+  if(saved?.sessionId===input.sessionId)this.sessionLinks.set(input.sessionId,input.id);
+ }
+ /** The result the OPS worker submitted (complete_ops_request), posted once on its mirror thread. Never starts or types anything. */
+ async opsTaskResult(sessionId:string,input:{id:string;requestId:string;state:'completed'|'failed';result:string;evidence:string}):Promise<void>{
+  const r=await this.forSession(sessionId);if(!r||r.id!==input.id||r.opsTask?.requestId!==input.requestId)return;
+  const evidence=opsThreadPlain(input.evidence);
+  const text=opsThreadPlain((input.state==='failed'?'[실패로 보고한 작업]\n':'')+input.result)+(evidence?'\n\n근거: '+evidence:'');
+  const parts=sharedThreadTextParts(text||'(결과 내용 없음)');
+  await this.deps.store.mutate(r.id,()=>true,current=>{
+   if(!current||current.sessionId!==sessionId)throw Error('연결 워크룸이 변경되었습니다.');
+   let added=false;
+   parts.forEach((part,index)=>{const id=OPS_RESULT_PREFIX+hash([input.requestId,index]).slice(0,40);if(!current.messages.some(m=>m.id===id)){this.append(current,this.message(id,'assistant','result',part));added=true;}});
+   if(!added)return {record:current,value:null,unchanged:true};
+   if(current.state!=='closed')current.state='completed';
+   return {record:current,value:null};
+  });
+ }
+ /** The OPS queue gave up on its task (restart, abandoned, binding changed): say so once, and leave the thread for a person to check. */
+ async opsTaskSettled(sessionId:string,input:{id:string;requestId:string;message:string}):Promise<void>{
+  const r=await this.forSession(sessionId);if(!r||r.id!==input.id||r.opsTask?.requestId!==input.requestId)return;
+  const id='opsstate_'+hash([sessionId,input.message]).slice(0,40);
+  await this.deps.store.mutate(r.id,()=>true,current=>{
+   if(!current)throw Error('업무 스레드를 찾을 수 없습니다.');
+   if(current.sessionId!==sessionId||current.messages.some(m=>m.id===id)||!['starting','running','needs-answer'].includes(current.state))return {record:current,value:null,unchanged:true};
+   this.append(current,this.message(id,'system','notice',workroomThreadText(opsThreadPlain(input.message)||'OPS 작업 결과를 확인해야 합니다.')));current.state='unknown';
+   return {record:current,value:null};
+  });
  }
  async idle(){await Promise.allSettled([...this.flights.values()]);}
 }
+/** Result message IDs of an OPS task's submitted result (opsTaskResult). */
+const OPS_RESULT_PREFIX='opsresult_';
+/** Thread text keeps line breaks and tabs only; a CR or another control character from the task becomes a space. */
+const opsThreadPlain=(text:string)=>text.replace(/\r\n?/gu,'\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu,' ').trim();

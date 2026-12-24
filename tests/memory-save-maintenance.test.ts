@@ -100,7 +100,7 @@ test('v5 maintenance indexes migrate without changing pending input, backup or a
    expect(readMemoryObservationSummary(store.path,'memory').completedTurns).toBe(0);
    expect(db.query('PRAGMA user_version').get()).toEqual({user_version:5});
    const reopened=new MemorySaveStore(store.path,()=>now);reopened.expiryPage();
-   expect(db.query('PRAGMA user_version').get()).toEqual({user_version:11});
+   expect(db.query('PRAGMA user_version').get()).toEqual({user_version:12});
    expect(tables.map(t=>db.query('SELECT * FROM '+t).all())).toEqual(before);
    expect(reopened.get(job.saveId).attemptId).toBe(attempt);
    expect(()=>reopened.beginAttempt(job.saveId,job.coverageDigest,binding)).toThrow('RECOVERY_REQUIRED');

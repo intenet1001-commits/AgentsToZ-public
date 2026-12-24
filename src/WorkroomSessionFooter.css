@@ -1,0 +1,76 @@
+/* The session footer on one line (2026-12-01, ux-b): badges that wrap only when the window is too narrow for them (a sideways scroller hid controls), one memory chip, and a small
+   「세션 종료」 kept apart at the end. Messages live in the chip's popover, so the footer never grows a second row. */
+.workroom-session-footer.workroom-session-footer--line { padding:6px 10px; }
+.workroom-footer-line { display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; }
+.workroom-footer-badges { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; flex:1 1 auto; min-width:0; white-space:nowrap; }
+.workroom-footer-badges > * { flex:0 0 auto; }
+.workroom-session-footer--line .workroom-context-usage { min-height:28px; padding:0 8px; }
+.workroom-session-footer--line .workroom-model-command { min-height:28px; padding:0 8px; }
+.workroom-memory-chip { flex:0 0 auto; min-height:28px; padding:0 10px; border:1px solid var(--at-line, var(--line-2)); border-radius:999px; background:transparent; color:var(--at-ink, var(--ink)); font:inherit; font-size:12px; font-weight:600; white-space:nowrap; cursor:pointer; }
+.workroom-memory-chip:hover { background:var(--hover); }
+.workroom-memory-chip:focus-visible { outline:2px solid var(--at-accent, var(--accent)); outline-offset:2px; }
+.workroom-memory-chip[data-state="saved"] { color:var(--ok); border-color:var(--ok); }
+.workroom-memory-chip[data-state="unsaved"], .workroom-memory-chip[data-state="unprepared"], .workroom-memory-chip[data-state="error"], .workroom-memory-chip[data-state="check"] { color:var(--warn); border-color:var(--warn); }
+.workroom-memory-chip[aria-expanded="true"] { background:var(--selected); }
+/* Ghost, small, set apart from everything else so it is never pressed for 「기억하기」. */
+.workroom-session-footer.workroom-session-footer--line .workroom-footer-line .ai-terminal-btn.workroom-footer-close { flex:0 0 auto; margin-left:8px; min-height:28px; padding:0 8px; border-color:transparent; background:transparent; color:var(--at-ink-3, var(--ink-3)); font-size:12px; }
+.workroom-session-footer.workroom-session-footer--line .workroom-footer-line .ai-terminal-btn.workroom-footer-close:hover:not(:disabled) { background:var(--at-danger-soft, var(--hover)); color:var(--at-danger, var(--danger)); }
+.workroom-memory-popover { position:fixed; z-index:1200; left:0; top:0; width:min(320px, calc(100vw - 24px)); display:grid; gap:8px; padding:14px; overflow:auto; border:1px solid var(--line-2); border-radius:12px; background:var(--surface); color:var(--ink); box-shadow:var(--shadow); font-size:12.5px; line-height:1.55; text-align:left; white-space:normal; }
+.workroom-memory-popover[hidden] { display:none; }
+.workroom-memory-title { font-size:13px; font-weight:700; }
+.workroom-memory-popover p { margin:0; overflow-wrap:anywhere; }
+.workroom-memory-line { color:var(--ink-2); }
+.workroom-memory-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.workroom-memory-actions .ai-terminal-btn { min-height:34px; }
+.workroom-session-footer.workroom-session-footer--line .workroom-memory-actions .ai-terminal-btn.workroom-memory-primary:not(:disabled) { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:600; }
+.workroom-memory-hint { color:var(--ink-3); font-size:12px; }
+.workroom-memory-detail { margin-top:4px; }
+.workroom-memory-detail summary { cursor:pointer; color:var(--ink-3); font-size:11.5px; }
+.workroom-memory-detail code { display:block; margin-top:4px; font-size:11px; color:var(--ink-3); overflow-wrap:anywhere; }
+/* The close dialog: one sentence, a filled primary, a danger outline and a ghost cancel. */
+.workroom-exit-dialog--plain .workroom-exit-title { margin:0 0 8px; font-size:15px; font-weight:700; }
+.workroom-exit-dialog--plain .workroom-exit-body { margin:0 0 12px; font-size:13px; line-height:1.6; }
+.workroom-exit-dialog--plain p { margin:0 0 10px; font-size:12.5px; }
+.workroom-exit-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:6px; }
+.workroom-exit-actions .ai-terminal-btn { min-height:38px; }
+.workroom-session-footer.workroom-session-footer--line .workroom-exit-actions .ai-terminal-btn.workroom-exit-primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:700; }
+.workroom-session-footer.workroom-session-footer--line .workroom-exit-actions .ai-terminal-btn.workroom-exit-primary:disabled { background:transparent; color:var(--ink-3); border-color:var(--line-2); font-weight:600; }
+.workroom-session-footer.workroom-session-footer--line .workroom-exit-actions .ai-terminal-btn.workroom-exit-skip { background:transparent; border:1px solid var(--danger); color:var(--danger); }
+.workroom-session-footer.workroom-session-footer--line .workroom-exit-actions .ai-terminal-btn.workroom-exit-cancel { border-color:transparent; background:transparent; }
+@media (max-width:640px), (pointer:coarse) {
+  .workroom-memory-chip, .workroom-session-footer .ai-terminal-btn.workroom-footer-close, .workroom-session-footer--line .workroom-context-usage { min-height:44px; }
+  /* r4 merge: the one-line footer's desktop sizes (28px close, 32px model commands, a 43px-wide 「42%」) out-specified the line
+     above, so the phone's session view had four controls under 44px (tests/remote-phone-layout.e2e.mjs). Same selectors, phone only. */
+  .workroom-session-footer.workroom-session-footer--line .workroom-footer-line .ai-terminal-btn.workroom-footer-close,
+  .ai-terminal-panel .workroom-session-footer--line .workroom-model-command { height:auto; min-height:44px; }
+  .workroom-session-footer--line .workroom-context-usage { min-width:44px; justify-content:center; }
+  .workroom-memory-actions .ai-terminal-btn, .workroom-exit-actions .ai-terminal-btn { min-height:44px; }
+}
+/* 워크룸 설정 while the Mac has not answered: one row, never an empty menu. */
+.workroom-settings-state { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:0; min-width:0; max-width:100%; }
+.workroom-settings-state .ai-terminal-btn { flex:0 1 auto; min-width:0; }
+.workroom-settings-skeleton { display:inline-block; width:72px; height:10px; border-radius:5px; background:var(--line-2); animation:workroom-settings-pulse 1.2s ease-in-out infinite; }
+@keyframes workroom-settings-pulse { 50% { opacity:.4; } }
+@media (prefers-reduced-motion:reduce) { .workroom-settings-skeleton { animation:none; } }
+.workroom-session-footer.workroom-session-footer--line .workroom-exit-actions .ai-terminal-btn.workroom-exit-skip:hover:not(:disabled) { background:var(--at-danger-soft, var(--hover)); color:var(--danger); }
+.workroom-session-footer.workroom-session-footer--line .workroom-exit-actions .ai-terminal-btn.workroom-exit-primary:hover:not(:disabled) { background:var(--accent-strong, var(--accent)); color:var(--on-accent); }
+/* A closed <details> still lays out its content in current Chromium: keep the waiting/failed row out of the page until opened. */
+.workroom-settings:not([open]) .workroom-settings-state { display:none; }
+/* A narrow split (ux-b fix, 2026-12-01): a real Codex footer (context, 「gpt-5.4 · high」, 모델·에포트 변경, chip, 종료) wrapped to three rows
+   at ~380px. Below 520px of footer width the screen-read model/effort badge, the weekly badge and the meter leave (the terminal itself
+   shows them), 「컨텍스트」 and the chip's 「· N분 전」 shorten (the chip's title keeps the time), so every control stays on one line. */
+.workroom-session-footer.workroom-session-footer--line { container-type:inline-size; container-name:workroom-footer; }
+@container workroom-footer (max-width:520px) {
+  .workroom-footer-badges { flex-wrap:nowrap; overflow:hidden; }
+  .workroom-footer-badges .workroom-cli-info, .workroom-footer-badges .workroom-weekly-limit, .workroom-footer-badges .workroom-effort-badge,
+  .workroom-context-usage .workroom-context-meter, .workroom-context-usage .workroom-context-word, .workroom-memory-chip-ago { display:none; }
+  .workroom-session-footer--line .workroom-footer-line .ai-terminal-btn.workroom-footer-close { margin-left:0; }
+}
+
+/* An error or a save to check, said in the footer while the memory popover is closed. */
+.workroom-memory-alert { color:var(--ink-2); font-size:12px; }
+.workroom-memory-alert p { margin:0; }
+
+/* A phone shows the receipt with its advice, clear of the one-line session controls. */
+.workroom-phone-effort { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; }
+.workroom-phone-effort:empty { display:none; }

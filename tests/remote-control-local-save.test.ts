@@ -329,10 +329,11 @@ describe('IndexedDB retry for transactions iOS aborted on suspension', () => {
     };
     const session = factoryOf('remoteControlRelaySessionVault.ts');
     // A retried write would put an older snapshot back after a newer one; the controller retries saves in order.
-    expect(session.match(/retried\(/g)?.length).toBe(2);
+    expect(session).toContain('retryWrites = false');
     expect(session).toContain("retried(() => indexedDbRequest('readonly'");
-    expect(session).not.toMatch(/retried\(\(\) => indexedDbRequest\('readwrite'/);
-    expect(factoryOf('remoteControlRelayBootstrapVault.ts').match(/retried\(/g)?.length).toBe(5);
+    expect(session).toContain('retried(indexedDbEntries)');
+    expect(session).toContain('retryWrites ? retried(attempt) : attempt()');
+    expect(factoryOf('remoteControlRelayBootstrapVault.ts')).toContain('retryWrites: true');
   });
 });
 

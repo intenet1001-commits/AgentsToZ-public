@@ -92,3 +92,27 @@ test('check-ui keeps the simulator default and rejects malformed device or team 
   expect(plan('--device', DEVICE, '--team', 'short').code).not.toBe(0);
   expect(plan('--team', 'DA8QKAQ2C9').code).not.toBe(0);
 });
+
+
+test('the full AZ browser button plan selects seven checks on its own simulator', () => {
+  const result = plan('--browser-controls', '--device-type', 'iPhone 13 Pro Max');
+  expect(result.code).toBe(0);
+  const parsed = JSON.parse(result.out) as {
+    actualIPhone: boolean;
+    anonymousPortal: boolean;
+    lanJourney: boolean;
+    expected: { passed: number; skipped: number };
+    commands: string[][];
+    cleanup: string[][];
+  };
+  expect(parsed).toMatchObject({ actualIPhone: false, anonymousPortal: false, lanJourney: false,
+    expected: { passed: 7, skipped: 0 } });
+  expect(parsed.commands.find(command => command.includes('test-without-building'))
+    ?.filter(arg => arg.startsWith('-only-testing:AgentsToZMobileUITests/MobileBrowserUITests/'))).toHaveLength(7);
+  expect(parsed.commands).toContainEqual(['xcrun', 'simctl', 'keychain', '<owned-simulator>',
+    'add-root-cert', '<ephemeral-ca>/fixture-ca.crt']);
+  expect(parsed.cleanup).toContainEqual(['xcrun', 'simctl', 'delete', '<owned-simulator>']);
+  expect(plan('--browser-controls', '--device', DEVICE).code).not.toBe(0);
+  expect(plan('--browser-controls', '--browser-retry').code).not.toBe(0);
+  expect(JSON.parse(plan('--browser-retry').out).expected).toMatchObject({ passed: 2, skipped: 0 });
+});

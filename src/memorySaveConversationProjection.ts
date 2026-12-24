@@ -10,8 +10,12 @@ export interface MemoryConversationMessage {role:'user'|'assistant';content:stri
 const object=(value:unknown):value is Record<string,any>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const only=(value:Record<string,any>,keys:readonly string[])=>Object.keys(value).every(key=>keys.includes(key));
 const claudeAttachments=new Set(['deferred_tools_delta','agent_listing_delta','skill_listing','auto_mode','total_tokens_reminder','mcp_instructions_delta',
- 'environment','model','instructions','session_context','date','remote_session_change','prompt_snapshot']);
-const claudeMetadata=new Set(['last-prompt','mode','permission-mode','atis-latch','ai-title']);
+ 'environment','model','instructions','session_context','date','remote_session_change','prompt_snapshot','credential_org',
+ 'hook_additional_context']);
+const claudeMetadata=new Set(['last-prompt','mode','permission-mode','atis-latch','ai-title','session-owner','data-flow-records']);
+// These Claude Code records copy provider input and diagnostics. Their bytes
+// are covered by the turn digest, but are never placed in the memory prompt.
+const claudeRequestMetadata=new Set(['api-request-shape','api-request-blob','api-request']);
 const codexMetadata=new Set(['turn_context','world_state','token_usage_record']);
 const codexEvents=new Set(['task_started','task_complete','token_count','agent_reasoning']);
 const codexItems=new Set(['Reasoning','CommandExecution','McpToolCall','WebSearch','ImageGeneration','FileChange','Plan','CollabAgentToolCall']);
@@ -39,8 +43,10 @@ export class MemoryConversationProjector {
   for(const part of content){
    if(!object(part)||typeof part.type!=='string')this.#reject();
    if(types.includes(part.type)){
-    if(typeof part.text!=='string'||Object.keys(part).some(key=>!['type','text','text_elements'].includes(key))
-     ||(part.text_elements!==undefined&&(!Array.isArray(part.text_elements)||part.text_elements.length)))this.#reject();
+    const fields=part.type==='output_text'?['type','text','text_elements','annotations']:['type','text','text_elements'];
+    if(typeof part.text!=='string'||!only(part,fields)
+     ||(part.text_elements!==undefined&&(!Array.isArray(part.text_elements)||part.text_elements.length))
+     ||(part.annotations!==undefined&&(!Array.isArray(part.annotations)||part.annotations.length)))this.#reject();
     texts.push(part.text);
    }else if(allowedNonText.includes(part.type))this.#omit(`${this.agent}.block.${part.type}`);
    else this.#reject();
@@ -51,7 +57,7 @@ export class MemoryConversationProjector {
   if(!object(row))this.#reject();
   if(this.agent==='claude'){
    if(row.type==='user'||row.type==='assistant'){
-    if(!object(row.message)||row.message.role!==row.type||!only(row.message,['id','type','role','model','content','container','context_management','stop_reason','stop_sequence','stop_details','usage','diagnostics']))this.#reject();
+    if(!object(row.message)||row.message.role!==row.type||!only(row.message,['id','type','role','model','content','container','context_management','stop_reason','stop_sequence','stop_details','usage','diagnostics','input_transformations']))this.#reject();
     const content=row.message.content;
     // isMeta is not permission to drop text. Even host-shaped text is retained.
     const texts=typeof content==='string'?[content]:this.#texts(content,['text'],row.type==='user'?['tool_result']:['tool_use','thinking','redacted_thinking']);
@@ -59,7 +65,7 @@ export class MemoryConversationProjector {
    }else if(row.type==='attachment'){
     if(!object(row.attachment)||!claudeAttachments.has(row.attachment.type))this.#reject();
     this.#omit(`claude.attachment.${row.attachment.type}`);
-   }else if(claudeMetadata.has(row.type))this.#omit(`claude.${row.type}`);
+   }else if(claudeMetadata.has(row.type)||claudeRequestMetadata.has(row.type))this.#omit(`claude.${row.type}`);
    else this.#reject();
    return;
   }
@@ -77,7 +83,8 @@ export class MemoryConversationProjector {
   }
   if(row.type!=='event_msg')this.#reject();
   if(p.type==='task_complete'){
-   if(!only(p,['type','turn_id','last_agent_message','started_at','completed_at','duration_ms','time_to_first_token_ms'])
+   if(!only(p,['type','turn_id','root_turn_id','last_agent_message','started_at','completed_at','duration_ms','time_to_first_token_ms'])
+    ||(p.root_turn_id!==undefined&&p.root_turn_id!==p.turn_id)
     ||(p.last_agent_message!==undefined&&p.last_agent_message!==null&&typeof p.last_agent_message!=='string'))this.#reject();
    // Completion can carry a final answer even when its separate event is absent.
    // A byte-identical conversation copy is the only text we deduplicate.
@@ -93,11 +100,18 @@ export class MemoryConversationProjector {
   }else if(p.type==='item_completed'){
    if(!object(p.item))this.#reject();
    if(p.item.type==='UserMessage'||p.item.type==='AgentMessage'){
-    if(!only(p,['type','item','thread_id','turn_id','started_at_ms','completed_at_ms'])||!only(p.item,p.item.type==='UserMessage'?['type','id','content']:['type','id','content','phase']))this.#reject();
+    if(!only(p,['type','item','thread_id','turn_id','started_at_ms','completed_at_ms'])
+     ||!only(p.item,p.item.type==='UserMessage'?['type','id','client_id','content']:['type','id','content','phase'])
+     ||(p.item.client_id!==undefined&&typeof p.item.client_id!=='string'))this.#reject();
     this.#message(p.item.type==='UserMessage'?'user':'assistant',this.#texts(p.item.content,['text','Text']));
    }
    else if(codexItems.has(p.item.type))this.#omit(`codex.item.${p.item.type}`);
    else this.#reject();
+  }else if(p.type==='thread_settings_applied'){
+   if(!only(p,['type','thread_id','thread_settings'])||typeof p.thread_id!=='string'||!object(p.thread_settings)
+    ||!only(p.thread_settings,['model','model_provider_id','approval_policy','approvals_reviewer','requested_approvals_reviewer',
+     'permission_profile','cwd','runtime_workspace_roots','collaboration_mode','disabled_plugin_ids']))this.#reject();
+   this.#omit('codex.event.thread_settings_applied');
   }else if(codexEvents.has(p.type))this.#omit(`codex.event.${p.type}`);
   else this.#reject();
  }

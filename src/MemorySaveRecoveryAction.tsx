@@ -20,7 +20,7 @@ export function MemorySaveRecoveryAction({item}:{item:SaveItem}){
       const value=await response.json();if(!response.ok||value.ok!==true||typeof value.id!=='string')throw Error();return {id:value.id};
     },
     start:async request=>{
-      try{return normalizeAiTerminalResponse(await terminalLocalRequest(MEMORY_SAVE_NOTICE_RECOVERY_PATH,{operation:'start',requestId:request.requestId,targetId:request.targetId,agent:request.agent,problem}));}
+      try{return normalizeAiTerminalResponse(await terminalLocalRequest(MEMORY_SAVE_NOTICE_RECOVERY_PATH,{operation:'start',requestId:request.requestId,targetId:request.targetId,agent:request.agent,problem,...(item.code?{code:item.code}:{})}));}
       catch{throw Error(MEMORY_RECOVERY_UNCONFIRMED);}
     },
     list:async(targetId,agent)=>normalizeAiTerminalResponse(await terminalLocalRequest(MEMORY_SAVE_NOTICE_RECOVERY_PATH,{operation:'list',requestId:crypto.randomUUID(),targetId,agent})).sessions??[],

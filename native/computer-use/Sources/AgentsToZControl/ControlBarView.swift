@@ -261,7 +261,6 @@ final class ControlBarView: NSView {
         glass.translatesAutoresizingMaskIntoConstraints = false
 
         title.font = .systemFont(ofSize: 13, weight: .semibold)
-        title.textColor = NSColor.white.withAlphaComponent(0.96)
         detail.font = .systemFont(ofSize: 11.5)
         detail.lineBreakMode = .byTruncatingTail
         detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -300,10 +299,11 @@ final class ControlBarView: NSView {
     func show(tone: Tone, title: String, detail: String, notice: Bool, primary label: String) {
         let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         self.title.stringValue = title
+        self.title.textColor = tone == .agent && !notice ? Palette.green : NSColor.white.withAlphaComponent(0.96)
         self.detail.stringValue = detail
         self.detail.toolTip = detail
         self.detail.textColor = notice ? Palette.amber : NSColor.white.withAlphaComponent(0.6)
-        light.show(tone == .agent ? Palette.violet : Palette.green, breathing: tone == .agent && motion)
+        light.show(Palette.green, breathing: tone == .agent && motion)
         rim.show(running: tone == .agent, motion: motion)
         if primary.label != label { primary.label = label }
         let style: PillButton.Style = tone == .agent ? .light : .accent

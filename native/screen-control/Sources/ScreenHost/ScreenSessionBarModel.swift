@@ -51,7 +51,7 @@ public enum ScreenSessionInput: Equatable, Sendable {
     /// 「직접 하기」: paused from the bar until a person at this Mac hands it back; also a session that began while this Mac
     /// still held its input from an earlier 「직접 하기」 or 「보기만」 (ScreenMacHold).
     case heldAtMac
-    /// The person at this Mac is using its own mouse or keyboard, so remote input waits (local input wins).
+    /// Remote input waits for the local-input monitor's quiet window.
     case localActivity
     /// Secure Event Input is on (a password field), so remote input waits.
     case secureInput
@@ -93,28 +93,45 @@ public struct ScreenSessionBarState: Equatable, Sendable {
     public var limit: ScreenSessionLimit?
     /// The key that ends the session at this Mac (EndSessionHotKey).
     public var hotKey: String
+    /// Files the other Mac sent in this session and this Mac saved (ScreenFileReceiver).
+    public var receivedFiles: Int
 
     public init(kind: ScreenDeviceKind, name: String, access: ScreenSessionAccess, elapsed: TimeInterval,
-                limit: ScreenSessionLimit?, hotKey: String) {
+                limit: ScreenSessionLimit?, hotKey: String, receivedFiles: Int = 0) {
         self.kind = kind; self.name = name; self.access = access; self.elapsed = elapsed; self.limit = limit
-        self.hotKey = hotKey
+        self.hotKey = hotKey; self.receivedFiles = receivedFiles
     }
 }
 
-/// The bar's buttons. 「끊기」, 「보기만」 and 「직접 하기」 take something away from the other side, so any click may press
-/// them, the other side's own included (they see the bar in the picture). 「다시 넘기기」 gives input back, so only a
-/// person's click at this Mac counts (SR-29, `ScreenSessionBarClick`).
+/// 「끊기」 and 「보기만」 can still lower access from the remote picture. 「원격 입력 멈추기」 declares that this Mac is taking
+/// over across connections, so an event injected by its own Screen session cannot press it.
+/// 「다시 넘기기」 gives input back and goes through the separate SR-29 origin/owner check.
 public enum ScreenSessionBarAction: String, CaseIterable, Sendable {
-    case takeOver, handBack, viewOnly, end
+    /// `files` shows the files this session received in Finder; it appears once one arrived.
+    case takeOver, handBack, viewOnly, files, end
 
     public var needsPersonAtMac: Bool { self == .handBack }
 
+    public func acceptsScreenInjectedPress(_ injected: Bool) -> Bool { !injected || self != .takeOver }
+
     public var label: String {
         switch self {
-        case .takeOver: "직접 하기"
+        case .takeOver: "원격 입력 멈추기"
         case .handBack: "다시 넘기기"
         case .viewOnly: "보기만"
+        case .files: "받은 파일"
         case .end: "끊기"
+        }
+    }
+
+    /// The stable accessibility identifier an agent presses this pill by (ScreenReducingControl): only the pills that take
+    /// access away. 「다시 넘기기」 raises and has none; 「받은 파일」 only opens Finder and has none.
+    public var reducingAccessibilityIdentifier: String? {
+        switch self {
+        case .takeOver: "agentstoz.screen.reduce.session-bar.hold"
+        case .viewOnly: "agentstoz.screen.reduce.session-bar.view-only"
+        case .end: "agentstoz.screen.reduce.session-bar.end"
+        case .handBack, .files: nil
         }
     }
 }
@@ -126,6 +143,8 @@ public enum ScreenSessionBarTone: Equatable, Sendable { case controlling, watchi
 /// A short message that replaces the bar's words for a few seconds.
 public enum ScreenSessionBarNotice: Equatable, Sendable {
     case handBackRefused(ScreenSessionBarClick.Refusal)
+    /// 「원격 입력 멈추기」 pressed from the remote picture. The ignored press needs an explanation in the picture.
+    case takeOverFromRemote
 }
 
 /// One drawn state of the bar.
@@ -138,10 +157,12 @@ public struct ScreenSessionBarPresentation: Equatable, Sendable {
     public var notice: Bool
     public var actions: [ScreenSessionBarAction]
     public var hotKey: String
+    /// Files received this session: the `files` pill shows the count beside a folder, to stay narrow.
+    public var receivedFiles = 0
 }
 
 public enum ScreenSessionBarText {
-    public static let localActivity = "이 Mac에서 조작 중 — 원격 입력 멈춤"
+    public static let localActivity = "입력 상태 확인 중 · 원격 입력 멈춤"
     public static let secureInput = "보안 입력 중 — 원격 입력 멈춤"
     public static let heldAtMac = "직접 하는 중 · 다시 넘기기는 이 Mac에서만"
     public static let lowered = "보기만으로 바꿈"
@@ -152,6 +173,11 @@ public enum ScreenSessionBarText {
     public static let remoteDesktop = "원격 데스크톱으로는 다시 넘길 수 없습니다"
     public static let repeatedClickTitle = "다시 넘기지 않았습니다"
     public static let repeatedClick = "두 번 누름은 받지 않습니다 · 한 번만 눌러 주세요"
+    public static let takeOverRemoteTitle = "이 Mac 앞에서 누르는 버튼입니다"
+    public static let takeOverRemote = "원격 조작은 연결한 화면에서 합니다"
+
+    /// 「파일 3개 받음」.
+    public static func receivedFiles(_ count: Int) -> String { "파일 \(count)개 받음" }
 
     /// 「iPhone ‘민수 폰’」, without repeating the kind when the name already says it (「‘민수의 iPhone’」).
     public static func device(_ kind: ScreenDeviceKind, _ name: String) -> String {
@@ -187,7 +213,7 @@ public enum ScreenSessionBarText {
         let title: String
         var detail: String
         var warning = false
-        let actions: [ScreenSessionBarAction]
+        var actions: [ScreenSessionBarAction]
         switch state.access {
         case .control(let input):
             title = "\(who) · \(input == .heldAtMac ? "원격 입력 멈춤" : "조작 중")"
@@ -207,14 +233,22 @@ public enum ScreenSessionBarText {
             case .protectionLost: tone = .warning; detail = protectionLost; warning = true
             }
         }
+        if state.receivedFiles > 0 {
+            actions.insert(.files, at: actions.firstIndex(of: .end) ?? actions.endIndex)
+        }
         var shown = ScreenSessionBarPresentation(tone: tone, symbol: state.kind.symbol, title: title, detail: detail,
-                                                 notice: warning, actions: actions, hotKey: state.hotKey)
+                                                 notice: warning, actions: actions, hotKey: state.hotKey,
+                                                 receivedFiles: state.receivedFiles)
         if case .handBackRefused(let refusal)? = notice {
             switch refusal {
             case .remoteDesktop: (shown.title, shown.detail) = (remoteDesktopTitle, remoteDesktop)
             case .repeatedClick: (shown.title, shown.detail) = (repeatedClickTitle, repeatedClick)
             default: (shown.title, shown.detail) = (refusedTitle, refused)
             }
+            shown.notice = true
+        }
+        if notice == .takeOverFromRemote {
+            (shown.title, shown.detail) = (takeOverRemoteTitle, takeOverRemote)
             shown.notice = true
         }
         return shown

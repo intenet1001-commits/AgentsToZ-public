@@ -8,10 +8,12 @@ import {parseTeamSelectionBlock,teamSelectionBlock} from '../src/teamLaunchOptio
 const built=await Bun.build({entrypoints:['tests/fixtures/workroom-team-builder.tsx'],target:'browser',format:'esm',define:{'process.env.NODE_ENV':'"production"'}});
 if(!built.success)throw Error(built.logs.join('\n'));
 const js=built.outputs.find(f=>f.path.endsWith('.js')),css=built.outputs.find(f=>f.path.endsWith('.css'));
-const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:r=>{
+// Its own port in 9530-9549 (never a dev server's), stopped in the finally below.
+const serve=fetch=>{for(let port=9530;port<=9549;port++)try{return Bun.serve({hostname:'127.0.0.1',port,fetch});}catch{}throw Error('no free harness port in 9530-9549');};
+const server=serve(r=>{
  const p=new URL(r.url).pathname;
  return p==='/app.js'?new Response(js,{headers:{'Content-Type':'text/javascript'}}):p==='/app.css'?new Response(css,{headers:{'Content-Type':'text/css'}}):new Response('<meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;--bg:#131211;--surface:#1d1c19;--ink:#f4efe3;--ink-2:#a8a29e;--ink-3:#78716c;--accent:#ef995e;--line:#383630;--line-2:#45423b;font-family:system-ui}</style><link rel="stylesheet" href="/app.css"><div id="root"></div><script type="module" src="/app.js"></script>',{headers:{'Content-Type':'text/html'}});
-}});
+});
 mkdirSync('.agentstoz/maintainer/workroom-team',{recursive:true});
 try{for(const [name,engine] of Object.entries({chromium,webkit})){
  const browser=await engine.launch();try{
@@ -153,9 +155,9 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   for(let i=0;i<3;i++)await page.getByRole('button',{name:'팀원 추가'}).click();
   const surface=n=>page.getByRole('combobox',{name:`팀원 ${n} · 실행 위치`}),check=(n,name)=>page.getByRole('checkbox',{name:`팀원 ${n} · ${name}`});
   const chip=n=>rows.nth(n-1).getByTestId('workroom-team-management');
-  assert.deepEqual(await surface(1).locator('option').evaluateAll(o=>o.map(x=>x.value)),['internal','orca-floating','orca-worktree','cmux','iterm','terminal','app'],'every surface of this Mac');
+  assert.deepEqual(await surface(1).locator('option').evaluateAll(o=>o.map(x=>x.value)),['internal','orca-floating','orca-worktree','cmux','herdr','iterm','terminal','app','app:claude','app:hermes','app:agy','herdr-app','paseo-app','buzz'],'every surface of this Mac, grouped as on the project page');
   assert.equal(await chip(1).innerText(),'자동 관리','a Workroom member is managed');
-  assert.equal(await check(1,'권한 우회').isChecked(),false,'bypass is off until the person turns it on');
+  assert.equal(await check(1,'승인 없이 실행 (권한 우회)').isChecked(),false,'bypass is off until the person turns it on');
   // 「Hermes · Claude/Codex」 sit next to Hermes; a provider this Mac's Hermes cannot use is offered but disabled.
   assert.deepEqual(await agentOf(2).locator('option').evaluateAll(o=>o.filter(x=>!x.parentElement.matches('optgroup')).map(x=>x.value)),['codex','claude','hermes','hermes:claude','hermes:codex','agy']);
   assert.equal(await agentOf(2).locator('option[value="hermes:codex"]').isDisabled(),true);
@@ -207,7 +209,7 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   await surface(3).selectOption('iterm');
   assert.equal(await model(3).isDisabled(),true);assert.equal(await model(3).locator('option:checked').textContent(),'워크룸에서만');
   assert.equal(await check(3,'tmux').isChecked(),true,'iTerm starts with tmux, like project open');
-  await check(3,'권한 우회').check();await check(3,'기존 창 재사용').check();
+  await check(3,'승인 없이 실행 (권한 우회)').check();await check(3,'기존 창 재사용').check();
   assert.equal(await chip(3).innerText(),'수동 합류');
   assert.equal(await rows.nth(2).getByTestId('workroom-team-reason').innerText(),'터미널 창에는 지시·결과 연결이 없습니다');
   // Said in the row, not only in a tooltip; the Gemini pick is gone instead of going where nothing takes it.
@@ -258,8 +260,10 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   assert.equal(await computerUse(5).getAttribute('aria-invalid'),null);
   assert.deepEqual(await page.getByRole('combobox',{name:'팀원 5 · 앱 대화'}).locator('option').evaluateAll(o=>o.map(x=>x.textContent)),['새 대화','최근 대화 다시 열기']);
   await page.getByRole('combobox',{name:'팀원 5 · 앱 대화'}).selectOption('reopen');
-  assert.equal(await check(5,'권한 우회').count(),0,'the Codex app takes no bypass');
-  assert.equal(await rows.nth(4).getByTestId('workroom-team-reason').innerText(),'Codex 앱 입력칸에 채우기만 하고 보내지 않습니다');
+  assert.equal(await check(5,'승인 없이 실행 (권한 우회)').count(),0,'the Codex app takes no bypass');
+  // Reopening fills nothing (only a new Codex conversation is prefilled): the app opens and a person sends the brief.
+  assert.equal(await rows.nth(4).getByTestId('workroom-team-reason').innerText(),'앱은 열리지만 작업을 받지 않습니다');
+  assert.equal(await rows.nth(4).getByTestId('workroom-team-manual-send').innerText(),'직접 보내기 필요');
   await page.getByText('워크룸 밖의 팀원은 고른 위치 그대로 엽니다',{exact:false}).waitFor();
   for(const width of [280,320,420]){
    await page.setViewportSize({width,height:900});
@@ -272,7 +276,7 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   for(const part of ['팀원 1: Codex · 에포트 자동 · 계정 「회사 계정」(accountId acct_12345678-1234-4123-8123-123456789abc)','팀원 2: Hermes (anthropic/claude-opus-5-5) · 에포트 자동',
    '팀원 3: Antigravity · 실행 위치 iTerm(iterm) · 권한 우회 · tmux · 기존 창 재사용 · 수동 합류: 터미널 창에는 지시·결과 연결이 없습니다',
    '팀원 4: Claude Code · 실행 위치 cmux(cmux) · Claude --bg 끔 · tmux · 새 창 · 연결 대기: cmux 제어 연결이 확인된 뒤에 지시합니다',
-   '팀원 5: Codex · 실행 위치 Codex 앱(app) · 최근 대화 다시 열기 · 리더가 1회성 승인만 컴퓨터 유즈로 응답 가능 · 수동 합류: Codex 앱 입력칸에 채우기만 하고 보내지 않습니다','실행 위치·옵션:','항상 허용·다시 묻지 않기·권한 우회'])assert.ok(launched.includes(part),part);
+   '팀원 5: Codex · 실행 위치 Codex 앱(app) · 최근 대화 다시 열기 · 리더가 1회성 승인만 컴퓨터 유즈로 응답 가능 · 수동 합류: 앱은 열리지만 작업을 받지 않습니다 · 직접 보내기 필요','실행 위치·옵션:','항상 허용·다시 묻지 않기·권한 우회'])assert.ok(launched.includes(part),part);
   assert.deepEqual(parseTeamSelectionBlock(launched).members,[
    {agent:'codex',accountId:'acct_12345678-1234-4123-8123-123456789abc'},{agent:'hermes',model:'claude-opus-5-5',provider:'anthropic'},
    {agent:'agy',bypassPermissions:true,surface:'iterm',launchOptions:{tmuxMode:true,reuse:'reuse-or-new'}},
@@ -284,9 +288,9 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   await page.getByRole('button',{name:'다시 열기'}).click();
   assert.equal(await page.getByRole('textbox',{name:'목표'}).inputValue(),'결제 오류를 고친다');
   assert.equal(await rows.count(),5);assert.equal(await surface(3).inputValue(),'iterm');
-  assert.equal(await check(3,'권한 우회').isChecked(),true,'the old choice is visible for review');
+  assert.equal(await check(3,'승인 없이 실행 (권한 우회)').isChecked(),true,'the old choice is visible for review');
   assert.equal(await computerUse(5).isChecked(),true,'the computer use opt-in is restored for review too');
-  await check(3,'권한 우회').uncheck();
+  await check(3,'승인 없이 실행 (권한 우회)').uncheck();
   await page.getByTestId('workroom-team-compose').click();
   const replaced=await page.evaluate(()=>window.composed.at(-1));
   assert.equal((replaced.match(/```agentstoz-team-selection/g)??[]).length,1,'reopen/compose replaces the previous block');
@@ -316,6 +320,43 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   assert.equal(await page.getByRole('alert').count(),0);
   await page.getByTestId('workroom-team-compose').click();
   assert.equal(parseTeamSelectionBlock(await page.evaluate(()=>window.composed.at(-1))).members[1].agent,'hermes');
+  // 팀원 실행 위치 (2026-12-01): 「다른 앱·새 대화 열기」 apps and Herdr per member, Buzz shown but not choosable,
+  // 「직접 보내기 필요」 where the brief cannot arrive by itself, and bypass opt-in with a visible marker.
+  const fresh=await browser.newPage({viewport:{width:420,height:900}});fresh.on('pageerror',e=>errors.push(e.message));
+  await fresh.goto(server.url+'?leader=claude');await fresh.getByTestId('workroom-team-builder').waitFor();
+  await fresh.getByRole('button',{name:'팀원 추가'}).click();
+  const place=n=>fresh.getByRole('combobox',{name:`팀원 ${n} · 실행 위치`}),row=n=>fresh.getByTestId('workroom-team-member').nth(n-1);
+  assert.deepEqual(await place(1).locator('optgroup').evaluateAll(g=>g.map(x=>x.label)),['워크룸·터미널','다른 앱·새 대화 열기']);
+  assert.equal(await place(1).inputValue(),'internal','a new member starts in the Workroom');
+  assert.equal(await place(1).locator('option[value="buzz"]').isDisabled(),true,'Buzz cannot open a member worktree');
+  assert.match(await place(1).locator('option[value="buzz"]').getAttribute('title'),/팀원 워크트리에서 실행할 수 없습니다/);
+  await fresh.getByRole('checkbox',{name:'팀원 1 · 승인 없이 실행 (권한 우회)'}).check();
+  await place(1).selectOption('app:claude');
+  assert.equal(await fresh.getByRole('checkbox',{name:'팀원 1 · 승인 없이 실행 (권한 우회)'}).isChecked(),false,'another AI never inherits the bypass tick');
+  assert.equal(await fresh.locator('select[aria-label="팀원 1 · AI"]').inputValue(),'claude','another AI’s app makes that AI the member');
+  assert.equal(await place(1).inputValue(),'app');
+  assert.equal(await row(1).getByTestId('workroom-team-manual-send').innerText(),'직접 보내기 필요');
+  await fresh.locator('select[aria-label="팀원 2 · AI"]').selectOption('codex');
+  await place(2).selectOption('herdr-app');
+  assert.equal(await row(2).getByTestId('workroom-team-manual-send').count(),0,'the Herdr app takes the brief with its tab');
+  assert.match(await row(2).getByTestId('workroom-team-reason').innerText(),/Herdr 앱이 새 탭과 함께 지시를 받지만/);
+  assert.equal(await row(2).getByTestId('workroom-team-bypass-on').count(),0);
+  await fresh.getByRole('checkbox',{name:'팀원 2 · 승인 없이 실행 (권한 우회)'}).check();
+  assert.equal(await row(2).getByTestId('workroom-team-bypass-on').innerText(),'승인 없이 실행');
+  await place(3).selectOption('herdr');
+  assert.equal(await row(3).getByTestId('workroom-team-manual-send').innerText(),'직접 보내기 필요');
+  await fresh.getByRole('button',{name:'팀원 추가'}).click();
+  await place(4).selectOption('paseo-app');
+  assert.equal(await fresh.getByRole('checkbox',{name:'팀원 4 · 승인 없이 실행 (권한 우회)'}).count(),0,'Paseo takes no bypass');
+  assert.equal(await row(4).getByTestId('workroom-team-manual-send').innerText(),'직접 보내기 필요');
+  assert.equal(await fresh.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'no horizontal overflow with the new places');
+  await fresh.screenshot({path:`.agentstoz/maintainer/workroom-team/${name}-builder-member-surfaces.png`,fullPage:true});
+  await fresh.getByRole('textbox',{name:'목표'}).fill('새 실행 위치');
+  await fresh.getByTestId('workroom-team-compose').click();
+  const surfaced=parseTeamSelectionBlock(await fresh.evaluate(()=>window.composed.at(-1))).members;
+  assert.deepEqual(surfaced.slice(0,4).map(m=>[m.surface??'internal',!!m.bypassPermissions]),[['app',false],['herdr-app',true],['herdr',false],['paseo-app',false]]);
+  assert.deepEqual(surfaced.slice(0,2).map(m=>m.agent),['claude','codex']);
+  await fresh.close();
   assert.deepEqual(errors,[]);
   console.log(`${name}: leader exclusion, model lists, 자동/pinned effort, agy model-bound effort, AI change reset, typed model and Hermes provider, six-member bound, model and goal validation, composed instruction, presets and reviewer role, open sessions joining, Escape, Hermes variants, launch surfaces and options, management states, app computer use opt-in, selection block and narrow widths passed`);
  }finally{await browser.close();}

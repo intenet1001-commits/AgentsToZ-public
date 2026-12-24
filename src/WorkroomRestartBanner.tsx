@@ -1,7 +1,8 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {RotateCcw} from 'lucide-react';
 import {aiTerminalAgentLabel} from './aiTerminalAgentLabel';
-import {workroomRestartRunnable,type WorkroomRestartOffer,type WorkroomRestartRow} from './workroomConversationProtocol';
+import type {AiTerminalAgent} from './aiTerminalProtocol';
+import {workroomRestartActionable,workroomRestartRunnable,type WorkroomRestartOffer,type WorkroomRestartRow} from './workroomConversationProtocol';
 import {resumeRestartRows} from './workroomRestartBatch';
 import {localWorkroomRestart,type WorkroomRestartSource} from './workroomRestartClient';
 import {WORKROOM_RESTART_CONFIRM_GUARD_MS,RESTART_AVAILABILITY_PHRASE,RESTART_BYPASS_LINE,RESTART_DISMISS_HINT,RESTART_OFFER_NONE_SENTENCE,RESTART_OFFER_SENTENCE,RESTART_ROW_BYPASS,
@@ -12,9 +13,15 @@ interface Props {
   visible:boolean;
   projects?:readonly {targetId:string;label:string}[];
   source?:WorkroomRestartSource;
-  /** After any reopen: the directory and the pop-out refresh their own session lists. Nothing opens a window. */
-  onResumed?:(sessionIds:string[])=>void;
+  /** After any reopen: the sessions that opened with their ids, and `one` — exactly one row was chosen (「1개 이어 열기」 or a
+   *  row's 「이어 열기」) and it opened with a known session. Then the directory opens that session (one window, focused and
+   *  selected) and the pop-out selects it (desk review 3921 ⑥b); otherwise they only refresh their lists. Never a resend. */
+  onResumed?:(opened:WorkroomRestartOpened[],one:boolean)=>void;
 }
+/** Nothing can be opened at once, but a row still waits on the person (in-flight, or pending → 결과 확인·확인했음). Pure. */
+export const restartOfferNeedsList=(rows:readonly WorkroomRestartRow[])=>!rows.some(row=>workroomRestartRunnable(row.availability))
+  &&rows.some(row=>workroomRestartActionable(row.availability));
+export interface WorkroomRestartOpened {sessionId:string;targetId:string;agent:AiTerminalAgent}
 type Armed={kind:'all'}|{kind:'one';row:WorkroomRestartRow}|{kind:'settle';row:WorkroomRestartRow};
 /** The button that armed a confirmation, so 「취소」 hands focus back to it (never to whatever now sits where it was). */
 const armKey=(armed:Armed)=>armed.kind==='all'?'all':`${armed.kind}:${armed.row.id}`;
@@ -33,7 +40,7 @@ export function WorkroomRestartBanner({visible,projects=[],source=localWorkroomR
   const [expanded,setExpanded]=useState(false),[armed,setArmed]=useState<Armed|null>(null);
   const [progress,setProgress]=useState<{done:number;total:number}|null>(null);
   const [summary,setSummary]=useState(''),[notice,setNotice]=useState('');
-  const busy=useRef(false),armedAt=useRef(0),mounted=useRef(true),generation=useRef(0);
+  const busy=useRef(false),armedAt=useRef(0),mounted=useRef(true),generation=useRef(0),autoExpanded=useRef<string|null>(null);
   const confirmText=useRef<HTMLParagraphElement|null>(null),armButtons=useRef(new Map<string,HTMLButtonElement>()),refocus=useRef<string|null>(null);
   const onResumedRef=useRef(onResumed);onResumedRef.current=onResumed;
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current++;};},[]);
@@ -46,7 +53,10 @@ export function WorkroomRestartBanner({visible,projects=[],source=localWorkroomR
     const token=++generation.current;
     try{const listed=await source.list();if(!mounted.current||token!==generation.current)return;setStore(listed.storeInstanceId);setOffer(listed.offer);
       if(!listed.offer)setArmed(null);
-      else if(!listed.offer.rows.some(row=>workroomRestartRunnable(row.availability)))setExpanded(true);}
+      // The list opens by itself only when a row still asks something of the person (opening, or an unknown outcome to
+      // confirm) and nothing can be opened at once — once per offer, so coming back to the window never unfolds what the
+      // person folded. Rows nobody can act on (unsupported, unsaved…) stay behind 「목록」: the sentence says so (⑥b).
+      else if(autoExpanded.current!==listed.offer.offerId&&restartOfferNeedsList(listed.offer.rows)){autoExpanded.current=listed.offer.offerId;setExpanded(true);}}
     catch{/* An older sidecar refuses the operation, or the store is unavailable: no banner, no error line. */}
   },[source]);
   useEffect(()=>{
@@ -71,9 +81,11 @@ export function WorkroomRestartBanner({visible,projects=[],source=localWorkroomR
     if(busy.current||!chosen.length||!store)return;busy.current=true;setArmed(null);setSummary('');setNotice('');setProgress({done:0,total:chosen.length});
     try{
       const result=await resumeRestartRows(chosen,source.batch(store),(done,total)=>{if(mounted.current)setProgress({done,total});});
-      if(mounted.current)setSummary(restartBatchSummary(result,label));
-      const opened=result.opened.flatMap(item=>item.sessionId?[item.sessionId]:[]);
-      if(opened.length||result.opened.length)onResumedRef.current?.(opened);
+      const opened=result.opened.flatMap(item=>item.sessionId?[{sessionId:item.sessionId,targetId:item.row.targetId,agent:item.row.agent}]:[]);
+      // One row chosen and opened with a known session: the window moves to it. A batch, or no id, only refreshes.
+      const one=chosen.length===1&&result.opened.length===1&&opened.length===1&&!!onResumedRef.current;
+      if(mounted.current)setSummary(restartBatchSummary(result,label,{selecting:one}));
+      if(opened.length||result.opened.length)onResumedRef.current?.(opened,one);
     }finally{busy.current=false;if(mounted.current){setProgress(null);void load();}}
   };
   const settle=async(row:WorkroomRestartRow)=>{
@@ -88,7 +100,7 @@ export function WorkroomRestartBanner({visible,projects=[],source=localWorkroomR
       const state=await source.status(receipt);
       if(mounted.current)setNotice(state==='completed'?`${label(row)}: 같은 대화를 이어 열었습니다.`:state==='rejected'?`${label(row)}: CLI를 실행하기 전에 중단됐습니다. 다시 이어 열 수 있습니다.`
         :state==='not-recorded'?`${label(row)}: 이 요청의 실행 기록이 없습니다. 목록을 다시 확인하세요.`:`${label(row)}: 결과를 아직 확인하지 못했습니다. 요청을 다시 보내지 않았습니다.`);
-      if(state==='completed')onResumedRef.current?.([]);
+      if(state==='completed')onResumedRef.current?.([],false);
     }catch(error){if(mounted.current)setNotice(error instanceof Error?error.message:String(error));}
     finally{busy.current=false;if(mounted.current)void load();}
   };

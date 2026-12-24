@@ -273,14 +273,25 @@ extension ScreenControlChecks {
         let pump = try VideoPump(connection: mac.connection, input: InputReceiver { injected.add($0) }) { _ in SilentEncoder() }
         let running = Task { try await pump.run() }
 
+        // Moves still waiting to leave collapse into the newest one; nothing else is merged, dropped or reordered.
         let moves = (0..<300).map { InputEvent.pointerMove(x: Double($0) / 300, y: 0.5) }
+        let later = (0..<50).map { InputEvent.pointerMove(x: Double($0) / 50, y: 0.25) }
         viewer.input(.button(.left, isDown: true))
         for move in moves { viewer.input(move) }
+        viewer.input(.key(code: 0x31, isDown: true, modifiers: [])); viewer.input(.key(code: 0x31, isDown: false, modifiers: []))
+        for move in later { viewer.input(move) }
         _ = try await within(3) {
-            while injected.all.count < 301 { try await Task.sleep(for: .milliseconds(10)) }
+            while injected.all.last != later.last { try await Task.sleep(for: .milliseconds(10)) }
             return true
         }
-        try check(injected.all == [.button(.left, isDown: true)] + moves, "every event, in the order it was made")
+        let seen = injected.all
+        guard let space = seen.firstIndex(of: .key(code: 0x31, isDown: true, modifiers: [])) else { throw CheckFailure(description: "the key was lost") }
+        let before = Array(seen[1..<space]), after = Array(seen[(space + 2)...])
+        try check(seen.first == .button(.left, isDown: true) && seen[space + 1] == .key(code: 0x31, isDown: false, modifiers: []), "the button and keys, in order")
+        try check(before.last == moves.last && before.allSatisfy(moves.contains) && before == moves.filter(before.contains),
+                  "moves before the key: in order, ending at the newest one")
+        try check(after.last == later.last && after.allSatisfy(later.contains) && after == later.filter(after.contains),
+                  "moves after the key never cross it, and end at the newest one")
 
         try await viewer.connection.send(.input, Data([0xFF]))
         try await expectError(InputError.malformed) { try await within(3) { try await running.value } }

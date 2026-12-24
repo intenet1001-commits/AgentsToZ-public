@@ -305,6 +305,16 @@ extension ScreenControlChecks {
     }
 
     func testViewerRoutePrivateOnlyWithASavedAddress() async throws {
+        try check(!ScreenConnectionRoute.privateNetwork.isAvailable(hasRelay: true, hasPrivateNetwork: false),
+                  "another route cannot satisfy this Mac's private-network preference")
+        try check(ScreenConnectionRoute.privateNetwork.isAvailable(hasRelay: false, hasPrivateNetwork: true),
+                  "a Mac with a saved address can keep its private-network preference")
+        try check(ScreenConnectionRoute.automatic.isAvailable(hasRelay: false, hasPrivateNetwork: false),
+                  "a Mac without a saved external route can select automatic")
+        try check(!ScreenConnectionRoute.internet.isAvailable(hasRelay: false, hasPrivateNetwork: true),
+                  "a private-network address does not establish a relay")
+        let preference = try JSONDecoder().decode(ScreenConnectionRoute.self, from: JSONEncoder().encode(ScreenConnectionRoute.nearby))
+        try check(preference == .nearby, "an explicit preference round-trips")
         let fixture = PeerFixture()
         let saved = try ScreenPrivateNetworkRoute(address: "192.168.0.7")
         let mac = fixture.macSigner.publicKey, key = fixture.controllerSigner.publicKey
@@ -833,7 +843,7 @@ extension ScreenControlChecks {
         let reasons: [(ScreenInputAvailability, String)] = [(.secureInput, ScreenTargetText.secureInput),
                                                             (.permissionsRequired, ScreenTargetText.permissionsRequired),
                                                             (.monitorUnavailable, ScreenTargetText.monitorUnavailable),
-                                                            (.localActivity, ScreenTargetText.remoteInputPaused),
+                                                            (.localActivity, ScreenTargetText.checkingLocalInput),
                                                             (.viewOnly, ScreenTargetText.viewOnly),
                                                             (.notificationsUnconfirmed, ScreenTargetText.notificationsUnconfirmed),
                                                             (.controlNotInThisBuild, ScreenTargetText.controlNotInThisBuild)]
@@ -845,6 +855,28 @@ extension ScreenControlChecks {
                       "\(reason): \(ScreenTargetText.band(state, pausedHere: false, calibration: measuredCalibration))")
         }
         try check(Set(reasons.map(\.0)) == Set(ScreenInputAvailability.allCases.filter { $0 != .ready }), "every reason")
+
+        // The host starts its passive monitor with a quiet window, even with no observed input or held keys.
+        let startedAt = ContinuousClock.now
+        var priority = LocalPriority()
+        let startingMonitor = PhysicalInputSnapshot(available: true, lastEvent: startedAt)
+        try check(priority.updatePhysical(startingMonitor, at: startedAt) == .paused, "the quiet window still blocks input")
+        var opening = control
+        opening.hear(.inputAvailability(priority.availability))
+        opening.hear(.remoteInputPaused)
+        try check(!ViewerInputGate.allows(opening, pausedHere: false, calibration: measuredCalibration)
+                  && ScreenTargetText.band(opening, pausedHere: false, calibration: measuredCalibration)
+                    == ["B의 입력 상태를 확인하는 동안 원격 입력을 멈췄습니다", other],
+                  "the pre-picture pause does not claim that a person is using B")
+        try check(priority.updatePhysical(startingMonitor, at: startedAt + priority.policy.window) == .resumed,
+                  "the quiet window expires without observed activity")
+        opening.hear(.inputAvailability(priority.availability))
+        try check(ScreenTargetText.band(opening, pausedHere: false, calibration: measuredCalibration)
+                    == ["B에서 원격 입력을 일시 정지했습니다", other], "a bare pause also has no attributed cause")
+        opening.hear(.remoteInputResumed)
+        try check(ViewerInputGate.allows(opening, pausedHere: false, calibration: measuredCalibration)
+                  && ScreenTargetText.band(opening, pausedHere: false, calibration: measuredCalibration) == [other],
+                  "resume clears the banner and reopens input")
 
         // ⌃⌥⌘, ends the session here and ⌃⌥⌘. stays here; nothing else is kept from B.
         let chord: KeyModifiers = [.control, .option, .command]
@@ -1110,31 +1142,93 @@ extension ScreenControlChecks {
             sources[name] = viewerCode(try String(contentsOf: directory.appending(path: name), encoding: .utf8))
         }
 
-        // Imports: the core and system frameworks; never ScreenHost, capture, or anything that posts events.
+        // AgentsToZ Use presses the Viewer's buttons through Accessibility while the person works in another app (2026-11-21):
+        // a session window it opens, one it brings back and the list after the last session goes behind their windows.
+        let presenting = viewerFunctionBody(sources["ViewerWindowPresentation.swift"] ?? "", named: "static func present(")
+        try check(presenting.contains("NSApp.isActive") && presenting.contains("window.orderBack(nil)")
+                  && presenting.contains("window.makeKeyAndOrderFront(nil)") && !presenting.contains("activate("),
+                  "a window opened while the Viewer is not the active app goes behind the person's windows")
+        let sessionShow = viewerFunctionBody(sources["SessionWindow.swift"] ?? "", named: "    func show() {")
+        let listSource = sources["TargetList.swift"] ?? ""
+        try check(sessionShow.contains("ViewerWindowPresentation.present(window)") && !sessionShow.contains("OrderFront"),
+                  "a session window opens through ViewerWindowPresentation")
+        for name in ["private func bringForward(", "private func showList("] {
+            let body = viewerFunctionBody(listSource, named: name)
+            try check(body.contains("ViewerWindowPresentation.present(") && !body.contains("OrderFront"), "\(name) goes through ViewerWindowPresentation")
+        }
+
+        let quitForUpdate = viewerFunctionBody(sources["ViewerUpdateNotice.swift"] ?? "", named: "static func requestUpdateAndQuit(")
+        let viewerApp = sources["ViewerApp.swift"] ?? ""
+        try check(quitForUpdate.contains("NSApp.isActive") && quitForUpdate.contains("behindRelativePath")
+                  && viewerApp.contains("ViewerUpdateCheck.takeReopenBehind()") && viewerFunctionBody(viewerApp, named: "private func stayBehindIfReopenedForAI(").contains("orderBack(nil)"),
+                  "an update AgentsToZ Use pressed reopens the Viewer behind the person's windows")
+        // 2026-11-22, 3호 2980 → 2986: the windows went behind but `deactivate()` left the menu bar and keyboard with the Viewer.
+        let stayBehind = viewerFunctionBody(viewerApp, named: "private func stayBehindIfReopenedForAI(")
+        let updateNotice = sources["ViewerUpdateNotice.swift"] ?? ""
+        try check(quitForUpdate.contains("NSWorkspace.shared.frontmostApplication") && quitForUpdate.contains("ViewerReopenBehind.mark(")
+                  && stayBehind.contains("NSApp.yieldActivation(to: app)") && stayBehind.contains("app.activate(from: .current")
+                  && viewerFunctionBody(updateNotice, named: "func personApplication(").contains("app.bundleIdentifier == bundleIdentifier"),
+                  "the reopened Viewer hands activation back to the app that was in front, checked by pid and bundle")
+
+        // Imports: the core and system frameworks. PNG export uses only the displayed remote frame.
         let allowedImports: Set<String> = ["AppKit", "AVFoundation", "Carbon.HIToolbox", "Foundation", "LocalAuthentication",
                                            "Network", "os", "ScreenControlCore", "Security"]
+        let pngImports: [String: Set<String>] = [
+            "SessionWindow.swift": ["UniformTypeIdentifiers"],
+            "ViewerFrameCapture.swift": ["CoreImage", "ImageIO", "UniformTypeIdentifiers"],
+        ]
         for (name, text) in sources {
             for line in text.split(separator: "\n") where line.hasPrefix("import ") {
                 let module = line.dropFirst("import ".count).trimmingCharacters(in: .whitespaces)
-                try check(allowedImports.contains(module), "\(name) imports \(module)")
+                try check(allowedImports.contains(module) || pngImports[name]?.contains(module) == true, "\(name) imports \(module)")
             }
         }
 
         // Nothing but a person opens a session (SR-23, SR-32): no arguments, defaults (which read `-key value`
         // arguments), environment, URL, document, AppleScript, Services, XPC, user activity, listener or local API;
-        // and nothing that captures, taps or posts input, reads a pasteboard or a secure field.
+        // and nothing that captures the local desktop, taps or posts input, reads a pasteboard or a secure field.
         let forbidden = ["ScreenHost", "CommandLine", ".arguments", ".environment", "getenv", "UserDefaults", "NSXPC", "xpc_",
                          "NSAppleScript", "NSAppleEventManager", "kAEGetURL", "kInternetEventClass", "openURLs", "openFile",
                          "NSScriptCommand", "servicesProvider", "NSUpdateDynamicServices", "NSUserActivity", "continueUserActivity",
                          "NSWorkspace.shared.open", "Process(", "NSTask", "posix_spawn", "URLSession", "NWListener", "ScreenListener",
-                         "localhost", "127.0.0.1", "3001", "ScreenCaptureKit", "SCStream", "CGWindowListCreateImage",
+                         "localhost", "127.0.0.1", "3001", "ScreenCaptureKit", "SCStream", "CGWindowListCreateImage", "CGDisplayCreateImage",
                          "CGEventTap", "tapCreate", "CGEvent(", "CGEventPost", ".post(", "postNotificationName",
                          "addGlobalMonitorForEvents", "NSPasteboard", "NSSecureTextField", "sendAction(",
                          "NSGestureRecognizer", "NSPopUpButton", "NSSegmentedControl", "NSSwitch", "NSSlider", "NSStepper",
                          "NSComboBox", "doubleAction", "ScreenInputCalibration(", "calibration:"]
+        // One presentation-only recovery destination is permitted. It accepts no URL or user input, opens the
+        // fixed local Touch ID pane, and cannot be reused to open a Viewer invitation or arbitrary application.
+        let settingsHelp = sources["ViewerRegistrationFeedback.swift"] ?? ""
+        let settingsOpen = "NSWorkspace.shared.open(settingsURL)"
+        try check(settingsHelp.components(separatedBy: "NSWorkspace.shared.open").count == 2
+                  && settingsHelp.contains("static let settingsURL = URL(string: \"x-apple.systempreferences:com.apple.Touch-ID-Settings.extension\")!")
+                  && settingsHelp.contains("@MainActor static func openSettings() { \(settingsOpen) }"),
+                  "authentication help opens only its fixed local settings destination without arguments")
+        let screenSharing = sources["ViewerSystemScreenSharing.swift"] ?? ""
+        let systemOpen = "NSWorkspace.shared.openApplication(at: app, configuration: .init())"
+        let lockedViewerWindow = sources["SessionWindow.swift"] ?? ""
+        try check(screenSharing.components(separatedBy: "NSWorkspace.shared.open").count == 2
+                  && screenSharing.contains("static func open(_: HumanProof)")
+                  && screenSharing.contains("guard let app = application else { return }")
+                  && screenSharing.contains("urlForApplication(withBundleIdentifier: \"com.apple.ScreenSharing\")")
+                  && screenSharing.contains(#""/System/Applications/Utilities/Screen Sharing.app""#)
+                  && screenSharing.contains(#""/System/Library/CoreServices/Applications/Screen Sharing.app""#)
+                  && screenSharing.contains("systemPaths.contains(url.standardizedFileURL.path)")
+                  && lockedViewerWindow.contains("let screenSharing = HumanButton(title:")
+                  && lockedViewerWindow.contains("guard self?.session.waitingForRemoteUnlock == true else { return }")
+                  && lockedViewerWindow.contains("ViewerSystemScreenSharing.open(proof)"),
+                  "only a local hardware gesture opens the fixed Apple application without a remote destination")
+        try check(sources.values.filter { $0.contains("ViewerSystemScreenSharing.open(") }.count == 1,
+                  "the Screen Sharing app has only the locked-session button as its caller")
         for (name, text) in sources {
+            let inspected: String
+            switch name {
+            case "ViewerRegistrationFeedback.swift": inspected = text.replacingOccurrences(of: settingsOpen, with: "")
+            case "ViewerSystemScreenSharing.swift": inspected = text.replacingOccurrences(of: systemOpen, with: "")
+            default: inspected = text
+            }
             for token in forbidden {
-                try check(!text.contains(token), "\(name) uses \(token)")
+                try check(!inspected.contains(token), "\(name) uses \(token)")
             }
         }
         // The application delegate answers launch, last window and quit only: no open-URL or open-file entry.
@@ -1145,8 +1239,17 @@ extension ScreenControlChecks {
             }
         }
 
-        // Every action is HumanActions.fire; the menu's Quit and Close only end a session.
-        let all = sources.values.joined(separator: "\n")
+        // The composer's delegate recognizes the editor's Return command; this is not a target-action selector.
+        let composerSelector = "#selector(NSResponder.insertNewline(_:))"
+        let composer = sources["RemoteKeyboardView.swift"] ?? ""
+        let editorCommand = viewerFunctionBody(composer, named: "func control(")
+        try check(composer.components(separatedBy: composerSelector).count == 2
+                  && editorCommand.contains(composerSelector) && editorCommand.contains("event.window === window")
+                  && editorCommand.contains("HumanActions.forwardProof(for: event)"), "only the local composer recognizes the editor command")
+        // Every remaining action is HumanActions.fire or presentation; the menu's Quit and Close only end a session.
+        let all = sources.map { name, body in
+            name == "RemoteKeyboardView.swift" ? body.replacingOccurrences(of: composerSelector, with: "") : body
+        }.joined(separator: "\n")
         let selectors = viewerMatches(#"#selector\(([A-Za-z_.]+\([^)]*\))\)"#, in: all).map { $0[1] }
         try check(selectors.count == all.components(separatedBy: "#selector(").count - 1
                   && Set(selectors).isSubset(of: ["HumanActions.fire(_:)", "present(_:)", "NSApplication.terminate(_:)", "NSWindow.performClose(_:)"]),
@@ -1166,18 +1269,39 @@ extension ScreenControlChecks {
                   && targetActions.contains("PresentationButton(title: \"커뮤니티 목록 새로 고침\")")
                   && targetActions.contains("PresentationButton(title: \"화면 등록 안내…\")")
                   && targetActions.contains("PresentationButton(title: \"사설망 주소 설정…\")")
-                  && targetActions.contains("HumanButton(title: \"연결\")"), "legacy connection still uses its HumanProof control")
+                  && targetActions.contains("HumanButton(title: target.displayName)"), "legacy connection still uses its HumanProof control")
         let trustSelection=String(viewerFunctionBody(targetActions,named:"private func desktopTrustSelection("))
         let trustConnect=String(viewerFunctionBody(targetActions,named:"private func connectTrusted("))
         let selectedHandoff=String(viewerFunctionBody(targetActions,named:"private func consumeScreenSelection("))
-        try check(targetActions.contains("if desktopTrustSelection(target.id) != nil") && targetActions.contains("PresentationButton(title:\"기기 신뢰로 연결\")") &&
+        try check(targetActions.contains("if desktopTrustSelection(target.id) != nil") && targetActions.contains("PresentationButton(title: target.displayName)") &&
                   trustSelection.contains("CommunityDesktopScreenTrust.verified(") && trustSelection.contains("controller:own,receiver:peer") &&
-                  trustConnect.contains("guard desktopTrustSelection(id) != nil") && trustConnect.contains("connectInternal(id,trusted:true)"),
+                  trustConnect.contains("guard desktopTrustSelection(id) != nil") && trustConnect.contains("connectInternal(id,trusted:true,keyboard:keyboard)"),
                   "ordinary connection UI is bound to both signed current desktop-trust subjects, not a button count")
+        try check(targetActions.contains("firstPictureVideoQuality: .balanced"),
+                  "the Mac's community Viewer requests its relay profile after the first picture")
+        let pilot = String(viewerFunctionBody(targetActions, named: "private func connectDirectInput("))
+        try check(targetActions.contains("HumanButton(title: \"직접 입력 시험\")")
+                  && targetActions.contains("self?.connectDirectInput(target.id, proof)")
+                  && targetActions.contains("enableDirectInput: trusted && directInputProof != nil")
+                  && targetActions.components(separatedBy: "directInputProof: proof").count == 2
+                  && pilot.contains("desktopTrustSelection(id)?.canControl == true")
+                  && pilot.contains("guard case .connect = book.decide") && !pilot.contains("book.enqueue"),
+                  "only the hardware button can opt one currently trusted connection into the pilot")
         try check(selectedHandoff.contains("ScreenCommunityCommand(.viewerTargetConsume)") && selectedHandoff.contains("account.currentAuthorization()") &&
-                  selectedHandoff.contains("connecting==nil,active==nil") && selectedHandoff.contains("hint.validate(authority:unified.authority,own:own,target:peer)") &&
+                  selectedHandoff.contains("hint.validate(authority:unified.authority,own:own,target:peer)") &&
                   selectedHandoff.contains("connectTrusted(selected)") && !selectedHandoff.contains("connectInternal("),
                   "Screen handoff is single-consume, freshly revalidated and never falls back to legacy connection")
+        // Revision 7: the main app's 「화면 보기」 names a Mac by its community device id. The Viewer stays a client of a
+        // socket whose other end must be the signed main app, looks the id up only in its own signed directory after a fresh
+        // authorization, and opens it only through `connectTrusted` (never the Touch ID path, never a listener).
+        let mainHandoff=String(viewerFunctionBody(targetActions,named:"private func consumeMainSelection(")),mainSelection=sources["ViewerMainSelection.swift"] ?? ""
+        try check(mainHandoff.contains("ViewerMainSelection.take()") && mainHandoff.contains("prepareScreenSelection") &&
+                  mainHandoff.contains("account.currentAuthorization()") && mainHandoff.contains("ViewerMainSelection.target(for:deviceId") &&
+                  mainHandoff.contains("connectTrusted(selected)") && !mainHandoff.contains("connectInternal(") &&
+                  mainSelection.contains("SecCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), requirement)") &&
+                  mainSelection.contains("LOCAL_PEERTOKEN") && mainSelection.contains("identifier \\\"com.intenet.agentstozbycs\\\"") &&
+                  !mainSelection.contains("bind(") && !mainSelection.contains("listen(") && !mainSelection.contains("accept("),
+                  "the main app's choice is a signed peer's opaque id, re-validated here and opened only by device trust")
         let handoffGuard=String(viewerFunctionBody(targetActions,named:"func guardTripped(")),handoffPrepare=String(viewerFunctionBody(targetActions,named:"func prepareScreenSelection<"))
         try check(selectedHandoff.contains("prepareScreenSelection") && handoffPrepare.contains("screenSelectionLifecycle.prepare") &&
                   handoffGuard.contains("screenSelectionLifecycle.cancel()"),"OS guard invalidates even a selection still awaiting IPC/auth before connecting exists")
@@ -1229,14 +1353,87 @@ extension ScreenControlChecks {
         for (name, text) in sources {
             for member in viewerMatches(#"\bviewer\.(\w+)"#, in: text).map({ $0[1] }) {
                 if name == "ViewerSession.swift" {
+                    // The pointer drawn here (ScreenCursorShape, 2026-11-21): B's shapes are read, and B is asked only to
+                    // leave its own pointer out of the picture, never to move or press anything.
                     try check(["input", "desktopControl", "unenrollSelf", "notices", "pictures", "endReason", "requestKeyframe",
-                               "close"].contains(member), "ViewerSession uses viewer.\(member)")
+                               "close", "acceptsFiles", "sendFiles", "showFiles", "drawsMacCursor", "cursorShapes",
+                               "setMacCursorHidden", "pullsFiles", "pullFiles", "cancelPull", "linkQuality"].contains(member),
+                              "ViewerSession uses viewer.\(member)")
                 } else {
                     try check(member == "close", "\(name) uses viewer.\(member)")
                 }
             }
         }
         let session = sources["ViewerSession.swift"] ?? ""
+        let hides = viewerRanges(of: "viewer.setMacCursorHidden(", in: session)
+        try check(hides.count == 1 && viewerEnclosingFunction(session, before: hides[0].lowerBound).contains("func updateCursor()"),
+                  "B's pointer is hidden or shown from updateCursor alone")
+        try check(viewerFunctionBody(session, named: "private func updateCursor()").contains("pointerOverPicture && model.sendsInput && controls"),
+                  "the pointer is drawn here only while it is over the picture and input goes to B")
+        // Files (2026-11-21, SR-17 opened for files only): sent from one function, only in a device-trust session whose live
+        // lease may control, only the URLs the person dropped or picked; the window reads a drag's file URLs and nothing
+        // else from it, and no pasteboard otherwise.
+        let fileSends = viewerRanges(of: "viewer.sendFiles(", in: session)
+        try check(fileSends.count == 1, "one place sends files: \(fileSends.count)")
+        let sendFiles = viewerFunctionBody(session, named: "func sendFiles(_ urls: [URL])")
+        try check(sendFiles.contains("guard acceptsFiles") && sendFiles.contains("desktopTrust?.current()?.canControl == true")
+                  && sendFiles.contains("viewer.sendFiles(urls)")
+                  && session.contains("var acceptsFiles: Bool { !ended && isTrustedDeviceSession && viewer.acceptsFiles }"),
+                  "files go only through a live device-trust control lease")
+        let fileShows = viewerRanges(of: "viewer.showFiles(", in: session)
+        try check(fileShows.count == 1, "one place asks B to open or show files: \(fileShows.count)")
+        let openSent = viewerFunctionBody(session, named: "func openSentFilesOnMac()")
+        try check(openSent.contains("guard acceptsFiles") && openSent.contains("desktopTrust?.current()?.canControl == true")
+                  && openSent.contains("viewer.showFiles(first, open: one)"),
+                  "opening a sent file on B goes only through a live device-trust control lease")
+        let windowSource = sources["SessionWindow.swift"] ?? ""
+        try check(viewerRanges(of: "draggingPasteboard", in: windowSource).count == 1
+                  && windowSource.contains("sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])")
+                  && viewerRanges(of: "registerForDraggedTypes", in: windowSource).count == 1
+                  && windowSource.contains("registerForDraggedTypes([.fileURL])"),
+                  "the window reads only file URLs, and only from a drag")
+        try check(sources.filter { $0.key != "SessionWindow.swift" }.allSatisfy {
+            !$0.value.contains("draggingPasteboard") && !$0.value.contains("registerForDraggedTypes") },
+                  "no other Viewer source reads a drag")
+        // 가져오기 (2026-11-22): asked for from one function, only in a device-trust session whose live lease may control,
+        // into the fixed folder for that Mac. What arrives is never opened: one place selects it in Finder, and only the
+        // files this session's pulls saved.
+        let pullAsks = viewerRanges(of: "viewer.pullFiles(", in: session)
+        try check(pullAsks.count == 1, "one place asks B for files: \(pullAsks.count)")
+        let pullFiles = viewerFunctionBody(session, named: "func pullFiles()")
+        try check(pullFiles.contains("guard pullsFiles, pullTask == nil") && pullFiles.contains("desktopTrust?.current()?.canControl == true")
+                  && pullFiles.contains("viewer.pullFiles(into: folder)") && pullFiles.contains("let folder = pullFolder")
+                  && session.contains("var pullsFiles: Bool { !ended && isTrustedDeviceSession && viewer.pullsFiles }")
+                  && session.contains("var pullFolder: URL { ScreenFileInbox.folder(forSender: target.displayName) }"),
+                  "pulls go only through a live device-trust control lease, into the fixed folder for that Mac")
+        let reveals = sources.values.reduce(0) { $0 + viewerRanges(of: "activateFileViewerSelecting", in: $1).count }
+        try check(reveals == 1 && viewerFunctionBody(session, named: "func revealPulledFiles()")
+                    .contains("NSWorkspace.shared.activateFileViewerSelecting(pulledHere)")
+                  && session.contains("private(set) var pulledHere: [URL] = []")
+                  && viewerRanges(of: "pulledHere +=", in: session).count == 1 && session.contains("self.pulledHere += result.saved")
+                  && !sources.values.contains { $0.contains("pulledHere =") },
+                  "pulled files are only selected in Finder, and only the ones this session's pulls saved")
+        try check(sources.filter { $0.key != "ViewerSession.swift" }.allSatisfy { !$0.value.contains("ScreenFileInbox") },
+                  "only the session names where pulled files land")
+        // The core's receive paths: a pull record is read only on a channel both ends agreed to pulls on, and the Viewer
+        // writes only for the request it is waiting on (ScreenFilePull.swift).
+        let core = directory.deletingLastPathComponent().appending(path: "ScreenControlCore")
+        let coreViewer = viewerCode(try String(contentsOf: core.appending(path: "Viewer.swift"), encoding: .utf8))
+        let pump = viewerCode(try String(contentsOf: core.appending(path: "VideoPump.swift"), encoding: .utf8))
+        let pullSource = viewerCode(try String(contentsOf: core.appending(path: "ScreenFilePull.swift"), encoding: .utf8))
+        try check(coreViewer.contains("pulls = connection.channel.supportsFilePull && connection.channel.role == .device")
+                  && coreViewer.contains("guard let pulls else { throw ScreenControlWireError.malformed }")
+                  && viewerRanges(of: "pulls.receive(", in: coreViewer).count == 1
+                  && pump.contains("if message.isPull, !connection.channel.supportsFilePull { throw ScreenControlWireError.malformed }"),
+                  "pull records only on a channel that agreed to them; anything else ends the session")
+        let pullReceive = String(viewerFunctionBody(pullSource, named: "    func receive(_ message: ScreenFileMessage) -> [ScreenFileMessage]"))
+        try check(viewerRanges(of: "guard var current = pull, current.id == id else { return [.pullCancel(id: id)] }", in: pullReceive).count == 2
+                  && viewerRanges(of: "guard var current = pull, current.id == id else { return [] }", in: pullReceive).count == 2
+                  && viewerRanges(of: "guard let arriving = current.arriving, arriving.file == file else", in: pullReceive).count == 2
+                  && viewerRanges(of: "current.inbox.", in: pullReceive).count == 3
+                  && viewerRanges(of: "ScreenFileInbox(", in: pullSource).count == 1
+                  && viewerFunctionBody(pullSource, named: "public func pull(into folder: URL").contains("ScreenFileInbox("),
+                  "the Viewer writes only for its outstanding request, into the inbox that request made")
         let sends = ["viewer.input(", "viewer.desktopControl(", "viewer.unenrollSelf("].flatMap { viewerRanges(of: $0, in: session) }
         var senders: Set<String> = []
         for range in sends {
@@ -1249,7 +1446,7 @@ extension ScreenControlChecks {
                           "releaseHeld sends only the model's releases: \(body)")
             } else if declaration.contains("func sendTrusted(") {
                 let body=viewerFunctionBody(session,named:"func sendTrusted(")
-                try check(body.contains("desktopTrust?.current()?.canControl == true") && body.contains("model.admit(input,at:.now)"),"trusted input requires its live control lease and model admission")
+                try check(body.contains("desktopTrust?.current()?.canControl == true") && body.contains("model.admit(input, at: .now)"),"trusted input requires its live control lease and model admission")
             } else if declaration.contains("func performTrusted(") {
                 let body=viewerFunctionBody(session,named:"func performTrusted(")
                 try check(body.contains("desktopTrust?.current() != nil") && body.contains("desktopTrust?.current()?.canControl == true") && body.contains("model.admitControl(at:.now)"),"trusted toolbar effects require the same current typed lease")
@@ -1264,12 +1461,19 @@ extension ScreenControlChecks {
                 try check(session.contains("private func sendChordEvents(") && body.contains("guard !ended, model.sendsInput") &&
                           callers==["func sendChord","func performTrusted"] &&
                           session.contains("func sendChord(_ keys: [UInt16], modifiers: KeyModifiers, proof: HumanProof)"),"shared chord sender remains private, with legacy HumanProof or typed-trust callers only")
+            } else if declaration.contains("func changeVirtualKeyboard(") {
+                let body = viewerFunctionBody(session, named: "func changeVirtualKeyboard(")
+                let actuation = viewerFunctionBody(session, named: "private func admitsVirtualActuation(")
+                try check(body.contains("guard canUseVirtualKeyboard, admitsVirtualActuation(proof)") &&
+                          body.contains("model.admitControl(at: .now)") && body.contains("keyboardFence.begin()") &&
+                          actuation.contains("desktopTrust?.current()?.canControl == true") && actuation.contains("return proof != nil"),
+                          "virtual keyboard state changes require an unlocked control session with human proof or a current typed lease")
             } else {
                 try check(declaration.contains("proof: HumanProof"), "sent to B without a proof: \(declaration)")
             }
         }
         try check(senders == ["func send", "func sendTrusted", "func performTrusted", "func sendChordEvents", "func navigate", "func sendLockedEntry", "func unenroll",
-                              "func releaseHeld"], "the functions that send to B: \(senders.sorted())")
+                              "func releaseHeld", "func changeVirtualKeyboard"], "the functions that send to B: \(senders.sorted())")
         // The stored list changes on a hardware click, or on what B said inside its signed session (`hear`), and no write
         // fails silently: each failure is said (the band or the list's status line).
         for (name, text) in sources {
@@ -1283,13 +1487,16 @@ extension ScreenControlChecks {
                             if line.trimmingCharacters(in:.whitespaces)=="private func" {return nil}
                             return String(viewerEnclosingFunction(text,before:use.lowerBound).prefix{$0 != "{"}.split(separator:"(").first ?? "")
                         })
-                        try check(callers==["func connect","func connectTrusted"] &&
+                        try check(callers==["func connect","func connectTrusted","func connectDirectInput"] &&
                                   text.contains("private func connect(_ id: String, _ proof: HumanProof)") &&
+                                  text.contains("private func connectDirectInput(_ id: String, _ proof: HumanProof)") &&
+                                  viewerFunctionBody(text,named:"private func connectDirectInput(").contains(
+                                      "connectInternal(id, trusted: true, keyboard: nil, directInputProof: proof)") &&
                                   viewerFunctionBody(text,named:"private func connectTrusted(").contains("guard desktopTrustSelection(id) != nil") &&
                                   body.contains("guard !trusted || common") && body.contains("ViewerConnection.connect(target)") &&
                                   body.contains("self.ticket == mine, !Task.isCancelled") && body.contains("if self.stored(id) == nil") &&
                                   body.contains("if !common, let current") && body.contains("current.after(connecting: .success(Date()))"),
-                                  "shared connector updates only a legacy row after authenticated success, under its original human/trusted caller and lifecycle")
+                                  "shared connector updates only a legacy row after authenticated success, with hardware proof for a pilot")
                     } else {
                         try check(declaration.contains("HumanProof") || declaration.hasPrefix("func hear(_ notice: ScreenNotice)"),
                                   "\(name) changes the list in \(declaration)")
@@ -1324,8 +1531,20 @@ extension ScreenControlChecks {
         try check(judged.lowerBound < typed.lowerBound && entry.contains("EnableSecureEventInput()")
                   && entry.contains("DisableSecureEventInput()") && entry.contains("setAccessibilityRole(.staticText)"),
                   "hardware keys only, under Secure Event Input, and no settable value")
+        // One other way in (2026-11-19, the person's 「Jump처럼 인증해서 잠금 풀기」): B's password saved behind Touch ID
+        // after B itself said it unlocked. Only `unlockWithSavedPassword` fills a buffer, only from the vault's read, and the
+        // vault's item opens to the fingers enrolled now, with no account-password fallback a script could type.
+        let vault = sources["ViewerMacPassword.swift"] ?? ""
+        try check(vault.contains(".biometryCurrentSet") && vault.contains("localizedFallbackTitle = \"\"")
+                  && !vault.contains(".userPresence") && !vault.contains(".devicePasscode"), "the saved password opens to Touch ID only")
         for (name, text) in sources where name != "SecureEntryView.swift" {
-            try check(!text.contains("buffer.type("), "\(name) fills the entry")
+            if name == "ViewerSession.swift" {
+                let saved = viewerFunctionBody(text, named: "func unlockWithSavedPassword(")
+                try check(text.components(separatedBy: "buffer.type(").count == 2 && saved.contains("buffer.type(")
+                          && saved.contains("ViewerMacPasswordVault.read("), "ViewerSession fills the entry only from the Touch ID vault")
+            } else {
+                try check(!text.contains("buffer.type("), "\(name) fills the entry")
+            }
         }
         // The 「Mac 추가」 sheet (DESIGN 6.3): code ②'s field is filled by hardware key-downs alone, as
         // ControllerPairingCodeEntry judges them, and has no settable value; K_A reaches the list only with the proof of the
@@ -1356,14 +1575,13 @@ extension ScreenControlChecks {
                   && codeField.contains("setAccessibilityRole(.staticText)")
                   && viewerFunctionBody(pairing, named: "func pick(").contains("self.onPaired(result, key, proof)")
                   && viewerFunctionBody(targetList, named: "private func presentPairing(")
-                    .contains("guard pairing == nil, connecting == nil, active == nil")
+                    .contains("guard pairing == nil, connecting == nil, book.isEmpty")
                   && viewerFunctionBody(targetList, named: "func guardTripped(").contains("pairing?.close()"),
                   "code ② from hardware keys only; the row is kept with the picking click's proof; no sheet beside a session")
-        // The session window is left out of other apps' capture (SR-23), takes hover, and keeps this Mac's display from
-        // idle sleep only while the picture is visible; ending the session lets it go and closes the entry, Secure Event
-        // Input off, since closing a window resigns no responder.
+        // Trusted desktop sessions allow capture, and legacy windows request exclusion. The window takes hover and
+        // keeps this Mac's display awake only while the picture is visible; ending the session closes the secure entry.
         let window = sources["SessionWindow.swift"] ?? ""
-        try check(window.contains("window.sharingType = .none") && window.contains("window.acceptsMouseMovedEvents = true"),
+        try check(window.contains("window.sharingType = session.isTrustedDeviceSession ? .readOnly : .none") && window.contains("window.acceptsMouseMovedEvents = true"),
                   "sharingType, hover")
         let visibility = viewerFunctionBody(window, named: "private func followVisibility(")
         let wrapUp = viewerFunctionBody(window, named: "private func wrapUp(")
@@ -1379,14 +1597,82 @@ extension ScreenControlChecks {
         // A connection called off (this Mac locked, slept or switched users; the Mac removed here) never opens a window.
         let list = sources["TargetList.swift"] ?? ""
         let connect = viewerFunctionBody(list, named: "private func connectInternal(")
-        try check(connect.contains("self.ticket == mine, !Task.isCancelled") && connect.contains("connecting = (id, mine, task)")
+        try check(connect.contains("self.ticket == mine, !Task.isCancelled") && connect.contains("connecting = (id, mine, keyboard, task)")
                   && viewerFunctionBody(list, named: "func guardTripped(").contains("callOffConnecting(")
                   && viewerFunctionBody(list, named: "func guardTripped(").contains("screenSelectionLifecycle.cancel()")
-                  && viewerFunctionBody(list, named: "private func remove(").contains("callOffConnecting("),
-                  "the guards and removal call off a connection in progress")
+                  && viewerFunctionBody(list, named: "private func remove(").contains("callOffConnecting(")
+                  && viewerFunctionBody(list, named: "private func closeKeyboardPreparation(")
+                      .contains("if connecting?.keyboard == id { callOffConnecting("),
+                  "closing the keyboard panel cancels only its pending connection; the guards and removal still cancel theirs")
         let forwarderStart = viewerFunctionBody(forwarder, named: "func start(")
         try check(forwarderStart.contains("NSWindow.didResignKeyNotification") && forwarderStart.contains("session.releaseHeld()"),
                   "the window losing the keyboard focus lets go of what B holds")
+
+        // 「다시 연결」 (2-V, 2026-11-22). The window's button ends its stalled session first, then connects the way the Mac's
+        // own row does (device trust checked again, or Touch ID again; B's hold and the keys in the new session), and sends
+        // nothing of the session before.
+        let reconnectHere = String(viewerFunctionBody(String(viewerFunctionBody(list, named: "private func open(")), named: "controller.reconnect = {"))
+        let endsFirst = reconnectHere.range(of: "session.end(.here, text: ScreenLinkText.endedToReconnect)")
+        let connectsAfter = reconnectHere.range(of: "self.connect(id, proof)")
+        try check(reconnectHere.contains("guard let self, let session, session.offersReconnect else { return }")
+                  && endsFirst != nil && connectsAfter != nil && endsFirst!.lowerBound < connectsAfter!.lowerBound
+                  && reconnectHere.contains("self.connectTrusted(id)") && !reconnectHere.contains("connectInternal(")
+                  && !reconnectHere.contains("viewer.") && !reconnectHere.contains("send") && !reconnectHere.contains("input")
+                  && !reconnectHere.contains("draft") && !reconnectHere.contains("keyboard"),
+                  "the window's 「다시 연결」 ends the session, then opens a new one through connect/connectTrusted, replaying nothing")
+        let offer = String(viewerFunctionBody(list, named: "private func offerReconnect("))
+        try check(offer.contains("if desktopTrustSelection(id) != nil")
+                  && offer.contains("PresentationButton(title: ScreenLinkText.reconnect) { [weak self] in self?.connectTrusted(id) }")
+                  && offer.contains("HumanButton(title: ScreenLinkText.reconnect) { [weak self] proof in self?.connect(id, proof) }")
+                  && !offer.contains("connectInternal(") && !offer.contains("Task"),
+                  "the list's 「다시 연결」 is the Mac's own row: a click, through connect or connectTrusted")
+        // Never by itself: the list offers it only from `closed`, for a session whose ending allowed it; the window runs it
+        // only from its button, shown only while the session offers it.
+        let offeredFrom = viewerRanges(of: "offerReconnect(", in: list).compactMap { use -> String? in
+            let line = list[..<use.lowerBound].split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
+            if line.trimmingCharacters(in: .whitespaces) == "private func" { return nil }
+            return String(viewerEnclosingFunction(list, before: use.lowerBound).prefix { $0 != "(" })
+        }
+        try check(offeredFrom == ["func closed"]
+                  && viewerFunctionBody(list, named: "private func closed(").contains("if session.reconnect.isOffered, connecting == nil { offerReconnect("),
+                  "offered only once a session whose ending allows it closed: \(offeredFrom)")
+        let linkSection = String(viewerFunctionBody(window, named: "private func makeLinkSection("))
+        try check(window.components(separatedBy: "reconnect?(").count == 3
+                  && linkSection.contains("PresentationButton(title: ScreenLinkText.reconnect) { [weak self] in self?.reconnect?(nil) }")
+                  && linkSection.contains("HumanButton(title: ScreenLinkText.reconnect) { [weak self] proof in self?.reconnect?(proof) }")
+                  && viewerFunctionBody(window, named: "private func refreshLink(")
+                    .contains("reconnect: reconnect != nil && session.offersReconnect"),
+                  "the window's 「다시 연결」 runs only from its own button")
+        // Not offered after B ended the session on purpose (its signed goodbye: stop, turn off, revoke, a limit, another
+        // device), after an ending here, or while B held or lowered its input: only for a link that failed.
+        let sessionEnd = String(viewerFunctionBody(session, named: "func end(_ ending: Ending"))
+        let quality = viewerCode(try String(contentsOf: core.appending(path: "ScreenLinkQuality.swift"), encoding: .utf8))
+        try check(sessionEnd.contains("case .byMac: .goodbye(viewer.endReason)")
+                  && sessionEnd.contains("reconnect = ScreenReconnect.decide(how, state: model.state)")
+                  && session.contains("if viewer.endReason != nil { self?.end(.byMac, text: ScreenTargetText.ended(viewer.endReason)) }")
+                  && viewerRanges(of: "end(.dropped", in: session).count == 1
+                  && session.contains("var offersReconnect: Bool { !ended && ScreenReconnect.offersWhileOpen(stalled: link.stalled, state: model.state) }")
+                  && viewerFunctionBody(quality, named: "public static func decide(").contains("guard ending == .dropped else { return .notOffered(nil) }")
+                  && viewerFunctionBody(quality, named: "static func heldReason(").contains("if state.inputHeldAtMac {"),
+                  "「다시 연결」 only for a failed link, never after B's goodbye, an ending here or B's hold")
+        // The link row reads; it sends nothing, touches no pasteboard, and its one log line names no Mac or address.
+        let readLink = String(viewerFunctionBody(session, named: "private func readLink("))
+        let logged = String(viewerFunctionBody(session, named: "private func firstPictureShown("))
+        try check(readLink.contains("link = viewer.linkQuality(at: now)") && !readLink.contains("viewer.input")
+                  && !readLink.contains("desktopControl") && !quality.contains("Pasteboard") && !quality.contains("UserDefaults")
+                  && viewerRanges(of: "connectionLog.", in: session).count == 1 && logged.contains("timeline.logFields")
+                  && !logged.contains("displayName") && !logged.contains("target") && !logged.contains("address"),
+                  "the link row only reads, and the connection line carries durations, no names or addresses")
+        // The probes: sent only on a channel both ends agreed to them on; either tag on one that did not ends the session.
+        let transport = viewerCode(try String(contentsOf: core.appending(path: "Transport.swift"), encoding: .utf8))
+        try check(transport.contains("guard !message.isLatencyProbe || channel.supportsLatencyProbe else { throw ChannelError.notNegotiated }")
+                  && coreViewer.contains("let link = self.link, probes = measuresLatency")
+                  && coreViewer.contains("let probing: Task<Void, Never>? = probes ? Task {")
+                  && coreViewer.contains("guard probes else { throw ScreenControlWireError.malformed }")
+                  && pump.contains("guard connection.channel.supportsLatencyProbe else { throw ScreenControlWireError.malformed }")
+                  && pump.components(separatedBy: "case .latencyProbe(let id):").last?
+                    .components(separatedBy: "case .remoteInputPaused,").first?.contains("noteInput") == false,
+                  "probes only where both ends agreed; an unagreed one ends the session, and an answer is not activity")
     }
 }
 

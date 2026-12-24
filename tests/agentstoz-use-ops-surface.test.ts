@@ -44,9 +44,10 @@ test('both boundaries reject ambiguous targets and invalid launch options instea
     {target: 'ops', surface: 'shell'}, {target: 'ops', bypass: 'true'},
     {target: 'ops', surface: 'orca-floating', mode: 'prepare'},
     {target: 'ops', agent: 'gpt'},
-    // task: same natural-language rules as a Workroom instruction, app surface only, new Codex thread only.
-    {target: 'ops', surface: 'orca-floating', task: '고쳐 주세요'},
-    {target: 'ops', agent: 'agy', surface: 'orca-worktree', task: '고쳐 주세요'},
+    // task: same natural-language rules as a Workroom instruction, new Codex thread only. On Orca it is the CLI's first
+    // message (claude/codex/agy, accepted below); Hermes' launch prompt is one-shot, so Orca refuses it there.
+    {target: 'ops', agent: 'hermes', surface: 'orca-floating', task: '고쳐 주세요'},
+    {target: 'ops', agent: 'hermes', surface: 'orca-worktree', task: '고쳐 주세요'},
     {target: 'ops', mode: 'prepare', task: '고쳐 주세요'},
     {target: 'ops', mode: 'reopen', task: '고쳐 주세요'},
     {target: 'ops', task: '!rm -rf ~'},
@@ -97,6 +98,8 @@ test('a task at the 24,000-byte bound passes both boundaries unchanged (the side
   };
   expect(codes({portId: 'dev', agent: 'codex', task: fits + 'a'})).toEqual(['AGENTSTOZ_USE_CODE_APP_TASK_TOO_LARGE', 'AGENTSTOZ_USE_CODE_APP_TASK_TOO_LARGE']);
   expect(codes({portId: 'dev', agent: 'codex', task: '!ls'})).toEqual(['AGENTSTOZ_USE_CODE_APP_TASK_SHELL_PREFIX', 'AGENTSTOZ_USE_CODE_APP_TASK_SHELL_PREFIX']);
-  expect(codes({portId: 'dev', agent: 'codex', surface: 'orca-floating', task: '고쳐'})).toEqual(['AGENTSTOZ_USE_CODE_APP_TASK_SURFACE_INVALID', 'AGENTSTOZ_USE_CODE_APP_TASK_SURFACE_INVALID']);
+  // 2026-11-06: Orca starts Claude/Codex/agy with the task as the first message; Hermes' launch prompt is one-shot.
+  expect(codes({portId: 'dev', agent: 'hermes', surface: 'orca-floating', task: '고쳐'})).toEqual(['AGENTSTOZ_USE_CODE_APP_TASK_SURFACE_INVALID', 'AGENTSTOZ_USE_CODE_APP_TASK_SURFACE_INVALID']);
+  for (const agent of ['claude', 'codex', 'agy']) expect(codes({portId: 'dev', agent, surface: 'orca-worktree', task: '고쳐'})).toEqual(['accepted', 'accepted']);
   expect(codes({portId: 'dev', agent: 'codex', mode: 'prepare', task: '고쳐'})).toEqual(['AGENTSTOZ_USE_CODE_APP_MODE_INVALID', 'AGENTSTOZ_USE_CODE_APP_MODE_INVALID']);
 });

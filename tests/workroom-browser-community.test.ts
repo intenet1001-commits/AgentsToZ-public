@@ -15,6 +15,7 @@ class Page implements BrowserCdp {
   if(method==='Page.getFrameTree')return {frameTree:{frame:{id:'fixture_frame'}}};
   if(method==='Page.createIsolatedWorld')return {executionContextId:42};
   if(method==='Runtime.evaluate'){
+   if(params.expression?.includes('__atzHumanHandoffEpoch'))return {result:{value:true}};
    if(this.failAction&&params.expression?.includes('.click()'))throw Error('outcome lost');
    return {result:{value:JSON.stringify({url:'https://example.test/',title:'Fixture',text:'Data',elements:[{selector:'#button',role:'button',name:'Fixture button'}]})}};
   }
@@ -25,7 +26,7 @@ class Page implements BrowserCdp {
  close(){for(const fn of this.closers)fn();}
  event(method:string,params:any){for(const fn of this.listeners)fn(method,params,'fixture_cdp');}
 }
-async function setup(trusted=true,takeAfterGrant=false){
+async function setup(trusted=true,takeAfterGrant=false,personal=false){
  let enabled=true,clock=1_793_622_000_000,calls=0,hold:Promise<void>|undefined;
  const page=new Page();
  const authority=new CommunityAdapterAuthorization({get verifiedMain(){return trusted;},async request(value){
@@ -34,18 +35,15 @@ async function setup(trusted=true,takeAfterGrant=false){
    profileId:'22222222-2222-4222-8222-222222222222',deviceId:'33333333-3333-4333-8333-333333333333',
    revision:1,expiresAt:clock+90_000,desktopGrant:false};
  }},()=>clock);
- const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request):Response{
-  if(new URL(request.url).pathname!=='/json/version')return new Response(null,{status:404});
-  return Response.json({webSocketDebuggerUrl:`ws://127.0.0.1:${server.port}/devtools/browser/isolated-fixture`});
- }});
- const host=new WorkroomBrowserHost({runningSession:()=>({targetId:'fixture_project'}),connect:async()=>page,community:authority,now:()=>clock});
+ const host=new WorkroomBrowserHost({runningSession:()=>({targetId:'fixture_project'}),connect:async()=>page,community:authority,now:()=>clock,
+  ...(personal?{personal:(sessionId:string)=>sessionId==='fixture_session'}:{})});
  if(takeAfterGrant){const perform=host.perform.bind(host);host.perform=async request=>{
   const result=await perform(request);if((request as any).operation==='grant'&&result.success&&result.workspace)await perform({operation:'take',workspaceId:result.workspace.id});return result;
  };}
- const connect=()=>host.perform({operation:'connect-owned',sessionId:'fixture_session',targetId:'fixture_project',port:server.port!,pageId:'owned_page'});
+ const connect=()=>host.perform({operation:'connect-owned',sessionId:'fixture_session',targetId:'fixture_project',pageId:'owned_page'});
  const result=await connect();if(!result.success||!result.workspace)throw Error('fixture did not connect');
  return {host,page,result,connect,get calls(){return calls;},off:()=>{enabled=false;},hold:(p:Promise<void>)=>{hold=p;},
-  close:()=>{host.dispose();authority.dispose();server.stop(true);}};
+  close:()=>{host.dispose();authority.dispose();}};
 }
 describe('initial owned-browser common consent',()=>{
  test('selected browser capability provides the initial own-page grant without broad browser access',async()=>{
@@ -57,6 +55,15 @@ describe('initial owned-browser common consent',()=>{
  });
  test('without authenticated Main the same page remains under the person',async()=>{
   const f=await setup(false);try{expect(f.result.workspace!.owner).toBe('human');expect(f.result.grant).toBeUndefined();expect(f.calls).toBe(0);}finally{f.close();}
+ });
+ // The sidebar 「브라우저」 is the person's own browser, not a Workroom an AI is working in: its first page never goes to an
+ // AI by itself, even with a current browser consent. Only the person's explicit 「AI에게 넘기기」 hands it over.
+ test('a personal browser space never takes the first-attach handoff, and stays the person\'s after reattaching',async()=>{
+  const f=await setup(true,false,true);try{
+   expect(f.result.workspace!.owner).toBe('human');expect(f.result.grant).toBeUndefined();expect(f.calls).toBe(0);
+   const again=await f.connect();if(!again.success)throw Error('reattach failed');
+   expect(again.workspace?.owner).toBe('human');expect(again.grant).toBeUndefined();expect(f.calls).toBe(0);
+  }finally{f.close();}
  });
  test('a late initial grant response never returns a token after human takeover',async()=>{
   const f=await setup(true,true);try{expect(f.result.workspace!.owner).toBe('human');expect(f.result.grant).toBeUndefined();}finally{f.close();}

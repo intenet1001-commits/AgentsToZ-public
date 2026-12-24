@@ -4,6 +4,7 @@
       "resources/agentstoz-api-sidecar*",
       "resources/agentstoz-agent-runtime-guard*",
       "resources/agentstoz-windows-contain*",
+      "resources/agentstoz-community-authority.exe",
       "resources/agentstoz-use-mcp*",
       "resources/agentstoz-kmsg*",
       "resources/windows-process-supervisor.ps1",

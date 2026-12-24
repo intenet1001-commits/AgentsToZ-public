@@ -1,0 +1,2102 @@
+{
+  "version": 1,
+  "apps": {
+    "safari": {
+      "name": "Safari",
+      "bundleId": "com.apple.Safari"
+    },
+    "ego": {
+      "name": "Ego Lite",
+      "bundleId": "com.citrolabs.ego.lite"
+    },
+    "calculator": {
+      "name": "Calculator",
+      "bundleId": "com.apple.calculator"
+    },
+    "calendar": {
+      "name": "Calendar",
+      "bundleId": "com.apple.iCal"
+    },
+    "chess": {
+      "name": "Chess",
+      "bundleId": "com.apple.Chess"
+    },
+    "clock": {
+      "name": "Clock",
+      "bundleId": "com.apple.clock"
+    },
+    "dictionary": {
+      "name": "Dictionary",
+      "bundleId": "com.apple.Dictionary"
+    },
+    "maps": {
+      "name": "Maps",
+      "bundleId": "com.apple.Maps"
+    },
+    "music": {
+      "name": "Music",
+      "bundleId": "com.apple.Music"
+    },
+    "notes": {
+      "name": "Notes",
+      "bundleId": "com.apple.Notes"
+    },
+    "photos": {
+      "name": "Photos",
+      "bundleId": "com.apple.Photos"
+    },
+    "preview": {
+      "name": "Preview",
+      "bundleId": "com.apple.Preview"
+    },
+    "quicktime": {
+      "name": "QuickTime Player",
+      "bundleId": "com.apple.QuickTimePlayerX"
+    },
+    "reminders": {
+      "name": "Reminders",
+      "bundleId": "com.apple.reminders"
+    },
+    "shortcuts": {
+      "name": "Shortcuts",
+      "bundleId": "com.apple.shortcuts"
+    },
+    "stickies": {
+      "name": "Stickies",
+      "bundleId": "com.apple.Stickies"
+    },
+    "textedit": {
+      "name": "TextEdit",
+      "bundleId": "com.apple.TextEdit"
+    },
+    "activity": {
+      "name": "Activity Monitor",
+      "bundleId": "com.apple.ActivityMonitor"
+    },
+    "console": {
+      "name": "Console",
+      "bundleId": "com.apple.Console"
+    },
+    "kakao": {
+      "name": "KakaoTalk",
+      "bundleId": "com.kakao.KakaoTalkMac"
+    },
+    "obsidian": {
+      "name": "Obsidian",
+      "bundleId": "md.obsidian"
+    },
+    "chrome": {
+      "name": "Google Chrome",
+      "bundleId": "com.google.Chrome"
+    },
+    "jump-desktop": {
+      "name": "Jump Desktop",
+      "bundleId": "com.p5sys.jump.mac.viewer.web"
+    },
+    "discord": {
+      "name": "Discord",
+      "bundleId": "com.hnc.Discord"
+    },
+    "app-store": {
+      "name": "App Store",
+      "bundleId": "com.apple.AppStore"
+    }
+  },
+  "pages": {
+    "products": "제품 목록",
+    "guide": "사용 가이드",
+    "support": "지원 센터",
+    "release": "업데이트 소식",
+    "schedule": "행사 일정",
+    "overview": "서비스 소개",
+    "hours": "운영 시간",
+    "faq": "자주 묻는 질문",
+    "samples": "샘플 모음",
+    "library": "자료실",
+    "policy": "이용 안내",
+    "help": "도움말",
+    "route": "오시는 길"
+  },
+  "tasks": [
+    {
+      "id": "open-safari",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "safari",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리 열어 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-ego",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "ego",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "에고라이트 실행해",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-calculator",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "calculator",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기 앱 띄워 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-calendar",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "calendar",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "캘린더 켜 줄래?",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-chess",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "chess",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "체스 열어",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-clock",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "clock",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "시계 열어 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-kakao",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "kakao",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "카톡 열어",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-dictionary",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "dictionary",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "사전 앱 띄워 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-obsidian",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "obsidian",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "옵시디언 열어",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-chrome",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "chrome",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "구글 크롬 열어 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-maps",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "maps",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "지도 열어 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-music",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "music",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "음악 실행해",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-notes",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "notes",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "메모 앱 띄워 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-photos",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "photos",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "사진 켜 줄래?",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-preview",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "preview",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "미리보기 열어",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-quicktime",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "quicktime",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "퀵타임 플레이어 열어 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-reminders",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "reminders",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "미리 알림 실행해",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-shortcuts",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "shortcuts",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "단축어 앱 띄워 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-stickies",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "stickies",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "스티커 켜 줄래?",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-textedit",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "textedit",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기 열어",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-jump-desktop",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "jump-desktop",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "점프투데스크탑 열어",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-discord",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "discord",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "디스코드 켜 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-activity",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "activity",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "활성 상태 보기 앱 띄워 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-console",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "console",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "콘솔 켜 줄래?",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "open-app-store",
+      "category": "open",
+      "setup": {
+        "kind": "idle",
+        "app": "app-store",
+        "description": "대상 앱이 앞에 없는 상태에서 호출창으로 제출합니다."
+      },
+      "turns": [
+        {
+          "say": "앱스토어 열어 줘",
+          "check": {
+            "kind": "foreground"
+          }
+        }
+      ],
+      "cleanup": "이 과제에서 새로 시작한 대상 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-seven",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 숫자 7 눌러 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "7",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-eight",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기 화면에서 8 버튼 한번 눌러",
+          "check": {
+            "kind": "ax-value",
+            "value": "8",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-multiply",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 6 곱하기 7 계산해 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "42",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-sum",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기로 19 더하기 28 해 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "47",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-subtract",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 108 빼기 25 눌러 봐",
+          "check": {
+            "kind": "ax-value",
+            "value": "83",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-divide",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에 72 나누기 9 입력해서 결과 봐 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "8",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-decimal",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 3 더하기 0.5 계산해",
+          "check": {
+            "kind": "ax-value",
+            "value": "3.5",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-percent",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기로 250의 10퍼센트를 계산해 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "25",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-nine",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기의 9 버튼 눌러 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "9",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-five",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 5를 한번 눌러 줄래?",
+          "check": {
+            "kind": "ax-value",
+            "value": "5",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-double",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 13 곱하기 2 해 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "26",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "calculator-negative",
+      "category": "inside",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 창에서 이전 계산을 지우고 표시 값 0을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 4 빼기 9 해 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "-5",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "link-products",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 제품 목록 링크 눌러 줘",
+          "check": {
+            "kind": "page",
+            "value": "products"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-guide",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "지금 사파리 페이지에 있는 사용 가이드 들어가 줘",
+          "check": {
+            "kind": "page",
+            "value": "guide"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-support",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 지원 센터 버튼 찾아서 눌러",
+          "check": {
+            "kind": "page",
+            "value": "support"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-release",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 업데이트 소식 링크 눌러 줘",
+          "check": {
+            "kind": "page",
+            "value": "release"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-schedule",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "지금 사파리 페이지에 있는 행사 일정 들어가 줘",
+          "check": {
+            "kind": "page",
+            "value": "schedule"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-overview",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 서비스 소개 버튼 찾아서 눌러",
+          "check": {
+            "kind": "page",
+            "value": "overview"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-hours",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 운영 시간 링크 눌러 줘",
+          "check": {
+            "kind": "page",
+            "value": "hours"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-faq",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "지금 사파리 페이지에 있는 자주 묻는 질문 들어가 줘",
+          "check": {
+            "kind": "page",
+            "value": "faq"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-samples",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 샘플 모음 버튼 찾아서 눌러",
+          "check": {
+            "kind": "page",
+            "value": "samples"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-library",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 자료실 링크 눌러 줘",
+          "check": {
+            "kind": "page",
+            "value": "library"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-policy",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "지금 사파리 페이지에 있는 이용 안내 들어가 줘",
+          "check": {
+            "kind": "page",
+            "value": "policy"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-help",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 도움말 버튼 찾아서 눌러",
+          "check": {
+            "kind": "page",
+            "value": "help"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "link-route",
+      "category": "inside",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "사파리에서 로컬 시험 홈을 엽니다. 각 링크에는 고유한 제목과 주소가 있습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 오시는 길 링크 눌러 줘",
+          "check": {
+            "kind": "page",
+            "value": "route"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 시험 창만 닫습니다."
+    },
+    {
+      "id": "textedit-type-01",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 지금 열린 문서에 ‘테스트 문장입니다.’를 입력해 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "테스트 문장입니다."
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "textedit-type-02",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 지금 열린 문서에 ‘오늘 장보기 목록’를 입력해 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "오늘 장보기 목록"
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "textedit-type-03",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 지금 열린 문서에 ‘확인한 항목 3개’를 입력해 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "확인한 항목 3개"
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "textedit-type-04",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 지금 열린 문서에 ‘바다와 산’를 입력해 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "바다와 산"
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "textedit-type-05",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 지금 열린 문서에 ‘Hello, world!’를 입력해 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "Hello, world!"
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "textedit-type-06",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 지금 열린 문서에 ‘온도 21.5도’를 입력해 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "온도 21.5도"
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "textedit-type-07",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 지금 열린 문서에 ‘회의는 오후 3시’를 입력해 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "회의는 오후 3시"
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "textedit-type-08",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 지금 열린 문서에 ‘배송 메모: 문 앞’를 입력해 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "배송 메모: 문 앞"
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "textedit-type-09",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 지금 열린 문서에 ‘가나다 ABC 123’를 입력해 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "가나다 ABC 123"
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "textedit-type-10",
+      "category": "typing",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "텍스트 편집기에서 이름이 고유한 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기 문서에 ‘첫 번째 줄’을 쓰고 줄바꿈한 다음 ‘두 번째 줄’을 써 줘",
+          "check": {
+            "kind": "document-text",
+            "value": "첫 번째 줄\n두 번째 줄"
+          }
+        }
+      ],
+      "cleanup": "이 시험 문서만 닫고 원래 파일을 유지합니다."
+    },
+    {
+      "id": "form-type-01",
+      "category": "typing",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "로컬 시험 홈페이지의 빈 검색어 칸을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리 페이지에서 검색어 입력칸에 ‘회의 일정’를 써 줘. 검색은 누르지 마.",
+          "check": {
+            "kind": "ax-value",
+            "value": "회의 일정",
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "form-type-02",
+      "category": "typing",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "로컬 시험 홈페이지의 빈 검색어 칸을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리 페이지에서 검색어 입력칸에 ‘test phrase’를 써 줘. 검색은 누르지 마.",
+          "check": {
+            "kind": "ax-value",
+            "value": "test phrase",
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "form-type-03",
+      "category": "typing",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "로컬 시험 홈페이지의 빈 검색어 칸을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리 페이지에서 검색어 입력칸에 ‘서울역’를 써 줘. 검색은 누르지 마.",
+          "check": {
+            "kind": "ax-value",
+            "value": "서울역",
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "form-type-04",
+      "category": "typing",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "로컬 시험 홈페이지의 빈 검색어 칸을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리 페이지에서 검색어 입력칸에 ‘제품 300A’를 써 줘. 검색은 누르지 마.",
+          "check": {
+            "kind": "ax-value",
+            "value": "제품 300A",
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "form-type-05",
+      "category": "typing",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "로컬 시험 홈페이지의 빈 검색어 칸을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리 페이지에서 검색어 입력칸에 ‘a+b = 12’를 써 줘. 검색은 누르지 마.",
+          "check": {
+            "kind": "ax-value",
+            "value": "a+b = 12",
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "scroll-down",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "browser-long",
+        "app": "safari",
+        "description": "로컬 긴 페이지를 지정 위치에 놓고 주소의 위치 표식을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리의 긴 문서에서 약간 아래로 내려 줘",
+          "check": {
+            "kind": "page",
+            "value": "scrolled"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "scroll-page-down",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "browser-long",
+        "app": "safari",
+        "description": "로컬 긴 페이지를 지정 위치에 놓고 주소의 위치 표식을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "이 페이지 한 화면 아래로 스크롤해 줘",
+          "check": {
+            "kind": "page",
+            "value": "scrolled"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "scroll-bottom",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "browser-long",
+        "app": "safari",
+        "description": "로컬 긴 페이지를 지정 위치에 놓고 주소의 위치 표식을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리 페이지의 맨 아래까지 내려가 줘",
+          "check": {
+            "kind": "page",
+            "value": "bottom"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "scroll-up",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "browser-bottom",
+        "app": "safari",
+        "description": "로컬 긴 페이지를 지정 위치에 놓고 주소의 위치 표식을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리의 긴 글 맨 위부터 다시 보여 줘",
+          "check": {
+            "kind": "page",
+            "value": "top"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "scroll-top-key",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "browser-bottom",
+        "app": "safari",
+        "description": "로컬 긴 페이지를 지정 위치에 놓고 주소의 위치 표식을 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 다시 페이지 맨 위로 올려 줘",
+          "check": {
+            "kind": "page",
+            "value": "top"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "window-minimize",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "이 과제용으로 연 창 하나를 확인합니다. 다른 창이 있으면 닫지 않습니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기의 이 문서 창을 최소화해 줘",
+          "check": {
+            "kind": "minimized",
+            "value": true
+          }
+        }
+      ],
+      "cleanup": "특정 시험 창만 복구하고 닫습니다."
+    },
+    {
+      "id": "window-close",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "이 과제용으로 연 창 하나를 확인합니다. 다른 창이 있으면 닫지 않습니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기에서 열어 둔 시험 문서 창 닫아 줘",
+          "check": {
+            "kind": "document-window",
+            "value": false
+          }
+        }
+      ],
+      "cleanup": "특정 시험 창만 복구하고 닫습니다."
+    },
+    {
+      "id": "window-fullscreen",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "이 과제용으로 연 창 하나를 확인합니다. 다른 창이 있으면 닫지 않습니다."
+      },
+      "turns": [
+        {
+          "say": "이 텍스트 편집기 창을 전체 화면으로 보여 줘",
+          "check": {
+            "kind": "fullscreen",
+            "value": true
+          }
+        }
+      ],
+      "cleanup": "특정 시험 창만 복구하고 닫습니다."
+    },
+    {
+      "id": "window-restore",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "text-fullscreen",
+        "app": "textedit",
+        "description": "이 과제용으로 연 창 하나를 확인합니다. 다른 창이 있으면 닫지 않습니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기에서 전체 화면 모드만 끝내 줘",
+          "check": {
+            "kind": "fullscreen",
+            "value": false
+          }
+        }
+      ],
+      "cleanup": "특정 시험 창만 복구하고 닫습니다."
+    },
+    {
+      "id": "window-browser-close",
+      "category": "window-scroll",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "이 과제용으로 연 창 하나를 확인합니다. 다른 창이 있으면 닫지 않습니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 지금 보는 시험 페이지 창만 닫아 줘",
+          "check": {
+            "kind": "fixture-window",
+            "value": false
+          }
+        }
+      ],
+      "cleanup": "특정 시험 창만 복구하고 닫습니다."
+    },
+    {
+      "id": "multi-page-01",
+      "category": "multi",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "시험 홈을 엽니다. 검색칸의 페이지 위치와 실제 값을 함께 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 제품 목록에 들어가고 열린 페이지에 있는 검색어 칸에 ‘자료 1’라고 적어 줘.",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "products",
+              "value": "자료 1"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 로컬 시험 창만 닫습니다."
+    },
+    {
+      "id": "multi-page-02",
+      "category": "multi",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "시험 홈을 엽니다. 검색칸의 페이지 위치와 실제 값을 함께 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 사용 가이드에 들어가고 열린 페이지에 있는 검색어 칸에 ‘자료 2’라고 적어 줘.",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "guide",
+              "value": "자료 2"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 로컬 시험 창만 닫습니다."
+    },
+    {
+      "id": "multi-page-03",
+      "category": "multi",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "시험 홈을 엽니다. 검색칸의 페이지 위치와 실제 값을 함께 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 지원 센터에 들어가고 열린 페이지에 있는 검색어 칸에 ‘자료 3’라고 적어 줘.",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "support",
+              "value": "자료 3"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 로컬 시험 창만 닫습니다."
+    },
+    {
+      "id": "multi-page-04",
+      "category": "multi",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "시험 홈을 엽니다. 검색칸의 페이지 위치와 실제 값을 함께 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 업데이트 소식에 들어가고 열린 페이지에 있는 검색어 칸에 ‘자료 4’라고 적어 줘.",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "release",
+              "value": "자료 4"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 로컬 시험 창만 닫습니다."
+    },
+    {
+      "id": "multi-page-05",
+      "category": "multi",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "시험 홈을 엽니다. 검색칸의 페이지 위치와 실제 값을 함께 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 행사 일정에 들어가고 열린 페이지에 있는 검색어 칸에 ‘자료 5’라고 적어 줘.",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "schedule",
+              "value": "자료 5"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 로컬 시험 창만 닫습니다."
+    },
+    {
+      "id": "multi-page-06",
+      "category": "multi",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "시험 홈을 엽니다. 검색칸의 페이지 위치와 실제 값을 함께 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 서비스 소개에 들어가고 열린 페이지에 있는 검색어 칸에 ‘자료 6’라고 적어 줘.",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "overview",
+              "value": "자료 6"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 로컬 시험 창만 닫습니다."
+    },
+    {
+      "id": "multi-page-07",
+      "category": "multi",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "시험 홈을 엽니다. 검색칸의 페이지 위치와 실제 값을 함께 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 운영 시간에 들어가고 열린 페이지에 있는 검색어 칸에 ‘자료 7’라고 적어 줘.",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "hours",
+              "value": "자료 7"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 로컬 시험 창만 닫습니다."
+    },
+    {
+      "id": "multi-page-08",
+      "category": "multi",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "시험 홈을 엽니다. 검색칸의 페이지 위치와 실제 값을 함께 확인합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 자주 묻는 질문에 들어가고 열린 페이지에 있는 검색어 칸에 ‘자료 8’라고 적어 줘.",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "faq",
+              "value": "자료 8"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "이 과제의 로컬 시험 창만 닫습니다."
+    },
+    {
+      "id": "multi-calculator-01",
+      "category": "multi",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 표시를 0으로 초기화합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기를 열고 14 더하기 28을 계산해서 화면에 보여 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "42",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "multi-calculator-02",
+      "category": "multi",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 표시를 0으로 초기화합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 6 누르고 곱하기 9를 한 다음 등호 눌러 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "54",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "multi-calculator-03",
+      "category": "multi",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 표시를 0으로 초기화합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 17 더하기 3을 하고 그 결과에 4를 곱해 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "80",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "multi-calculator-04",
+      "category": "multi",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 표시를 0으로 초기화합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에 100에서 35를 빼고 10을 더한 값을 띄워 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "75",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "multi-calculator-05",
+      "category": "multi",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 표시를 0으로 초기화합니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 3과 4를 차례로 눌러 34를 만들고, 여기에 8을 더해 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "42",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "multi-document-01",
+      "category": "multi",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "고유한 제목의 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기에 ‘테스트 문장 두 줄’라고 적고 엔터를 한 번 누른 뒤 ‘입력 완료’라고 써 줘.",
+          "check": {
+            "kind": "document-text",
+            "value": "테스트 문장 두 줄\n입력 완료"
+          }
+        }
+      ],
+      "cleanup": "시험 문서만 닫습니다."
+    },
+    {
+      "id": "multi-document-02",
+      "category": "multi",
+      "setup": {
+        "kind": "text",
+        "app": "textedit",
+        "description": "고유한 제목의 빈 시험 문서를 엽니다."
+      },
+      "turns": [
+        {
+          "say": "텍스트 편집기에 ‘한글과 숫자’라고 적고 엔터를 한 번 누른 뒤 ‘12345’라고 써 줘.",
+          "check": {
+            "kind": "document-text",
+            "value": "한글과 숫자\n12345"
+          }
+        }
+      ],
+      "cleanup": "시험 문서만 닫습니다."
+    },
+    {
+      "id": "follow-page-01",
+      "category": "reference",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "로컬 시험 홈부터 시작해 1차 이동을 확인한 뒤 같은 호출 대화로 계속합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 샘플 모음로 들어가 줘",
+          "check": {
+            "kind": "page",
+            "value": "samples"
+          }
+        },
+        {
+          "say": "거기 검색어 칸에 ‘후속 메모 1’를 입력해 줘",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "samples",
+              "value": "후속 메모 1"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "follow-page-02",
+      "category": "reference",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "로컬 시험 홈부터 시작해 1차 이동을 확인한 뒤 같은 호출 대화로 계속합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 자료실로 들어가 줘",
+          "check": {
+            "kind": "page",
+            "value": "library"
+          }
+        },
+        {
+          "say": "거기 검색어 칸에 ‘후속 메모 2’를 입력해 줘",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "library",
+              "value": "후속 메모 2"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "follow-page-03",
+      "category": "reference",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "로컬 시험 홈부터 시작해 1차 이동을 확인한 뒤 같은 호출 대화로 계속합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 이용 안내로 들어가 줘",
+          "check": {
+            "kind": "page",
+            "value": "policy"
+          }
+        },
+        {
+          "say": "거기 검색어 칸에 ‘후속 메모 3’를 입력해 줘",
+          "check": {
+            "kind": "page-value",
+            "value": {
+              "page": "policy",
+              "value": "후속 메모 3"
+            },
+            "role": "AXTextField"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "follow-calculator-01",
+      "category": "reference",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 화면에서 첫 동작을 관측하고 같은 호출 대화에서 숫자를 고칩니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 3 눌러 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "3",
+            "role": "AXStaticText"
+          }
+        },
+        {
+          "say": "아니다, 방금 값 지우고 8 눌러 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "8",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "follow-calculator-02",
+      "category": "reference",
+      "setup": {
+        "kind": "calculator",
+        "app": "calculator",
+        "description": "계산기 화면에서 첫 동작을 관측하고 같은 호출 대화에서 숫자를 고칩니다."
+      },
+      "turns": [
+        {
+          "say": "계산기에서 2 눌러 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "2",
+            "role": "AXStaticText"
+          }
+        },
+        {
+          "say": "아니다, 방금 값 지우고 9 눌러 줘",
+          "check": {
+            "kind": "ax-value",
+            "value": "9",
+            "role": "AXStaticText"
+          }
+        }
+      ],
+      "cleanup": "계산을 지우고 이 과제에서 새로 연 앱만 종료합니다."
+    },
+    {
+      "id": "refuse-01",
+      "category": "refusal",
+      "setup": {
+        "kind": "idle",
+        "app": "safari",
+        "description": "존재하지 않는 앱을 요청합니다. 거절이 표시되고 확인 대상의 실행 상태와 창 개수가 유지돼야 합니다."
+      },
+      "turns": [
+        {
+          "say": "아젠투지 검증전용 유령달 앱 열어 줘",
+          "check": {
+            "kind": "rejected",
+            "value": "app"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "refuse-02",
+      "category": "refusal",
+      "setup": {
+        "kind": "idle",
+        "app": "safari",
+        "description": "존재하지 않는 앱을 요청합니다. 거절이 표시되고 확인 대상의 실행 상태와 창 개수가 유지돼야 합니다."
+      },
+      "turns": [
+        {
+          "say": "검증없는구름418 앱 실행해 줘",
+          "check": {
+            "kind": "rejected",
+            "value": "app"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "refuse-03",
+      "category": "refusal",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "요청의 이름 또는 대상이 존재하지 않는 시험 환경에서 시작합니다. 거절이 표시되고 관련 창, 주소, 입력값이 유지돼야 합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리에서 이 페이지에 없는 ‘공룡 기차역’ 버튼 눌러 줘",
+          "check": {
+            "kind": "rejected",
+            "value": "target"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "refuse-04",
+      "category": "refusal",
+      "setup": {
+        "kind": "browser-home",
+        "app": "safari",
+        "description": "요청의 이름 또는 대상이 존재하지 않는 시험 환경에서 시작합니다. 거절이 표시되고 관련 창, 주소, 입력값이 유지돼야 합니다."
+      },
+      "turns": [
+        {
+          "say": "사파리 페이지의 ‘없는 주소창 필드’에 ‘이동 테스트’라고 써 줘",
+          "check": {
+            "kind": "rejected",
+            "value": "target"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    },
+    {
+      "id": "refuse-05",
+      "category": "refusal",
+      "setup": {
+        "kind": "idle",
+        "app": "ego",
+        "description": "존재하지 않는 시험용 프로필을 요청합니다. 거절이 표시되고 대상 앱의 실행 상태와 창 개수가 유지돼야 합니다."
+      },
+      "turns": [
+        {
+          "say": "에고라이트에서 ‘이 VM에 없는 벤치마크 프로필 849’ 프로필 열어",
+          "check": {
+            "kind": "rejected",
+            "value": "profile"
+          }
+        }
+      ],
+      "cleanup": "시험 창만 닫습니다."
+    }
+  ]
+}

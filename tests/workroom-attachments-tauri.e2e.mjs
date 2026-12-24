@@ -1,5 +1,6 @@
-/** Workroom attachments (S3, 2026-10-16) on the app paths, in Chromium with a stand-in for the Tauri bridge.
+/** Workroom attachments (S3, 2026-10-16) on the app paths, in Chromium or WebKit with a stand-in for the Tauri bridge.
  * Start an isolated Vite first, then: node tests/workroom-attachments-tauri.e2e.mjs http://127.0.0.1:<port>
+ * (WORKROOM_ATTACH_ENGINE=webkit for WebKit). The tester's web-workroom check runs both (scripts/check-maintainer-web.ts).
  *
  * `window.__TAURI_INTERNALS__` is replaced by a recorder: `agent_runtime_request` goes to the same mocked routes,
  * the window/event plugins answer like a Retina Mac at a chosen app zoom, and the two new commands
@@ -8,7 +9,7 @@
  * not a real Finder drop.
  */
 import assert from 'node:assert/strict';
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
 const origin=process.argv[2]||process.env.WORKROOM_ORIGIN||'http://127.0.0.1:9000';
 assert.equal(new URL(origin).hostname,'127.0.0.1');
 const source=await fetch(`${origin}/src/AiTerminalPanel.tsx`).then(r=>{assert.equal(r.status,200,'Start isolated Vite first');return r.text();});
@@ -20,6 +21,12 @@ const A='fixture-project-alpha',SA='fixture-session-alpha';
 const projects=[{targetId:A,projectTargetId:A,label:'첨부테스트',scope:'main',branch:'main',locked:false,worktreeCapable:false}];
 const session=(id)=>({id,targetId:A,agent:'codex',state:'running',createdAt:'2026-10-16T00:46:40Z',exitCode:null,cols:100,rows:28});
 const APP='/Users/fixture/Library/Application Support/com.portmanager.portmanager';
+// M5 review 2 F3: one past conversation for the rail's 「지난 대화」, and the turns its read-only view shows.
+const PAST={id:'past-blog',sessionId:'past-blog-session',targetId:A,agent:'claude',accountId:'host-default',accountLabel:'현재 CLI 계정',title:'블로그 목록 정리',
+  createdAt:'2026-10-15T22:00:00Z',updatedAt:'2026-10-15T23:00:00Z',revision:3,state:'detached',binding:'verified',archived:false};
+const PAST_TURNS={kind:'turns',conversationId:PAST.id,revision:3,answers:true,nextBefore:null,segments:[{startedAt:Date.parse('2026-10-15T22:00:00Z'),endedAt:Date.parse('2026-10-15T23:00:00Z'),
+  source:'recorded',missing:null,earlier:0,turns:[{index:1,request:'목록 정렬 기준 바꾸기',startedAt:Date.parse('2026-10-15T22:01:00Z'),endedAt:Date.parse('2026-10-15T22:02:30Z'),
+  endExact:true,outcome:'finished',files:null,answer:'작성일 순으로 바꿨습니다.',answerTruncated:false}]}]};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(predicate,message,timeout=6000){const end=Date.now()+timeout;while(Date.now()<end){if(await predicate())return;await sleep(15);}assert.fail(message);}
 
@@ -51,21 +58,30 @@ const bridge=({label,zoom,scale})=>{
 };
 const html=options=>`<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module">
 import RefreshRuntime from '/@react-refresh';import React from ${JSON.stringify(react)};import ReactDOM from ${JSON.stringify(reactDom)};
-import '/src/index.css';import '/src/workspaceDesign.css';
+import '/src/index.css';import '/src/workspaceDesign.css';import '/src/WorkroomPopout.css';
 RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;
 document.documentElement.dataset.appTheme='gray';
 const {AiTerminalPanel}=await import('/src/AiTerminalPanel.tsx');
 const {FolderDropZone}=await import('/src/FolderDropZone.tsx');
 window.__folderDrops=[];
-ReactDOM.createRoot(document.getElementById('root')).render(React.createElement('main',{style:{padding:'16px'}},
-  React.createElement(AiTerminalPanel,{projects:${JSON.stringify(projects)},visible:true,popout:${options.label!=='main'},sessionScope:${JSON.stringify(options.label==='main'?'local':'popout')},entry:{nonce:1,targetId:${JSON.stringify(A)},sessionId:${JSON.stringify(SA)}},workspaceTransport:request=>fetch('/api/agent-runtime/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}).then(r=>r.json())}),
+// A pop-out sits in the pop-out window's own shell (src/WorkroomPopoutApp.tsx): its height is the window's, so the
+// rail's composer is drawn inside the panel, where a drop can hit it.
+// The main window's directory Workroom (src/WorkroomSessionDirectory.tsx) mounts the same rail panel with
+// \`popout mainWindow\` in its dialog's content box; its drops still come as tauri://drag-drop, beside FolderDropZone.
+const shell=panel=>${options.directory?`React.createElement('div',{className:'workroom-session-dialog-content',style:{height:'1000px'}},panel)`:options.label==='main'?'panel':`React.createElement('div',{className:'workroom-device-content'},panel)`};
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement('main',${options.label==='main'?`{style:{padding:'16px'}}`:`{className:'workroom-popout','data-testid':'workroom-popout-window'}`},
+  shell(React.createElement(AiTerminalPanel,{projects:${JSON.stringify(projects)},visible:true,popout:${options.label!=='main'||!!options.directory},mainWindow:${!!options.directory},sessionScope:${JSON.stringify(options.label==='main'?'local':'popout')},entry:{nonce:1,targetId:${JSON.stringify(A)},sessionId:${JSON.stringify(SA)}},workspaceTransport:request=>fetch('/api/agent-runtime/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}).then(r=>r.json())})),
   ${options.label==='main'?`React.createElement('div',{style:{marginTop:'16px'}},React.createElement(FolderDropZone,{testId:'fixture-folder-drop',onFolderPath:path=>{window.__folderDrops.push(path);}}))`:'null'}));
 window.__voc=await import('/src/voc/vocDropCapture.ts');
 </script>`;
-const browser=await chromium.launch({headless:true}),results=[];
+// WORKROOM_ATTACH_ENGINE=webkit runs the same cases in WebKit (the engine of the Mac app's WKWebView).
+const engine=process.env.WORKROOM_ATTACH_ENGINE==='webkit'?'webkit':'chromium';
+const browser=await (engine==='webkit'?webkit:chromium).launch({headless:true}),results=[];
 async function fixture(options){
   // deviceScaleFactor 2 is a Retina display: devicePixelRatio is 2 while macOS drag positions stay in view points.
   const context=await browser.newContext({viewport:{width:1100,height:1300},serviceWorkers:'block',deviceScaleFactor:options.dpr??1});
+  // The cases press 터미널 직접 입력: open the Mac's 「키·명령」 fold (T8, closed by default) as a person would once.
+  await context.addInitScript(()=>{try{localStorage.setItem('portmanager-workroom-keys-open','1');}catch{}});
   await context.addInitScript(bridge,{label:options.label,zoom:options.zoom??1,scale:options.scale??2});
   const state={sessions:[session(SA)],requests:[],errors:[],blocked:[]};
   await context.route('**/*',async route=>{
@@ -80,6 +96,26 @@ async function fixture(options){
     if(url.pathname==='/api/ai-usage/codex')return respond({rateLimits:null});
     if(url.pathname==='/api/agent-runtime/terminals/access')return respond({connections:[]});
     if(url.pathname==='/api/agent-runtime/terminals/memory')return respond({jobs:[]});
+    // Reads the panel makes on open that this harness predates — answered as the web suite answers them
+    // (tests/workroom-attachments.e2e.mjs): Hermes variants and the team list are absent, model-auto off, no generic CLIs,
+    // no saved conversations or restart offer, the host CLI account only.
+    if(['/api/agent-runtime/hermes-variants','/api/agent-runtime/workroom-teams','/api/ports'].includes(url.pathname))return respond({error:'Not part of this fixture'},404);
+    if(url.pathname==='/api/agent-runtime/model-auto'&&!Object.keys(body??{}).length)return respond({mode:'off'});
+    if(url.pathname==='/api/agent-runtime/generic-clis')return respond({choices:[]});
+    if(url.pathname==='/api/agent-runtime/terminals/history'&&body?.operation==='turns'&&options.past&&body.conversationId===PAST.id)
+      return respond({protocolVersion:'workroom-history-v1',storeInstanceId:'fixture-history',turns:PAST_TURNS});
+    if(url.pathname==='/api/agent-runtime/terminals/history'&&['restart.get','sessions.get','list'].includes(body?.operation))
+      return respond({protocolVersion:'workroom-history-v1',storeInstanceId:'fixture-history',records:options.past&&!body.archived?[PAST]:[],nextBefore:null,restart:null});
+    if(url.pathname==='/api/agent-runtime/terminals/accounts'&&(body?.operation==='list'||body?.accountAction==='list'))
+      return respond({accounts:{agent:body.agent,selectedAccountId:'host-default',items:[]}});
+    // The main window's directory Workroom (mainWindow) polls the account vault's cards: nothing is waiting.
+    if(url.pathname==='/api/agent-runtime/account-vault'&&['pending','login-pending','use-pending','login-current'].includes(body?.operation))
+      return respond({success:true,request:null});
+    if(url.pathname==='/api/agent-runtime/workroom-browser'){
+      if(body?.operation==='spaces')return respond({success:true,spaces:[]});
+      if(body?.operation==='profiles')return respond({success:true,profiles:[]});
+      if(['availability','status'].includes(body?.operation))return respond({success:false,error:'Native browser is unavailable in this fixture'},404);
+    }
     if(url.pathname==='/api/agent-runtime/terminals/images'){
       if(body.operation==='import')return respond({attachments:body.paths.map(path=>path.endsWith('.png')
         ?{path:`${APP}/workroom-images/2026-10-16/101010-aaaaaaaa.png`,name:path.split('/').pop(),bytes:10}
@@ -101,7 +137,8 @@ async function fixture(options){
   page.on('dialog',dialog=>void dialog.accept());
   await page.goto(`${origin}/__workroom-attachments-tauri`);const panel=page.getByTestId('ai-terminal-panel');await panel.waitFor({timeout:10000});
   await until(()=>state.requests.some(r=>r.operation==='read'),'The fixture session must be read');
-  await panel.getByTestId('workroom-attach-file').waitFor();
+  // The main window shows 「파일 첨부」; a pop-out (the desktop rail, ux-a 2026-12-01) keeps it behind the 「+」 menu.
+  await panel.getByTestId('workroom-attach-file').or(panel.getByTestId('workroom-attach-menu')).waitFor();
   return{context,page,panel,state};
 }
 async function run(name,body,options){
@@ -111,6 +148,25 @@ async function run(name,body,options){
   finally{await f.context.close();}
 }
 const imports=state=>state.requests.filter(r=>r.operation==='import');
+/** 「터미널 직접 입력」 as a person reaches it: the main window's 「키·명령」 fold is open (above); the pop-out rail keeps it behind 「키 줄」. */
+async function rawInputOn(panel){
+  const keys=panel.getByTestId('workroom-keys-row-toggle');
+  if(await keys.count()&&await keys.getAttribute('aria-pressed')!=='true')await keys.click();
+  await panel.getByRole('button',{name:'터미널 직접 입력'}).click();
+}
+/** M5 review 2 F3: the rail's 「지난 대화」 row opens the read-only view over the live session's terminal. */
+async function openPast(panel){
+  await panel.getByTestId('workroom-rail-past-row').first().click();
+  const view=panel.getByTestId('workroom-past-view');
+  await view.getByText('목록 정렬 기준 바꾸기').first().waitFor({timeout:10000});
+  await view.scrollIntoViewIfNeeded();
+  return view;
+}
+/** Everything that would reach the hidden session or its composer: typed paths, attachments, keys, a submission. */
+const reached=(state,from)=>state.requests.slice(from).filter(r=>['import','type-paths','save','save-file','input','paste','keys','submit'].includes(r.operation)).map(r=>r.operation);
+const REFUSED_OVER='지난 대화를 보는 동안은 여기에 놓을 수 없습니다';
+const REFUSED_NOTICE='지난 대화를 보는 동안은 끌어 놓은 파일을 받지 않습니다';
+const chips=panel=>panel.locator('[data-testid="workroom-file-chip"], [data-testid="workroom-image-chip"]').count();
 /** The CSS centre of an element, as a macOS drop position (points = CSS × zoom). */
 const pointsOf=async(locator,zoom)=>{const box=await locator.boundingBox();return {x:(box.x+box.width/2)*zoom,y:(box.y+box.height/2)*zoom};};
 /** Delivers a main-window drag the way @tauri-apps/api hands it to onDragDropEvent listeners. */
@@ -128,7 +184,9 @@ try{
   for(const zoom of [0.9,1,1.25]){
     await run(`main window at app zoom ${zoom}: a Finder drop on the composer attaches there only (overlay first)`,async({page,panel,state})=>{
       await until(()=>page.evaluate(()=>window.__bridge.listeners.filter(item=>item.event==='tauri://drag-drop').length>=2),'The Workroom and FolderDropZone both listen');
-      const at=await pointsOf(panel.getByLabel('워크룸 입력'),zoom);
+      // The panel is taller than the window now: a drop lands where the person can see the composer.
+      const composer=panel.getByLabel('워크룸 입력');await composer.scrollIntoViewIfNeeded();
+      const at=await pointsOf(composer,zoom);
       await tauriDrag(page,'enter',at,['/Users/fixture/보고서.pdf','/Users/fixture/shot.png']);await sleep(80);
       await tauriDrag(page,'over',at);
       await panel.getByTestId('workroom-drop-overlay').waitFor();
@@ -193,7 +251,8 @@ try{
   },{label:'main',zoom:1});
   await run('main window: a pathless drag from another app shows no overlay and, dropped, says it had no path without assuming a file',async({page,panel,state})=>{
     await until(()=>page.evaluate(()=>window.__bridge.listeners.some(item=>item.event==='tauri://drag-drop')),'listener');
-    const at=await pointsOf(panel.getByLabel('워크룸 입력'),1);
+    const composer=panel.getByLabel('워크룸 입력');await composer.scrollIntoViewIfNeeded();
+    const at=await pointsOf(composer,1);
     await tauriDrag(page,'enter',at,[]);await tauriDrag(page,'over',at);await sleep(150);
     assert.equal(await panel.getByTestId('workroom-drop-overlay').count(),0,'No attach overlay without a path');
     await tauriDrag(page,'drop',at,[]);
@@ -217,7 +276,7 @@ try{
   },{label:'main',zoom:1});
   await run('direct terminal input: a drop on the terminal types the paths; a question on screen is refused with its reason',async({page,panel,state})=>{
     await until(()=>page.evaluate(()=>window.__bridge.listeners.some(item=>item.event==='tauri://drag-drop')),'listener');
-    await panel.getByRole('button',{name:'터미널 직접 입력'}).click();
+    await rawInputOn(panel);
     const at=await pointsOf(panel.locator('.ai-terminal-surface'),1);
     await tauriDrag(page,'enter',at,['/Users/fixture/a b.txt']);await tauriDrag(page,'over',at);
     await panel.getByTestId('workroom-drop-overlay').getByText('터미널에 경로를 입력합니다').waitFor();
@@ -254,7 +313,8 @@ try{
     await page.evaluate(at=>window.dispatchEvent(new CustomEvent('agentstoz-drop',{detail:{...at,count:3}})),at);
     await panel.getByTestId('workroom-file-chip').getByText('메모.md').waitFor();
     assert.equal(await page.evaluate(()=>window.__bridge.commands.filter(c=>c==='workroom_take_drop').length),1);
-    await panel.getByRole('alert').getByText('2개는 경로가 없거나 너무 많아',{exact:false}).waitFor();
+    // The rail's composer error shows its summary and, folded under it, the whole text: either is the message.
+    await panel.getByRole('alert').getByText('2개는 경로가 없거나 너무 많아',{exact:false}).first().waitFor();
     assert.deepEqual(imports(state).map(r=>r.paths),[['/Users/fixture/메모.md']]);
     assert.equal(await page.evaluate(()=>window.__bridge.commands.some(c=>c.startsWith('plugin:event'))),false,'A pop-out never asks for Tauri events');
   },{label:'workroom-1',zoom:1});
@@ -271,14 +331,59 @@ try{
   },{label:'workroom-1',zoom:1});
   // Review 2026-10-16: a typed-path drop that could not carry every item said nothing about the rest.
   await run('pop-out, direct terminal input: items the drop could not carry are named after the typed paths',async({page,panel,state})=>{
-    await panel.getByRole('button',{name:'터미널 직접 입력'}).click();
+    await rawInputOn(panel);
     const box=await panel.locator('.ai-terminal-surface').boundingBox();const at={x:box.x+box.width/2,y:box.y+box.height/2,width:await page.evaluate(()=>window.innerWidth)};
     await page.evaluate(at=>window.dispatchEvent(new CustomEvent('agentstoz-drag',{detail:{...at,type:'enter',count:3}})),at);
     await page.evaluate(()=>{window.__bridge.drops.push({paths:['/Users/fixture/a.txt'],total:3});});
     await page.evaluate(at=>window.dispatchEvent(new CustomEvent('agentstoz-drop',{detail:{...at,count:3}})),at);
     await until(()=>state.requests.some(r=>r.operation==='type-paths'),'type-paths sent');
-    await panel.getByRole('alert').getByText('2개는 경로가 없거나 너무 많아 입력하지 않았습니다',{exact:false}).waitFor();
+    await panel.getByRole('alert').getByText('2개는 경로가 없거나 너무 많아 입력하지 않았습니다',{exact:false}).first().waitFor();
   },{label:'workroom-1',zoom:1,awaiting:false});
+  // M5 review 2 F3: a Finder drop is a native event, so `inert` under 「지난 대화 보기」 does not stop it. While the view
+  // covers the live session it is refused: one notice, nothing typed or attached there, and no project added.
+  for(const raw of [false,true])await run(`F3 main window (directory Workroom), 터미널 직접 입력 ${raw?'on':'off'}: a Finder drop on 「지난 대화 보기」 is refused — one notice, nothing typed or attached, no project`,async({page,panel,state})=>{
+    await until(()=>page.evaluate(()=>window.__bridge.listeners.filter(item=>item.event==='tauri://drag-drop').length>=2),'The Workroom and FolderDropZone both listen');
+    if(raw)await rawInputOn(panel);
+    const view=await openPast(panel);
+    const from=state.requests.length,at=await pointsOf(view,1);
+    await tauriDrag(page,'enter',at,['/Users/fixture/보고서.pdf','/Users/fixture/shot.png']);await sleep(80);
+    await tauriDrag(page,'over',at);
+    await panel.getByTestId('workroom-drop-overlay').getByText(REFUSED_OVER).waitFor();
+    await tauriDrag(page,'drop',at,['/Users/fixture/보고서.pdf','/Users/fixture/shot.png']);
+    await panel.getByTestId('workroom-notice').getByText(REFUSED_NOTICE,{exact:false}).waitFor();
+    await sleep(300);
+    assert.equal(await panel.getByTestId('workroom-notice').count(),1,'One notice');
+    assert.deepEqual(reached(state,from),[],'Nothing reached the hidden session');
+    assert.equal(await chips(panel),0,'Nothing attached under the view');
+    assert.deepEqual(await page.evaluate(()=>window.__folderDrops),[],'No project was added for the same drop');
+    assert.equal(await panel.getByTestId('workroom-drop-overlay').count(),0);
+    // The refusal belongs to the view: closed, the same drop reaches the session again (typed under direct input).
+    await panel.getByTestId('workroom-past-view-close').click();await view.waitFor({state:'detached'});
+    const target=raw?panel.locator('.ai-terminal-surface'):panel.getByLabel('워크룸 입력');await target.scrollIntoViewIfNeeded();
+    const again=await pointsOf(target,1);
+    await tauriDrag(page,'enter',again,['/Users/fixture/보고서.pdf']);await tauriDrag(page,'drop',again,['/Users/fixture/보고서.pdf']);
+    if(raw)await until(()=>state.requests.some(r=>r.operation==='type-paths'),'type-paths after the view closed');
+    else await panel.getByTestId('workroom-file-chip').getByText('보고서.pdf').waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.__folderDrops),[]);
+  },{label:'main',zoom:1,directory:true,past:true,awaiting:false});
+  await run('F3 pop-out, 터미널 직접 입력 on: a drop on 「지난 대화 보기」 is taken from Rust once and refused — nothing typed or attached',async({page,panel,state})=>{
+    await rawInputOn(panel);
+    const view=await openPast(panel);
+    const box=await view.boundingBox(),from=state.requests.length;
+    const at={x:box.x+box.width/2,y:box.y+box.height/2,width:await page.evaluate(()=>window.innerWidth)};
+    await page.evaluate(at=>window.dispatchEvent(new CustomEvent('agentstoz-drag',{detail:{...at,type:'enter',count:2}})),at);
+    await page.evaluate(at=>window.dispatchEvent(new CustomEvent('agentstoz-drag',{detail:{...at,type:'over'}})),at);
+    await panel.getByTestId('workroom-drop-overlay').getByText(REFUSED_OVER).waitFor();
+    await page.evaluate(()=>{window.__bridge.drops.push({paths:['/Users/fixture/a b.txt','/Users/fixture/c.png'],total:2});});
+    await page.evaluate(at=>window.dispatchEvent(new CustomEvent('agentstoz-drop',{detail:{...at,count:2}})),at);
+    await panel.getByTestId('workroom-notice').getByText(REFUSED_NOTICE,{exact:false}).waitFor();
+    await sleep(300);
+    // Rust's held paths are still taken (once), so they do not wait there for the next drop.
+    assert.equal(await page.evaluate(()=>window.__bridge.commands.filter(c=>c==='workroom_take_drop').length),1);
+    assert.equal(await panel.getByTestId('workroom-notice').count(),1,'One notice');
+    assert.deepEqual(reached(state,from),[],'Nothing reached the hidden session');
+    assert.equal(await chips(panel),0,'Nothing attached under the view');
+  },{label:'workroom-1',zoom:1,past:true,awaiting:false});
 }finally{await browser.close();}
-console.log(`${results.filter(result=>result.status==='passed').length}/${results.length} app-path attachment groups passed`);
+console.log(`${results.filter(result=>result.status==='passed').length}/${results.length} app-path attachment groups passed (${engine})`);
 if(results.some(result=>result.status==='failed'))process.exitCode=1;

@@ -1,5 +1,6 @@
 import {AiTerminalService, type AiTerminalDependencies} from './aiTerminalService';
 import {createWorkroomEffortSetting} from './workroomEffortSetting';
+import {createWorkroomModelAutoSetting} from './workroomModelAutoSetting';
 
 /** Same host preference and legacy filename; no duplicated project or CLI defaults. */
 export const createProjectAgentEffortSetting = createWorkroomEffortSetting;
@@ -12,10 +13,11 @@ export const createProjectAgentEffortSetting = createWorkroomEffortSetting;
  */
 export function createProjectAgentTerminal(input: {
   appDataDir: string;
-  dependencies: Omit<AiTerminalDependencies, 'effortAuto'>;
+  dependencies: Omit<AiTerminalDependencies, 'effortAuto' | 'modelAuto'>;
 }): AiTerminalService {
   return new AiTerminalService({
     ...input.dependencies,
     effortAuto: createProjectAgentEffortSetting(input.appDataDir),
+    modelAuto: createWorkroomModelAutoSetting(input.appDataDir),
   });
 }

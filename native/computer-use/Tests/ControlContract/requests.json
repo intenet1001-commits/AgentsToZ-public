@@ -36,6 +36,9 @@
  },
  "valid": {
   "agent": {
+   "live-hands-target": {"v": 1, "channel": "agent", "op": "live-hands-target"},
+   "live-hands-point": {"v": 1, "channel": "agent", "op": "live-hands-point", "grant": "efefefefefefefefefefefefefefefef", "caller": {"sessionId": "workroom_session_a", "lane": "live-hands", "generation": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}, "snapshotId": "ps1_exact", "element": "elem_1"},
+   "live-hands-stop": {"v": 1, "channel": "agent", "op": "live-hands-stop", "caller": {"sessionId": "workroom_session_a", "lane": "live-hands", "generation": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}},
    "status": {
     "v": 1,
     "channel": "agent",

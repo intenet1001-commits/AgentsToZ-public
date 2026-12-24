@@ -13,10 +13,13 @@
 
 /* macOS overlay title bar: preserve native traffic lights and a draggable caption. */
 .voice-popout:has(.voice-popout__titlebar) .voice-popout__content{padding-top:0;}
-.voice-popout__titlebar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;column-gap:6px;min-height:38px;flex-shrink:0;user-select:none;}
+.voice-popout__titlebar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:6px;min-height:38px;flex-shrink:0;user-select:none;}
+.voice-popout__titlebar--mac{grid-template-columns:minmax(0,1fr) auto auto auto auto;}
+.voice-popout__titlebar--windows{grid-template-columns:minmax(0,1fr) auto auto;}
 .voice-popout__titlebar--mac>span{margin-left:70px;}
-.voice-popout__titlebar>button{grid-column:3;grid-row:1;}
 .voice-popout__titlebar>span{font-size:11px;flex:1;pointer-events:auto;color:var(--ink-2);white-space:nowrap;}
 .voice-popout__titlebar button{display:flex;align-items:center;gap:5px;min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:9px;font-size:11px;background:var(--surface);color:var(--ink);cursor:pointer;}
 .voice-popout__titlebar button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+.voice-popout__titlebar .voice-popout__keyboard{width:32px;padding:0;justify-content:center;}
+.voice-popout__keyboard:disabled{opacity:.55;cursor:default;}
 @media(max-width:400px){.voice-popout__titlebar>span{font-size:0;}}

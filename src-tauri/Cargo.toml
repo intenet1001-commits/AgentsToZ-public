@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2250.0.0"
+version = "4944.0.0"
 description = "포트 관리기 — 로컬 개발 서버 포트 & 워크트리 관리 도구"
 authors = ["CS & Company"]
 license = "Proprietary"
@@ -24,6 +24,15 @@ embedded-browser = ["dep:agentstoz-workroom-browser"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 agentstoz-workroom-browser = { path = "../native/workroom-browser", optional = true }
+# Dock badge (src/attention_badge.rs) reads, sets and reads back NSApp.dockTile.badgeLabel on the main thread. These
+# are the versions already in the tree through tao, so nothing new is downloaded; only the NSDockTile feature is added.
+# The question notification (src/mac_notify.rs) talks to UNUserNotificationCenter through the runtime: `exception` catches an
+# Objective-C exception, block2 carries the completion handlers, NSBundle checks for an app bundle and loads the framework.
+# All of these are already in Cargo.lock (objc2-exception-helper and block2 0.6.2 through tao), so nothing new is downloaded.
+objc2 = { version = "0.6", features = ["exception"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSBundle", "NSNotification", "NSOperation", "block2"] }
+block2 = "0.6"
 
 [build-dependencies]
 tauri-build = { version = "2.5.3", features = [] }
@@ -40,6 +49,12 @@ tauri-plugin-fs = "2"
 regex = "1.12"
 libc = "0.2"
 getrandom = "0.3"
+zeroize = "1"
+imap = "=2.4.1"
+native-tls = "0.2"
+mailparse = "0.16"
+html5ever = "0.29"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 hmac = "0.12"
 sha2 = "0.10"
 tauri-plugin-global-shortcut = "2"
@@ -48,15 +63,28 @@ tauri-plugin-global-shortcut = "2"
 # be inside one from the moment it is created -- see docs/agent-runtime-containment.md.
 # The version is one already in the tree through Tauri, so it adds no new download.
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.61.3", features = ["Win32_System_Com", "Win32_System_Ole", "Win32_System_TaskScheduler", "Win32_System_Variant"] }
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
   "Win32_Storage_FileSystem",
   "Win32_System_Console",
   "Win32_System_IO",
   "Win32_System_JobObjects",
   "Win32_System_Pipes",
+  "Win32_System_Services",
   "Win32_System_Power",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
 ] }
+# The Windows Viewer (src/screen_viewer_windows.rs): community protocol 6, TPM keys, relay.
+# The community Screen receiver (src/windows_screen_host.rs): capture, H.264, SendInput and protocol 6.
+agentstoz-screen-community = { path = "screen-community" }

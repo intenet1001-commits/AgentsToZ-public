@@ -15,6 +15,12 @@ const project = (v: unknown): { id: string; roots: { path: string }[] } | null =
   if (roots.some(r => !r || typeof r.path !== 'string')) return null;
   return { id: p.id, roots: roots as { path: string }[] };
 };
+/** A project inventory answer that is not an API failure: refuse instead of guessing. */
+export class CodexBackendProjectInventoryError extends Error {
+  constructor(readonly kind: 'ambiguous' | 'absent') {
+    super(kind === 'ambiguous' ? 'Ambiguous project roots.' : 'No project has this root.');
+  }
+}
 const matches = (p: { roots: { path: string }[] }, folderPath: string) => p.roots.some(r => sameCodexWorkspacePath(r.path, folderPath));
 
 /** A deterministic UUID keeps a lost create receipt retry-safe across sidecar processes. */
@@ -28,6 +34,9 @@ export function codexProjectIdempotencyKey(codexHome: string, folderPath: string
 export async function reconcileCodexBackendProject(input: {
   folderPath: string; codexHome: string;
   request: (method: string, params: RecordValue) => Promise<RecordValue>;
+  /** false: list only. A migrated Codex Desktop adds the folder itself; creating
+   * one here as well left two projects for the same root (live 2026-12-01). */
+  create?: boolean;
 }): Promise<CodexBackendProjectRegistration> {
   const projects = new Map<string, ReturnType<typeof project>>();
   const cursors = new Set<string>();
@@ -48,9 +57,10 @@ export async function reconcileCodexBackendProject(input: {
     cursors.add(cursor);
   }
   const existing = [...projects.values()].filter(p => p && matches(p, input.folderPath));
-  if (existing.length > 1) throw new Error('Ambiguous project roots.');
+  if (existing.length > 1) throw new CodexBackendProjectInventoryError('ambiguous');
   const reused = existing.length === 1;
   let found = existing[0];
+  if (!found && input.create === false) throw new CodexBackendProjectInventoryError('absent');
   if (!found) {
     const created = await input.request('project/create', {
       name: basename(input.folderPath), roots: [{ path: input.folderPath }],
@@ -65,7 +75,7 @@ export async function reconcileCodexBackendProject(input: {
 }
 
 export function ensureCodexBackendProject(input: {
-  codexPath: string; folderPath: string; env?: Record<string, string | undefined>; spawn?: SpawnCodexAppServer;
+  codexPath: string; folderPath: string; env?: Record<string, string | undefined>; spawn?: SpawnCodexAppServer; create?: boolean;
 }): Promise<CodexBackendProjectRegistration> {
-  return withCodexExperimentalAppServer(input, client => reconcileCodexBackendProject({ ...client, folderPath: input.folderPath }));
+  return withCodexExperimentalAppServer(input, client => reconcileCodexBackendProject({ ...client, folderPath: input.folderPath, create: input.create }));
 }

@@ -11,6 +11,30 @@ export const FINAL_STATES: ReadonlySet<string> = new Set(['passed', 'failed', 'b
 
 export class UsageError extends Error {}
 
+type WorkroomSimulatorPhone = {name:string;identifier:string};
+type WorkroomSimulatorRuntime = {
+  version:string;
+  identifier:string;
+  isAvailable:boolean;
+  supportedDeviceTypes?:readonly {identifier:string}[];
+};
+
+/** CoreSimulator may list several runtimes with the same iOS version for different hardware. */
+export function chooseWorkroomSimulator(runtimes:readonly WorkroomSimulatorRuntime[],types:readonly WorkroomSimulatorPhone[]) {
+  const phones=types.filter(type=>type.name.startsWith('iPhone'));
+  const preferred=phones.find(type=>type.name==='iPhone 17 Pro');
+  let fallback:{phone:WorkroomSimulatorPhone;runtime:WorkroomSimulatorRuntime}|null=null;
+  for(const runtime of [...runtimes].reverse()){
+    if(!runtime.isAvailable||!runtime.identifier.includes('.iOS-'))continue;
+    const supports=(phone:WorkroomSimulatorPhone)=>!runtime.supportedDeviceTypes
+      ||runtime.supportedDeviceTypes.some(type=>type.identifier===phone.identifier);
+    if(preferred&&supports(preferred))return {phone:preferred,runtime};
+    const phone=phones.find(supports);
+    if(phone&&!fallback)fallback={phone,runtime};
+  }
+  return fallback;
+}
+
 /**
  * Where the journey's three LAN listeners bind: the pairing server, the 「foreign」 origin a navigation must never reach,
  * and the origin whose QR redirects there. Each is its own origin on one private address. The j1-pty lane picks the

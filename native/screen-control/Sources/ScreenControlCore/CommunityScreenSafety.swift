@@ -65,13 +65,14 @@ public struct CommunitySafetyCommand: Sendable {
               args[0] as? String==receiver.body.communityId,args[1] as? String==use.body.sessionId,args[2] as? String==receiver.body.enrollmentId,args[3] as? String==activationId,
               auth.body.communityId==receiver.body.communityId,auth.body.deviceKind == .mobile,use.body.capabilities.contains(.screenView),sequence>0,
               o["receiverPolicyDigest"] as? String==(try CommunityMobileControlPolicy.authorizationDigest(receiver)),
-              let watcher=watchers.first(where:{$0.enrollmentId==auth.body.enrollmentId}),watcher.administrator,
+              let watcher=watchers.first(where:{$0.enrollmentId==auth.body.enrollmentId}),
               watcher.deviceId==auth.body.deviceId,watcher.hostPublicKey==auth.body.hostPublicKey,watcher.operationPublicKey==auth.body.publicKey,
               watcher.keyEpoch==auth.body.keyEpoch,watcher.revision==auth.body.revision,watcher.policyDigest==(try CommunityMobileControlPolicy.authorizationDigest(auth)),
               o["subscriptionGeneration"] as? String==watcher.subscriptionGeneration else { throw ScreenCommunityError.wrongCommunity }
         let originalAt=try AccessValue.integer(f[3]);guard let nonce=f[4] as? String,try ScreenCommunityRequest.decodeBase64(nonce,max:43).count==32,
               originalAt<=at+5_000,at<=originalAt+60_000,at<=Int64(now.timeIntervalSince1970*1000)+5_000 else { throw ScreenCommunityError.expired }
         let command=try CommunitySafetyCommandBody.checked(args[4])
+        guard watcher.administrator || command.action == .end else { throw ScreenCommunityError.wrongCommunity }
         guard expiry>Int64(now.timeIntervalSince1970*1000),expiry<=originalAt+command.action.lifetime,expiry>at else { throw ScreenCommunityError.expired }
         let key=try P256.Signing.PublicKey(x963Representation:AccessValue.key(use.body.publicKey)),signature=try P256.Signing.ECDSASignature(rawRepresentation:ScreenCommunityRequest.decodeBase64(request.signature,max:86))
         guard key.isValidSignature(signature,for:Data("agentstoz.community-access.request/v2\0".utf8)+bytes) else { throw ScreenCommunityError.invalidSignature }
@@ -103,14 +104,17 @@ public struct CommunitySafetyRound: Sendable {
               o["pollNonce"] as? String==nonce,receiver.body.deviceKind == .desktop,receiver.body.capabilities.contains(.receiveView),
               try CommunityMobileControlPolicy.authorizationDigest(receiver)==CommunityMobileControlPolicy.authorizationDigest(own),
               at==reply.issuedAt,at<=Int64(now.timeIntervalSince1970*1000)+5_000,expiry>Int64(now.timeIntervalSince1970*1000),expiry<=min(receiver.body.expiresAt,at+90_000),revision>=receiver.body.revision,next>=0,
-              let rows=o["watchers"] as? [Any],(acknowledgementOnly || !rows.isEmpty),rows.count<=16,let records=o["commands"] as? [Any],records.count<=4 else { throw ScreenCommunityError.expired }
+              let rows=o["watchers"] as? [Any],rows.count<=16,let records=o["commands"] as? [Any],records.count<=4 else { throw ScreenCommunityError.expired }
+        // A genuine, current round with no eligible watching phone (2026-11-08, 1호·3호): the receiver stays closed as
+        // before, but says why, so the person can fix it on the phone rather than chase the network.
+        if !acknowledgementOnly, rows.isEmpty { throw ScreenCommunityError.service("SAFETY_NO_WATCHER") }
         var watchers:[CommunitySafetyWatcher]=[]
         for row in rows {
             let raw=try AccessValue.object(row,["enrollmentId","deviceId","hostPublicKey","operationPublicKey","keyEpoch","revision","policyDigest","subscriptionGeneration","authorizationExpiresAt","administrator"])
             let w=try JSONDecoder().decode(CommunitySafetyWatcher.self,from:JSONSerialization.data(withJSONObject:raw))
             for id in [w.enrollmentId,w.deviceId,w.subscriptionGeneration] { _ = try AccessValue.id(id) }
             _ = try AccessValue.key(w.hostPublicKey);_ = try AccessValue.key(w.operationPublicKey)
-            guard w.administrator,w.keyEpoch>0,w.revision>0,w.revision<=revision,w.hostPublicKey != w.operationPublicKey,
+            guard w.keyEpoch>0,w.revision>0,w.revision<=revision,w.hostPublicKey != w.operationPublicKey,
                   CommunitySafetyWire.isDigest(w.policyDigest),w.authorizationExpiresAt>=expiry,w.authorizationExpiresAt<=at+90_000 else { throw ScreenCommunityError.wrongCommunity }
             watchers.append(w)
         }
@@ -123,7 +127,7 @@ public struct CommunitySafetyRound: Sendable {
         return Self(receiver:receiver.body,activationId:activationId,pollRequestId:requestId,pollNonce:nonce,watchers:watchers,commands:commands,watcherSetHash:hash,communityRevision:revision,nextSequence:next,issuedAt:at,expiresAt:expiry)
     }
     public static func watcherHash(communityId:String,receiverEnrollmentId:String,activationId:String,receiverPolicyDigest:String,watchers:[CommunitySafetyWatcher]) throws -> String {
-        let values:[Any]=[1,communityId,receiverEnrollmentId,activationId,receiverPolicyDigest,watchers.map { [$0.enrollmentId,$0.deviceId,$0.hostPublicKey,$0.operationPublicKey,$0.keyEpoch,$0.revision,$0.policyDigest,$0.subscriptionGeneration,true] as [Any] }]
+        let values:[Any]=[1,communityId,receiverEnrollmentId,activationId,receiverPolicyDigest,watchers.map { [$0.enrollmentId,$0.deviceId,$0.hostPublicKey,$0.operationPublicKey,$0.keyEpoch,$0.revision,$0.policyDigest,$0.subscriptionGeneration,$0.administrator] as [Any] }]
         return SHA256.hash(data:Data("agentstoz.community-screen-safety.watchers/v1\0".utf8)+(try CommunitySafetyWire.json(values))).map { String(format:"%02x",$0) }.joined()
     }
 }

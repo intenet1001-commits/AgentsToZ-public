@@ -178,11 +178,12 @@ schema repair를 생략하고 정확한 계보만 읽기 확인합니다. 별칭
     공통 실행 규칙대로 `agentstoz_use_prepare_agent_launch` → 질문하고 기다림 → 고른 AI·명시한 실행 위치로 워크룸 시작/목록 →
     첫 화면 읽기 → 고른 지시를 한 번 보냅니다. 돌려받은 requestId를 지키고, 결과가 불확실하면 같은 requestId로 확인할 뿐 자동으로
     다시 보내거나 새 ID로 보내지 않습니다. `self:true`인 세션(자기 자신)에는 지시·키 입력·닫기를 하지 않습니다.
-- **설치**: 사이드카가 시작할 때 `src/agentstozInvocationInstaller.ts`가 Codex(`~/.codex/skills`), Claude(`~/.claude/skills`),
+- **설치**: 사이드카가 시작할 때(그 사람이 헬프데스크 「AI 공통 지침」에서 아젠투지 연동을 켰거나 예전 빌드의 블록이 이미 있는 기기만 — `src/agentInstructionsConsent.ts`) `src/agentstozInvocationInstaller.ts`가 Codex(`~/.codex/skills`), Claude(`~/.claude/skills`),
   Antigravity(`~/.gemini/skills`, agy가 만든 `~/.gemini/config/skills`가 있을 때만 그곳도), Hermes(설정된 각 home의 `skills`)에
   같은 본문을 둡니다. 관리 표식(`<!-- AgentsToZ agentstoz-unfinished-work skill -->`)이 있는 우리 파일만 갱신하고,
   남의 `SKILL.md`, 심볼릭 링크인 `SKILL.md`나 **폴더**, 폴더가 아닌 같은 이름, `SKILL.md` 없이 다른 파일이 든 폴더는 건드리지 않습니다.
   비어 있거나 우리 임시 파일만 남은 폴더(첫 쓰기가 중단된 경우)만 이어서 채웁니다.
+  새 설치본에서는 기본 앱 창의 「헬프데스크 → AI 연결 → AI 공통 지침」에서 스킬을 적용합니다. 선택한 Claude Code나 Codex의 인증이 확인된 상태에서 「적용하고 … MCP 연결」을 누르면 그 AI의 로컬 MCP도 한 번에 등록합니다. 기존 연결과 충돌하면 해당 설정을 보존하고 스킬 적용 결과와 MCP 상태를 각각 표시합니다. 실제 도구 실행은 새 AI 대화의 프로필 조회 응답으로 확인합니다. 상태 조회와 적용은 기본 창에서만 설치 사이드카의 인증된 POST 경로를 사용합니다.
 - **워크룸 밖에서 부르는 길**(remember-session처럼 여러 경로):
   - **항상 켜진 한 줄 — invocation 10**: 전역 지침(`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, agy의
     `~/.gemini/config/GEMINI.md`, Hermes `SOUL.md`)과 `/agentstoz` 스킬·명령의 AgentsToZ 블록에 「등록 프로젝트(현재 또는 이름 지정)의

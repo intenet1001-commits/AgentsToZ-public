@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 
 export const PROMPT_GUIDES_KEYCHAIN_SERVICE = 'com.portmanager.portmanager.prompt-guides.v1';
@@ -45,6 +45,17 @@ export function syncPromptGuideDirectory(path: string): void {
   } finally { closeSync(descriptor); }
 }
 
+// A key command still running when this process exits goes with it. The children are detached (see below), so nothing else
+// reaches them and the 5-second kill dies with this process's timers: measured 2026-12-06, 165 `security add-generic-password`
+// children of test-started servers outlived their parents (PPID 1), each holding a macOS keychain window open. Covers a
+// normal exit (including the sidecar's signal shutdown); a SIGKILL of this process still cannot run it.
+const runningKeyCommands = new Set<ChildProcess>();
+let reapOnExitInstalled = false;
+function reapRunningKeyCommands(): void {
+  for (const child of runningKeyCommands) { try { child.kill('SIGKILL'); } catch {} }
+  runningKeyCommands.clear();
+}
+
 /** No shell, controlling terminal, credential argv or unbounded command output. */
 const defaultRunner: PromptGuideKeyCommandRunner = (command, args, input) => new Promise(resolveResult => {
   let settled = false;
@@ -66,6 +77,8 @@ const defaultRunner: PromptGuideKeyCommandRunner = (command, args, input) => new
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
+  runningKeyCommands.add(child);
+  if (!reapOnExitInstalled) { reapOnExitInstalled = true; process.on('exit', reapRunningKeyCommands); }
   const stop = () => { failed = true; try { child.kill('SIGKILL'); } catch {} };
   const timer = setTimeout(stop, 5_000);
   child.stdout.on('data', (chunk: Buffer) => {
@@ -73,8 +86,9 @@ const defaultRunner: PromptGuideKeyCommandRunner = (command, args, input) => new
     if (bytes > 64 * 1024) { chunk.fill(0); stop(); } else chunks.push(chunk);
   });
   child.stderr.on('data', (chunk: Buffer) => { errorBytes += chunk.length; chunk.fill(0); if (errorBytes > 64 * 1024) stop(); });
-  child.on('error', () => { failed = true; });
+  child.on('error', () => { failed = true; runningKeyCommands.delete(child); });
   child.on('close', status => {
+    runningKeyCommands.delete(child);
     if (settled) return;
     settled = true; clearTimeout(timer);
     const stdout = Buffer.concat(chunks);
@@ -84,6 +98,8 @@ const defaultRunner: PromptGuideKeyCommandRunner = (command, args, input) => new
   child.stdin.on('error', () => {});
   child.stdin.end(input);
 });
+/** The real runner, for a test that exits while a command runs; never configured by application code. */
+export const __promptGuideKeyCommandRunnerForTests: PromptGuideKeyCommandRunner = defaultRunner;
 
 /** App data itself may not be a symlink. Canonicalize legitimate ancestor aliases (e.g. macOS /tmp). */
 export function promptGuideDirectory(appDataDir: string, create = false): string | null {
@@ -148,6 +164,13 @@ function decodeKey(raw: Buffer): Buffer {
 export function createProductionPromptGuideKeyProvider(input: {
   appDataDir: string; platform?: string; runner?: PromptGuideKeyCommandRunner;
   namespace?: SecureAppDataKeyNamespace;
+  /**
+   * The key is made in the background, with no person waiting on a screen for it (the Workroom turn store). On macOS such
+   * a create first asks for the default keychain and fails closed (unavailable) when there is none, instead of letting
+   * `add-generic-password` open a keychain window. Off by default: the emulator lane's stand-in answers only the exact
+   * find/add calls, so the extra call stays out of every key that does not ask for it.
+   */
+  backgroundCreate?: boolean;
 }): PromptGuideKeyProvider {
   const platform = input.platform ?? process.platform;
   const runner = input.runner ?? defaultRunner;
@@ -179,6 +202,18 @@ export function createProductionPromptGuideKeyProvider(input: {
     const executable = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     return command(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], stdin);
   };
+  // ⚠️ Without a default keychain, `security add-generic-password` does not fail: it opens 「Keychain Not Found」 and a
+  // 「create your new keychain」 password window, then waits for a person. A server started with a scratch HOME (the test
+  // harnesses do this) has none. Measured 2026-12-06 under a scratch HOME: `security default-keychain` exits 1 at once with
+  // no window, and `find-generic-password` exits 44 the same way, so only the add raised the windows.
+  const requireDefaultKeychain = async () => {
+    const result = await command('/usr/bin/security', ['default-keychain']);
+    try {
+      if (result.status !== 0) fail('PROMPT_GUIDES_KEY_UNAVAILABLE');
+      const path = result.stdout.toString('utf8').trim().replace(/^"([^"]*)"$/, '$1');
+      if (!isAbsolute(path) || !existsSync(path)) fail('PROMPT_GUIDES_KEY_UNAVAILABLE');
+    } finally { result.stdout.fill(0); }
+  };
   const read = async (): Promise<Buffer | null> => {
     if (platform === 'darwin') {
       const result = await command('/usr/bin/security', ['find-generic-password', ...macArgs]);
@@ -209,6 +244,7 @@ export function createProductionPromptGuideKeyProvider(input: {
     let stdin: Buffer | undefined;
     try {
       if (platform === 'darwin') {
+        if (input.backgroundCreate) await requireDefaultKeychain();
         const encoded = key.toString('base64');
         stdin = Buffer.from(`${encoded}\n${encoded}\n`);
         const result = await command('/usr/bin/security', ['add-generic-password', ...macArgs], stdin);

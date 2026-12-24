@@ -207,9 +207,8 @@ describe('Windows release workflow', () => {
     expect(nativeSpec).toContain('await browser.waitUntil(async () => !processExists(detachedPid)');
     expect(nativeSpec).toContain("invokeNative('get_platform'");
     expect(nativeSpec).toContain("expect(health.service).toBe('agentstoz-api')");
-    expect(wrapper).toContain('windows-process-supervisor.ps1');
-    expect(wrapper).toContain('[stagedSupervisor]: "windows-process-supervisor.ps1"');
-    expect(wrapper).toContain('[stagedGlob]: sidecarName');
+    expect(wrapper).toContain('stageWindowsBundleResources(tauriDir, windowsBundleResources(baseConfig, windowsConfig)');
+    expect(wrapper).toContain('staged?.configPath');
     expect(tauriConfig).toContain('resources/windows-process-supervisor.ps1');
     expect(supervisor).toContain('JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE');
     expect(supervisor).toContain("Join-Path $PSHOME 'powershell.exe'");

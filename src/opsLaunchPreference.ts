@@ -1,6 +1,6 @@
 import {lstatSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {AI_TERMINAL_AGENTS,type AiTerminalAgent} from './aiTerminalProtocol';
+import {AI_TERMINAL_AGENTS,aiTerminalCoreAgent,type AiTerminalAgent} from './aiTerminalProtocol';
 import {opsLaunchOptions,type OpsLaunchOptions} from './opsLaunchOptions';
 
 /**
@@ -19,7 +19,7 @@ export interface OpsLaunchPreference extends OpsLaunchOptions {agent:AiTerminalA
 
 function valid(agent:unknown,surface:unknown):agent is AiTerminalAgent{
   // agy+app is Antigravity.app (launch/focus only — it takes no folder); every AI × surface pair is valid.
-  return AI_TERMINAL_AGENTS.includes(agent as AiTerminalAgent)&&OPS_LAUNCH_SURFACES.includes(surface as OpsLaunchSurface);
+  return aiTerminalCoreAgent(agent)&&OPS_LAUNCH_SURFACES.includes(surface as OpsLaunchSurface);
 }
 
 export function readOpsLaunchPreference(appDataDir:string):OpsLaunchPreference|null{

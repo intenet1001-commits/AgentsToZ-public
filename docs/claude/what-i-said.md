@@ -231,8 +231,9 @@ lineage 기기에서 **한 번의 호출이 3,908회 spawn**이었고, `Bun.spaw
   실제 API/MCP 재시작을 각각 `user-memory-history-body`, `what-i-said-collection-receipt`, `control-profile-api` 회귀로 검사한다.
 - 명시적인 로컬 재수집은 관리 capability 경로 `/api/what-i-said/capture`의 `localOnly:true`로 원격 push 없이 실행할 수 있다.
   기존 수집 동의 이후 범위를 유지하고 backfill을 암묵적으로 켜지 않는다. MCP의 읽기 경로는 수집을 실행하지 않는다.
-- `complete:true`는 해당 기기에 이미 수집된 Claude/Codex 기록 순회와 유효한 수집 근거에 관한 판정이다. 다른 기기·
-  미동의 기간·Hermes/agy까지 모든 대화를 수집했다는 뜻은 아니며 `coverage.historical`은 계속 unknown이다.
+- `complete:true`는 해당 기기에 이미 수집된 Claude/Codex(그리고 아래 절의 조건이 맞을 때 Antigravity) 기록 순회와 유효한
+  수집 근거에 관한 판정이다. 다른 기기·미동의 기간·Hermes·agy `-p` 실행까지 모든 대화를 수집했다는 뜻은 아니며
+  `coverage.historical`은 계속 unknown이다.
   receipt는 **가장 최근 수집 실행**의 근거다. 과거 보류 영수증은 지우거나 재분류하지 않고 `coverage.historicalWithheld`로
   누적 수를 공개한다. 잘못된 형식·크기 초과 전사 줄의 수이며, 전부 사람의 요청이거나 현재 조회 기간의 누락이라는 뜻은 아니다.
   스킬은 이 값이 있으면 함께 밝히며 `complete:true`를 과거 수집 전체의 보장으로 설명하지 않는다.
@@ -260,3 +261,61 @@ lineage 기기에서 **한 번의 호출이 3,908회 spawn**이었고, `Bun.spaw
   (`extractOwnedClaudeSessionExcerpts`·`sessionTranscriptStream`)은 바꾸지 않았다. 커서가 이미 지난 과거 명령은 소급 수집되지 않는다.
 - 검증: `tests/what-i-said-transcript-collector.test.ts`의 두 회귀(수정 전 둘 다 실패) — 도구 결과만 이어진 두 번째 수집에서
   영수증 `complete:true`, 명령 인자 1건만 `human`으로 저장.
+
+## Antigravity(agy) 프롬프트 (2026-11-06)
+
+사용자 요청(「안티그래비티 없는것도 추가해야겠네」)으로 세 번째 에이전트를 더했다. Hermes는 요청되지 않아 넣지 않았다.
+
+- **출처는 `~/.gemini/antigravity-cli/history.jsonl` 하나다** — TUI에 입력한 줄마다 `{display, timestamp(ms), workspace}`.
+  폴더(`workspace`)가 있어 장기기억 폴더 판정이 Claude/Codex와 같다(정확한 루트 또는 그 하위만, 다른 폴더는
+  `ownershipRejected`). `brain/<uuid>/.system_generated/logs/transcript.jsonl`은 폴더가 없고, 폴더는
+  `conversations/<uuid>.db`의 문서화되지 않은 protobuf에만 있어 **읽지 않는다.** `agy -p` 실행은 history에 남지 않는 것으로
+  보인다 — 그 프롬프트는 담기지 않는다(실기 확인 전 추정). 인자 없는 슬래시 명령(`/^\/[^\s]+$/`)은 담지 않는다.
+- 동의 전 줄은 일반 수집에서 건너뛰고, 명시적 backfill만 담는다. history는 끝에 덧붙는 파일이라 mtime 지름길
+  (`mtime < scannedFrom`이면 건너뜀)을 agy에는 쓰지 않는다 — 켜기 전 mtime의 파일이 켠 뒤 줄을 놓쳤다.
+  `whatISaidCollectionScope`는 agy를 읽을 때만 그 경로를 넣는다(영수증 범위가 실제 읽은 범위와 같아야 한다).
+- **로컬 저장소 schema 8.** 이벤트·전사 커서 CHECK에 `antigravity`를 더했다. Bun SQLite는 defensive 모드라
+  `writable_schema`가 거절돼 **표 재작성**(새 표 → 열 이름으로 복사 → DROP → RENAME → 색인 재생성)으로 옮기고,
+  AUTOINCREMENT `sqlite_sequence` 최고값을 보존한다(지운 행의 seq를 다시 쓰지 않는다). ⚠️ schema 7까지의 옛 앱은
+  v8 저장소를 거절한다 — 새 빌드를 깐 뒤 옛 빌드로 되돌리면 그 기기의 What I said가 열리지 않는다.
+- **클라우드는 사람이 SQL을 적용해야 받는다.** `supabase/migrations/20261106010000_what_i_said_antigravity_agent.sql`
+  (`WHAT_I_SAID_AGENT_SQL` + 목록 RPC 정본)이 표 CHECK와 목록 RPC의 `p_agent` 검사를 넓히고,
+  `portmgr_what_i_said_agents()`(라이브 CHECK를 `pg_get_constraintdef`로 읽음, security invoker, anon 회수)를 만든다.
+  적용 전후를 앱이 이 함수로 안다 — 없음(PGRST202)이면 옛 스키마.
+- 적재 커서는 「클라우드에 있는 최대 local_seq」라서, 거절되는 agy 행을 건너뛰고 뒤 행을 올리면 그 행은 영영 빠진다.
+  그래서 ① agy 수집 자체가 클라우드가 `antigravity`를 받을 때(또는 클라우드 없는 로컬 전용 기기)만 돈다(실패하면 닫힘).
+  ② 그래도 agy 행이 있으면(로컬 전용에서 클라우드로 옮긴 기기 등) 적재는 **첫 agy 행 앞에서 멈춘다**(`heldBack`).
+  이것은 장애가 아니다 — 차단기를 열지 않고, 게이트는 15초마다 재시도하지 않고 새 프롬프트를 기다린다.
+  동기화 항목은 `WHAT_I_SAID_REMOTE_AGENT_UNSUPPORTED`와 「SQL을 적용하면 이어서 올립니다」를 담아 207로 답한다.
+  ③ 옛 클라우드에 Antigravity 필터로 목록을 물으면 RPC가 그 값을 거절하므로, 부르지 않고 빈 페이지로 답한다.
+- 패널: AI 필터에 Antigravity, 칩은 `--info` 토큰, 「모든 AI」. 목록 필터 검증·클라우드 행 정규화
+  (`whatISaidSharedPolicy`)·프롬프트 가이드 클라이언트가 모두 새 값을 받아야 한다 — 하나라도 빠지면 400이거나 행이
+  「읽을 수 없음」으로 조용히 사라진다(이번에 셋 다 빠져 있었다).
+- 검증: `tests/what-i-said-store.test.ts`(v7→v8 재작성·seq 최고값), `tests/what-i-said-transcript-collector.test.ts`
+  (「Antigravity (agy) prompt history」), `tests/what-i-said-antigravity-sql.test.ts`, `tests/what-i-said-remote-throttle*.test.ts`
+  (보류 결과·가짜 PostgREST로 적재 멈춤과 필터).
+
+## 하네스가 끼워 넣은 봉투는 사람의 말이 아니다 (2026-11-10)
+
+- 휴대폰 「기록 › 내가 한 말」에 `<task-notification><task-id>…</task-id><tool-use-id>toolu_…` 본문이 `claude · human`으로 떴다(iPhone QA M1).
+  Claude Code는 백그라운드 작업 알림을 **비-meta `type:user` 문자열 행**으로 쓰는데, 공용 발췌기의 `SKIPPED_USER_PREFIXES`
+  (`src/sessionTranscript.ts`)에 `task-notification`이 없어 수집기가 사람 요청으로 저장했다.
+- 판정은 `isWhatISaidHostEnvelope`(`src/whatISaidHostEnvelope.ts`, 브라우저 안전) 하나다. **메시지 첫머리**의 알려진 태그가 짝이 맞는
+  닫는 태그를 가질 때(task-notification·system-reminder·command 래퍼·local-command 출력·bash 출력·tool_result·hook 출력·Codex
+  subagent_notification 등)와 하네스 고정 문구(「[Request interrupted by user」·「Caveat: The messages below…」·「This session is being
+  continued…」)만 봉투다. 문장 중간에 태그를 **언급한** 사람 글, 닫히지 않은 태그, `/명령 인자`는 그대로 남는다.
+- 두 곳에서 거른다: 수집(`storeUserLine` — 영수증 없이 건너뜀, 도구 결과와 같은 취급)과 읽기(`listRegisteredWhatISaid`의 로컬
+  매처·클라우드 행). **저장된 행은 지우지 않는다** — 읽기에서만 숨기고, 클라우드 커서는 숨긴 행도 지나간다. 외부 피드
+  (`readWhatISaidFeed`, 서명된 계약)와 데스크톱 저장 개수는 바꾸지 않았다.
+- 공용 발췌기(`SKIPPED_USER_PREFIXES`)는 세션 맥락 렌더링도 쓰므로 손대지 않았다.
+- ⚠️ 클라우드 목록은 쪽을 **자른 뒤** 봉투를 숨긴다 — 휴대폰은 한 쪽이 3행이라 맨 위에 작업 알림이 몰리면 빈 쪽에 「이 범위에서 찾은 발언이
+  없습니다」가 떴다(독립 검토 2026-11-10). 휴대폰 `said.list`/`said.read`는 `readMobileWhatISaidPage`(`src/whatISaidMobilePage.ts`)로 짧은 클라우드 쪽을
+  자기 커서에서 모자란 행 수만큼 이어 읽는다(최대 4번, 마지막 읽기의 커서를 돌려준다 — 빠짐·중복 없음, 실패·출처 바뀜은 그 앞에서 멈춘다).
+  로컬 쪽은 훑는 동안 이미 채우므로 그대로다. 데스크톱 패널(50행)·MCP 기록 순회는 바꾸지 않았다.
+- 검증: `tests/what-i-said-host-envelope.test.ts`(판정·수집·로컬 API·클라우드 RPC — 수정 전 3건 실패; 휴대폰 쪽 이어 읽기).
+
+## 기기 간 OPS 작업의 호스트 안내문
+
+- OPS 워커의 첫 요청에는 결과 제출 전용 capability가 들어간다. 안내문 머리말, UUID 요청 ID, 호출 기기 줄, JSON 작업 줄이 차례대로 일치할 때 `isWhatISaidHostEnvelope`로 판정한다. 안내문을 문장 안에서 인용하거나 머리말만 적은 발언은 그대로 수집한다.
+- 같은 판정으로 새 수집에서 안내문을 건너뛰고 로컬·클라우드의 기록 화면에 이미 저장된 해당 안내문을 숨긴다. 로컬 서명 피드와 새 클라우드 투영에는 안내문 본문을 내보내지 않는다.
+- 외부 앱용 `what-i-said-feed` 함수도 같은 판정을 쓰며, 과거 투영에서 UUID나 capability의 숫자 일부가 전화번호로 가려진 안내문도 처리한다. 응답에 행과 커서를 유지하고 본문과 투영 해시를 비운다. 저장된 Supabase 행을 변경하지 않는다.

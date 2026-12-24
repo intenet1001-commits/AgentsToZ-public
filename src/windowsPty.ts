@@ -8,17 +8,22 @@
  */
 
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import {windowsPtyRuntimeDigest} from './windowsPtyRuntimeDigest';
 
 import {
   WINDOWS_PTY_ENTRY,
+  WINDOWS_PTY_RUNTIME_DIR,
   isConinPipePath,
   windowsPtyRuntimeSearchPaths,
   windowsTreeKillArgs,
 } from './windowsPtyRuntime';
 
+declare const __AGENTSTOZ_WINDOWS_PTY_RUNTIME_DIGEST__: string | undefined;
+
 export interface WindowsPtyHandle {
-  write(data: string): number;
+  /** Text, or raw terminal bytes forwarded as they arrived (the effort host passes keystrokes through untouched). */
+  write(data: string | Uint8Array): number;
   resize(cols: number, rows: number): void;
   close(): void;
 }
@@ -32,6 +37,11 @@ export interface WindowsPtyChild {
 
 export interface WindowsPtySpawnOptions {
   cwd: string;
+  /**
+   * The rest of the command line after `args[0]`, used verbatim instead of `args.slice(1)`. cmd.exe's `/S /C "<line>"`
+   * needs its own quoting: node-pty's argv quoting writes `\"`, which cmd.exe does not read as a quote.
+   */
+  commandLine?: string;
   env: Record<string, string | undefined>;
   terminal: {
     cols: number;
@@ -43,7 +53,7 @@ export interface WindowsPtySpawnOptions {
 
 /** The slice of node-pty this adapter uses. */
 interface NodePtyModule {
-  spawn(file: string, args: readonly string[], options: {
+  spawn(file: string, args: readonly string[] | string, options: {
     name: string;
     cols: number;
     rows: number;
@@ -64,7 +74,7 @@ type Loaded = { pty: NodePtyModule; fs: typeof import('node:fs') };
 let loaded: Loaded | null | undefined;
 
 /**
- * Loads node-pty from the first search path that has it.
+ * Packaged builds bind the adjacent runtime to the exact staged files. Source runs use the dependency search paths.
  *
  * The `fs` handed back is the one node-pty's own `require` resolves, because
  * that is the object whose `openSync` has to be observed to learn the conin
@@ -75,11 +85,14 @@ let loaded: Loaded | null | undefined;
 function loadRuntime(): Loaded | null {
   if (loaded !== undefined) return loaded;
   loaded = null;
-  for (const root of windowsPtyRuntimeSearchPaths({
-    execPath: process.execPath,
-    moduleDir: import.meta.dir,
-  })) {
+  const digest = typeof __AGENTSTOZ_WINDOWS_PTY_RUNTIME_DIGEST__ === 'undefined'
+    ? undefined : __AGENTSTOZ_WINDOWS_PTY_RUNTIME_DIGEST__;
+  const roots = digest === undefined
+    ? windowsPtyRuntimeSearchPaths({execPath: process.execPath, moduleDir: import.meta.dir})
+    : [join(dirname(process.execPath), WINDOWS_PTY_RUNTIME_DIR)];
+  for (const root of roots) {
     try {
+      if (digest !== undefined && windowsPtyRuntimeDigest(root) !== digest) return null;
       // `createRequire` needs a file inside the directory, not the directory.
       const require = createRequire(join(root, 'agentstoz-pty-loader.cjs'));
       const pty = require(`./${WINDOWS_PTY_ENTRY.split('\\').join('/')}`) as NodePtyModule;
@@ -135,7 +148,7 @@ export function spawnWindowsPty(
       if (isConinPipePath(path)) coninFd = fd;
       return fd;
     }) as typeof import('node:fs').openSync;
-    child = runtime.pty.spawn(file, rest, {
+    child = runtime.pty.spawn(file, options.commandLine ?? rest, {
       name: 'xterm-256color',
       cols: options.terminal.cols,
       rows: options.terminal.rows,
@@ -147,13 +160,12 @@ export function spawnWindowsPty(
   }
 
   let closed = false;
-  let exitedAlready = false;
   const encoder = new TextEncoder();
   const handle: WindowsPtyHandle = {
-    write(data: string): number {
+    write(data: string | Uint8Array): number {
       if (closed || coninFd === undefined) return 0;
       try {
-        return runtime.fs.writeSync(coninFd, data);
+        return typeof data === 'string' ? runtime.fs.writeSync(coninFd, data) : runtime.fs.writeSync(coninFd, data);
       } catch {
         // The session is gone; the caller learns that from the exit fence, not
         // from a throw in the middle of a keystroke.
@@ -167,11 +179,7 @@ export function spawnWindowsPty(
     close(): void {
       if (closed) return;
       closed = true;
-      // The caller closes the terminal from its exit handler too, and node-pty's
-      // kill queries the console process list on the way out -- on a process
-      // that has already gone that writes "AttachConsole failed" to stderr,
-      // which would land in the sidecar log on every single session close.
-      if (exitedAlready) return;
+      // The patched runtime closes its owned HPCON without querying stale console PIDs.
       // node-pty owns the descriptor it opened; closing it here would make its
       // own teardown write to a freed fd.
       try { child.kill(); } catch { /* already exited */ }
@@ -182,7 +190,7 @@ export function spawnWindowsPty(
   const exited = new Promise<number>(resolve => { settle = resolve; });
   child.onData(chunk => { options.terminal.data(handle, encoder.encode(chunk)); });
   child.onExit(({ exitCode }) => {
-    exitedAlready = true;
+    handle.close();
     options.terminal.exit();
     settle(exitCode);
   });

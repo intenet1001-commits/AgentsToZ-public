@@ -24,6 +24,8 @@ enum PushLabel {
     static let command = base + " remote command"
     static let result = base + " remote command result"
     static let weeklyUsage = base + " push weekly usage"
+    static let liveReport = base + " push live report"
+    static let workroomActivity = base + " push workroom activity"
 }
 
 public enum PushMessageError: Error, Equatable, Sendable {
@@ -242,6 +244,54 @@ public struct ScreenEvent: Sendable, Equatable {
     public var date: Date { PushWire.date(eventAt) }
 }
 
+/// An opaque Workroom receipt. The native notification never carries the project, prompt or result.
+public struct LiveReportPush: Sendable {
+    public let macKey: Data
+    public let recipient: Data
+    public let report: String
+    public let observedAt: UInt64
+    public let issuedAt: UInt64
+    public let nonce: Data
+
+    public var macFingerprint: Data { Data(SHA256.hash(data: macKey)) }
+    public static let maxAge: TimeInterval = 6 * 3600
+
+    public init(macKey: Data, recipient: Data, report: String, observedAt: UInt64, issuedAt: Date, nonce: Data) throws {
+        try self.init(macKey: macKey, recipient: recipient, report: report, observedAt: observedAt, issuedAt: PushWire.milliseconds(issuedAt), nonce: nonce)
+    }
+
+    private init(macKey: Data, recipient: Data, report: String, observedAt: UInt64, issuedAt issued: UInt64, nonce: Data) throws {
+        guard PushWire.key(macKey) != nil, recipient.count == PushWire.id,
+              (8...128).contains(report.utf8.count),
+              report.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }),
+              observedAt > 0, observedAt <= issued, issued - observedAt <= UInt64(Self.maxAge * 1000),
+              nonce.count == PushWire.nonce else { throw PushMessageError.malformed }
+        self.macKey = macKey; self.recipient = recipient; self.report = report
+        self.observedAt = observedAt; self.issuedAt = issued; self.nonce = nonce
+    }
+
+    public func encoded() -> Data {
+        PushWire.encode(label: PushLabel.liveReport, [macKey, recipient, Data(report.utf8), observedAt.bigEndianData, issuedAt.bigEndianData, nonce])
+    }
+
+    public static func decode(_ data: Data) throws -> Self {
+        let fields = try PushWire.fields(data, label: PushLabel.liveReport, count: 6)
+        guard let report = String(data: fields[2], encoding: .utf8), let observed = PushWire.uint64(fields[3]),
+              let issued = PushWire.uint64(fields[4]), issued <= 9_007_199_254_740_991 else { throw PushMessageError.malformed }
+        return try Self(macKey: fields[0], recipient: fields[1], report: report, observedAt: observed, issuedAt: issued, nonce: fields[5])
+    }
+
+    public func signed(by signer: TranscriptSigner) async throws -> SignedPushMessage {
+        try await SignedPushMessage.sign(encoded(), as: macKey, with: signer)
+    }
+
+    public func isAddressed(to device: Data, by mac: PinnedMac, signed: SignedPushMessage, now: Date) -> Bool {
+        let age = now.timeIntervalSince(PushWire.date(observedAt))
+        return device == recipient && mac.publicKey.x963Representation == macKey && (-120...Self.maxAge).contains(age)
+            && signed.message == encoded() && signed.isValid(for: mac.publicKey)
+    }
+}
+
 // MARK: Mac → server: a weekly AI allowance alert
 
 /// Whose weekly allowance an alert is about: the AI CLIs the main AgentsToZ app reads (src/weeklyUsage.ts).
@@ -320,6 +370,10 @@ public struct WeeklyUsageBudget: Sendable {
     private var sent: [Date] = []
 
     public init() {}
+
+    public func remaining(at now: Date) -> Int {
+        Self.limit - sent.filter { $0 <= now && now.timeIntervalSince($0) < Self.window }.count
+    }
 
     public mutating func take(at now: Date) -> Bool {
         sent.removeAll { now.timeIntervalSince($0) >= Self.window || $0 > now }
@@ -416,6 +470,231 @@ public struct WeeklyUsageEvent: Sendable, Equatable {
             }
         }
         return events
+    }
+}
+
+// MARK: Mac → server: a Workroom activity notice
+
+/// What a Workroom notice says (src/workroomNotifyPolicy.ts through src/workroomPushHost.ts). `turnStalled` is a
+/// screen-heuristic turn end: its banner never says the work is done.
+public enum WorkroomActivityKind: UInt8, Sendable, CaseIterable {
+    case needsAnswer = 1, turnFinished = 2, turnStalled = 3, exited = 4
+
+    public init?(name: String) {
+        switch name {
+        case "needs-answer": self = .needsAnswer
+        case "turn-finished": self = .turnFinished
+        case "turn-stalled": self = .turnStalled
+        case "exited": self = .exited
+        default: return nil
+        }
+    }
+
+    public var name: String {
+        switch self {
+        case .needsAnswer: "needs-answer"
+        case .turnFinished: "turn-finished"
+        case .turnStalled: "turn-stalled"
+        case .exited: "exited"
+        }
+    }
+}
+
+/// One Workroom notice the main AgentsToZ app handed over: one small file per (session, turn, kind), written after its key
+/// was stored (src/workroomPushHost.ts). Like a weekly hand-off it carries no authority: every field is bounded here, a
+/// label that is not a display-safe name is dropped (the notice still goes, unlabelled), and `WorkroomActivityBudget` caps
+/// how many go out. No prompt, screen text, path or session ID in the clear: the session is a 16-byte hash.
+public struct WorkroomActivityHandoff: Sendable, Equatable {
+    public static let maxBytes = 512
+    /// Older than this when AgentsToZ Screen reads it: dropped unsent. The relay agrees (`WORKROOM_MAX_AGE_MS`).
+    public static let maxAge: TimeInterval = 2 * 60 * 60
+    public static let sessionBytes = 16
+    public static let maxLabelBytes = 48
+    public static let maxLabelCharacters = 24
+    /// The largest integer JSON and the relay read exactly (2^53 - 1).
+    static let maxSafeInteger: UInt64 = 9_007_199_254_740_991
+
+    public let kind: WorkroomActivityKind
+    public let session: Data
+    public let turn: UInt64
+    public let label: String
+    public let observedAt: UInt64
+
+    public init?(kind: WorkroomActivityKind, session: Data, turn: UInt64, label: String, observedAt: UInt64) {
+        guard session.count == Self.sessionBytes, turn <= Self.maxSafeInteger, observedAt > 0, observedAt <= Self.maxSafeInteger,
+              Self.isLabel(label) else { return nil }
+        self.kind = kind
+        self.session = session
+        self.turn = turn
+        self.label = label
+        self.observedAt = observedAt
+    }
+
+    /// Empty, or a display-safe name of at most 24 characters and 48 UTF-8 bytes.
+    public static func isLabel(_ label: String) -> Bool {
+        label.isEmpty || isDisplaySafeName(label, maxBytes: maxLabelBytes, maxVisible: maxLabelCharacters)
+    }
+
+    /// Exactly `{"version":1,"kind":"needs-answer","session":"<32 hex>","turn":7,"label":"…","observedAt":…}`.
+    public static func decode(_ data: Data) -> WorkroomActivityHandoff? {
+        guard data.count <= maxBytes, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              Set(object.keys) == ["version", "kind", "session", "turn", "label", "observedAt"], integer(object["version"]) == 1,
+              let name = object["kind"] as? String, let kind = WorkroomActivityKind(name: name),
+              let sessionHex = object["session"] as? String, let session = lowercaseHex(sessionHex, count: sessionBytes),
+              let turn = integer(object["turn"]), turn >= 0, let label = object["label"] as? String,
+              let observedAt = integer(object["observedAt"]), observedAt > 0 else { return nil }
+        return WorkroomActivityHandoff(kind: kind, session: session, turn: UInt64(turn), label: isLabel(label) ? label : "",
+                                       observedAt: UInt64(observedAt))
+    }
+
+    private static func integer(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let double = number.doubleValue
+        guard double.rounded() == double, abs(double) < 9e15 else { return nil }
+        return Int(double)
+    }
+
+    static func lowercaseHex(_ text: String, count: Int) -> Data? {
+        let bytes = Array(text.utf8)
+        guard bytes.count == count * 2, bytes.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        var out = Data(capacity: count)
+        var index = 0
+        while index < bytes.count {
+            out.append(UInt8(String(decoding: bytes[index..<index + 2], as: UTF8.self), radix: 16)!)
+            index += 2
+        }
+        return out
+    }
+
+    public func isFresh(at now: Date) -> Bool {
+        let age = now.timeIntervalSince(PushWire.date(observedAt))
+        return age <= Self.maxAge && age >= -RemoteStopClock.skew
+    }
+}
+
+/// AgentsToZ Screen's own cap on Workroom notices: the relay's `workroom` budget (30 an hour per Mac), apart from the weekly
+/// alerts' 12, so a busy afternoon of turns never starves them.
+public struct WorkroomActivityBudget: Sendable {
+    public static let limit = 30
+    public static let window: TimeInterval = 60 * 60
+    private var sent: [Date] = []
+
+    public init() {}
+
+    public func remaining(at now: Date) -> Int {
+        Self.limit - sent.filter { $0 <= now && now.timeIntervalSince($0) < Self.window }.count
+    }
+
+    public mutating func take(at now: Date) -> Bool {
+        sent.removeAll { now.timeIntervalSince($0) >= Self.window || $0 > now }
+        guard sent.count < Self.limit else { return false }
+        sent.append(now)
+        return true
+    }
+}
+
+/// What this Mac tells its registered devices about a Workroom session: the Mac's name, the short project label, the kind
+/// and which session (hashed) and turn, so the phone can open that session. Signed with the Mac identity key; its own label
+/// and layout, so it never passes as a screen event (kinds 1–4), a weekly alert or a live report, nor they as it.
+public struct WorkroomActivityEvent: Sendable, Equatable {
+    // Length prefixes cover the label and ten fields, including the full set of device IDs.
+    private static let maximumNotificationMessageBytes = 11 * MemoryLayout<UInt32>.size
+        + PushLabel.workroomActivity.utf8.count + PushWire.key + RegistrationRecord.maxTextBytes
+        + 1 + WorkroomActivityHandoff.sessionBytes + 3 * MemoryLayout<UInt64>.size
+        + WorkroomActivityHandoff.maxLabelBytes + PushWire.maxDevices * PushWire.id + PushWire.nonce
+
+    public let macKey: Data
+    public let macName: String
+    public let kind: WorkroomActivityKind
+    public let session: Data
+    public let turn: UInt64
+    public let label: String
+    public let observedAt: UInt64
+    public let recipients: [Data]
+    public let issuedAt: UInt64
+    public let nonce: Data
+
+    public init(macKey: P256.Signing.PublicKey, macName: String, handoff: WorkroomActivityHandoff, recipients: [Data],
+                issuedAt: Date = Date(), nonce: Data? = nil) throws {
+        try self.init(macKey: macKey.x963Representation, macName: macName, kind: handoff.kind, session: handoff.session,
+                      turn: handoff.turn, label: handoff.label, observedAt: handoff.observedAt, recipients: recipients,
+                      issuedAt: PushWire.milliseconds(issuedAt), nonce: try PushWire.freshNonce(nonce))
+    }
+
+    init(macKey: Data, macName: String, kind: WorkroomActivityKind, session: Data, turn: UInt64, label: String, observedAt: UInt64,
+         recipients: [Data], issuedAt: UInt64, nonce: Data) throws {
+        guard PushWire.key(macKey) != nil, isDisplaySafeName(macName, maxBytes: RegistrationRecord.maxTextBytes),
+              session.count == WorkroomActivityHandoff.sessionBytes, turn <= WorkroomActivityHandoff.maxSafeInteger,
+              WorkroomActivityHandoff.isLabel(label), observedAt <= WorkroomActivityHandoff.maxSafeInteger,
+              issuedAt <= WorkroomActivityHandoff.maxSafeInteger, !recipients.isEmpty,
+              PushWire.ids(from: PushWire.ids(recipients)) != nil, nonce.count == PushWire.nonce else { throw PushMessageError.malformed }
+        self.macKey = macKey
+        self.macName = macName
+        self.kind = kind
+        self.session = session
+        self.turn = turn
+        self.label = label
+        self.observedAt = observedAt
+        self.recipients = recipients
+        self.issuedAt = issuedAt
+        self.nonce = nonce
+    }
+
+    public var macFingerprint: Data { sha256(macKey) }
+
+    public func encoded() -> Data {
+        PushWire.encode(label: PushLabel.workroomActivity, [macKey, Data(macName.utf8), Data([kind.rawValue]), session,
+                                                            turn.bigEndianData, Data(label.utf8), observedAt.bigEndianData,
+                                                            PushWire.ids(recipients), issuedAt.bigEndianData, nonce])
+    }
+
+    public static func decode(_ data: Data) throws -> WorkroomActivityEvent {
+        let f = try PushWire.fields(data, label: PushLabel.workroomActivity, count: 10)
+        guard f[2].count == 1, let kind = WorkroomActivityKind(rawValue: f[2][f[2].startIndex]),
+              let macName = String(data: f[1], encoding: .utf8), let turn = PushWire.uint64(f[4]),
+              let label = String(data: f[5], encoding: .utf8), let observedAt = PushWire.uint64(f[6]),
+              let recipients = PushWire.ids(from: f[7]), let issuedAt = PushWire.uint64(f[8]) else { throw PushMessageError.malformed }
+        return try WorkroomActivityEvent(macKey: f[0], macName: macName, kind: kind, session: f[3], turn: turn, label: label,
+                                         observedAt: observedAt, recipients: recipients, issuedAt: issuedAt, nonce: f[9])
+    }
+
+    public func signed(by signer: TranscriptSigner) async throws -> SignedPushMessage {
+        try await SignedPushMessage.sign(encoded(), as: macKey, with: signer)
+    }
+
+    /// Reads the bounded APNs fields. The caller then checks the pinned Mac and recipient with `open`.
+    public static func notificationMessage(message: String, signature: String) -> SignedPushMessage? {
+        guard message.utf8.count <= 4 * ((maximumNotificationMessageBytes + 2) / 3),
+              signature.utf8.count == 4 * ((PushWire.signature + 2) / 3),
+              let bytes = Data(base64Encoded: message), bytes.count <= maximumNotificationMessageBytes,
+              let sig = Data(base64Encoded: signature), sig.count == PushWire.signature else { return nil }
+        return SignedPushMessage(message: bytes, signature: sig)
+    }
+
+    /// The notices to send now: fresh hand-offs, while the budget lasts, each addressed to this Mac's registered devices in
+    /// use (at most 16). Nothing when there is nobody to tell.
+    public static func plan(_ handoffs: [WorkroomActivityHandoff], macKey: P256.Signing.PublicKey, macName: String, recipients: [Data],
+                            budget: inout WorkroomActivityBudget, at now: Date) -> [WorkroomActivityEvent] {
+        let recipients = Array(recipients.prefix(PushWire.maxDevices))
+        guard !recipients.isEmpty else { return [] }
+        var events: [WorkroomActivityEvent] = []
+        for handoff in handoffs where handoff.isFresh(at: now) {
+            guard budget.take(at: now) else { break }
+            if let event = try? WorkroomActivityEvent(macKey: macKey, macName: macName, handoff: handoff, recipients: recipients, issuedAt: now) {
+                events.append(event)
+            }
+        }
+        return events
+    }
+
+    /// Phone side: the notice a tap carried, only when the Mac this device pinned signed it, it names this device, and it is
+    /// not older than a hand-off may be. What the app then opens (that Mac's session with this hash) follows only this.
+    public static func open(_ signed: SignedPushMessage, mac: PinnedMac, device: Data, now: Date) -> WorkroomActivityEvent? {
+        guard let event = try? decode(signed.message), event.macKey == mac.publicKey.x963Representation,
+              event.recipients.contains(device), signed.isValid(for: mac.publicKey) else { return nil }
+        let age = now.timeIntervalSince(PushWire.date(event.observedAt))
+        guard age <= WorkroomActivityHandoff.maxAge + 6 * 60 * 60, age >= -RemoteStopClock.skew else { return nil }
+        return event
     }
 }
 
@@ -741,4 +1020,27 @@ public enum RemoteStopDecision {
             return (.turnOff, .applied)
         }
     }
+}
+
+/// The phone's one pending Workroom tap. Nothing maps a screen-push Mac (its fingerprint) to a saved workspace yet, so the app
+/// never opens a Workroom for a tap: it says which Mac the notice came from, once. The slot hands a tap out exactly once and
+/// forgets it after `maxAge`, so a tap can never linger and act on a later page load, another workspace or another Mac.
+public struct WorkroomTapSlot<Tap: Sendable & Equatable>: Sendable {
+    public static var maxAge: TimeInterval { 10 * 60 }
+    private var pending: Tap?
+    private var receivedAt = Date.distantPast
+
+    public init() {}
+
+    public mutating func put(_ tap: Tap, at now: Date) { pending = tap; receivedAt = now }
+
+    /// The tap, once; nil when there is none, or it is older than `maxAge` (or that far in the future: a clock jump).
+    public mutating func take(at now: Date) -> Tap? {
+        guard let held = pending else { return nil }
+        pending = nil
+        return abs(now.timeIntervalSince(receivedAt)) <= Self.maxAge ? held : nil
+    }
+
+    /// Whether a tap is waiting (it may still turn out expired on `take`).
+    public var isEmpty: Bool { pending == nil }
 }

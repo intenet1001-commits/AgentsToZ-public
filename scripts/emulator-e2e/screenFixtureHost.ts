@@ -38,6 +38,7 @@ import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import {createConnection, createServer, type Server} from 'node:net';
 import {tmpdir, userInfo} from 'node:os';
 import {basename, dirname, join, relative, resolve} from 'node:path';
+import {mentionsProductionSupabase} from './environment';
 
 export const REPO_ROOT = resolve(import.meta.dir, '..', '..');
 const PACKAGE_DIR = join(REPO_ROOT, 'native', 'screen-control');
@@ -51,12 +52,12 @@ export type LaneStatus = 'pass' | 'fail' | 'blocked' | 'skipped';
 
 /** The ScreenHost files the fixture must never compile (journey J2-SCREEN-SIM). */
 export const EXCLUDED_HOST_SOURCES = ['Capture.swift', 'InputInjector.swift', 'ScreenService.swift', 'LocalInputMonitor.swift',
-  'DesktopController.swift'] as const;
+  'DesktopController.swift', 'ScreenLock.swift'] as const;
 /** Undefined symbols the fixture binaries must not import: the gate the design names. */
 export const NM_GATE_REQUIRED = ['CGEventPost', 'CGEventTapPostEvent', 'CGWarpMouseCursorPosition', 'SCStream', 'SCShareableContent'] as const;
 /** Also absent: other capture, injection, TCC, window, keychain-item and clipboard entry points. */
 export const NM_GATE_EXTENDED = ['SCContentFilter', 'CGDisplayStream', 'CGDisplayCreateImage', 'CGWindowListCreateImage',
-  'CGPreflightScreenCaptureAccess', 'CGRequestScreenCaptureAccess', 'CGEventTapCreate', 'CGEventCreate', 'CGMainDisplayID',
+  'CGPreflightScreenCaptureAccess', 'CGRequestScreenCaptureAccess', 'CGEventTapCreate', 'CGEventCreate', 'CGMainDisplayID', 'CGSessionCopyCurrentDictionary',
   'AXIsProcessTrusted', 'AXUIElement', 'IOHIDRequestAccess', 'IOHIDCheckAccess', 'IOHIDPostEvent', 'SecItemAdd',
   'SecItemUpdate', 'SecItemDelete', 'SecKeychain', 'NSWindow', 'NSApplication', 'NSWorkspace', 'NSPasteboard',
   'TISSelectInputSource'] as const;
@@ -81,6 +82,7 @@ export const SCREEN_FIXTURE_LABEL = {
     'VideoEncoder (VideoToolbox H.264)', 'InputReceiver decoding, rate gate and held-input release', 'RegistrationInvite text and parser'],
   substitutes: ['ScreenCaptureBackend -> synthetic NV12 test card with a frame counter (FixtureCaptureBackend.swift)',
     'input injection -> InputReceiver inject/release/compound write input-events.jsonl, nothing is posted',
+    'Mac lock state -> synthetic unlocked session',
     'Mac identity -> in-memory software P-256 key (no Secure Enclave)', 'App Attest -> not exercised',
     'invite registration listener -> connection counter only, reachable from the deviceLegacy invitation alone',
     'selfcheck phone -> macOS stand-in on Core ScreenViewer'],
@@ -96,8 +98,6 @@ export const DENIED_MACH_SERVICES = ['com.apple.tccd', 'com.apple.tccd.system', 
 export const DENIED_IOKIT_CLASSES = ['IOHIDParamUserClient', 'IOHIDLibUserClient'] as const;
 /** The installed sidecar, the real AgentsToZ Screen and Appium: never in a fixture's outbound allowlist. */
 export const DENIED_PORTS = [3001, 52741, 4723] as const;
-/** The operational Supabase project: no fixture environment value may name it. */
-const PRODUCTION_SUPABASE_REFS = ['yfbivsatsorbidfutkvb'] as const;
 
 // MARK: - Paths
 
@@ -220,7 +220,7 @@ export function fixtureEnvironmentProblems(env: Record<string, string>, scratchR
   }
   for (const [key, value] of Object.entries(env)) {
     if (!FIXTURE_ENV_KEYS.includes(key)) problems.push(`${key} is not on the fixture allowlist`);
-    if (PRODUCTION_SUPABASE_REFS.some(ref => value.includes(ref))) problems.push(`${key} mentions the production Supabase project`);
+    if (mentionsProductionSupabase(value)) problems.push(`${key} mentions the production Supabase project`);
   }
   for (const key of ['HOME', 'TMPDIR']) if (!env[key]) problems.push(`no ${key}`);
   for (const key of SCRATCH_PATH_KEYS) {
@@ -619,8 +619,10 @@ export async function buildScreenFixture(options: {outDir: string; evidenceDir?:
     if (result.code !== 0) throw new Error(`swiftc (${label}) failed${result.timedOut ? ' (timed out)' : ''}:\n${result.stderr.slice(-4000)}`);
   };
   const coreLibrary = join(outDir, 'libScreenControlCore.a');
+  // Keep the invite protocol but leave QR image rendering out of the headless fixture.
+  const coreSources = swiftFiles(CORE_DIR).filter(path => basename(path) !== 'CommunityPhoneInviteQRCode.swift');
   await compile('core', ['-parse-as-library', '-module-name', 'ScreenControlCore', '-emit-module', '-emit-module-path',
-    join(outDir, 'ScreenControlCore.swiftmodule'), '-emit-library', '-static', '-o', coreLibrary, ...swiftFiles(CORE_DIR)]);
+    join(outDir, 'ScreenControlCore.swiftmodule'), '-emit-library', '-static', '-o', coreLibrary, ...coreSources]);
   const hostSources = hostSourceList();
   const listCheck = checkHostSourceList(hostSources);
   if (!listCheck.passed) throw new Error(`host compile list breaks the design: ${JSON.stringify(listCheck)}`);

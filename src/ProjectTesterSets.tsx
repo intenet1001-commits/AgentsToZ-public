@@ -5,27 +5,65 @@ import {testerSetsCache,type TesterSetsSnapshot} from './testerSetsCache';
 import {testerRequest} from './testerAgentClient';
 import {desktopSweepCompletionIsConsistent} from './testerClickSweepScope';
 import './ProjectTesterSets.css';
+import {DetailFold,readDetailFoldOpen} from './DetailFold';
 
-export function ProjectTesterSets({portId,workspaceTargetId,compact=false,onOpen}:{portId:string;workspaceTargetId?:string;compact?:boolean;onOpen?:()=>void}){
-  const ref=useRef<HTMLDivElement>(null);const [visible,setVisible]=useState(false),[reloadKey,setReloadKey]=useState(0),[snapshot,setSnapshot]=useState<TesterSetsSnapshot>({loading:true});
+export function ProjectTesterSets({portId,workspaceTargetId,compact=false,onOpen,reveal,onRevealed}:{
+  portId:string;workspaceTargetId?:string;compact?:boolean;onOpen?:()=>void;
+  reveal?:{id:string};onRevealed?:(request:{id:string})=>void;
+}){
+  const ref=useRef<HTMLElement|null>(null);const [visible,setVisible]=useState(false),[reloadKey,setReloadKey]=useState(0),[snapshot,setSnapshot]=useState<TesterSetsSnapshot>({loading:true});
+  const [foldOpen,setFoldOpen]=useState(()=>!compact&&readDetailFoldOpen('tester-sets'));
   useEffect(()=>{
-    const element=ref.current;if(!element)return;let intersects=false;
+    const element=ref.current;
+    if(compact||!(element instanceof HTMLDetailsElement))return;
+    const update=()=>setFoldOpen(element.open);
+    update();element.addEventListener('toggle',update);
+    return ()=>element.removeEventListener('toggle',update);
+  },[compact]);
+  useEffect(()=>{
+    if(compact||reveal?.id!==portId)return;
+    const summary=ref.current?.querySelector<HTMLElement>(':scope > summary');
+    if(!summary)return;
+    const frame=requestAnimationFrame(()=>{
+      summary.focus({preventScroll:true});
+      summary.scrollIntoView({block:'start',behavior:'instant'});
+      onRevealed?.(reveal);
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[compact,portId,reveal,onRevealed]);
+  useEffect(()=>{
+    // A compact summary only has a box when there is something to review.
+    const element=compact?ref.current?.parentElement:ref.current;if(!element)return;let intersects=false;
     const update=()=>setVisible(intersects&&document.visibilityState!=='hidden');
     const observer=new IntersectionObserver(entries=>{intersects=entries.some(e=>e.isIntersecting);update();},{rootMargin:'60px'});
     observer.observe(element);document.addEventListener('visibilitychange',update);
     return ()=>{observer.disconnect();document.removeEventListener('visibilitychange',update);};
-  },[]);
+  },[compact]);
   useEffect(()=>{setSnapshot({loading:true});if(!visible)return;return testerSetsCache.watch({portId,...(workspaceTargetId?{workspaceTargetId}:{})},setSnapshot);},[portId,workspaceTargetId,visible,reloadKey]);
   const target:TesterTarget={portId,...(workspaceTargetId?{workspaceTargetId}:{})};const data=snapshot.data;
   const refresh=()=>{testerSetsCache.refresh(target);setReloadKey(v=>v+1);};
   const label=(state:string,count:number,unit:string)=>state==='none'?'구성 전':state==='invalid'?'설정 확인':`${count}${unit}`;
-  if(compact)return <div ref={ref} className="tester-sets-compact" data-testid="project-tester-sets-summary" onClick={e=>e.stopPropagation()}>
-    <button type="button" onClick={onOpen??refresh} title="일반 테스트·프로젝트 페르소나 구성 보기">
-      {data?`일반 ${label(data.general.state,data.general.count,'개')} · 페르소나 ${label(data.personas.state,data.personas.count,'역할')}${data.personas.candidates?` · 후보 ${data.personas.candidates}`:''}${data.clickSweep?.state==='configured'?` · 전수 클릭 ${data.clickSweep.surfaces.length}대상`:''}`:snapshot.error?'테스트 구성 확인 필요':'일반 · 페르소나 구성 확인 중…'}
-    </button>
-  </div>;
-  return <div ref={ref} className="tester-sets" data-testid="project-tester-sets" onClick={e=>e.stopPropagation()}>
-    <div className="tester-sets-heading"><strong>이 프로젝트의 테스트 세트</strong><button type="button" disabled={snapshot.loading} onClick={refresh}>구성 새로고침</button></div>
+  if(compact){
+    const notices=data?[
+      data.general.state==='invalid'||data.personas.state==='invalid'||data.clickSweep?.state==='invalid'?'테스트 설정 확인':'',
+      data.general.unconfigured?`실행 설정 필요 ${data.general.unconfigured}개`:'',
+      data.personas.needsChecks?`검사 구현 필요 ${data.personas.needsChecks}개`:'',
+      data.personas.candidates?`검토 후보 ${data.personas.candidates}개`:'',
+    ].filter(Boolean).join(' · '):'';
+    return <div ref={el=>{ref.current=el;}} className="tester-sets-compact" data-testid="project-tester-sets-summary">
+      {notices&&<button type="button" onClick={e=>{e.stopPropagation();(onOpen??refresh)();}} title={`테스트 세트 보기 · ${notices}`}>
+        {notices}
+      </button>}
+    </div>;
+  }
+  // Folded by default (2026-11-06): the counts and anything that needs action stay readable in the summary line.
+  const attention=snapshot.error?'구성 확인 필요':data?[
+    data.general.unconfigured?`실행 설정 필요 ${data.general.unconfigured}개`:'',
+    data.personas.needsChecks?`검사 구현 필요 ${data.personas.needsChecks}개`:'',
+    data.general.problem||data.personas.problem?'설정 확인 필요':'',
+  ].filter(Boolean).join(' · '):'';
+  const summary=data?`일반 ${label(data.general.state,data.general.count,'개 검사')} · 페르소나 ${label(data.personas.state,data.personas.count,'개 역할')}${data.clickSweep?.state==='configured'?` · 전수 클릭 ${data.clickSweep.surfaces.length}대상`:''}`:snapshot.error?'':'확인 중…';
+  return <DetailFold id="tester-sets" className="tester-sets" testId="project-tester-sets" title="테스트 세트" summary={summary} attention={attention} rootRef={el=>{ref.current=el;}} onClick={e=>e.stopPropagation()}>
     {snapshot.error&&<p role="alert">{snapshot.error}</p>}
     {!data&&!snapshot.error&&<p role="status">일반 테스트와 페르소나 구성을 확인하고 있습니다.</p>}
     {data&&<>
@@ -34,14 +72,132 @@ export function ProjectTesterSets({portId,workspaceTargetId,compact=false,onOpen
         <div data-testid="tester-persona-set"><strong>페르소나 세트</strong><b>{label(data.personas.state,data.personas.count,'개 역할')}</b><span>공통 관점 {data.personas.templates.length}종 · {data.personas.commonVersion?`v${data.personas.commonVersion}`:'연결 전'}</span><span>프로젝트 역할 {data.personas.count}개 · 검토 후보 {data.personas.candidates}개</span>{!!data.personas.needsChecks&&<span className="tester-sets-gap">검사 구현 필요 {data.personas.needsChecks}개</span>}{!!data.personas.commonModified&&<span>공통 관점 수정 {data.personas.commonModified}개</span>}</div>
         <ClickSweepCard set={data.clickSweep} portId={portId} workspaceTargetId={workspaceTargetId}/>
       </div>
+      {data.freshSetValidation&&<FreshSetCard key={`${portId}:${workspaceTargetId??''}`} set={data.freshSetValidation}
+        target={target} visible={visible&&foldOpen} reading={snapshot.loading} readError={!!snapshot.error}/>}
       {(data.general.problem||data.personas.problem)&&<p role="alert">{data.general.problem??data.personas.problem}</p>}
       <p className="tester-sets-policy">{data.instructionVersion>=2&&data.agents.every(a=>a.instructionsProvided)?'개발 변경 검증 시 두 세트를 사용하는 프로젝트 지침 제공됨':'에이전트 공통 지침 연결·업데이트 필요'} · {data.agents.map(a=>`${a.label} ${a.instructionsProvided?'지침 있음':'지침 필요'}`).join(' · ')}</p>
       <details data-testid="tester-sets-details"><summary>일반 검사·역할·시나리오 구성 보기</summary><TesterSetComposition data={data}/></details>
-      {onOpen&&<button type="button" onClick={onOpen}>검사 실행·페르소나 관리 열기</button>}
     </>}
-  </div>;
+    <div className="tester-sets-actions">
+      {data&&onOpen&&<button type="button" onClick={onOpen}>검사 실행·페르소나 관리 열기</button>}
+      <button type="button" disabled={snapshot.loading} onClick={refresh}>구성 새로고침</button>
+    </div>
+  </DetailFold>;
 }
 const sweepTime=(at:string)=>{const d=new Date(at);return Number.isNaN(d.getTime())?'':d.toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});};
+type FreshSet=NonNullable<TesterSets['freshSetValidation']>;
+const FRESH_SET_REFRESH_MS=4000;
+const FRESH_SET_OBSERVATION_MS=30000;
+const freshSetReasons:Record<string,string>={
+  'insufficient-fresh-sets':'아직 쓰지 않은 평가 세트가 부족합니다. 새 평가 세트를 준비하세요.',
+  'budget-exhausted':'설정한 시간·비용·시도 한도 중 하나에 도달했습니다.',
+  'quality-threshold':'평가 점수가 프로젝트의 통과 기준에 미달했습니다.',
+  'critical-errors':'허용 기준을 넘는 중대한 오류가 발견됐습니다.',
+  'no-input-false-activations':'입력이 없는데 기능이 동작해 검사에 실패했습니다.',
+  'regression-failed':'기존 기능을 확인하는 회귀 테스트에서 실패했습니다.',
+  'regression-blocked':'회귀 테스트를 완료할 수 없었습니다. 실행 환경을 확인하세요.',
+  'broker-unavailable':'평가 도구에 연결할 수 없습니다. 도구 설정을 확인하세요.',
+  'broker-receipt-required':'이전 요청의 결과를 확인해야 합니다. 같은 평가를 다시 보내지 않습니다.',
+  'broker-platform-unavailable':'이 기기에서는 평가 도구를 실행할 수 없습니다.',
+  'interrupted':'검증이 완료되기 전에 중단됐습니다.',
+  'candidate-pin-changed':'후보 버전이 바뀌었습니다. 검증할 버전을 확인하세요.',
+  'campaign-policy-changed':'검증 구성이 바뀌었습니다. 설정을 확인한 뒤 시작하세요.',
+};
+function FreshSetCard({set,target,visible,reading,readError}:{set:FreshSet;target:TesterTarget;visible:boolean;reading:boolean;readError:boolean}){
+  const {portId,workspaceTargetId}=target,job=set.job,last=set.last;
+  const running=job?.state==='running',canceling=job?.state==='canceling',active=running||canceling;
+  const observing=!job&&last?.state==='running';
+  const [busy,setBusy]=useState<'start'|'cancel'|null>(null),[error,setError]=useState(''),[waitingForRecord,setWaitingForRecord]=useState(false);
+  const submitting=useRef(false),observeUntil=useRef(0),card=useRef<HTMLElement>(null);
+  const [cardVisible,setCardVisible]=useState(false);
+  const mayRead=visible&&(active||observing);
+  const previouslyVisible=useRef(false);
+  useEffect(()=>{
+    const reopened=visible&&!previouslyVisible.current;
+    previouslyVisible.current=visible;
+    // Opening the fold should refresh a pending result even if its card is below the viewport.
+    if(reopened&&!reading&&(active||observing))testerSetsCache.refresh({portId,...(workspaceTargetId?{workspaceTargetId}:{})});
+  },[visible,reading,active,observing,portId,workspaceTargetId]);
+  useEffect(()=>{
+    if(!mayRead||!card.current){setCardVisible(false);return;}
+    const observer=new IntersectionObserver(entries=>setCardVisible(entries.some(entry=>entry.isIntersecting)));
+    observer.observe(card.current);
+    return ()=>observer.disconnect();
+  },[mayRead]);
+  // A persisted running record can outlive its process. Look for an update for a bounded time while the fold is open.
+  useEffect(()=>{
+    observeUntil.current=mayRead&&cardVisible&&observing?Date.now()+FRESH_SET_OBSERVATION_MS:0;
+  },[mayRead,cardVisible,observing,set.campaignId]);
+  useEffect(()=>{
+    if(!mayRead||!cardVisible||reading||readError||(!active&&Date.now()>=observeUntil.current))return;
+    const timer=setTimeout(()=>testerSetsCache.refresh({portId,...(workspaceTargetId?{workspaceTargetId}:{})}),FRESH_SET_REFRESH_MS);
+    return ()=>clearTimeout(timer);
+  },[mayRead,cardVisible,reading,readError,active,portId,workspaceTargetId,set]);
+  useEffect(()=>{
+    if(waitingForRecord&&!reading&&!readError)setWaitingForRecord(false);
+  },[waitingForRecord,reading,readError]);
+  const fromProject=!workspaceTargetId||workspaceTargetId===portId;
+  const complete=last?.state==='passed'||last?.state==='failed'||last?.reason==='budget-exhausted';
+  const canStart=fromProject&&set.state==='configured'&&!!set.revision&&!complete;
+  const act=async(action:'start'|'cancel')=>{
+    if(submitting.current||waitingForRecord||!fromProject)return;
+    if(action==='start'&&(!canStart||active||reading||readError))return;
+    if(action==='cancel'&&(!running||!job?.id))return;
+    submitting.current=true;setBusy(action);setError('');
+    try{
+      const result=await testerRequest(action==='start'?{...target,operation:'fresh-set-start',revision:set.revision}:{...target,operation:'fresh-set-cancel',jobId:job?.id});
+      if(!result.sets?.freshSetValidation?.job)throw new Error('검증 실행 상태를 확인하지 못했습니다.');
+    }catch(e){
+      if(e instanceof Error&&'serverRejected' in e)setError(e.message);
+      else {setWaitingForRecord(true);setError('요청의 응답을 받지 못했습니다. 실행 기록을 확인합니다.');}
+    }finally{
+      testerSetsCache.refresh(target);
+      setBusy(null);submitting.current=false;
+    }
+  };
+  // A process can exit before it replaces its last running checkpoint. Prefer the host's terminal job state then.
+  const settled=last&&last.state!=='running'?last.state:undefined;
+  const state=active?job?.state:settled??job?.state??last?.state;
+  const status={running:running?'실행 중':'실행 기록 확인 중',canceling:'중단 중',passed:'고정 후보 검증 통과',failed:last?.state==='failed'?'고정 후보 검증 실패':'실행 실패',blocked:'검증 중지',interrupted:'실행 중단','recovery-required':'이전 실행 확인 필요',unavailable:'실행할 수 없음'};
+  const isIssue=state==='blocked'||state==='failed'||state==='interrupted'||state==='recovery-required'||state==='unavailable';
+  const required=set.requiredPasses??last?.requiredPasses;
+  const streak=last?.streak??0;
+  const reason=last?.reason?freshSetReasons[last.reason]:undefined;
+  const resultTime=!active&&last?.finishedAt?sweepTime(last.finishedAt):'';
+  const stateDetail=active?job?.message:observing?'최근 실행 기록이 아직 완료되지 않았습니다.':reason??job?.message;
+  return <section ref={card} className="tester-fresh-set" data-testid="tester-fresh-set" aria-label="N차 새 세트 검증">
+    <header><strong>N차 새 세트 검증</strong><span role="status" className="tester-fresh-set-state" data-state={state??set.state}>
+      {set.state==='none'?'구성 필요':set.state==='invalid'?'설정 확인':state?status[state]:'실행 준비됨'}
+    </span></header>
+    <p>매번 처음 보는 평가 세트로 연속 통과를 확인합니다. 마지막에는 별도로 보관한 평가 세트로 한 번 더 검사합니다.</p>
+    {last&&<p>검증에 사용한 후보 지문 <code>{last.candidateSha256.slice(0,12)}</code></p>}
+    {set.state==='configured'&&required!==undefined&&<div className="tester-fresh-set-progress">
+      <div><strong>연속 통과 {streak}/{required}회</strong>{last&&<span>사용한 평가 세트 {last.attempts}개</span>}</div>
+      <progress max={required} value={streak} aria-label="연속 통과 진행률" data-passed={state==='passed'}/>
+    </div>}
+    {(stateDetail||resultTime)&&<p role="status" className={isIssue?'tester-fresh-set-status':''}>
+      {stateDetail}{resultTime&&`${stateDetail?' · ':''}완료 ${resultTime}`}
+    </p>}
+    {last?.state==='failed'&&!active&&<p>후보를 수정하고 새 버전을 설정한 뒤 다시 검증하세요.</p>}
+    {set.problem&&<p role="alert" className="tester-fresh-set-status">{set.problem}</p>}
+    {!!error&&<p role="alert" className="tester-fresh-set-status">{error}</p>}
+    {(canStart||fromProject&&active&&job?.id)&&<div className="tester-fresh-set-actions">
+      {canStart&&<button type="button" className="tester-fresh-set-start"
+        disabled={!!busy||waitingForRecord||active||reading||readError} data-testid="tester-fresh-set-start" onClick={()=>void act('start')}>
+        {busy==='start'?'시작하는 중…':active?'검증 진행 중…':waitingForRecord?'실행 기록 확인 중…':state==='recovery-required'?'이전 실행 확인하고 계속':'새 세트 검증 시작'}
+      </button>}
+      {active&&job?.id&&<button type="button" disabled={!!busy||waitingForRecord||canceling} data-testid="tester-fresh-set-cancel" onClick={()=>void act('cancel')}>
+        {busy==='cancel'||canceling?'중단 중…':'이번 검증 중단'}
+      </button>}
+    </div>}
+    {set.state==='configured'&&!fromProject&&<p>기본 프로젝트에서 검증을 시작할 수 있습니다.</p>}
+    <details><summary>설정 방법</summary>
+      <ol><li>프로젝트의 <code>.agentstoz/fresh-set.json</code>에 검증 기준을 설정하세요.</li>
+        <li>검증할 버전, 회귀 테스트, 새 평가 세트와 최종 평가 세트, 시간·비용·시도 한도를 지정하세요.</li>
+        <li>아래의 <strong>구성 새로고침</strong>을 누른 뒤 새 세트 검증을 시작하세요.</li></ol>
+    </details>
+  </section>;
+}
 /** Web and desktop harnesses keep independent results. A missing web port says nothing about desktop eligibility. */
 function ClickSweepCard({set,portId,workspaceTargetId}:{set?:TesterClickSweepSet;portId:string;workspaceTargetId?:string}){
   const [busy,setBusy]=useState(false),[error,setError]=useState('');

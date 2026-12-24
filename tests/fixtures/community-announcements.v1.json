@@ -1,0 +1,91 @@
+{
+  "contractVersion": 1,
+  "about": "Community announcement answers every surface (Mac rooms window and banner, phone, Windows) must accept or refuse the same way. Owned by src/communityAnnouncementContract.ts; checked by tests/community-announcement-contract.test.ts.",
+  "rules": [
+    "One recipient per other joined device (OPS endpoint first), offline and Windows devices included; fixed when stored.",
+    "Only a person's confirmation on that device records a receipt; confirming again returns the first confirmedAt.",
+    "A reconnecting device reads what it has not confirmed, oldest first, for 30 days and at most 10 at a time.",
+    "A send whose answer was lost is resent with the same requestId and text; the first receipt comes back."
+  ],
+  "requests": {
+    "announcement-list": {"inboxOnly": true},
+    "announcement-confirm": {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100},
+    "announcement-send": {"requestId": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a", "text": "한도 소진 후 자동 리셋을 진행합니다."}
+  },
+  "accept": {
+    "list-outside": {
+      "operation": "announcement-list",
+      "answer": {"inside": false, "pending": [], "sent": []}
+    },
+    "list-inbox-after-reconnect": {
+      "operation": "announcement-list",
+      "answer": {
+        "inside": true,
+        "pending": [
+          {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100, "text": "한도 소진 후 자동 리셋을 진행합니다.", "from": "1호", "createdAt": "2026-11-15T00:30:00.000Z"},
+          {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 104, "text": "리셋이 끝났습니다.\n개선 작업을 이어갑니다.", "from": "1호", "createdAt": "2026-11-15T02:10:00.000Z"}
+        ],
+        "sent": []
+      }
+    },
+    "list-sender-with-receipts": {
+      "operation": "announcement-list",
+      "answer": {
+        "inside": true,
+        "pending": [],
+        "sent": [
+          {"seq": 100, "text": "한도 소진 후 자동 리셋을 진행합니다.", "createdAt": "2026-11-15T00:30:00.000Z", "recipients": [
+            {"participantId": "a1a1a1a1-b2b2-4c3c-8d4d-e5e5e5e5e5e5", "name": "2호", "confirmedAt": null},
+            {"participantId": "b2b2b2b2-c3c3-4d4d-9e5e-f6f6f6f6f6f6", "name": "3호", "confirmedAt": "2026-11-15T00:31:12.345Z"}
+          ]}
+        ]
+      }
+    },
+    "list-with-unknown-extra-key": {
+      "operation": "announcement-list",
+      "answer": {"inside": true, "pending": [], "sent": [], "cursor": "ignored by older readers"}
+    },
+    "confirm-first-or-again": {
+      "operation": "announcement-confirm",
+      "notice": {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100},
+      "answer": {"confirmed": true, "roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100, "confirmedAt": "2026-11-15T00:31:12.345Z"}
+    },
+    "send-receipt": {
+      "operation": "announcement-send",
+      "answer": {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100, "recipientCount": 2}
+    }
+  },
+  "refuse": {
+    "list-without-inside": {"operation": "announcement-list", "answer": {"pending": [], "sent": []}},
+    "list-outside-but-holding-rows": {"operation": "announcement-list", "answer": {"inside": false, "pending": [
+      {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100, "text": "x", "from": "1호", "createdAt": "2026-11-15T00:30:00.000Z"}
+    ], "sent": []}},
+    "pending-seq-zero": {"operation": "announcement-list", "answer": {"inside": true, "pending": [
+      {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 0, "text": "x", "from": "1호", "createdAt": "2026-11-15T00:30:00.000Z"}
+    ], "sent": []}},
+    "pending-empty-text": {"operation": "announcement-list", "answer": {"inside": true, "pending": [
+      {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100, "text": "", "from": "1호", "createdAt": "2026-11-15T00:30:00.000Z"}
+    ], "sent": []}},
+    "pending-bad-room": {"operation": "announcement-list", "answer": {"inside": true, "pending": [
+      {"roomId": "room-1", "seq": 100, "text": "x", "from": "1호", "createdAt": "2026-11-15T00:30:00.000Z"}
+    ], "sent": []}},
+    "recipient-confirmed-not-a-time": {"operation": "announcement-list", "answer": {"inside": true, "pending": [], "sent": [
+      {"seq": 100, "text": "x", "createdAt": "2026-11-15T00:30:00.000Z", "recipients": [
+        {"participantId": "a1a1a1a1-b2b2-4c3c-8d4d-e5e5e5e5e5e5", "name": "2호", "confirmedAt": "yes"}
+      ]}
+    ]}},
+    "confirm-for-another-announcement": {"operation": "announcement-confirm",
+      "notice": {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100},
+      "answer": {"confirmed": true, "roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 101, "confirmedAt": "2026-11-15T00:31:12.345Z"}},
+    "confirm-not-confirmed": {"operation": "announcement-confirm",
+      "notice": {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100},
+      "answer": {"confirmed": false, "roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 100, "confirmedAt": "2026-11-15T00:31:12.345Z"}},
+    "send-without-seq": {"operation": "announcement-send", "answer": {"roomId": "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "recipientCount": 2}}
+  },
+  "refusalCodes": [
+    "AGENT_DIALOGUE_ANNOUNCEMENT_NO_RECIPIENTS",
+    "AGENT_DIALOGUE_ANNOUNCEMENT_COMMUNITY_ONLY",
+    "AGENT_DIALOGUE_ANNOUNCEMENT_UNAVAILABLE",
+    "AGENT_DIALOGUE_COMMUNITY_OUTSIDE"
+  ]
+}

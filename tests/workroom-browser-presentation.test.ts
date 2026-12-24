@@ -4,15 +4,16 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {
   BROWSER_BLOCKED_HINT_MS,BROWSER_MESSAGE_PRIORITY,browserAbsoluteTime,browserActivityRows,browserControlView,
-  browserRecoveryCard,browserRelativeTime,receiptSentenceKey,targetName,type BrowserControlInput,
+  browserRecentChips,browserRecoveryCard,browserRelativeTime,browserWaitDetails,browserWaitOpen,receiptSentenceKey,targetName,type BrowserControlInput,
 } from '../src/workroomBrowserPresentation';
 import {workroomBrowserUiCopy} from '../src/workroomBrowserUiCopy';
 import {BROWSER_ERROR_CODES} from '../src/workroomBrowserErrorCodes';
 import type {BrowserActivity,BrowserOwner,BrowserReceipt,BrowserRecoverySummary,BrowserWorkspace} from '../src/workroomBrowserProtocol';
 import {APP_LANGUAGES,type Lang} from '../src/i18n';
 import {browserControlCloseAction,WorkroomBrowserControlMessages,WorkroomBrowserFrameControl,type WorkroomBrowserControlSignals,type WorkroomBrowserControlState} from '../src/WorkroomBrowserFrameControl';
-import {EmptyState,PageErrorCard,PagePlaceholder,UnavailableState} from '../src/WorkroomBrowserFrameStates';
-import {BROWSER_LOAD_ERROR_CODES,workroomBrowserPageErrorCopy} from '../src/workroomBrowserErrorCopy';
+import {BlankTabCard,EmptyState,PageErrorCard,PagePlaceholder,UnavailableState} from '../src/WorkroomBrowserFrameStates';
+import {workroomBrowserCopy} from '../src/workroomBrowserCopy';
+import {BROWSER_LOAD_ERROR_CODES,workroomBrowserErrorCopy,workroomBrowserPageErrorCopy} from '../src/workroomBrowserErrorCopy';
 import {WorkroomBrowserRecoveries} from '../src/WorkroomBrowserRecoveries';
 import type {WorkroomBrowserPageState} from '../src/OwnedWorkroomBrowser';
 
@@ -78,8 +79,10 @@ test('the state line and the one verb follow the owner, for both sources', () =>
   });
   expect(browserControlView(base({owner: 'taking'}))).toMatchObject({
     tone: 'ai', labelKey: 'taking', message: {kind: 'transition', textKey: 'taking'},
-    primary: {action: 'take', disabled: true, disabledReasonKey: 'disabledBusy'},
+    primary: {action: 'take', disabled: true},
   });
+  // Q7: while the take itself runs, its button gives no 「이전 동작을 마치는 중」 reason — the line says what is happening.
+  expect(browserControlView(base({owner: 'taking'})).primary?.disabledReasonKey).toBeUndefined();
   // Disconnected is source-specific, and the built-in browser never mentions Chrome.
   expect(browserControlView(base({owner: 'disconnected'}))).toMatchObject({
     tone: 'danger', labelKey: 'disconnectedOwned', message: {kind: 'disconnected', textKey: 'disconnectedOwned', role: 'alert'},
@@ -104,7 +107,9 @@ test('messages replace the state line in the spec order', () => {
   };
   // Everything at once: the danger error wins, then transition, then disconnected, then popup, waiting, notice, blocked.
   const order: Array<[Partial<BrowserControlInput>, (typeof BROWSER_MESSAGE_PRIORITY)[number]]> = [
-    [all, 'error'],
+    // r5: an error seen after the wait began still wins; one seen before it is stale and ranks below the wait.
+    [{...all, errorAt: NOW + 1}, 'error'],
+    [all, 'transition'],
     [{...all, errorCode: null}, 'transition'],
     [{...all, errorCode: null, owner: 'human', connection: 'disconnected'}, 'disconnected'],
     [{...all, errorCode: null, owner: 'human'}, 'popup'],
@@ -136,12 +141,19 @@ test('the popup, the waiting AI and a failed grant each change what a person sho
     secondary: {action: 'close-popup', labelKey: 'closePopup'},
   });
   expect(browserControlView(base({popup: {open: true}})).message.textKey).toBe('popupOpenGeneric');
-  // C3: the AI asks for a person. 「직접 하기」 for login/captcha/confirm/file, 「직접 열기」 for open-page.
-  for (const [reason, key] of [['login', 'login'], ['captcha', 'captcha'], ['confirm', 'confirm'], ['file', 'file']] as const) {
+  // C3: the AI asks for a person. 「직접 하기」 for login/captcha/file (nothing is asked — the person does it), 「직접 답하기」 for
+  // a confirm wait (r5 fix: only where there is a question), 「직접 열기」 for open-page.
+  for (const [reason, key] of [['login', 'login'], ['captcha', 'captcha'], ['file', 'file']] as const) {
     expect(browserControlView(base({owner: 'agent', waiting: {reason, at: NOW}}))).toMatchObject({
-      tone: 'warn', message: {kind: 'waiting', group: 'waiting', textKey: key}, primary: {action: 'take', labelKey: 'takeOver'},
+      tone: 'warn', message: {kind: 'waiting', group: 'waiting', textKey: key}, primary: {action: 'take', group: 'owner', labelKey: 'takeOver', tone: 'warn'},
     });
+    // A page dialog open during such a wait is a question: the verb answers it.
+    expect(browserControlView(base({owner: 'agent', waiting: {reason, at: NOW}, dialog: true})).primary)
+      .toMatchObject({action: 'take', group: 'waiting', labelKey: 'answerAction'});
   }
+  expect(browserControlView(base({owner: 'agent', waiting: {reason: 'confirm', at: NOW}}))).toMatchObject({
+    tone: 'warn', message: {kind: 'waiting', group: 'waiting', textKey: 'confirm'}, primary: {action: 'take', group: 'waiting', labelKey: 'answerAction'},
+  });
   expect(browserControlView(base({owner: 'agent', waiting: {reason: 'open-page', at: NOW, url: 'https://example.com/'}}))).toMatchObject({
     message: {group: 'waiting', textKey: 'openPage'}, primary: {action: 'take', group: 'waiting', labelKey: 'openPageAction'},
   });
@@ -220,8 +232,56 @@ test('a recovery card is titled by what the person saw, never by the source enum
   expect(browserRecoveryCard({id: 'r2', profileName: '내 Chrome', source: 'chrome', pageUrl: 'https://a.example.com/x', updatedAt: NOW, unknown: 0}, {now: NOW, lang: 'ko'}))
     .toMatchObject({title: 'a.example.com', monogram: 'A', sourceKey: 'sourceChrome', unknown: 0});
   expect(browserRecoveryCard({id: 'r3', profileName: '내 Chrome', source: 'chrome', pageUrl: 'not a url', updatedAt: NOW, unknown: -3}, {now: NOW, lang: 'ko'}))
-    .toMatchObject({title: '내 Chrome', host: '', unknown: 0});
+    .toMatchObject({title: '내 Chrome', host: '', unknown: 0, named: false});
+  expect(card.named).toBe(true);
+  expect(browserRecoveryCard({id: 'r2', profileName: '내 Chrome', source: 'chrome', pageUrl: 'https://a.example.com/x', updatedAt: NOW, unknown: 0}, {now: NOW, lang: 'ko'}).named).toBe(true);
   expect(resolve('activity', 'untrustedNote')).toContain('그대로 믿지 마세요');
+});
+
+test('start-card chips name a page (title, then host); a task known only by its profile name stays in 「최근 작업」 only (Q3)', () => {
+  const records = [
+    {id: 'chromium-1', sessionId: 's', profileId: 'p', profileName: 'Chromium', source: 'owned' as const, pageId: null, updatedAt: NOW - 1_000, unknown: 0},
+    {id: 'titled', sessionId: 's', profileId: 'p', profileName: 'Chromium', source: 'owned' as const, pageId: null, updatedAt: NOW - 2_000, unknown: 0, pageTitle: '주문 목록'},
+    {id: 'chromium-2', sessionId: 's', profileId: 'p', profileName: 'Chromium', source: 'owned' as const, pageId: null, updatedAt: NOW - 3_000, unknown: 0, pageTitle: '  '},
+    {id: 'hosted', sessionId: 's', profileId: 'p', profileName: 'Chromium', source: 'chrome' as const, pageId: null, updatedAt: NOW - 4_000, unknown: 0, pageUrl: 'https://shop.example.com/a'},
+    {id: 'third', sessionId: 's', profileId: 'p', profileName: 'Work', source: 'owned' as const, pageId: null, updatedAt: NOW - 5_000, unknown: 0, pageTitle: '세 번째'},
+    {id: 'fourth', sessionId: 's', profileId: 'p', profileName: 'Work', source: 'owned' as const, pageId: null, updatedAt: NOW - 6_000, unknown: 0, pageTitle: '네 번째'},
+  ];
+  const chips = browserRecentChips(records, 3, {now: NOW, lang: 'ko'});
+  expect(chips.map(chip => chip.record.id)).toEqual(['titled', 'hosted', 'third']);
+  expect(chips.map(chip => chip.card.title)).toEqual(['주문 목록', 'shop.example.com', '세 번째']);
+  expect(chips.every(chip => chip.card.title !== 'Chromium')).toBe(true);
+  // Records as the store keeps them today (no title, no address): no chip at all, and nothing is thrown away.
+  expect(browserRecentChips(records.filter(r => r.id.startsWith('chromium')), 3, {now: NOW, lang: 'ko'})).toEqual([]);
+  expect(browserRecentChips(records, 0)).toEqual([]);
+  expect(records).toHaveLength(6);
+});
+
+test('the start card dates a chip on its second line and draws no links or recent chips while the page opens (Q3)', () => {
+  const states = readFileSync(new URL('src/WorkroomBrowserFrameStates.tsx', projectRoot), 'utf8');
+  // The date is a <time> on its own line inside the chip, not only the button's tooltip.
+  expect(states).toContain('className="wb-empty-chip-text"');
+  expect(states).toMatch(/<time className="wb-empty-chip-meta" dateTime=/);
+  const css = readFileSync(new URL('src/WorkroomBrowserFrameControl.css', projectRoot), 'utf8');
+  expect(css).toMatch(/\.wb-empty-chip-text\{[^}]*flex-direction:column/);
+  const request = () => Promise.reject(new Error('not called'));
+  for (const lang of LANGS) {
+    const m = workroomBrowserCopy(lang), ui = workroomBrowserUiCopy(lang);
+    const props = {lang, sessionId: 's', targetId: 't', request, source: 'owned' as const, recovery: null, onChooseRecovery: noop, onChooseSource: noop, pageOpen: true};
+    // Opened but not connected and not loading (a failed connect): the other source stays one press away.
+    expect(renderToStaticMarkup(createElement(EmptyState, props))).toContain('data-testid="workroom-browser-open-my-chrome"');
+    // Loading with no saved task: nothing under the loading page. Saved tasks stay listed (choosing one ends the request
+    // that is opening — tests/workroom-browser-owned-requests.mjs scenario 3); none exist in this static render.
+    expect(renderToStaticMarkup(createElement(EmptyState, {...props, loading: true}))).toBe('');
+    const chosen = renderToStaticMarkup(createElement(EmptyState, {...props, loading: true,
+      recovery: {id: 'r', sessionId: 's', profileId: 'p', profileName: 'Saved', source: 'owned', pageId: null, updatedAt: NOW, unknown: 0}}));
+    expect(chosen).toContain('data-testid="workroom-browser-recovery-chosen"');
+    expect(chosen).not.toContain('workroom-browser-open-my-chrome');
+    expect(chosen).not.toContain('workroom-browser-source-owned');
+    expect(chosen).not.toContain('workroom-browser-recoveries');
+    expect(readable(chosen)).not.toContain(m.openMyChrome);
+    expect(readable(chosen)).toContain(ui.recoveries.reopensTip);
+  }
 });
 
 // ── K2: what the rendered control surface prints ──────────────────────────────────────────────────────────────────
@@ -294,6 +354,19 @@ test('an open close-all confirmation follows current ownership, connection, busy
     expect(/<button[^>]*data-testid="workroom-browser-close-all-cancel"[^>]*>/.exec(html)![0]).not.toContain('disabled=');
   }
 });
+test('⌘T always answers: in place of the state line, or as the detail beside an error, popup or request', () => {
+  const said = '탭을 추가할 수 없습니다';
+  for (const scenario of SCENARIOS) {
+    const html = renderControl('ko', workspace('human', 'owned', null, scenario.ws), {...scenario, page: {...(scenario.page ?? page()), tabNotice: said}});
+    const line = /<div class="wb-control-line"[^>]*>/.exec(html)![0];
+    const inLine = ['owner', 'transition', 'disconnected', 'notice', 'blocked'].includes(scenario.name);
+    expect(line.includes('data-tab-notice=""')).toBe(inLine);
+    // r4 added the step's data-testid after data-tab-notice; the detail must still be the tab notice itself.
+    if(inLine)expect(html).toContain(`<strong class="wb-control-label">${said}</strong>`);
+    else expect(html).toMatch(new RegExp(`<span class="wb-control-detail" data-tab-notice=""(?: data-testid="workroom-browser-step")?>${said}</span>`));
+  }
+  expect(renderControl('ko', workspace('human', 'owned', null), {name: 'error', signals: {errorCode: 'take-control-first'}})).not.toContain('data-tab-notice');
+});
 test('close-all click rechecks the current lock before invoking its destructive callback', () => {
   let calls = 0;
   const state: WorkroomBrowserControlState = {source: 'owned', workspace: workspace('human', 'owned', null), busy: false, page: page()};
@@ -365,8 +438,11 @@ test('the control renders no enum, id, grant, epoch or raw error over the full o
       const drawer = /<section[^>]*data-testid="workroom-browser-activity"[^>]*>/.exec(markup)![0];
       expect(drawer).not.toContain('hidden');
       const row = /<li[^>]*data-receipt-state="unknown"[^>]*>[\s\S]*?<\/li>/.exec(markup)![0];
-      if (ws.owner === 'agent' && ws.connection === 'connected') expect(row.indexOf('workroom-browser-check')).toBeLessThan(row.indexOf('workroom-browser-settle'));
-      expect(row).toContain('workroom-browser-settle');
+      // r5: one clear button at a time — 「직접 확인하기」 while the AI holds the page, 「확인했어요」 once a person does.
+      if (['agent', 'observing', 'taking'].includes(ws.owner) && ws.connection === 'connected') {
+        expect(row).toContain('workroom-browser-check');expect(row).not.toContain('workroom-browser-settle');
+      } else expect(row).toContain('workroom-browser-settle');
+      expect(row.match(/<button/g)?.length).toBe(1);
     }
     expect(/<details[^>]*data-testid="workroom-browser-observation-details"[^>]*\sopen/.test(markup)).toBe(false);
     // An alert is the error line itself, with its code for tests and logs.
@@ -383,10 +459,10 @@ test('an unknown row names the element and asks to look before settling, in the 
     .find(row => row.id === 'req-u1')!.actions.map(action => [action.action, action.disabled, action.disabledReasonKey ?? '']);
   // The receipt joins the drawer even before the host lists it as activity, newest first.
   expect(browserActivityRows(ACTIVITY, {now: NOW, lang: 'ko', owner: 'agent', receipt: unknown}).map(row => row.id)).toEqual(['req-u1', REQUEST_IDS[0]!, REQUEST_IDS[3]!]);
-  // While the AI holds the page: look first; 「확인했어요」 waits (the host settles only for a person) and says why.
-  expect(actionsOf('agent')).toEqual([['take', false, ''], ['settle', true, 'blockedClick']]);
-  expect(actionsOf('observing')).toEqual([['take', false, ''], ['settle', true, 'blockedClick']]);
-  expect(actionsOf('taking')).toEqual([['take', true, 'disabledBusy'], ['settle', true, 'blockedClick']]);
+  // While the AI holds the page: one button, look first (r5 — the disabled 「확인했어요」 beside it read as a second choice).
+  expect(actionsOf('agent')).toEqual([['take', false, '']]);
+  expect(actionsOf('observing')).toEqual([['take', false, '']]);
+  expect(actionsOf('taking')).toEqual([['take', true, 'disabledBusy']]);
   // A person already holds it: only 「확인했어요」, as the primary verb.
   expect(actionsOf('human')).toEqual([['settle', false, '']]);
   expect(actionsOf('disconnected')).toEqual([['settle', false, '']]);
@@ -400,8 +476,8 @@ test('an unknown row names the element and asks to look before settling, in the 
   const row = /<li[^>]*data-receipt-state="unknown"[^>]*>[\s\S]*?<\/li>/.exec(markup)![0];
   expect(readable(row)).toContain('「주문하기」');
   expect(readable(row)).toContain(ko.activity.checkMyself);
-  expect(row.indexOf(ko.activity.checkMyself)).toBeLessThan(row.indexOf(ko.activity.checkedIt));
-  expect(row).toMatch(/data-testid="workroom-browser-settle"[^>]*disabled/);
+  expect(readable(row)).not.toContain(ko.activity.checkedIt);
+  expect(row).not.toContain('workroom-browser-settle');
   // The toggle names the count, and the observation is behind its own closed disclosure.
   expect(markup).toContain(`aria-label="${ko.activity.toggle.replace('{n}', '3')}"`);
   expect(markup).toContain('data-testid="workroom-browser-observation"');
@@ -453,17 +529,50 @@ test('state cards explain the next step in every app language and errors never p
       source: 'owned', recovery: null, onChooseRecovery: noop, onChooseSource: noop, suggestions: [{label: 'Project preview', url: 'http://localhost:9000/'}], onSuggestion: noop}));
     expect(readable(empty)).toContain(ui.empty.title);
     expect(empty).toContain('data-testid="workroom-browser-suggestion"');
-    expect(empty).toContain('aria-pressed="true"');
+    // 2026-12-01: the first view no longer leads with a 「이 작업용 브라우저 | 내 Chrome」 switch; the other source is a link.
+    const m = workroomBrowserCopy(lang);
+    expect(empty).not.toContain('workroom-browser-source-owned');
+    expect(empty).not.toContain('workroom-browser-source-chrome');
+    expect(empty).toContain('data-testid="workroom-browser-open-my-chrome"');
+    expect(readable(empty)).toContain(m.openMyChrome);
+    expect(readable(empty)).toContain(m.openSuggestion.replace('{label}', 'Project preview'));
+    expect(readable(empty)).toContain(ui.empty.body);
+    // Nothing listed below: the body does not ask to pick from below.
+    const bare = renderToStaticMarkup(createElement(EmptyState, {lang, sessionId: 's', targetId: 't', request: () => Promise.reject(new Error('not called')),
+      source: 'owned', recovery: null, onChooseRecovery: noop, onChooseSource: noop}));
+    expect(readable(bare)).not.toContain(ui.empty.body);
+    expect(readable(bare)).toContain(m.emptyBodyTyped);
+    if (lang === 'ko') expect(readable(bare)).not.toContain('아래에서 고르세요');
+    const blank = renderToStaticMarkup(createElement(BlankTabCard, {lang}));
+    expect(readable(blank)).toContain(m.emptyBodyTyped);
+    const chrome = renderToStaticMarkup(createElement(EmptyState, {lang, sessionId: 's', targetId: 't', request: () => Promise.reject(new Error('not called')),
+      source: 'chrome', recovery: null, onChooseRecovery: noop, onChooseSource: noop}));
+    expect(chrome).toContain('data-testid="workroom-browser-source-owned"');
+    expect(readable(chrome)).toContain(m.backToOwned);
     const chromeOnly = renderToStaticMarkup(createElement(EmptyState, {lang, sessionId: 's', targetId: 't', request: () => Promise.reject(new Error('not called')),
       source: 'chrome', recovery: null, onChooseRecovery: noop, onChooseSource: noop, ownedAvailable: false}));
     expect(chromeOnly).not.toContain('workroom-browser-source-owned');
-    expect(chromeOnly).toContain('data-testid="workroom-browser-source-chrome"');
+    expect(chromeOnly).not.toContain('workroom-browser-open-my-chrome');
     for (const code of BROWSER_LOAD_ERROR_CODES) {
       const error = renderToStaticMarkup(createElement(PageErrorCard, {lang, host: 'preview.example.com', code, onRetry: noop, onEditAddress: noop}));
       expect(readable(error)).toContain(errors.retry);
       expect(readable(error)).toContain(errors.editAddress);
       expect(error).toContain(`role="alert" data-error-code="${code}"`);
       expect(readable(error)).not.toContain(code);
+      // An internet host never gets the dev-server line; this Mac's server does (unless offline, which is the network).
+      expect(readable(error)).not.toContain(errors.tryServer);
+      const generic = workroomBrowserErrorCopy(lang)[code].replaceAll('{host}', 'preview.example.com');
+      if (code === 'load-refused' || code === 'load-timeout') {
+        expect(readable(error)).not.toContain(generic);
+        expect(readable(error)).toContain(errors.remoteCauses[code].replaceAll('{host}', 'preview.example.com'));
+      }
+      const local = renderToStaticMarkup(createElement(PageErrorCard, {lang, host: 'localhost:5173', code, onRetry: noop, onEditAddress: noop}));
+      // A renderer that ended is not a server either (2026-11-07): it gets its own list, here and on the internet.
+      if (code === 'load-renderer-gone') {
+        expect(readable(local)).not.toContain(errors.tryServer);
+        for (const item of errors.rendererTryList) { expect(readable(local)).toContain(item); expect(readable(error)).toContain(item); }
+      } else if (code === 'load-offline') expect(readable(local)).not.toContain(errors.tryServer);
+      else expect(readable(local)).toContain(errors.tryServer);
     }
     const raw = 'Error: private-native-diagnostic grant_123 epoch=4242';
     const notice = renderToStaticMarkup(createElement(WorkroomBrowserControlMessages, {lang, error: raw, notice: ''}));
@@ -527,4 +636,141 @@ test('the control stylesheet uses tokens only, honours reduced motion and gives 
   // Only colour, opacity, outline and transform animate: nothing the native page's frame follows.
   for (const match of css.matchAll(/transition:([^;}]+)/g)) for (const part of match[1]!.split(','))
     expect(['background-color', 'border-color', 'color', 'opacity', 'transform', 'box-shadow', 'none']).toContain(part.trim().split(/\s+/)[0]!);
+});
+
+// ── r5: waits and handoff, the person's side ──────────────────────────────────────────────────────────────────────
+test('r5: a wait shows the AI note and the page dialog text, with one clear verb 「직접 답하기」', () => {
+  const ko = workroomBrowserUiCopy('ko');
+  for (const lang of LANGS) {
+    const ui = workroomBrowserUiCopy(lang);
+    for (const key of ['answerAction', 'aiNote', 'dialogConfirm', 'dialogPrompt', 'dialogLeave'] as const) expect(ui.waiting[key].length).toBeGreaterThan(0);
+    expect(ui.viewSwitch.waitingBadge.length).toBeGreaterThan(0);expect(ui.handoff.defaultLine.length).toBeGreaterThan(0);
+    // r5 fix: keys nothing reads are gone, and the browser badge never reads like the memory pill 「기억: 확인 필요」.
+    expect(Object.hasOwn(ui.handoff, 'expiredCleared')).toBe(false);expect(Object.hasOwn(ui.waiting, 'pageText')).toBe(false);
+  }
+  expect(ko.waiting.answerAction).toBe('직접 답하기');
+  expect(ko.viewSwitch.waitingBadge).toBe('브라우저 대기');expect(ko.viewSwitch.waitingBadge).not.toContain('확인 필요');
+  // request-human: the note is the AI's own words; a page dialog: the page's real question, the dialog wait's cut copy dropped.
+  expect(browserWaitDetails({reason: 'login', note: '  회사 SSO로\n로그인해 주세요 ', at: NOW})).toEqual({note: '회사 SSO로 로그인해 주세요', page: null});
+  const long = '정말 이 주문을 취소할까요? '.repeat(12).trim();
+  expect(browserWaitDetails({reason: 'confirm', note: long.slice(0, 120), at: NOW}, {type: 'confirm', message: long}))
+    .toEqual({note: '', page: {key: 'dialogConfirm', text: long}});
+  expect(browserWaitDetails({reason: 'confirm', at: NOW}, {type: 'prompt', message: '쿠폰 번호'})!.page).toEqual({key: 'dialogPrompt', text: '쿠폰 번호'});
+  expect(browserWaitDetails({reason: 'confirm', at: NOW}, {type: 'beforeunload', message: ''})!.page).toEqual({key: 'dialogLeave', text: ''});
+  // r5 fix: an empty dialog message is no copy of anything — a request-human note open beside it is kept.
+  expect(browserWaitDetails({reason: 'login', note: '회사 SSO로 로그인해 주세요', at: NOW}, {type: 'beforeunload', message: ''}))
+    .toEqual({note: '회사 SSO로 로그인해 주세요', page: {key: 'dialogLeave', text: ''}});
+  expect(browserWaitDetails({reason: 'confirm', note: '확인 필요', at: NOW}, {type: 'confirm', message: '   '}))
+    .toEqual({note: '확인 필요', page: {key: 'dialogConfirm', text: ''}});
+  // An alert is the AI's to accept, and the gate's note is the target its sentence already names: nothing extra.
+  expect(browserWaitDetails({reason: 'confirm', at: NOW}, {type: 'alert', message: '저장됨'})).toBeNull();
+  expect(browserWaitDetails({reason: 'confirm', note: '결제하기', at: NOW, approve: {requestId: 'r1', kind: 'pay'} as never})).toBeNull();
+  expect(browserWaitDetails(null)).toBeNull();
+  // The bar: a confirm wait's verb is 「직접 답하기」 (take); the gate keeps 「허용」 primary with 「직접 하기」 beside it —
+  // the gate asks nothing, the second verb takes the page to do it yourself.
+  const confirmView = browserControlView(base({owner: 'agent', waiting: {reason: 'confirm', at: NOW}}));
+  expect(confirmView.primary).toMatchObject({action: 'take', group: 'waiting', labelKey: 'answerAction', primary: true, tone: 'warn'});
+  expect(confirmView.secondary).toBeNull();
+  const gate = browserControlView(base({owner: 'agent', waiting: {reason: 'confirm', note: '결제하기', at: NOW, approve: {requestId: 'r1', kind: 'pay'} as never}}));
+  expect(gate.primary).toMatchObject({action: 'approve', labelKey: 'approveAction'});
+  expect(gate.secondary).toMatchObject({action: 'take', group: 'owner', labelKey: 'takeOver', primary: false});
+  const gateOnDialog = browserControlView(base({owner: 'agent', dialog: true, waiting: {reason: 'confirm', note: '결제하기', at: NOW, approve: {requestId: 'r1', kind: 'pay'} as never}}));
+  expect(gateOnDialog.secondary).toMatchObject({labelKey: 'takeOver'});
+  // Rendered login wait: 「직접 하기」, never 「직접 답하기」.
+  const loginHtml = renderControl('ko', workspace('agent', 'owned', null, {waiting: {reason: 'login', note: '회사 SSO', at: NOW - 1_000}}), {name: 'waiting'});
+  expect(loginHtml).toContain(ko.owner.takeOver);expect(loginHtml).not.toContain(ko.waiting.answerAction);
+  // Rendered: the page's question and the AI note in quotes, marked untrusted, and exactly one 「직접 답하기」.
+  const ws = workspace('agent', 'owned', null, {waiting: {reason: 'confirm', note: '취소 확인이 필요합니다', at: NOW - 1_000}, dialog: {type: 'confirm', message: '정말 취소할까요?', at: NOW - 1_000, untrusted: true}});
+  const html = renderControl('ko', ws, {name: 'waiting'});
+  const wait = /<section[^>]*data-testid="workroom-browser-wait"[\s\S]*?<\/section>/.exec(html)![0];
+  expect(wait).toContain('data-testid="workroom-browser-wait-page"');expect(wait).toContain('data-dialog="confirm"');
+  expect(readable(wait)).toContain(ko.waiting.dialogConfirm);expect(readable(wait)).toContain('정말 취소할까요?');expect(readable(wait)).toContain(ko.activity.untrustedNote);
+  expect(readable(wait)).toContain(ko.waiting.aiNote);expect(readable(wait)).toContain('취소 확인이 필요합니다');
+  expect(html.split(ko.waiting.answerAction).length - 1).toBe(1);
+  // No wait, no section.
+  expect(renderControl('ko', workspace('agent', 'owned', null), {name: 'owner'})).not.toContain('workroom-browser-wait"');
+});
+
+test('r5: an error older than the wait ranks below it; a newer one, a failed connect or a lost connection stays first', () => {
+  const waiting = {reason: 'login' as const, at: NOW};
+  expect(browserControlView(base({owner: 'agent', waiting, errorCode: 'take-control-first'})).message.kind).toBe('waiting');
+  expect(browserControlView(base({owner: 'agent', waiting, errorCode: 'take-control-first', errorAt: NOW - 5_000})).message.kind).toBe('waiting');
+  expect(browserControlView(base({owner: 'agent', waiting, errorCode: 'take-control-first', errorAt: NOW + 1})).message.kind).toBe('error');
+  expect(browserControlView(base({owner: 'agent', waiting, errorCode: 'target-lost', connectFailed: true})).message.kind).toBe('error');
+  expect(browserControlView(base({owner: 'agent', waiting: {...waiting, approve: {requestId: 'r', kind: 'pay'} as never}, errorCode: 'take-control-first'})).primary?.action).toBe('approve');
+  // Without a wait the error is shown as before.
+  expect(browserControlView(base({owner: 'agent', errorCode: 'take-control-first'})).message.kind).toBe('error');
+});
+
+test('r5: the waiting badge follows the host wait exactly', () => {
+  expect(browserWaitOpen(null)).toBe(false);
+  expect(browserWaitOpen({connection: 'connected'})).toBe(false);
+  expect(browserWaitOpen({connection: 'connected', waiting: {reason: 'captcha', at: NOW}})).toBe(true);
+  expect(browserWaitOpen({connection: 'disconnected', waiting: {reason: 'captcha', at: NOW}})).toBe(false);
+});
+
+test('r5: an empty drawer is not left open, and the plug icon leaves a disconnected bar or one that has the menu', () => {
+  // The drawer of an unknown receipt opens; once the activity and observation are gone it renders hidden (no toggle to close it).
+  const unknown: BrowserReceipt = {id: 'req-u9', state: 'unknown', action: 'click', target: {role: 'button', name: '주문하기'}, at: NOW - 1_000};
+  const open = renderControl('ko', workspace('agent', 'owned', unknown), {name: 'owner'});
+  expect(/<section[^>]*data-testid="workroom-browser-activity"[^>]*>/.exec(open)![0]).not.toContain('hidden');
+  // Nothing to show (no rows, no observation) but a page: the section is rendered (not skipped) and hidden, with no toggle.
+  // This static render only covers the first paint; open-then-emptied over time is asserted by the layout harness's r5 block
+  // (tests/workroom-browser-layout.mjs), since this repo's unit tests have no DOM to re-render in.
+  const empty = renderControl('ko', workspace('human', 'owned', null, {activity: [], observation: null}), {name: 'owner'});
+  const drawer = /<section[^>]*data-testid="workroom-browser-activity"[^>]*>/.exec(empty);
+  expect(drawer).not.toBeNull();
+  expect(drawer![0]).toContain('hidden');
+  expect(empty).not.toContain('workroom-browser-activity-toggle');
+  // Detach: on a connected chrome bar, gone when disconnected, and gone when the caller has the 「⋯」 menu.
+  expect(renderControl('ko', workspace('human', 'chrome', null), {name: 'owner'})).toContain('data-testid="workroom-browser-detach"');
+  expect(renderControl('ko', workspace('human', 'chrome', null, {connection: 'disconnected'}), {name: 'disconnected'})).not.toContain('data-testid="workroom-browser-detach"');
+  const withMenu = renderToStaticMarkup(createElement(WorkroomBrowserFrameControl, {lang: 'ko', now: NOW, actions: ACTIONS, hideDetach: true,
+    state: {source: 'owned', workspace: workspace('human', 'owned', null), busy: false, page: page()}}));
+  expect(withMenu).not.toContain('data-testid="workroom-browser-detach"');
+});
+
+test('a bar error keeps the time it was first seen, so one caught while the browser was hidden does not outrank a later wait', async () => {
+  const {browserErrorStamp} = await import('../src/workroomBrowserPresentation');
+  const {readFileSync} = await import('node:fs');
+  let seen = browserErrorStamp({key: '', at: null}, 'generic', 'status failed', 1_000);
+  expect(seen.at).toBe(1_000);
+  // Later renders (the person opens the browser view at 9_000) keep the first stamp.
+  seen = browserErrorStamp(seen, 'generic', 'status failed', 9_000);
+  expect(seen.at).toBe(1_000);
+  const input = {owner: 'agent' as const, source: 'owned' as const, connection: 'connected' as const, profileVerification: 'user-confirmed' as const, hasPage: true, errorCode: 'generic' as const};
+  // The wait opened at 5_000, after the error: the wait is what the bar says.
+  expect(browserControlView({...input, errorAt: seen.at, waiting: {reason: 'confirm', at: 5_000}}).message.kind).toBe('waiting');
+  expect(browserControlView({...input, errorAt: 9_000, waiting: {reason: 'confirm', at: 5_000}}).message.kind).toBe('error');
+  // A new error is a new stamp; no error is no stamp.
+  expect(browserErrorStamp(seen, 'generic', 'another', 9_000).at).toBe(9_000);
+  expect(browserErrorStamp(seen, null, '', 9_000).at).toBeNull();
+  // The frame stamps on every render, not only inside the shown browser view.
+  const frame = readFileSync(new URL('../src/WorkroomBrowserFrame.tsx', import.meta.url), 'utf8');
+  expect(frame).toContain("const barErrorTime=barErrorAt(barErrorCode,grantFailed?'':error||ownedPage?.error||'');\n if(off)return");
+  expect(frame).toContain('errorAt:barErrorTime');
+});
+
+test('「직접 하기」 just pressed reads as the take it starts, never as 「이전 동작을 마치는 중입니다」 (Q7)', () => {
+  // Before: the person's own take in flight (busy, the host still says agent) showed the busy reason in the line and tooltip.
+  const pressed = browserControlView(base({owner: 'agent', busy: true, pressed: 'take'}));
+  expect(pressed).toMatchObject({labelKey: 'taking', message: {kind: 'transition', textKey: 'taking'}, primary: {action: 'take', disabled: true}});
+  expect(pressed.primary?.disabledReasonKey).toBeUndefined();
+  expect(JSON.stringify(pressed)).not.toContain('disabledBusy');
+  // Another call in flight (not the person's take) still says why the verb is off.
+  for (const other of [undefined, null, 'handoff', 'settle'] as const) {
+    const view = browserControlView(base({owner: 'agent', busy: true, pressed: other}));
+    expect(view).toMatchObject({labelKey: 'agent', primary: {action: 'take', disabled: true, disabledReasonKey: 'disabledBusy'}});
+    expect(view.detail).toMatchObject({group: 'owner', textKey: 'disabledBusy'});
+  }
+  // A press without a call in flight, or against a page the person already holds, changes nothing.
+  expect(browserControlView(base({owner: 'agent', pressed: 'take'}))).toMatchObject({labelKey: 'agent', primary: {action: 'take', disabled: false}});
+  expect(browserControlView(base({owner: 'human', busy: true, pressed: 'take'})).labelKey).toBe('human');
+  // A dropped connection still outranks it.
+  expect(browserControlView(base({owner: 'agent', busy: true, pressed: 'take', connection: 'disconnected'})).labelKey).toBe('disconnectedOwned');
+  // The bar records which verb the person pressed, and only while that call is in flight for the owner it was pressed against.
+  const control = readFileSync(new URL('src/WorkroomBrowserFrameControl.tsx', projectRoot), 'utf8');
+  expect(control).toContain('pressed.owner===workspace.owner');
+  expect(control).toMatch(/pressedNow=pressed&&busy&&/);
+  expect(control).toContain('busy,pressed:pressedNow,');
 });

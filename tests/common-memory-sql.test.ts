@@ -1,6 +1,7 @@
+import {PGlite} from '@electric-sql/pglite';
 import {portableCommonMemory} from '../src/commonMemoryPortableKnowledge';
 import {expect,test} from 'bun:test';
-import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {COMMON_MEMORY_SQL} from '../src/commonMemorySql';
 import {createCommonMemory,publishCommonMemory,reviewCommonMemoryItem,commonMemoryHash} from '../src/commonMemory';
 const enabled=!!Bun.which('initdb')&&!!Bun.which('pg_ctl')&&!!Bun.which('psql');
@@ -58,3 +59,52 @@ const enabled=!!Bun.which('initdb')&&!!Bun.which('pg_ctl')&&!!Bun.which('psql');
 
   }finally{if(running)await command(['pg_ctl','-D',data,'-m','immediate','-w','stop']);rmSync(dir,{recursive:true,force:true});}
 },30_000);
+
+test('the automatic refresh RPC checks the exact sources and group version under the production SQL contract',async()=>{
+  const migration=readFileSync(join(import.meta.dir,'../supabase/migrations/20261213234245_common_memory_verified_refresh.sql'),'utf8');
+  expect(COMMON_MEMORY_SQL).toContain(migration.trim());
+  const db=new PGlite();
+  try{
+    await db.exec(`
+      create role anon;
+      create role authenticated;
+      create role service_role bypassrls;
+      grant usage on schema public to anon,authenticated,service_role;
+      create function public.portmgr_is_member() returns boolean language sql stable as $$select false$$;
+      create function public.portmgr_resolve_project_memory_id(p_memory_id text) returns text language sql as $$select p_memory_id$$;
+      create table public.portmgr_project_memory_heads(memory_id text primary key,head_revision_id text);
+      create table public.portmgr_project_memory_revisions(id text primary key,memory_id text,content_hash text);
+      create table public.portmgr_project_memory_trash(memory_id text primary key,trashed_at timestamptz);
+      grant select,update on public.portmgr_project_memory_heads to service_role;
+      grant select on public.portmgr_project_memory_revisions,public.portmgr_project_memory_trash to service_role;
+    `);
+    await db.exec(COMMON_MEMORY_SQL);
+    const heads=['source-a','source-b'].map(memoryId=>({memoryId,revisionId:crypto.randomUUID(),contentHash:'a'.repeat(64)}));
+    for(const head of heads){
+      await db.query('insert into public.portmgr_project_memory_heads values ($1,$2)',[head.memoryId,head.revisionId]);
+      await db.query('insert into public.portmgr_project_memory_revisions values ($1,$2,$3)',[head.revisionId,head.memoryId,head.contentHash]);
+    }
+    const now=new Date().toISOString();
+    const snapshot={id:crypto.randomUUID(),revision:1,name:'공유 절차',description:'',tags:[],categories:[],
+      archived:false,entries:[],members:[],createdAt:now,updatedAt:now};
+    const group=await portableCommonMemory(snapshot,snapshot);
+    await db.query("select public.portmgr_write_common_memory($1,0,$2::jsonb,'fixture',$3)",
+      [group.id,JSON.stringify(group),'b'.repeat(64)]);
+    const next={...group,portableKnowledge:{...group.portableKnowledge!,current:{...snapshot,revision:2}}};
+    const args=[group.id,JSON.stringify(next),'verified-refresh:'+'c'.repeat(64),'c'.repeat(64),JSON.stringify(heads)];
+    const call="select public.portmgr_refresh_common_memory($1,1,$2::jsonb,$3,$4,$5::jsonb) as result";
+    await db.exec('set role authenticated');
+    await expect(db.query(call,args)).rejects.toThrow('permission denied');
+    await db.exec('reset role; set role service_role');
+    await db.query("update public.portmgr_project_memory_heads set head_revision_id='moved' where memory_id='source-b'");
+    await expect(db.query(call,args)).rejects.toThrow('COMMON_MEMORY_SOURCE_CHANGED');
+    expect((await db.query<{version:number}>("select version from public.portmgr_common_memories")).rows[0]!.version).toBe(1);
+    await db.query("update public.portmgr_project_memory_heads set head_revision_id=$1 where memory_id='source-b'",[heads[1]!.revisionId]);
+    const saved=await db.query<{result:{version:number}}>(call,args);
+    expect(saved.rows[0]!.result.version).toBe(2);
+    await db.query("update public.portmgr_project_memory_heads set head_revision_id='moved again' where memory_id='source-b'");
+    expect((await db.query<{result:{replayed:boolean}}>(call,args)).rows[0]!.result.replayed).toBe(true);
+    await expect(db.query(call,[...args.slice(0,2),'verified-refresh:'+'d'.repeat(64),...args.slice(3)])).rejects.toThrow('COMMON_MEMORY_VERSION_CHANGED');
+    expect((await db.query<{count:number}>("select count(*)::int as count from public.portmgr_common_memory_operations")).rows[0]!.count).toBe(2);
+  }finally{await db.close();}
+},20_000);

@@ -40,6 +40,15 @@ describe('AI usage session rows', () => {
     expect(header.slice(0, 3600)).toContain('context-session-thread-title-${s.sessionId}');
   });
 
+  test('a session with no window to move to says why in plain dim text, not a disabled button (Q7, 2026-12-12)', () => {
+    const at = panelSource.indexOf('data-testid={`context-session-unsupported-${s.sessionId}`}');
+    expect(at).toBeGreaterThan(0);
+    const before = panelSource.slice(panelSource.lastIndexOf('<', at), at);
+    expect(before).toContain('<span');
+    expect(panelSource.slice(at, at + 400)).toContain('창을 찾을 정보가 없어 이동할 수 없음');
+    expect(panelSource).not.toContain('이동 미지원\n');
+  });
+
   test('surfaces voice-chat and project move state without treating a scratch cwd as the project', () => {
     expect(panelSource).toContain("s.threadSource === 'realtime_voice'");
     expect(panelSource).toContain('Codex 보이스 채팅');

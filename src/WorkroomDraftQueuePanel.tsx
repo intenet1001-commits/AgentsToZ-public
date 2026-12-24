@@ -83,7 +83,7 @@ export function WorkroomDraftQueue({state,scope,sessionId,blocked,canQueue,compo
  if(!supported)return null;
  const toggle=async(on:boolean)=>{
   const kept=items.length+earlier.length+elsewhere;
-  if(!on&&kept&&!(await confirmAction(`보관한 요청 ${kept}개를 이 기기에서 모두 지우고 보관을 끕니다. 계속할까요?`)))return;
+  if(!on&&kept&&!(await confirmAction(`보관한 요청 ${kept}개를 이 기기에서 모두 지우고 보관을 끕니다. 계속할까요?`,{ok:'지우고 끄기',danger:true})))return;
   try{await setEnabled(on);setNotes({});setMessage(on?'이제 보관함에 넣은 요청과 보내는 요청을 이 기기에 암호화해 보관합니다.':'보관을 끄고 이 기기에 보관한 요청을 모두 지웠습니다.');}
   catch(error){setMessage(error instanceof Error?error.message:'설정을 바꾸지 못했습니다.');}
  };
@@ -93,14 +93,14 @@ export function WorkroomDraftQueue({state,scope,sessionId,blocked,canQueue,compo
   const note=queuedSendNote(outcome);if(note)setNotes(old=>({...old,[item.submissionId]:note}));
  });
  const remove=(item:{submissionId:string})=>run(async()=>{
-  if(!vault||!(await confirmAction('이 보관 요청을 지웁니다. 이미 보냈는지 확실하지 않다면 터미널을 먼저 확인하세요.')))return;
+  if(!vault||!(await confirmAction('이 보관 요청을 지웁니다. 이미 보냈는지 확실하지 않다면 터미널을 먼저 확인하세요.',{ok:'지우기',danger:true})))return;
   await vault.delete(item.submissionId);setMessage('보관한 요청 하나를 지웠습니다.');
  });
  const takeBack=(item:{submissionId:string;sessionId:string;text:string},risk:KeptDraftTakeBack)=>run(async()=>{
   if(!vault)return;
   // Unproven: it was sent once and may have run. Only a person who checked the terminal takes it back as a new request.
   // Never sent: claimed first, so a 「보내기」 in another window and this take-back cannot both go.
-  const outcome=await takeBackKeptDraft({vault,scope,draft:item,risk,composerEmpty,confirm:()=>confirmAction(WORKROOM_DRAFT_DUPLICATE_TAKE_BACK_CONFIRM),put:()=>onTakeBack(item)});
+  const outcome=await takeBackKeptDraft({vault,scope,draft:item,risk,composerEmpty,confirm:()=>confirmAction(WORKROOM_DRAFT_DUPLICATE_TAKE_BACK_CONFIRM,{ok:'꺼내기'}),put:()=>onTakeBack(item)});
   if(outcome==='composer-busy')setMessage('입력칸을 비운 뒤 꺼내세요.');
   else if(outcome==='already-sent')setNotes(old=>({...old,[item.submissionId]:{text:'다른 창에서 이미 보냈거나 지웠을 수 있습니다 · 다시 보내지 않았습니다 · 「결과 확인」을 누르세요',takeBack:null}}));
   else if(outcome==='taken')setMessage(risk==='duplicate-risk'?'요청을 입력칸으로 꺼냈습니다. 보내면 새 요청으로 갑니다.':'실행되지 않은 요청을 입력칸으로 꺼냈습니다. 보내면 새 요청으로 갑니다.');
@@ -108,7 +108,7 @@ export function WorkroomDraftQueue({state,scope,sessionId,blocked,canQueue,compo
  // Requests of other connections are never opened here; clearing them is the way out when that connection is gone.
  const clearElsewhere=()=>run(async()=>{
   const ids=elsewhereIds;
-  if(!vault||!ids.length||!(await confirmAction(`다른 연결에 보관한 요청 ${ids.length}개를 이 기기에서 지웁니다. 여기서는 내용을 볼 수 없고, 그 연결에서 아직 보내지 않은 요청일 수 있습니다. 그 연결을 아직 쓴다면 그 워크룸에서 먼저 확인하세요. 계속할까요?`)))return;
+  if(!vault||!ids.length||!(await confirmAction(`다른 연결에 보관한 요청 ${ids.length}개를 이 기기에서 지웁니다. 여기서는 내용을 볼 수 없고, 그 연결에서 아직 보내지 않은 요청일 수 있습니다. 그 연결을 아직 쓴다면 그 워크룸에서 먼저 확인하세요. 계속할까요?`,{ok:'지우기',danger:true})))return;
   const deleted=await vault.deleteOutsideScope(scope,ids);
   setMessage(`다른 연결에 보관한 요청 ${deleted}개를 지웠습니다.`);
  });

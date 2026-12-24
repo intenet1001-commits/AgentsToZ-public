@@ -111,7 +111,7 @@ public struct ControllerEnrollment: Codable, Sendable, Hashable {
 }
 
 /// A Mac the person approved at this Mac as a controller.
-public struct RegisteredController: Codable, Sendable, Identifiable, Hashable, ExpiringRegistration {
+public struct RegisteredController: Codable, Sendable, Identifiable, Hashable, StoredRegistration {
     /// Hex of the controller's fingerprint: SHA-256 of its public key, the ID its key exchange names (Handshake.swift).
     public let id: String
     public let publicKey: Data
@@ -218,12 +218,7 @@ public struct RegisteredController: Codable, Sendable, Identifiable, Hashable, E
 
     public static func keyFingerprint(of key: P256.Signing.PublicKey) -> String { ScreenControlIdentity.shortFingerprint(of: key) }
 
-    /// Same 90 days without use as a phone (SR-13).
-    public var expiresAt: Date { RegistrationLifetime.expiry(registeredAt: registeredAt, lastConnectedAt: lastConnectedAt) }
-
-    public func isExpired(at now: Date = Date()) -> Bool {
-        RegistrationLifetime.isExpired(registeredAt: registeredAt, lastConnectedAt: lastConnectedAt, at: now)
-    }
+    // No expiry, like a phone: it lasts until the person removes it at this Mac (D11, `RegistrationLifetime`).
 
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 }

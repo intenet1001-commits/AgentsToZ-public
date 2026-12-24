@@ -187,6 +187,17 @@ describe('applyWhatISaidPushOutcome', () => {
     expect(breaker.isOpen()).toBe(true);
   });
 
+  test('a push held back by the cloud schema neither opens the breaker nor retries every tick', () => {
+    const { breaker, gate } = setup();
+    const ok = applyWhatISaidPushOutcome({ breaker, gate }, 'm', '9',
+      { skipped: null, error: null, pushed: 1, complete: false, heldBack: true });
+    expect(ok).toBe(true);
+    expect(breaker.isOpen()).toBe(false);
+    // Retrying cannot help until the SQL is applied: wait for a new prompt (or the hourly check).
+    expect(gate.shouldPush('m', { stored: 0, localMaxSeq: '9' })).toBe(false);
+    expect(gate.shouldPush('m', { stored: 1, localMaxSeq: '10' })).toBe(true);
+  });
+
   test('a push that stopped at the page cap is not recorded as caught up', () => {
     const { breaker, gate } = setup();
     const ok = applyWhatISaidPushOutcome({ breaker, gate }, 'm', '90000',
@@ -216,6 +227,6 @@ test('the background push classifies local failures and reports completeness', a
   const body = source.slice(start, source.indexOf('\n}\n', start));
   expect(body).toContain('throw new WhatISaidLocalPushError(');
   expect(body).toContain('localFailure: error instanceof WhatISaidLocalPushError');
-  expect(body).toContain('return { attempted: true, pushed, skipped: null, error: null, complete };');
+  expect(body).toContain('return { attempted: true, pushed, skipped: null, error: null, complete, ...(heldBack ? { heldBack: true } : {}) };');
   expect(source).toContain('applyWhatISaidPushOutcome(');
 });

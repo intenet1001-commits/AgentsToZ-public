@@ -17,27 +17,41 @@ const {AgentRuntimeClient}=await import('/src/agentRuntimeClient.ts');
 AgentRuntimeClient.prototype.targets=async()=>({targets:[{targetId:'target-fixture',label:'Fixture project'},{targetId:'second-fixture',label:'Second project'}],complete:!location.search.includes('incomplete')});
 const {InternetQrRemoteControlDialog}=await import('/src/InternetQrRemoteControlDialog.tsx');
 const expiresAt=new Date(Date.now()+30*86400000).toISOString();
-const initiallyApproved=location.search.includes('persisted-independent');
-const session={sessionId:'session-fixture',pairingId:null,controllerId:'controller-fixture',controllerName:'Fixture iPhone',controllerKeyFingerprint:'fixture-key',approvalState:initiallyApproved?'approved':'pending',sasCode:initiallyApproved?null:'123456',createdAt:new Date().toISOString(),expiresAt,approvedAt:initiallyApproved?new Date().toISOString():null,taskScopeGranted:false,conversationScopeGranted:false};
+const legacyConversation=location.search.includes('legacy-conversation');
+const initiallyApproved=location.search.includes('persisted-independent')||legacyConversation;
+const session={sessionId:'session-fixture',pairingId:null,controllerId:'controller-fixture',controllerName:'Fixture iPhone',controllerKeyFingerprint:'fixture-key',approvalState:initiallyApproved?'approved':'pending',sasCode:initiallyApproved?null:'123456',createdAt:new Date().toISOString(),expiresAt,approvedAt:initiallyApproved?new Date().toISOString():null,taskScopeGranted:false,conversationScopeGranted:legacyConversation};
 window.fixture={approvals:[],status:{enabled:true,state:initiallyApproved?'online':'approval-required',controllerUrl:'https://fixture.invalid/remote/',hostExpiresAt:expiresAt,pairingExpiresAt:expiresAt,lastRelayContactAt:null,sessions:[session],error:null}};
-const api={status:async()=>({status:structuredClone(fixture.status),suggestedControllerOrigin:null}),approveSession:async(...args)=>{fixture.approvals.push(args);fixture.status={...fixture.status,state:'online',sessions:[{...session,approvalState:'approved',sasCode:null,approvedAt:new Date().toISOString()}]};return structuredClone(fixture.status)}};
+const api={status:async()=>({status:structuredClone(fixture.status),suggestedControllerOrigin:null}),approveSession:async(...args)=>{fixture.approvals.push(args);fixture.status={...fixture.status,state:'online',sessions:[{...session,approvalState:'approved',sasCode:null,approvedAt:new Date().toISOString()}]};return structuredClone(fixture.status)},scopeUpdates:[],updateSessionScopes:async(...args)=>{api.scopeUpdates.push(args);window.fixture.scopeUpdates=api.scopeUpdates;fixture.status={...fixture.status,sessions:fixture.status.sessions.map(item=>({...item,taskScopeGranted:args[1],conversationScopeGranted:args[2]}))};return structuredClone(fixture.status)}};
 createRoot(document.getElementById('root')).render(React.createElement(InternetQrRemoteControlDialog,{open:true,onClose(){},onOpenWorkroom(){fixture.openedWorkroom=true;},api}));
 </script></html>`;
 const browser=await chromium.launch({headless:true}),output=new URL('../output/playwright/',import.meta.url);await mkdir(output,{recursive:true});const results=[];
 try{
  // 800×840 at 1.25 reproduces the installed 1000×1050 window at its saved 125% zoom.
- for(const width of [375,1024,800,500])for(const scope of (process.env.INTERNET_APPROVAL_TEST_PERSISTED_ONLY?['persisted-independent']:['target','root','all','all-incomplete','persisted-independent'])){
-  const context=await browser.newContext({viewport:{width,height:width===800?840:width===500?525:900},deviceScaleFactor:width===800?1.25:width===500?2:1,serviceWorkers:'block'}),requests=[],unexpected=[],errors=[];let failGrant=scope==='root',grantAllowed=scope==='persisted-independent',grantedScopes=scope==='persisted-independent'?['meta-memory.manage','common-memory.manage','projects.add']:[];
+ for(const width of (process.env.INTERNET_APPROVAL_QUICK_EXTERNAL?[375]:[375,1024,800,500]))for(const scope of (process.env.INTERNET_APPROVAL_QUICK_EXTERNAL?['target','root']:process.env.INTERNET_APPROVAL_TEST_PERSISTED_ONLY?['persisted-independent','legacy-conversation']:['target','root','all','all-incomplete','persisted-independent','legacy-conversation'])){
+  const context=await browser.newContext({viewport:{width,height:width===800?840:width===500?525:900},deviceScaleFactor:width===800?1.25:width===500?2:1,serviceWorkers:'block'}),requests=[],unexpected=[],errors=[];let failGrant=scope==='root',grantAllowed=scope==='persisted-independent',grantedScopes=scope==='persisted-independent'?['meta-memory.manage','common-memory.manage','projects.add']:[],externalSessionsTargetId=null,externalSessionsFocusTargetId=null,grantScope=null,grantRevision=0,raceNextGeneral=false;
   await context.route('**/*',async route=>{
    const url=new URL(route.request().url());if(url.origin!==origin){unexpected.push(url.href);return route.abort();}
    if(url.pathname==='/__internet-approval-fixture')return route.fulfill({contentType:'text/html',body:html});
    if(url.pathname==='/api/agent-runtime/terminals/access'){
-    const body=route.request().postDataJSON();if(body.owner){requests.push(body);if(failGrant)return route.fulfill({status:500,json:{error:'fixture grant disk failure'}});grantAllowed=true;grantedScopes=body.workspaceScopes??[];}
-    return route.fulfill({json:{connections:grantAllowed?[{id:'internet:session-fixture',allowed:true,durable:true,expiresAt:new Date(Date.now()+29*86400000).toISOString(),workspaceScopes:grantedScopes}]:[],workspaceRoots:[{workspaceRootId:'root-fixture',name:'Fixture root'}]}});
+    const body=route.request().postDataJSON();if(body.owner){requests.push(body);if(failGrant)return route.fulfill({status:500,json:{error:'fixture grant disk failure'}});if(raceNextGeneral&&body.externalSessionsRead===undefined){raceNextGeneral=false;externalSessionsTargetId='target-fixture';grantedScopes.push('external-sessions.read');grantRevision++;}if(body.expectedGrantRevision!==undefined&&body.expectedGrantRevision!==grantRevision)return route.fulfill({status:409,json:{error:'권한이 변경되었습니다.'}});grantAllowed=true;if(body.externalSessionsRead!==undefined){externalSessionsTargetId=body.externalSessionsRead?body.expectedTargetId:null;grantedScopes=grantedScopes.filter(x=>x!=='external-sessions.read');if(body.externalSessionsRead)grantedScopes.push('external-sessions.read');if(!externalSessionsTargetId||body.externalSessionsFocus===false)externalSessionsFocusTargetId=null;else if(body.externalSessionsFocus===true)externalSessionsFocusTargetId=externalSessionsTargetId;}else{grantedScopes=body.workspaceScopes??[];grantScope=body.targetIds?{targetIds:body.targetIds}:{workspaceRootIds:body.workspaceRootIds};externalSessionsTargetId=grantedScopes.includes('external-sessions.read')&&body.targetIds?.length===1?body.targetIds[0]:null;}grantRevision++;}
+    return route.fulfill({json:{connections:grantAllowed?[{id:'internet:session-fixture',allowed:true,durable:true,expiresAt:new Date(Date.now()+29*86400000).toISOString(),workspaceScopes:grantedScopes,externalSessionsTargetId,externalSessionsFocusTargetId,grantScope,grantRevision}]:[],workspaceRoots:[{workspaceRootId:'root-fixture',name:'Fixture root'}]}});
    }
    if(url.pathname.startsWith('/api/')){unexpected.push(url.pathname);return route.abort();}return route.continue();
   });
-  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/__internet-approval-fixture'+(scope==='all-incomplete'?'?incomplete':scope==='persisted-independent'?'?persisted-independent':''));
+  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/__internet-approval-fixture'+(scope==='all-incomplete'?'?incomplete':scope==='persisted-independent'?'?persisted-independent':scope==='legacy-conversation'?'?legacy-conversation':''));
+  if(scope==='legacy-conversation'){
+   // A phone approved before 2026-11-08 with the stored-Codex-conversation scope: the box stays so the person can turn it
+   // off, says it is an earlier grant, and once it is off nothing on this card can turn it back on.
+   const box=page.getByTestId('update-internet-remote-conversation-scope');await box.waitFor();assert.equal(await box.isChecked(),true);
+   await page.getByText('과거 승인 권한 · 지금 휴대폰 화면은 쓰지 않음 · 해제만 가능',{exact:true}).waitFor();
+   await box.uncheck();await page.getByTestId('save-internet-remote-session-scopes').click();
+   await page.getByText(/Codex 권한을 저장했습니다/).waitFor();
+   assert.deepEqual(await page.evaluate(()=>fixture.scopeUpdates),[['session-fixture',false,false]],'turning it off sends the revoke once');
+   assert.equal(await box.count(),0,'once off, the box is gone: the card cannot grant the scope again');
+   assert.equal(await page.getByTestId('save-internet-remote-session-scopes').count(),0,'no save button without a Codex box');
+   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+   results.push({width,scope,passed:true,checks:['legacy-conversation-grant-shown','revoke-only','not-offered-again']});await context.close();continue;
+  }
   if(scope==='persisted-independent'){
    const editor=page.getByTestId('approved-internet-workroom-permissions');await editor.locator('summary').click();
    const labels=['메타 공통 기억 전체 조회·관리 (이 Mac 전체)','클라우드 공통기억 전체 조회·관리','공통기억의 프로젝트 Clone·등록'];
@@ -58,9 +72,11 @@ try{
    results.push({width,scope,passed:true,checks:['persisted-independent-scopes','one-click-keeps-cloud-memory-and-project-grants','draft-matches-saved-scopes','deselect-five-keeps-independent-scopes']});await context.close();continue;
   }
   const checkbox=page.getByTestId('grant-internet-workroom'),approve=page.getByTestId('approve-internet-remote-session'),sas=page.getByTestId('internet-remote-sas-input');
-  await checkbox.waitFor();assert.equal(await checkbox.isEnabled(),true);assert.equal(await checkbox.isChecked(),false);assert.equal(await page.getByTestId('grant-internet-remote-task-scope').count(),0,'blocked managed checkbox is not the primary choice');
+  await checkbox.waitFor();assert.equal(await page.getByTestId('grant-internet-remote-conversation-scope').count(),0,'a new phone is not offered the stored-Codex-conversation scope');assert.equal(await checkbox.isEnabled(),true);assert.equal(await checkbox.isChecked(),false);assert.equal(await page.getByTestId('grant-internet-remote-task-scope').count(),0,'blocked managed checkbox is not the primary choice');
   await sas.fill('123450');assert.equal(await approve.isDisabled(),true);await checkbox.check();assert.equal(await checkbox.isChecked(),true);
   const features=page.getByTestId('grant-internet-workroom-features');
+  const externalLabel='선택한 프로젝트의 외부 AI 세션 목록 보기';
+  assert.equal(await features.getByLabel(externalLabel,{exact:true}).count(),0,'external sessions use a separate device-specific consent');
   assert.equal(await features.locator('input:checked').count(),0);
   await features.getByRole('button',{name:/기능 전체 선택$/}).click();
   assert.equal(await features.locator('input:checked').count(),5);
@@ -98,7 +114,8 @@ try{
   await workroomStatus.getByText('음성 허용 · 기록 허용 · 기억 저장 허용',{exact:true}).waitFor();
   assert.equal(await page.getByTestId('update-internet-remote-task-scope').count(),0,'unavailable managed tasks do not look like a pending Workroom setup');
   assert.equal(await page.getByText('안전 격리 준비 중',{exact:true}).count(),0);
-  await page.getByText('지속형 Codex 대화·기록 (읽기 전용)',{exact:true}).waitFor();
+  assert.equal(await page.getByTestId('update-internet-remote-conversation-scope').count(),0,'no conversation box for a phone that never had that scope');
+  assert.equal(await page.getByTestId('save-internet-remote-session-scopes').count(),0,'no Codex save button when there is no Codex box');
   const permissionEditor=page.getByTestId('approved-internet-workroom-permissions');await permissionEditor.locator('summary').click();
   const savedRequestCount=requests.length;
   await permissionEditor.getByRole('button',{name:/기능 전체 선택$/}).click();
@@ -122,7 +139,40 @@ try{
   await page.getByRole('button',{name:'전체 워크룸 열기',exact:true}).click();
   assert.equal(await page.evaluate(()=>fixture.openedWorkroom),true);
   const expected={owner:'internet:session-fixture',enabled:true,rememberDevice:true,workspaceScopes:['voice.use','records.read','memory.save'],...(scope==='root'?{workspaceRootIds:['root-fixture']}:{targetIds:scope.startsWith('all')?['target-fixture','second-fixture']:['target-fixture']})};for(const request of requests.slice(0,beforeUpdate))assert.deepEqual(request,expected);
-  assert.deepEqual(requests.at(-1),{...expected,workspaceScopes:['voice.use','records.read','memory.save','duty.manage','worktree.manage']});
+  assert.deepEqual(requests.at(-1),{...expected,expectedGrantRevision:2,workspaceScopes:['voice.use','records.read','memory.save','duty.manage','worktree.manage']});
+  if(width===375&&scope==='target'){
+   const external=permissionEditor.getByLabel(externalLabel,{exact:true});
+   assert.equal(await external.isChecked(),false,'grant five never enables the external list');
+   await external.check();const savedExternal=page.waitForResponse(r=>r.url().endsWith('/api/agent-runtime/terminals/access')&&!!r.request().postDataJSON()?.owner);
+   await permissionEditor.getByRole('button',{name:'외부 AI 세션 권한 저장'}).click();await savedExternal;
+   assert.deepEqual(requests.at(-1),{owner:'internet:session-fixture',externalSessionsRead:true,expectedGrantRevision:grantRevision-1,expectedTargetId:'target-fixture'});
+   const focus=permissionEditor.getByLabel('이 기기에서 외부 AI 세션 창을 앞으로 가져오기');
+   assert.equal(await focus.isChecked(),false,'the list alone cannot grant window focus');
+   // The window consent needs the list: turning the list off turns the window off, turning the window on keeps the list on.
+   await external.uncheck();assert.equal(await focus.isChecked(),false);await focus.check();
+   assert.equal(await external.isChecked(),true,'checking the window consent also checks the list it needs');
+   await external.uncheck();assert.equal(await focus.isChecked(),false,'unchecking the list unchecks the window consent');
+   await focus.check();
+   const savedFocus=page.waitForResponse(r=>r.url().endsWith('/api/agent-runtime/terminals/access')&&r.request().postDataJSON()?.externalSessionsFocus===true);
+   await permissionEditor.getByRole('button',{name:'외부 AI 세션 권한 저장'}).click();await savedFocus;
+   assert.equal(externalSessionsFocusTargetId,'target-fixture');
+   assert.equal(requests.at(-1).expectedGrantRevision,grantRevision-1);
+   externalSessionsFocusTargetId=null;
+   externalSessionsTargetId=null;grantedScopes=grantedScopes.filter(x=>x!=='external-sessions.read');grantRevision++;
+   const savedGeneral=page.waitForResponse(r=>r.url().endsWith('/api/agent-runtime/terminals/access')&&!!r.request().postDataJSON()?.owner);
+   await permissionEditor.getByTestId('grant-all-approved-internet-workroom-features').click();await savedGeneral;
+   assert.equal(requests.at(-1).workspaceScopes.includes('external-sessions.read'),false,'a stale screen must not regrant a remotely revoked permission');
+   raceNextGeneral=true;const raceResult=page.waitForResponse(r=>r.url().endsWith('/api/agent-runtime/terminals/access')&&!!r.request().postDataJSON()?.owner);
+   await permissionEditor.getByTestId('grant-all-approved-internet-workroom-features').click();await raceResult;
+   await page.getByText(/권한이 변경되었습니다/).first().waitFor();assert.equal(externalSessionsTargetId,'target-fixture','a concurrent new grant cannot be deleted by an old save');
+   await permissionEditor.getByRole('combobox').selectOption('target:second-fixture');
+   assert.equal(await permissionEditor.getByLabel(externalLabel,{exact:true}).isChecked(),false,'switching projects cannot carry external session access');
+   const savedOther=page.waitForResponse(r=>r.url().endsWith('/api/agent-runtime/terminals/access')&&!!r.request().postDataJSON()?.owner);
+   await permissionEditor.getByTestId('save-approved-internet-workroom-permissions').click();await savedOther;
+   assert.equal(requests.at(-1).workspaceScopes.includes('external-sessions.read'),false);
+   await permissionEditor.getByRole('combobox').selectOption('root:root-fixture');
+   assert.equal(await permissionEditor.getByLabel(externalLabel,{exact:true}).isDisabled(),true,'a folder grant cannot enable external session access');
+  }
   assert.deepEqual(await page.evaluate(()=>fixture.approvals),[['session-fixture','123456',false,false]]);assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
   results.push({width,scope,passed:true,checks:['clickable-default-off','exact-SAS','required-scope','explicit-voice-record-memory-grants','select-all-draft-only','one-click-save-all-five','select-none','saved-125-percent-and-200-percent-layout','explicit-durable-grant','44px','shared-light-dark',...(scope==='root'?['partial-success-grant-only-retry']:[])]});await context.close();
  }

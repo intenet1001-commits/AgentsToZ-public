@@ -44,12 +44,11 @@ try {
   });
   await page.goto('https://bundled.test/remote/' + fragment);
   await page.locator('button[data-workspace-tab="workroom"]').click();
-  await page.getByRole('heading', { name: '이메일로 로그인' }).waitFor({ timeout: 15_000 });
+  await page.getByRole('heading', { name: '내 계정으로 로그인' }).waitFor({ timeout: 15_000 });
   assert.equal(await page.getByText('개인 배포 설정이 필요합니다').count(), 0, 'runtime config replaces the build-time Supabase values');
   assert.equal(await page.getByTestId('remote-view-only').count(), 0, 'the QR for the portal origin is accepted on the app origin');
   assert.ok(await page.getByTestId('portal-email-login').isVisible(), 'email code sign-in is offered');
   assert.equal(await page.getByRole('button', { name: 'Google 계정으로 계속' }).count(), 0, 'the app signs in with an emailed code only');
-  assert.ok(await page.getByRole('heading', { name: '이메일로 로그인' }).isVisible());
   await page.getByTestId('portal-email-login').getByLabel('이메일 코드로 로그인').fill('owner@example.com');
   await page.getByTestId('portal-email-login').getByRole('button', { name: '코드 받기', exact: true }).click();
   await page.getByTestId('portal-email-login').getByText('owner@example.com로 보낸 코드').waitFor();

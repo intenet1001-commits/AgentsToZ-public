@@ -1,12 +1,12 @@
 /** Real Workroom React+xterm in a 264px-sidebar shell at the saved 125% zoom.
  * Start Vite on 127.0.0.1:9000, then: node tests/workroom-usability.e2e.mjs
  * Every API is mocked; no actual PTY, project, saved memory, or external service
- * is accessed. These Chromium checks do not claim native macOS verification.
+ * is accessed. Set WORKROOM_USABILITY_WEBKIT=1 for browser-engine comparison.
  */
 import assert from 'node:assert/strict';
 import {workroomBackgroundResponse} from './fixtures/workroom-runtime-background-mocks.mjs';
 import {mkdir,writeFile} from 'node:fs/promises';
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
 const origin=process.env.WORKROOM_USABILITY_ORIGIN||'http://127.0.0.1:9000';
 assert.equal(new URL(origin).hostname,'127.0.0.1');
 const output=new URL('../output/playwright/',import.meta.url);await mkdir(output,{recursive:true});
@@ -16,6 +16,8 @@ const react=source.match(/"([^"\n]*\/node_modules\/\.vite\/deps\/react\.js[^"\n]
 const reactDom=main.match(/"([^"\n]*\/node_modules\/\.vite\/deps\/react-dom_client\.js[^"\n]*)"/)?.[1];
 assert.ok(react&&reactDom,'Use the actual Vite dependency versions');
 const A='fixture-project-alpha',B='fixture-worktree-bravo',SA='fixture-session-alpha',SB='fixture-session-bravo',SE='fixture-session-ended';
+const REPLACED_ACCOUNT='acct_55408fd4-86ac-491f-a4f4-0925b2de1d14';
+const ACCOUNT_FOLDER_ERROR='계정 폴더가 변경되었습니다. 기존 세션은 유지하고 계정을 확인하세요.';
 const projects=[{targetId:A,projectTargetId:A,label:'기억 A · 프로젝트와 장기기억을 함께 관리하는 긴 이름',scope:'main',branch:'main',locked:false,worktreeCapable:true},
   {targetId:B,projectTargetId:'fixture-project-bravo',label:'기억 B · codex/usability-worktree',scope:'worktree',branch:'codex/usability-worktree',locked:false,worktreeCapable:true}];
 const session=(id,targetId,state='running',agent='codex')=>({id,targetId,agent,state,createdAt:'2026-09-07T00:00:00Z',exitCode:state==='running'?null:0,cols:100,rows:28});
@@ -28,6 +30,20 @@ import RefreshRuntime from '/@react-refresh';import React from ${JSON.stringify(
 import '/src/index.css';import '/src/workspaceDesign.css';import {applyZoomToDocument} from '/src/uiZoom.ts';
 RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;
 document.documentElement.dataset.appTheme='gray';applyZoomToDocument(document,${options.remote?1:1.25});
+const pendingTerminalRequests=new Set();
+let retiringFixture=false;
+function fixtureTerminalRequest(request){
+ if(retiringFixture)return new Promise(()=>{});
+ const result=fetch('/api/agent-runtime/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}).then(r=>r.json());
+ pendingTerminalRequests.add(result);
+ const settled=()=>pendingTerminalRequests.delete(result);
+ void result.then(settled,settled);
+ return result;
+}
+window.__settleTerminalFixtureBeforeReload=()=>{
+ retiringFixture=true;
+ return Promise.allSettled([...pendingTerminalRequests]);
+};
 window.__workroomActions=[];const {AiTerminalPanel}=await import('/src/AiTerminalPanel.tsx');const {MemoryAutomaticSettings}=await import('/src/MemoryAutomaticSettings.tsx');
 function AutomaticHarness(){const [target,setTarget]=React.useState(${JSON.stringify(A)});
  return React.createElement('div',{'data-testid':'ai-terminal-panel'},
@@ -39,7 +55,7 @@ function Harness(){const [visible,setVisible]=React.useState(true);window.__setW
  const [onScreen,setOnScreen]=React.useState(true);window.__setWorkroomOnScreen=setOnScreen;
  // The phone portal re-renders on every status poll with a freshly mapped projects array.
  const [,setTick]=React.useState(0);React.useEffect(()=>{if(!${options.rerenderMs??0})return;const t=setInterval(()=>setTick(x=>x+1),${options.rerenderMs??0});return()=>clearInterval(t);},[]);const [entry,setEntry]=React.useState(${JSON.stringify(options.entry??null)});window.__setWorkroomEntry=setEntry;
- const workroom=React.createElement(AiTerminalPanel,{projects:${JSON.stringify(projects)},visible,remote:${!!options.remote},sessionFullscreen:${!!options.sessionFullscreen},...(${!!options.sessionFullscreen}?{onScreen}:{}),workspaceTransport:request=>fetch('/api/agent-runtime/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}).then(r=>r.json()),entry,sessionScope:'workroom-usability-fixture',onManageProject:id=>window.__workroomActions.push({action:'manage',id}),onWhatISaid:()=>window.__workroomActions.push({action:'what-i-said'})});
+ const workroom=React.createElement(AiTerminalPanel,{projects:${JSON.stringify(projects)},visible,remote:${!!options.remote},sessionFullscreen:${!!options.sessionFullscreen},...(${!!options.sessionFullscreen}?{onScreen}:{}),workspaceTransport:request=>fixtureTerminalRequest(request),entry,sessionScope:'workroom-usability-fixture',onManageProject:id=>window.__workroomActions.push({action:'manage',id}),onWhatISaid:()=>window.__workroomActions.push({action:'what-i-said'})});
  // App.tsx's actual bounded flex ancestry; an unconstrained grid cannot reproduce
  // flex-shrink collisions between the terminal keys and the following memory card.
  if(${!!options.appShell})return React.createElement('div',{className:'h-screen flex flex-col overflow-hidden'},
@@ -50,16 +66,28 @@ function Harness(){const [visible,setVisible]=React.useState(true);window.__setW
   ${options.remote?'null':"React.createElement('aside',{'data-testid':'fixture-app-sidebar',style:{padding:'24px',borderRight:'1px solid var(--line)',fontSize:'14px'}},'AgentsToZ · Fixture',React.createElement('p',null,'프로젝트와 워크룸'))"},
   React.createElement('main',{className:${JSON.stringify(options.remote?'remote-panel':'')},style:{padding:'16px',minWidth:0}},workroom));
 }ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(${options.automaticSettingsOnly?'AutomaticHarness':'Harness'}));
+window.__workroomFixtureReady=true;
 </script>`;
-const browser=await chromium.launch({headless:true}),results=[];
+const browserType=process.env.WORKROOM_USABILITY_WEBKIT==='1'?webkit:chromium;
+const browser=await browserType.launch({headless:true}),results=[];
 async function fixture(options={}){
   const context=await browser.newContext({viewport:{width:options.remote?390:1000,height:1050},serviceWorkers:'block'});
+  // The cases press on-screen keys: open the Mac's 「키·명령」 fold (T8, closed by default) as a person would once.
+  await context.addInitScript(()=>{try{localStorage.setItem('portmanager-workroom-keys-open','1');}catch{}});
   // Site data blocked: the sessionStorage getter itself throws, as Safari does (w4 L2).
   if(options.blockSessionStorage)await context.addInitScript(()=>{Object.defineProperty(window,'sessionStorage',{configurable:true,get(){throw new DOMException('The operation is insecure.','SecurityError');}});});
   if(options.localStorageSeed)await context.addInitScript(seed=>{for(const [key,value] of Object.entries(seed))localStorage.setItem(key,value);},options.localStorageSeed);
   if(options.sessionStorageSeed)await context.addInitScript(seed=>{for(const [key,value] of Object.entries(seed))sessionStorage.setItem(key,value);},options.sessionStorageSeed);
   // Storage that still reads but refuses every write (quota full): registered after the seed, so the seed is there (w4 review, finding 3).
   if(options.fullSessionStorage)await context.addInitScript(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(this===window.sessionStorage)throw new DOMException('The quota has been exceeded.','QuotaExceededError');return original.call(this,key,value);};});
+  if(options.nativeContinuity)await context.addInitScript(()=>{
+    window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
+      if(command==='load_ports')return [];
+      if(command!=='agent_runtime_request')return null;
+      const response=await fetch(args.path,{method:args.method,headers:{'Content-Type':'application/json'},body:JSON.stringify(args.body)});
+      return {status:response.status,body:await response.json()};
+    }};
+  });
   const state={sessions:structuredClone(options.sessions??[]),jobs:structuredClone(options.jobs??completed),requests:[],errors:[],blocked:[],shell:null,shellWrites:[],memoryError:false,startError:false,completion:options.completion??null,keyStatus:options.keyStatus??null,keyError:null,automaticStatusFailures:options.automaticStatusFailures??0,automaticProviderError:false,automatic:options.automatic?{version:1,targetId:A,supported:true,revision:0,enabled:false,excluded:false,scope:'project',inScope:true,provider:options.automaticProvider??null,last:null,backup:{pending:0,blocked:0,hasMore:false}}:null};
   await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
@@ -70,6 +98,10 @@ async function fixture(options={}){
     const respond=async(json,status=200)=>{try{return await route.fulfill({json,status});}catch(error){if(String(error).includes('object has been collected'))return;throw error;}};
     const background=workroomBackgroundResponse(url.pathname,request.method(),body);
     if(background)return respond(background);
+    if(url.pathname==='/api/agent-runtime/terminals'&&body.operation==='continuity-setting'&&options.nativeContinuity){
+      if(typeof body.enabled==='boolean')state.continuityEnabled=body.enabled;
+      return respond({continuity:{supported:true,enabled:state.continuityEnabled??false}});
+    }
     if(url.pathname==='/api/agent-runtime/targets')return respond({protocolVersion:'agentstoz-tasks-v2',targets:projects,complete:true});
     // The Codex footer reads the weekly allowance from the Mac's account endpoint.
     if(url.pathname==='/api/ai-usage/codex')return respond({rateLimits:{primary:{used_percent:40,window_minutes:10080,resets_at:1790813143},secondary:null},source:'live-app-server'});
@@ -128,6 +160,12 @@ async function fixture(options={}){
           if(state.automaticProviderError)return respond({error:'Fixture same-model revalidation refused'},409);
           a.revision++;a.provider={...a.provider,configurationId:'fixture-revalidated',preparedAt:2};
         }
+        if(body.automaticOperation==='set-compaction'){
+          assert.deepEqual(Object.keys(body).sort(),['automaticOperation','observationTargetId','expectedRevision','expectedCompactionRevision','enabled'].sort());
+          assert.equal(body.expectedRevision,a.revision);
+          assert.equal(body.expectedCompactionRevision,a.compaction.revision);
+          a.compaction={revision:a.compaction.revision+1,enabled:body.enabled};
+        }
         if(['enable','disable','exclude'].includes(body.automaticOperation)){
           assert.equal(body.expectedRevision,a.revision);a.revision++;
           if(body.automaticOperation==='enable'){assert.equal(body.consentVersion,1);assert.equal(body.configurationId,a.provider.configurationId);assert.ok(['project','all'].includes(body.scope));a.scope=body.scope;a.enabled=true;}
@@ -158,12 +196,19 @@ async function fixture(options={}){
         return respond({shell:state.shell});
       }
       if(body.operation==='workspace'){
-        // 「에포트 자동」 (w16): this fixture answers like a sidecar that predates it; tests/workroom-effort-auto.e2e.mjs covers it.
-        if(body.workspace.action==='workroom.effort')return respond({error:'모바일 작업 요청 형식이 올바르지 않습니다.'},400);
+        // This older host supports status; newer effort, structured-reply and conversation reads get its normal refusal.
+        // The phone asks the newest conversation format first and steps down once per refusal (36a50aece), so every one is refused.
+        if(['workroom.effort','workroom.reply','workroom.turns','workroom.turns.v2','workroom.turns.v3','workroom.turns.v4','workroom.turns.v5'].includes(body.workspace.action))return respond({error:'모바일 작업 요청 형식이 올바르지 않습니다.'},400);
         assert.equal(body.workspace.action,'workroom.status');
         const selected=state.sessions.find(current=>current.id===body.workspace.sessionId);assert.ok(selected,'Status belongs to a fixture session');
         assert.equal(body.targetId,selected.targetId);
         return respond({kind:'workspace',action:'workroom.status',workroom:{sessionId:selected.id,initialized:true,lastSavedAt:null,context:{usedPercent:null,observedAt:null,source:'unavailable'},save:{requestId:null,state:'idle',localSaved:false,backupSaved:false,message:''}}});
+      }
+      if(body.operation==='launch-choices'){
+        assert.ok(options.remote,'only a phone asks the host for launch choices');
+        assert.deepEqual(Object.keys(body).sort(),['operation','requestId']);
+        assert.match(body.requestId,/^[0-9a-f-]{36}$/i);
+        return respond({launchChoices:{hermes:[{variant:'claude',available:true},{variant:'codex',available:true}]}});
       }
       if(body.operation==='list'){if(options.listDelayMs)await sleep(options.listDelayMs);return respond({sessions:state.sessions,...(options.launchHost&&body.capabilities?{features:['terminal-submission-v1','terminal-start-submission-v1',...(options.noRecent?[]:['terminal-submission-recent-v1'])]}:{})});}
       // terminal-start-submission-v1: a new session's first request as a receipt-fenced submission (no sessionId).
@@ -187,9 +232,14 @@ async function fixture(options={}){
           const entry=state.launches.get(sub.id);if(!entry)return respond({error:'같은 호스트 저장소의 제출 기록을 확인하지 못했습니다.'},404);
           return respond({submission:receipt(sub.id,entry),...(entry.state==='written'?{session:state.sessions.find(x=>x.id===entry.sessionId)}:{})});}
         assert.equal(sub.phase,'single');assert.ok(sub.launch&&projects.some(p=>p.targetId===sub.launch.targetId),'A launch names a registered target');
+        if(options.launchGrantDenied===sub.launch.targetId)return respond({error:'이 기기에 허용된 프로젝트가 아닙니다.'},403);
         const existing=state.launches.get(sub.id);if(existing)return respond({submission:receipt(sub.id,existing),session:state.sessions.find(x=>x.id===existing.sessionId)});
         // A definitive refusal before the spawn fence: the host records it as rejected and answers with the reason.
         if(options.refuseLaunch){state.launches.set(sub.id,{state:'rejected',sessionId:'fixture-never-started',targetId:sub.launch.targetId,agent:sub.launch.agent});return respond({error:options.refuseLaunch},500);}
+        if(options.replacedAccount&&sub.launch.targetId===A&&sub.launch.agent==='codex'&&state.selectedAccount!=='host-default'){
+          state.launches.set(sub.id,{state:'rejected',sessionId:'fixture-never-started',targetId:sub.launch.targetId,agent:sub.launch.agent});
+          return respond({error:ACCOUNT_FOLDER_ERROR},400);
+        }
         // The outcome stays unknown for this target (the host could not tell whether the CLI took the request).
         if(options.unknownLaunchTarget===sub.launch.targetId){state.launches.set(sub.id,{state:'unknown',sessionId:'fixture-launched-unknown',targetId:sub.launch.targetId,agent:sub.launch.agent});return respond({submission:receipt(sub.id,state.launches.get(sub.id))});}
         const created=session(`fixture-launched-${state.sessions.length}`,sub.launch.targetId,'running',sub.launch.agent);state.sessions.push(created);
@@ -201,12 +251,21 @@ async function fixture(options={}){
         return respond({submission:receipt(sub.id,state.launches.get(sub.id)),session:created});
       }
       if(body.operation==='accounts'){
-        assert.equal(body.accountAction,'list');assert.ok(['codex','claude'].includes(body.agent));
+        // Antigravity accounts (2026-11-14) are listed on the Mac only; a phone never asks for them.
         if(!projects.some(project=>project.targetId===body.targetId))return respond({error:'Fixture project is not registered'},404);
+        if(options.replacedAccount&&body.targetId===A&&body.agent==='codex'){
+          if(body.accountAction==='select'){assert.equal(body.accountId,'host-default');state.selectedAccount=body.accountId;}
+          return respond({accounts:{agent:'codex',selectedAccountId:state.selectedAccount??REPLACED_ACCOUNT,items:[
+            {id:'host-default',agent:'codex',label:'현재 CLI 계정',authState:'unknown',checkedAt:null,loginState:'idle'},
+            {id:REPLACED_ACCOUNT,agent:'codex',label:'업무 계정',authState:'unknown',checkedAt:null,loginState:'idle'},
+          ]}});
+        }
+        assert.equal(body.accountAction,'list');assert.ok(['codex','claude'].includes(body.agent)||(!options.remote&&body.agent==='agy'),`account list for ${body.agent}${options.remote?' on a phone':''}`);
         return respond({accounts:{agent:body.agent,selectedAccountId:'host-default',items:[{id:'host-default',agent:body.agent,label:'현재 CLI 계정',authState:'unknown',checkedAt:null,loginState:'idle'}]}});
       }
       if(body.operation==='start'){
         if(state.startError)return respond({error:'Fixture CLI start refused'},503);
+        if(options.replacedAccount&&body.targetId===A&&body.agent==='codex'&&state.selectedAccount!=='host-default')return respond({error:ACCOUNT_FOLDER_ERROR},400);
         // A Mac that predates references on start refuses the unknown key before starting anything.
         if(options.startRejectsReferences&&body.references)return respond({error:'허용되지 않은 터미널 요청입니다.'},400);
         // A Mac built before 2026-09-22 took a first request only for Codex and Claude.
@@ -218,9 +277,18 @@ async function fixture(options={}){
         if(state.startBarrier){const wait=state.startBarrier;state.startBarrier=null;state.startWaiting=true;await wait;state.startWaiting=false;}
         return respond({session:created});
       }
-      const selected=state.sessions.find(current=>current.id===body.sessionId);assert.ok(selected,'Unknown fixture terminal');
+      const selected=state.sessions.find(current=>current.id===body.sessionId);assert.ok(selected, 'Unknown fixture terminal for '+body.operation+' with session '+String(body.sessionId));
       // `screens`: what a session's CLI shows (e.g. a trust prompt); the rest show one fixture line.
-      if(body.operation==='read')return respond({session:selected,chunks:body.after<1?[{seq:1,text:options.screens?.[selected.id]??'FIXTURE_ONLY_TERMINAL_OUTPUT\r\n'}]:[],nextCursor:Math.max(1,body.after),truncated:false,hasMore:false});
+      if(body.operation==='read'){
+        const initial=options.screens?.[selected.id]??'FIXTURE_ONLY_TERMINAL_OUTPUT\r\n';
+        const output=(initial.match(/[\s\S]{1,900}/g)??[]).map((text,index)=>({seq:1+index,text}));
+        if(state.appendedOutput?.sessionId===selected.id){
+          state.appendedOutput.seq=output.length+1;
+          output.push({seq:state.appendedOutput.seq,text:state.appendedOutput.text});
+        }
+        const remaining=output.filter(chunk=>chunk.seq>body.after),chunks=remaining.slice(0,4);
+        return respond({session:selected,chunks,nextCursor:chunks.at(-1)?.seq??body.after,truncated:false,hasMore:remaining.length>4});
+      }
       if(body.operation==='close'){selected.state='exited';selected.exitCode=143;return respond({session:selected});}
       if(['input','resize'].includes(body.operation)){
         if(body.operation==='input'&&state.inputBarrier){const wait=state.inputBarrier;state.inputBarrier=null;state.inputWaiting=true;await wait;state.inputWaiting=false;}
@@ -233,14 +301,26 @@ async function fixture(options={}){
       const reply=options.appDispatch?.[body.agent]??{json:{success:true,agent:body.agent,targetId:body.targetId}};
       return respond(reply.json,reply.status??200);
     }
+    // The composer's @ list reads this Mac's 아젠투지봇 (f93fed43, src/workroomBotMention); the fixture has none and never writes.
+    if(url.pathname==='/api/control-profile/bots'&&request.method()==='GET')return respond({success:true,projects:[],bots:[]});
     state.blocked.push(`${request.method()} ${url.pathname}`);return respond({error:'Unmocked API is forbidden'},503);
   });
   const page=await context.newPage();page.on('pageerror',error=>state.errors.push(error.message));
-  await page.goto(`${origin}/__workroom-usability`);const panel=page.getByTestId('ai-terminal-panel');await panel.waitFor({timeout:10000});
+  try{
+  await page.goto(`${origin}/__workroom-usability`);
+  // A fresh owned Vite host still compiles the module graph. Its loading budget is separate from
+  // the unchanged 10-second React panel budget; later cases must not depend on a failed first case warming it.
+  await page.waitForFunction(()=>window.__workroomFixtureReady===true,undefined,{timeout:30000});
+  const panel=page.getByTestId('ai-terminal-panel');await panel.waitFor({timeout:10000});
   await until(()=>options.automaticSettingsOnly?state.requests.some(r=>r.automaticOperation==='status'):state.requests.some(r=>r.operation==='list')&&(options.remote||state.requests.some(r=>r.path.endsWith('/memory'))),'Initial fixture reads must occur');
   // A phone panel keeps the project picker in its 「새 작업」 sheet (w11): it renders when the sheet opens.
   if(!options.sessionFullscreen)await until(async()=>await panel.getByLabel('터미널 프로젝트').locator('option').count()>=3,'The two selectable runtime targets must render');
   return{context,page,panel,state};
+  }catch(error){
+    await page.screenshot({path:new URL('workroom-usability-startup-failed.png',output).pathname,fullPage:true}).catch(()=>{});
+    await context.close();
+    throw new Error('Fixture startup failed: '+error.message+'; page errors: '+JSON.stringify(state.errors),{cause:error});
+  }
 }
 const starts=state=>state.requests.filter(r=>r.operation==='start');
 async function layout(page,panel){
@@ -276,6 +356,51 @@ async function run(name,execute,options){if(focusedCase&&name!==focusedCase)retu
 }finally{await f?.context.close();}}
 
 try{
+  await run('workroom-keep-running-in-native-settings',async({page,panel,state})=>{
+    const settings=panel.getByTestId('workroom-settings').locator('summary').first();
+    const toggle=panel.getByTestId('workroom-keep-running');
+    await settings.click();await toggle.waitFor();
+    assert.equal(await toggle.isChecked(),false);
+    await toggle.click();
+    await until(async()=>state.continuityEnabled===true&&await toggle.isChecked(),'The app must confirm the saved local setting');
+    await page.reload();await settings.click();await toggle.waitFor();
+    assert.equal(await toggle.isChecked(),true);
+    await toggle.click();
+    await until(async()=>state.continuityEnabled===false&&!await toggle.isChecked(),'The setting must be disabled for future launches');
+    assert.deepEqual(state.requests.filter(r=>r.operation==='continuity-setting'&&typeof r.enabled==='boolean').map(r=>r.enabled),[true,false]);
+    assert.equal(starts(state).length,0);
+  },{jobs:[],nativeContinuity:true});
+  for(const remote of [false,true]){
+    await run(`account-folder-recovery-${remote?'phone':'desktop'}`,async({page,panel,state})=>{
+      const surface=remote?page.getByTestId('workroom-new-task-sheet'):panel;
+      const account=surface.getByLabel('새 작업의 CLI 계정');
+      await until(async()=>await account.count()===1&&await account.inputValue()===REPLACED_ACCOUNT,'The retained project account is selected');
+      const prompt=surface.getByLabel('터미널에 전달할 작업');
+      const start=remote?surface.getByTestId('workroom-new-task-start'):surface.getByRole('button',{name:'작업 시작',exact:true});
+      await start.click();
+      const recovery=surface.getByTestId('cli-account-folder-recovery');
+      await recovery.waitFor();
+      assert.equal(await prompt.inputValue(),'보존할 첫 요청');
+      assert.equal(state.requests.filter(r=>r.accountAction==='select').length,0,'A refusal never switches accounts automatically');
+      assert.equal(state.sessions.length,1,'A refusal does not spawn another session');
+      const starts=()=>state.requests.filter(r=>r.operation==='start'||r.operation==='submission'&&r.submission.phase==='single');
+      await recovery.getByRole('button',{name:'새 작업에 이 Mac 원래 로그인 사용'}).click();
+      await recovery.waitFor({state:'hidden'});
+      assert.equal(await account.inputValue(),'host-default');
+      assert.equal(await prompt.inputValue(),'보존할 첫 요청');
+      assert.equal(starts().length,1,'Choosing the fallback never sends or restarts a task');
+      assert.equal(state.sessions.length,1);
+      assert.equal(state.sessions[0].accountId,REPLACED_ACCOUNT);
+      assert.equal(state.sessions[0].state,'running');
+      await start.click();
+      await until(()=>state.sessions.length===2,'An explicit new start can use the new choice');
+      assert.equal(starts().length,2);
+      assert.equal(state.requests.filter(r=>r.operation==='close'||r.resumeFrom!==undefined).length,0);
+    },{remote,sessionFullscreen:remote,replacedAccount:true,launchHost:remote,jobs:[],
+      sessions:[{...session(SA,A),accountId:REPLACED_ACCOUNT,accountLabel:'업무 계정'}],
+      entry:{nonce:1,targetId:A,agent:'codex',prompt:'보존할 첫 요청'}});
+  }
+
   await run('bottom-shared-shell-user-and-ai-toggle',async({page,panel,state})=>{
     const section=panel.getByTestId('workroom-shared-shell');
     await section.getByRole('button',{name:'하단 터미널 펼치기'}).click();
@@ -339,10 +464,21 @@ try{
     assert.equal(await panel.getByRole('textbox',{name:'워크룸 입력'}).inputValue(),'작성 중인 요청');
     await panel.getByTestId('workroom-slash-pad-toggle').click();
     await until(()=>panel.getByRole('textbox',{name:'워크룸 입력'}).evaluate(node=>document.activeElement===node),'Palette toggle preserves composer focus');
-    await panel.getByTestId('workroom-context-usage').click();
-    await until(()=>panel.getByRole('textbox',{name:'워크룸 입력'}).evaluate(node=>document.activeElement===node),'Context button preserves composer focus');
-    await panel.getByRole('button',{name:'저장 상태 확인'}).click();
+    // ux-b (2026-12-01): an unknown context share shows no badge at all (never 「확인 불가」); check focus only when it is shown.
+    if(await panel.getByTestId('workroom-context-usage').count()){await panel.getByTestId('workroom-context-usage').click();
+    await until(()=>panel.getByRole('textbox',{name:'워크룸 입력'}).evaluate(node=>document.activeElement===node),'Context button preserves composer focus');}
+    await panel.getByTestId('workroom-memory-chip').click();
+    const memoryPopover=panel.getByTestId('workroom-memory-popover');
+    const withinViewport=()=>memoryPopover.evaluate(node=>{
+      const box=node.getBoundingClientRect();
+      return box.left>=10&&box.top>=10&&box.right<=innerWidth-10&&box.bottom<=innerHeight-10;
+    });
+    await until(withinViewport,'Memory popover stays within the zoomed viewport');
+    await page.setViewportSize({width:820,height:850});
+    await until(withinViewport,'An open memory popover follows the resized viewport');
+    await panel.getByTestId('workroom-save-check').click();
     await until(()=>panel.getByRole('textbox',{name:'워크룸 입력'}).evaluate(node=>document.activeElement===node),'Save status button preserves composer focus');
+    await panel.getByTestId('workroom-memory-chip').click();// ux-b: close the memory popover before reaching for the palette under it
     await panel.getByTestId('workroom-slash-pad').locator('.ai-terminal-slash-tile').filter({hasText:'$remember-session'}).locator('button').first().click();
     await until(()=>state.requests.some(r=>r.operation==='input'&&r.data==='$remember-session\r'),'Codex skill uses its $ invocation');
   },{sessions:[session(SA,A)],entry:{nonce:1,targetId:A,sessionId:SA}});
@@ -357,6 +493,7 @@ try{
     await panel.getByRole('button',{name:'작업 시작',exact:true}).click();
     await until(()=>starts(state).length===2,'Explicit OFF must reach transport');
     assert.equal(starts(state)[1].bypassPermissions,false);
+    await page.evaluate(()=>window.__settleTerminalFixtureBeforeReload());
     await page.reload();await panel.waitFor();
     assert.ok((await panel.getByTestId('workroom-launch-options').textContent()).includes('꺼짐'));
     await panel.getByTestId('workroom-launch-options').click();
@@ -457,7 +594,299 @@ try{
   // WebKit and Chromium at phone sizes, the history entry and the keyboard. The view is a body-level layer, so it is
   // looked up from the page, not inside the panel.
   const sessionView=page=>page.getByTestId('workroom-session-view');
-  const reads=state=>state.requests.filter(r=>r.operation==='read').length;
+  const reads=state=>state.requests.filter(request=>request.operation==='read').length;
+  /** The part of the xterm that is on screen: its box cut to the terminal's own box and to the viewport. */
+  const shownTerminalBox=terminal=>terminal.evaluate(el=>{
+    const own=el.getBoundingClientRect(),host=(el.closest('.ai-terminal-screen')??el).getBoundingClientRect();
+    const left=Math.max(own.left,host.left,0),top=Math.max(own.top,host.top,0);
+    const right=Math.min(own.right,host.right,innerWidth),bottom=Math.min(own.bottom,host.bottom,innerHeight);
+    return {x:left,y:top,width:right-left,height:bottom-top};
+  });
+  /** One finger from a point to a point. Chromium: real touches (the browser's own pan and cancel rules apply);
+   *  WebKit has no touch input in this harness, so the same touch events are dispatched on the element under the finger. */
+  async function fingerDrag(page,from,to,{steps=12,hold=0}={}){
+    const point=i=>({x:Math.round(from.x+(to.x-from.x)*i/steps),y:Math.round(from.y+(to.y-from.y)*i/steps)});
+    if(browserType===chromium){
+      const session=await page.context().newCDPSession(page);
+      try{
+        await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(0)]});
+        for(let i=1;i<=steps;i++){await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(i)]});await sleep(16);}
+        if(hold)await sleep(hold);
+        await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      }finally{await session.detach();}
+      return;
+    }
+    for(let i=0;i<=steps+1;i++){
+      const last=i>steps,at=point(Math.min(i,steps));
+      await page.evaluate(({type,at,last,origin})=>{
+        const target=document.elementFromPoint(origin.x,origin.y);
+        const touches=last?[]:[{identifier:1,target,clientX:at.x,clientY:at.y,pageX:at.x,pageY:at.y}];
+        target.dispatchEvent(Object.assign(new Event(type,{bubbles:true,cancelable:true}),{touches,targetTouches:touches,changedTouches:[{identifier:1,target,clientX:at.x,clientY:at.y}]}));
+      },{type:i===0?'touchstart':last?'touchend':'touchmove',at,last,origin:from});
+      if(i===steps&&hold)await sleep(hold);else await sleep(16);
+    }
+  }
+  const recordNumber=async row=>Number((await row.textContent()).match(/검증 기록 (\d+)/)?.[1]??NaN);
+  /** The phone's raw terminal under a finger (2026-12-12): rows follow a vertical drag, 「최신 출력 ↓」 appears and returns,
+   *  the Mac-sized terminal still pans sideways, and the page keeps every drag the scrollback has no rows for. */
+  async function fingerScrollsTheTerminal({page,view,terminal,latest,firstRow,evidence}){
+    const host=view.locator('.ai-terminal-screen'),scroller=view.locator('.ai-terminal-session-view-scroll');
+    const rowHeight=await terminal.evaluate(el=>el.querySelector('.xterm-screen').getBoundingClientRect().height/el.querySelectorAll('.xterm-rows > div').length);
+    // What the terminal did with each touchmove: prevented = it took the drag; left alone = the browser has it (pan, page).
+    await page.evaluate(()=>{window.__fingerMoves=[];document.addEventListener('touchmove',event=>window.__fingerMoves.push(event.defaultPrevented),{passive:true});});
+    const drag=async(dx,dy)=>{
+      const box=await shownTerminalBox(terminal),from={x:box.x+box.width/2-dx/2,y:box.y+box.height/2-dy/2};
+      assert.ok(box.height>=Math.abs(dy)+16&&box.width>=Math.abs(dx)+16,`the drag stays on the terminal (${JSON.stringify(box)})`);
+      await page.evaluate(()=>{window.__fingerMoves=[];});
+      // The finger rests before lifting, so the rows stay where the drag left them.
+      await fingerDrag(page,from,{x:from.x+dx,y:from.y+dy},{hold:200});
+      const moves=await page.evaluate(()=>window.__fingerMoves);
+      return {moves:moves.length,taken:moves.filter(Boolean).length};
+    };
+    const report={};
+    for(const [name,width,height] of [['portrait',390,1050],['landscape',568,320]]){
+      await page.setViewportSize({width,height});
+      await until(async()=>Math.round((await view.boundingBox())?.width??0)===width,`${name}: the session view fits the turned screen`);
+      await scroller.evaluate(el=>{el.scrollTop=0;});
+      let settled='';
+      await until(async()=>{const now=JSON.stringify(await shownTerminalBox(terminal)),same=now===settled;settled=now;if(!same)await sleep(120);return same;},`${name}: the terminal's box settles after the turn`);
+      assert.equal(await latest.count(),0,`${name}: the newest output is shown before the drag`);
+      const newest=await recordNumber(firstRow);
+      const travel=Math.min(150,Math.floor(JSON.parse(settled).height)-24);
+      assert.ok(travel>=4*rowHeight,`${name}: the terminal is tall enough to drag (${travel}px)`);
+      // Down the screen = towards earlier rows.
+      const down=await drag(0,travel);
+      assert.ok(down.taken>0,`${name}: the terminal takes a downward drag`);
+      await latest.waitFor();
+      const earlier=await recordNumber(firstRow),rows=newest-earlier,most=Math.floor(travel/rowHeight);
+      assert.ok(rows>=1&&rows<=most,`${name}: a ${travel}px drag shows whole earlier rows, never more than the finger travelled (${rows} of at most ${most})`);
+      if(evidence)await view.screenshot({path:`${evidence}/phone-finger-${name}-history.png`,animations:'disabled'});
+      // Sideways stays the browser's pan of the Mac-sized terminal; the rows do not move with it.
+      const wider=await host.evaluate(el=>el.scrollWidth>el.clientWidth+40);
+      if(name==='portrait')assert.ok(wider,'portrait: the terminal is wider than the phone');
+      const sideways=await drag(-160,6);
+      assert.ok(sideways.moves>0&&sideways.taken===0,`${name}: a sideways drag is left to the browser (${JSON.stringify(sideways)})`);
+      assert.equal(await recordNumber(firstRow),earlier,`${name}: a sideways drag leaves the rows where they were`);
+      if(browserType===chromium&&wider){
+        await until(async()=>await host.evaluate(el=>el.scrollLeft)>40,`${name}: a sideways drag pans the terminal`);
+        await host.evaluate(el=>{el.scrollLeft=0;});
+      }
+      const button=await latest.boundingBox();
+      assert.ok(button.width>=44&&button.height>=44,`${name}: the return button is a finger's size`);
+      await latest.click();
+      await latest.waitFor({state:'detached'});
+      await until(async()=>await recordNumber(firstRow)===newest,`${name}: one tap returns to the newest output`);
+      // At the newest row an upward drag has no rows to show: the page keeps it (what follows the terminal), as before.
+      const room=await scroller.evaluate(el=>el.scrollHeight-el.clientHeight);
+      assert.ok(room>60,`${name}: the session view has something below the terminal to scroll to (${room}px)`);
+      const up=await drag(0,-travel);
+      assert.ok(up.moves>0&&up.taken===0,`${name}: an upward drag at the newest row is left to the page (${JSON.stringify(up)})`);
+      assert.equal(await latest.count(),0,`${name}: the scrollback did not move`);
+      const pageMoved=await scroller.evaluate(el=>el.scrollTop);
+      // On the way back the page comes first: with the terminal's top scrolled out of sight, a downward drag is the page's
+      // too, so the reader is not held in the scrollback. Once the terminal is whole again the same drag shows earlier rows.
+      await scroller.evaluate(el=>{el.scrollTop=Math.min(80,el.scrollHeight-el.clientHeight);});
+      const back=await drag(0,travel-40);
+      assert.ok(back.moves>0&&back.taken===0,`${name}: with the terminal partly scrolled out, a downward drag is left to the page (${JSON.stringify(back)})`);
+      assert.equal(await recordNumber(firstRow),newest,`${name}: the rows waited for the page`);
+      assert.equal(await latest.count(),0);
+      await scroller.evaluate(el=>{el.scrollTop=0;});
+      const again=await drag(0,travel);
+      assert.ok(again.taken>0,`${name}: the terminal takes the drag again once it is whole`);
+      await latest.waitFor();
+      await latest.click();
+      await latest.waitFor({state:'detached'});
+      await until(async()=>await recordNumber(firstRow)===newest,`${name}: back at the newest output`);
+      report[name]={travel,rows,pageRoom:room,pageMovedByBrowser:pageMoved};
+    }
+    await page.setViewportSize({width:390,height:1050});
+    return report;
+  }
+  for(const readable of [false,true]){
+    await run('desktop-output-edges-'+(readable?'readable':'terminal'),async({page,panel,state})=>{
+      if(readable)await page.setViewportSize({width:1000,height:800});
+      const first=panel.getByRole('button',{name:'보관된 출력의 처음으로 이동'});
+      const latest=panel.getByRole('button',{name:'최신 출력으로 이동'});
+      const composer=panel.getByLabel('워크룸 입력');
+      const output=readable?panel.getByTestId('workroom-readable-screen'):panel.locator('.xterm-rows');
+      await first.waitFor();
+      await composer.fill('후속 요청 초안');
+      await until(()=>documentReady(),'Output viewport is attached and draft is focused');
+      async function documentReady(){return composer.evaluate(el=>document.activeElement===el);}
+      const mutations=()=>state.requests.filter(r=>['input','submit','submission','resize','start','close'].includes(r.operation)).length;
+      const before=mutations();
+      await first.click();
+      await latest.waitFor();
+      if(readable)assert.equal(await output.evaluate(el=>el.scrollTop),0);
+      else await until(async()=>/구간 001/.test(await output.locator(':scope > div').first().textContent()),'Earliest retained row reached');
+      assert.equal(await documentReady(),true,'Pointer navigation preserves typing focus');
+      assert.equal(await first.count(),0);
+      const latestText=async()=>readable?output.evaluate(el=>el.scrollTop>0):/구간 096/.test(await output.textContent());
+      await latest.press('Enter');
+      await until(latestText,'Latest output reached');
+      await first.waitFor();
+      assert.equal(await latest.count(),0);
+      assert.equal(await composer.inputValue(),'후속 요청 초안');
+      assert.equal(mutations(),before,'Navigating the output neither sends a CLI key nor resizes the PTY');
+      if(!readable){
+        state.appendedOutput={sessionId:SA,text:'\x1b[?1049h전체 화면의 승인 질문'};
+        await until(async()=>/전체 화면의 승인 질문/.test(await output.textContent()),'Alternate buffer opened');
+        assert.equal(await first.count(),0);assert.equal(await latest.count(),0);
+      }
+      return {retainedRows:96,clicksToFirst:1,activationsToLatest:1,preservedDraft:true};
+    },{remote:readable,sessions:[{...session(SA,A),rows:100}],entry:{nonce:1,targetId:A,sessionId:SA},jobs:[],
+      screens:{[SA]:Array.from({length:96},(_,i)=>`구간 ${String(i+1).padStart(3,'0')} · 한글 출력 점검`).join('\r\n')}});
+  }
+  for(const remote of [false,true]){
+    await run(`terminal-latest-output-${remote?'phone':'desktop'}`,async({page,panel,state})=>{
+      const view=remote?sessionView(page):panel;
+      const composer=view.getByLabel('워크룸 입력');
+      const terminal=view.locator('.xterm');
+      const latest=view.getByTestId('workroom-terminal-latest');
+      const firstRow=terminal.locator('.xterm-rows > div').first();
+      await terminal.waitFor();
+      if(remote)await view.getByTestId('workroom-readable-toggle').click();
+      await composer.fill('보존할 후속 요청');
+      await until(async()=>await firstRow.count()===1&&/검증.*기록/.test(await firstRow.textContent()),'The terminal has rendered the saved output');
+      const recent=await firstRow.textContent();
+      assert.equal(await latest.count(),0,'No overlay is needed while reading the latest output');
+      const mutations=()=>state.requests.filter(r=>['resize','input','submit','start','close'].includes(r.operation)).length;
+      const before=mutations();
+      await terminal.scrollIntoViewIfNeeded();
+      // The phone draws the terminal at the Mac PTY's columns and pans it sideways (data-mirror): the pointer goes to the
+      // part of it that is on screen, not to the middle of a box wider than the phone.
+      const box=await shownTerminalBox(terminal);
+      assert.ok(box.width>0&&box.height>0,'The terminal must have a visible scroll target');
+      await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+      await page.mouse.wheel(0,-12000);
+      await latest.waitFor();
+      await until(async()=>await firstRow.textContent()!==recent,'The viewport shows an earlier part of the scrollback');
+      const earlier=await firstRow.textContent();
+      const evidence=process.env.WORKROOM_LATEST_EVIDENCE_DIR;
+      if(evidence)await view.screenshot({path:`${evidence}/${remote?'phone':'desktop'}-history.png`,animations:'disabled'});
+      state.appendedOutput={sessionId:SA,text:'새 검증 결과\r\n'};
+      await until(()=>state.appendedOutput.seq&&state.requests.some(r=>r.operation==='read'&&r.sessionId===SA&&r.after===state.appendedOutput.seq),'The terminal has processed new output');
+      assert.equal(await firstRow.textContent(),earlier,'New output preserves the earliest visible line');
+      const button=await latest.boundingBox();
+      if(remote)assert.ok(button.width>=44&&button.height>=44,'A phone can tap the output return button');
+      if(remote)await latest.click();
+      else{await latest.press('Enter');assert.equal(await page.evaluate(()=>document.activeElement?.classList.contains('ai-terminal-screen')),true);}
+      await latest.waitFor({state:'detached'});
+      await until(async()=>await firstRow.textContent()!==earlier,'One press returns to the end of the terminal');
+      assert.equal(await composer.inputValue(),'보존할 후속 요청');
+      assert.equal(mutations(),before,'Returning to the latest output does not send or resize the terminal');
+      if(evidence)await view.screenshot({path:`${evidence}/${remote?'phone':'desktop'}-latest.png`,animations:'disabled'});
+      // A finger, not a wheel: xterm scrolls on wheel events only, so on a phone the drag itself has to move the scrollback.
+      const finger=remote?await fingerScrollsTheTerminal({page,view,terminal,latest,firstRow,evidence}):undefined;
+      if(remote){
+        assert.equal(await composer.inputValue(),'보존할 후속 요청');
+        assert.equal(mutations(),before,'Dragging the terminal with a finger neither sends a key nor resizes the PTY');
+      }
+      return {control:{width:button.width,height:button.height},...(finger?{finger}:{})};
+    },{remote,sessionFullscreen:remote,sessions:[session(SA,A)],entry:{nonce:1,targetId:A,sessionId:SA},jobs:[],
+      screens:{[SA]:Array.from({length:160},(_,i)=>`검증 기록 ${i+1} · fixture\r\n`).join('')}});
+  }
+  // T5 (2026-11-30): the phone session view has one header row; its tools open from 「더 보기」 over the terminal, so the
+  // terminal neither moves nor resizes, and the draft, the session and the xterm stay as they were.
+  await run('remote-session-menu-keeps-terminal-and-draft',async({page,state})=>{
+    const view=sessionView(page),toggle=view.getByTestId('workroom-session-view-more-toggle');
+    const surface=view.locator('.ai-terminal-surface'),composer=view.getByLabel('워크룸 입력'),tools=view.getByTestId('workroom-session-view-tools');
+    await view.waitFor();
+    const keysToggle=view.getByTestId('workroom-keys-compose-toggle');
+    assert.equal(await keysToggle.getAttribute('aria-pressed'),'false');
+    await keysToggle.click();
+    await composer.fill('보내지 않은 테스트 초안');
+    const terminal=await view.locator('.xterm').elementHandle();assert.ok(terminal);
+    const dimensions=[];
+    for(const [width,height] of [[320,568],[390,844],[926,428]]){
+      await page.setViewportSize({width,height});
+      await until(async()=>Math.round((await view.boundingBox())?.height??0)===height,'the view fits its resized viewport');
+      assert.equal(await tools.isVisible(),false,'the tools are folded by default');
+      const bar=await view.locator('.ai-terminal-session-view-bar').boundingBox();
+      assert.ok(bar.height<=60,`${width}×${height}: the header is one row (${bar.height}px)`);
+      const before=await surface.boundingBox();
+      const artifacts=process.env.WORKROOM_FOCUS_EVIDENCE_DIR;
+      await toggle.click();
+      await tools.waitFor();
+      assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+      const offscreen=await tools.evaluate(el=>[...el.querySelectorAll('button, summary')].filter(b=>b.getClientRects().length).filter(b=>{const r=b.getBoundingClientRect();return r.left<0||r.right>innerWidth+0.5;}).length);
+      assert.equal(offscreen,0,`${width}×${height}: every menu action is on screen`);
+      if(artifacts&&width===390)await page.screenshot({path:`${artifacts}/mobile-menu.png`,animations:'disabled'});
+      const opened=await surface.boundingBox();
+      assert.deepEqual([opened.y,opened.height],[before.y,before.height],'opening the menu does not move or resize the terminal');
+      const switcher=view.getByLabel('세션 바꾸기');
+      assert.ok(await switcher.isVisible(),'the session picker stays in the visible title');
+      assert.ok((await switcher.boundingBox()).width>=44&&(await switcher.boundingBox()).height>=44,'44px session-picker target');
+      assert.ok(await view.getByRole('group',{name:'터미널 키'}).isVisible());
+      assert.equal(await composer.inputValue(),'보내지 않은 테스트 초안');
+      assert.equal(await view.getAttribute('data-session-id'),SA);
+      assert.equal(await terminal.evaluate(el=>el===document.querySelector('[data-testid="workroom-session-view"] .xterm')),true);
+      assert.ok((await toggle.boundingBox()).width>=44&&(await toggle.boundingBox()).height>=44,'44px menu target');
+      dimensions.push({width,height,terminal:before.height,bar:bar.height});
+      await toggle.click();await tools.waitFor({state:'hidden'});
+    }
+    await composer.fill('');
+    await toggle.click();await tools.waitFor();
+    await view.getByLabel('세션 바꾸기').selectOption(SB);
+    await until(async()=>await view.getAttribute('data-session-id')===SB,'the other session opens inside the same view');
+    assert.equal(await tools.isVisible(),false,'another session starts with the menu closed');
+    await view.getByLabel('세션 바꾸기').selectOption(SA);
+    await until(async()=>await view.getAttribute('data-session-id')===SA,'the picker reopens the exact original session');
+    assert.equal(state.requests.filter(r=>['resize','input','submit','start','close'].includes(r.operation)).length,0,'layout sends no terminal mutation');
+    return {dimensions};
+  },{remote:true,sessionFullscreen:true,sessions:[session(SA,A),session(SB,B,'running','claude')],entry:{nonce:1,targetId:A,sessionId:SA},jobs:[]});
+  await run('remote-keyboard-leaves-room-for-terminal-output',async({page,state})=>{
+    await page.setViewportSize({width:390,height:844});
+    const view=sessionView(page),composer=view.getByLabel('워크룸 입력');
+    const switcher=view.getByLabel('세션 바꾸기'),tools=view.locator('.ai-terminal-session-view-tools'),surface=view.locator('.ai-terminal-surface');
+    const toggle=view.getByTestId('workroom-session-view-more-toggle'),outputMode=view.getByTestId('workroom-readable-toggle');
+    await view.getByTestId('workroom-keys-compose-toggle').click();
+    await toggle.click();await tools.waitFor();await composer.fill('키보드가 열린 상태의 초안');
+    const terminal=await view.locator('.xterm').elementHandle();assert.ok(terminal);
+    await view.getByTestId('workroom-readable-screen').filter({hasText:'FIXTURE_ONLY_TERMINAL_OUTPUT'}).waitFor();
+    const measure=element=>element.evaluate(node=>({
+      top:node.getBoundingClientRect().top,bottom:node.getBoundingClientRect().bottom,height:node.getBoundingClientRect().height,
+    }));
+    await page.evaluate(()=>{
+      const viewport=window.visualViewport;
+      Object.defineProperty(viewport,'height',{configurable:true,get:()=>430});
+      viewport.dispatchEvent(new Event('resize'));
+    });
+    await until(async()=>await view.getAttribute('data-keyboard')==='open','the simulated mobile keyboard is open');
+    const viewport=await measure(view),output=await measure(surface),field=await measure(composer);
+    const keepBox={viewport,output,field};
+    const artifacts=process.env.WORKROOM_COMPACT_EVIDENCE_DIR;
+    if(artifacts){
+      await view.screenshot({path:`${artifacts}/mobile-keyboard.png`,animations:'disabled',caret:'hide'});
+      await writeFile(`${artifacts}/mobile-keyboard-geometry.json`,JSON.stringify(keepBox,null,2)+'\n');
+    }
+    assert.equal(await tools.isVisible(),false,'the secondary toolbar yields its space while typing');
+    assert.equal(await view.getByTestId('workroom-phone-sheet-backdrop').isVisible(),false,'the folded menu releases its backdrop');
+    assert.ok(await switcher.isVisible(),'the session picker remains in the title while typing');
+    assert.ok(output.height>=220,`keyboard leaves ${output.height}px of terminal output`);
+    assert.ok(field.bottom<=viewport.bottom&&output.bottom<=field.top,'the output and composer remain inside the visual viewport');
+    assert.ok(await view.getByRole('group',{name:'터미널 키'}).isVisible());
+    assert.equal(await composer.evaluate(element=>document.activeElement===element),true,'the draft keeps keyboard focus');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true','the keyboard folds the open menu without closing it');
+    assert.ok((await outputMode.boundingBox()).height>=44,'the original terminal remains within reach while typing');
+    await outputMode.click();await until(async()=>await composer.evaluate(element=>document.activeElement===element),'output mode restores composer focus');
+    assert.equal(await outputMode.getAttribute('aria-pressed'),'false');
+    await outputMode.click();await until(async()=>await composer.evaluate(element=>document.activeElement===element),'reading mode restores composer focus');
+    assert.equal(await outputMode.getAttribute('aria-pressed'),'true');
+    await page.evaluate(()=>{
+      const viewport=window.visualViewport;
+      delete viewport.height;
+      viewport.dispatchEvent(new Event('resize'));
+    });
+    await until(async()=>await view.getAttribute('data-keyboard')==='closed','the simulated keyboard is down');
+    // A tap outside the menu (the output-mode button above) closed it; the draft and the session are untouched.
+    assert.equal(await tools.isVisible(),false);
+    assert.equal(await composer.inputValue(),'키보드가 열린 상태의 초안');
+    assert.equal(await view.getAttribute('data-session-id'),SA);
+    assert.equal(await terminal.evaluate(node=>node===document.querySelector('[data-testid="workroom-session-view"] .xterm')),true);
+    assert.equal(state.requests.filter(r=>['resize','input','submit','start','close'].includes(r.operation)).length,0);
+    return keepBox;
+  },{remote:true,sessionFullscreen:true,sessions:[session(SA,A),session(SB,B,'running','claude')],entry:{nonce:1,targetId:A,sessionId:SA},jobs:[]});
   await run('remote-fullscreen-entry-naming-a-session-opens-it-full-screen',async({page,panel,state})=>{
     await sessionView(page).waitFor();
     assert.equal(await sessionView(page).getAttribute('data-session-id'),SA);
@@ -485,15 +914,44 @@ try{
     const newTask=async()=>{if(await panel.getByTestId('workroom-new-task').count()){await panel.getByTestId('workroom-new-task').click();const sheet=page.getByTestId('workroom-new-task-sheet');await sheet.waitFor();return sheet;}await panel.getByTestId('workroom-composer-toggle').click();return panel;};
     let sheet=await newTask();
     await sheet.getByLabel('터미널에 전달할 작업').fill('작성 중인 새 작업');
-    if(await page.getByTestId('workroom-new-task-close').count())await page.getByTestId('workroom-new-task-close').click();
+    const holdOverlayBack=()=>page.evaluate(()=>{
+      const back=history.back.bind(history);
+      window.__overlayBackArrived=false;
+      delete window.__finishOverlayBack;
+      history.back=()=>{window.__finishOverlayBack=()=>{
+        history.back=back;
+        window.addEventListener('popstate',()=>{window.__overlayBackArrived=true;},{once:true});
+        back();
+      };};
+    });
+    const finishOverlayBack=async()=>{
+      await page.evaluate(()=>window.__finishOverlayBack());
+      await page.waitForFunction(()=>window.__overlayBackArrived===true);
+    };
+    // The browser can still be traversing back from the closed sheet when a resumed session arrives.
+    await holdOverlayBack();
+    await page.getByTestId('workroom-new-task-close').click();
+    await page.waitForFunction(()=>typeof window.__finishOverlayBack==='function');
     // The phone's 「대화 기록」 selects the resumed session with keepDraft (src/remoteWorkroomHistoryClient.ts).
     await page.evaluate(([targetId,id])=>window.__setWorkroomEntry({nonce:2,targetId,sessionId:id,agent:'claude',keepDraft:true}),[B,SB]);
     await sessionView(page).waitFor();
     assert.equal(await sessionView(page).getAttribute('data-session-id'),SB);
+    await finishOverlayBack();
+    assert.equal(await page.evaluate(()=>typeof history.state?.workroomSessionView),'string','the sheet’s late back must keep the resumed session history entry');
+    assert.equal(await sessionView(page).getAttribute('data-session-id'),SB);
+    const historyLength=await page.evaluate(()=>history.length);
+    // Opening the draft before the session's queued back arrives should leave exactly one overlay entry.
+    await holdOverlayBack();
     await page.getByTestId('workroom-session-view-back').click();
     await sessionView(page).waitFor({state:'detached'});
-    sheet=await page.getByTestId('workroom-new-task').count()?await newTask():panel;
+    await page.waitForFunction(()=>typeof window.__finishOverlayBack==='function');
+    sheet=await newTask();
+    await finishOverlayBack();
     assert.equal(await sheet.getByLabel('터미널에 전달할 작업').inputValue(),'작성 중인 새 작업');
+    assert.equal(await page.evaluate(()=>history.length),historyLength,'switching overlays must not insert a duplicate list entry');
+    await page.goBack({waitUntil:'commit'});
+    await sheet.waitFor({state:'detached'});
+    assert.equal(await sessionView(page).count(),0,'browser back from the draft returns to the session list');
   },{remote:true,sessionFullscreen:true,sessions:[session(SA,A),session(SB,B,'running','claude')],jobs:[]});
   await run('remote-fullscreen-project-entry-opens-its-latest-session',async({page})=>{
     await sessionView(page).waitFor();
@@ -586,6 +1044,8 @@ try{
   await run('remote-fullscreen-reload-restore-yields-to-an-open-new-task-sheet',async({page,panel})=>{
     await panel.locator(`[data-session-id="${SA}"]`).waitFor({timeout:10000});
     await panel.locator(`[data-session-id="${SA}"]`).click();await sessionView(page).waitFor();
+    // This reload tests the new document's delayed session list. Settle the old document's fixture reads first.
+    await page.evaluate(()=>window.__settleTerminalFixtureBeforeReload());
     await page.reload();
     await page.getByTestId('workroom-new-task').click();
     const sheet=page.getByTestId('workroom-new-task-sheet');await sheet.waitFor();
@@ -707,7 +1167,16 @@ try{
   };
   const appDispatches=state=>state.requests.filter(r=>r.path==='/api/agent-runtime/app-dispatch');
   await run('project-mention-app-destinations-codex-prefills-agy-copies',async({context,page,panel,state})=>{
-    await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
+    // Playwright can grant persistent clipboard access only to Chromium. A page-local fixture
+    // verifies what WebKit hands to the clipboard without asking for a system permission.
+    if(browserType===webkit)await page.evaluate(()=>{
+      let text='';
+      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+        writeText:async value=>{text=value;},
+        readText:async()=>text,
+      }});
+    });
+    else await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
     const composer=await chooseRouteTarget(panel);
     const choice=panel.getByLabel('받는 곳');
     assert.deepEqual(await choice.locator('optgroup').evaluateAll(groups=>groups.map(g=>g.label)),['워크룸 CLI','앱']);
@@ -1032,6 +1501,27 @@ try{
     assert.equal(state.requests.filter(r=>r.automaticOperation).length,count);
     return {geometry,operations:state.requests.filter(r=>r.automaticOperation).map(r=>r.automaticOperation)};
   },{automatic:true,completion:{},keyStatus:'registered',jobs:[]});
+  await run('automatic-compaction-is-a-separate-confirmed-workroom-setting',async({panel,state})=>{
+    const setup=panel.getByTestId('memory-automatic-settings');
+    state.automatic.enabled=true;state.automatic.revision=1;state.automatic.compaction={revision:0,enabled:false};
+    await setup.locator('summary').click();
+    const refresh=setup.getByRole('button',{name:'상태 다시 확인',exact:true});
+    await refresh.click();
+    const on=setup.getByRole('button',{name:'저장 후 자동 압축 켜기',exact:true});
+    await on.waitFor();
+    assert.equal(await on.getAttribute('aria-pressed'),'false');
+    assert.equal(state.requests.filter(r=>r.automaticOperation==='set-compaction').length,0);
+    await on.click();
+    const off=setup.getByRole('button',{name:'저장 후 자동 압축 끄기',exact:true});
+    await off.waitFor();
+    assert.equal(await off.getAttribute('aria-pressed'),'true');
+    await off.click();
+    await on.waitFor();
+    const changes=state.requests.filter(r=>r.automaticOperation==='set-compaction');
+    assert.deepEqual(changes.map(r=>[r.observationTargetId,r.expectedCompactionRevision,r.enabled]),[[A,0,true],[A,1,false]]);
+    assert.ok(changes.every(r=>r.expectedRevision===state.automatic.revision));
+    assert.equal(starts(state).length,0);
+  },{automatic:true,completion:{},jobs:[]});
   await run('automatic-failure-diagnostics-preserve-unknown-history-and-display-only-fixed-metadata',async({panel,state})=>{
     const setup=panel.getByTestId('memory-automatic-settings');await setup.locator('summary').click();
     const refresh=setup.getByRole('button',{name:'상태 다시 확인',exact:true});
@@ -1742,8 +2232,8 @@ try{
     assert.equal(await composer.inputValue(),draft,'The draft stays');
   },{sessions:[session(SA,A,'running','agy')],entry:{nonce:1,targetId:A,sessionId:SA},jobs:[],loseStartAnswer:true});
 
-  // w4 review, finding 1: declining that question keeps the draft, and 「그 세션으로 이동」 clears the @ chip. The protection
-  // must not ride on the chip: sending the same draft into the session that may already run it asks first.
+  // The new session starts with its own empty composer. If the person enters the same request there, the guard
+  // must still ask before typing into the session that might have received the earlier handoff.
   await run('legacy-route-held-session-asks-before-the-composer-sends-the-same-draft',async({page,panel,state})=>{
     const composer=panel.getByLabel('워크룸 입력');
     await composer.fill('@기억');
@@ -1759,8 +2249,9 @@ try{
     const opened=starts(state).length&&state.sessions.find(s=>s.targetId===B&&s.agent===starts(state)[0].agent);
     assert.ok(opened,'The lost start opened a session');
     await panel.getByTestId('workroom-route-jump').click();
-    await until(async()=>await panel.getByTestId('workroom-route-receipt').count()===0,'Moving to that session clears the receipt and the chip');
-    assert.equal(await composer.inputValue(),draft,'The draft stays');
+    await until(async()=>await panel.getByTestId('workroom-route-receipt').count()===0,'Moving to that session clears the receipt and shows the new composer');
+    assert.equal(await composer.inputValue(),'','The new session never inherits the sender’s draft');
+    await composer.fill(draft);
     let asked='';page.once('dialog',async dialog=>{asked=dialog.message();await dialog.dismiss();});
     await panel.getByRole('button',{name:'현재 세션에 전송',exact:true}).click();
     await until(()=>asked!=='','Sending the same draft into that session asks first');
@@ -1802,6 +2293,24 @@ try{
     assert.equal(state.sessions.filter(s=>s.id.startsWith('fixture-launched-')).length,1,'Exactly one CLI started');
     assert.equal(starts(state).length,0);
   },{entry:{nonce:1,targetId:A,prompt:'새 세션 첫 요청'},jobs:[],launchHost:true,loseLaunchAnswer:true});
+
+  await run('mobile-project-grant-refusal-preserves-the-draft-without-blocking-new-work',async({page,panel,state})=>{
+    await until(()=>state.requests.some(r=>r.operation==='list'&&r.capabilities),'Capabilities are probed');
+    await page.getByTestId('workroom-new-task').click();
+    const sheet=page.getByTestId('workroom-new-task-sheet');
+    await sheet.getByLabel('터미널 프로젝트').selectOption(A);
+    await sheet.getByLabel('터미널 AI').selectOption('codex');
+    const draft=sheet.getByLabel('터미널에 전달할 작업'),start=sheet.getByTestId('workroom-new-task-start');
+    await draft.fill('작업해보자');await start.click();
+    await panel.getByRole('alert').filter({hasText:'이 기기에 허용된 프로젝트가 아닙니다.'}).waitFor();
+    assert.equal(await sheet.getByTestId('workroom-launch-recovery').count(),0);
+    assert.equal(await draft.inputValue(),'작업해보자');
+    await sheet.getByLabel('터미널 프로젝트').selectOption(B);
+    await until(async()=>await start.isEnabled(),'An allowed project can be started explicitly');
+    assert.equal(state.requests.filter(r=>r.operation==='submission'&&r.submission?.launch).length,1);
+    assert.ok(!state.requests.some(r=>r.operation==='submission'&&r.submission?.phase==='status'),'No receipt exists for the permission refusal');
+    assert.equal(state.sessions.length,0);
+  },{remote:true,sessionFullscreen:true,jobs:[],sessions:[],launchHost:true,launchGrantDenied:A});
 
   await run('launch-refused-before-the-fence-does-not-leave-a-blocking-banner',async({panel,state})=>{
     const start=panel.getByRole('button',{name:'작업 시작',exact:true});
@@ -1905,9 +2414,8 @@ try{
     assert.ok(state.requests.every(r=>r.operation!=='input'&&r.operation!=='start'),'Nothing typed or started');
   },{sessions:[session(SA,A,'running','agy')],entry:{nonce:1,targetId:A,sessionId:SA},jobs:[],launchHost:true,loseLaunchAnswer:true,loseFirstStatus:true});
 
-  // Integration review 2026-10-15 (A1): choosing another session clears the @ chip, and the protection of an uncertain
-  // launch used to hang on that chip. The same draft sent from the composer into a session of that launch's target and
-  // AI — possibly the very session it opened — is refused before anything is typed.
+  // The uncertain launch fence also applies if the person enters the same text in another session of its
+  // target and AI. It must not depend on the route chip in the sender’s original composer.
   await run('uncertain-route-launch-refuses-the-same-draft-after-a-session-switch',async({page,panel,state})=>{
     const composer=panel.getByLabel('워크룸 입력');
     await until(()=>state.requests.some(r=>r.operation==='list'&&r.capabilities),'Capabilities are probed');
@@ -1924,15 +2432,25 @@ try{
     await until(async()=>await launched.count()===1,'The session the launch opened is listed');
     await launched.click();
     await until(async()=>/기억 B/.test(await panel.getByRole('tab',{selected:true}).innerText()),'That session is selected');
-    assert.equal(await panel.getByTestId('workroom-route-plan').count(),0,'The session switch cleared the route chip');
-    assert.equal(await composer.inputValue(),draft,'The uncertain launch keeps its draft');
+    assert.equal(await panel.getByTestId('workroom-route-plan').count(),0,'The recipient has no route chip');
+    assert.equal(await composer.inputValue(),'','The uncertain launch draft stays in the sender session');
+    await composer.fill(draft);
     const before=state.requests.length;
     await panel.getByRole('button',{name:'현재 세션에 전송',exact:true}).click();
     await until(async()=>/앞서 연 새 세션의 시작 결과가 아직 확정되지 않았습니다/.test(await panel.innerText()),'The send is refused with its reason');
     await sleep(300);
     assert.ok(state.requests.slice(before).every(r=>r.operation!=='input'&&!(r.operation==='submission'&&['single','begin','chunk','commit'].includes(r.submission?.phase))),'Nothing is typed into that session');
     assert.equal(await composer.inputValue(),draft,'The draft stays for the user to check');
-    assert.equal(state.requests.filter(r=>r.operation==='submission'&&r.submission?.launch).length,1,'The launch is never re-sent');
+    const launches=state.requests.filter(r=>r.operation==='submission'&&r.submission?.launch);
+    assert.equal(launches.length,1,'The launch is never re-sent');
+    const pending=state.launches.get(launches[0].submission.id);
+    Object.assign(pending,{state:'written',sessionId:'fixture-launched-late'});
+    await panel.getByTestId('workroom-launch-check').click();
+    await until(async()=>await panel.getByTestId('workroom-launch-recovery').count()===0,'The original launch receipt settles');
+    assert.equal(await composer.inputValue(),draft,'The receiver keeps its independently entered draft');
+    await panel.locator(`[role="tab"][data-session-id="${SA}"]`).click();
+    assert.equal(await composer.inputValue(),'','The receipt removes the sender’s original draft');
+    assert.equal(await panel.getByTestId('workroom-route-chip').count(),0,'The receipt removes the sender’s original route');
   },{sessions:[session(SA,A,'running','agy')],entry:{nonce:1,targetId:A,sessionId:SA},jobs:[],launchHost:true,unknownLaunchTarget:B});
 
   await run('save-recovery-prepares-the-correct-project-without-executing',async({page,panel,state})=>{
@@ -2017,6 +2535,11 @@ try{
     await writeFile(new URL('workroom-usability-app-shell-geometry.json',output),JSON.stringify(measurements,null,2)+'\n');
     assert.equal(state.requests.filter(request=>request.operation==='close').length,0,'Close hit testing must not terminate even a fixture session');return{measurements};
   },{appShell:true,sessions:[session(SA,A)],entry:{nonce:1,targetId:A,sessionId:SA},jobs:completed});
-}finally{await browser.close();await writeFile(new URL(focusedCase?'workroom-usability-focused-results.json':'workroom-usability-results.json',output),JSON.stringify({generatedAt:new Date().toISOString(),results},null,2)+'\n');}
+}finally{
+  await browser.close();
+  const kind=focusedCase?'-focused':'';
+  const engine=browserType===webkit?'-webkit':'';
+  await writeFile(new URL(`workroom-usability${kind}${engine}-results.json`,output),JSON.stringify({generatedAt:new Date().toISOString(),results},null,2)+'\n');
+}
 console.log(`${results.filter(result=>result.status==='passed').length}/${results.length} Workroom usability groups passed`);
 if(results.some(result=>result.status==='failed'))process.exitCode=1;

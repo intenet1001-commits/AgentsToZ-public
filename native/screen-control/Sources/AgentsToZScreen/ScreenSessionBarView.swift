@@ -13,7 +13,7 @@ import ScreenHost
 /// `ScreenSessionBarText.present`; this view only draws a presentation. It imports AppKit and the pure model alone.
 @MainActor
 final class ScreenSessionBarView: NSView {
-    static let size = NSSize(width: 660, height: 52)
+    static let size = NSSize(width: 720, height: 52)
 
     enum Palette {
         static let violet = NSColor(srgbRed: 0.62, green: 0.48, blue: 1.0, alpha: 1)
@@ -30,6 +30,8 @@ final class ScreenSessionBarView: NSView {
         enum Style { case light, accent, quiet, stop }
         var style: Style = .quiet { didSet { refresh() } }
         var label = "" { didSet { refresh() } }
+        /// What VoiceOver reads when the visible label is short (the files pill shows only a count).
+        var spokenLabel: String? { didSet { refresh() } }
         /// Lighter text after the label: the end-session key.
         var hint = "" { didSet { refresh() } }
         var symbol = "" { didSet { refresh() } }
@@ -131,7 +133,7 @@ final class ScreenSessionBarView: NSView {
             attributedTitle = title
             image = symbol.isEmpty ? nil : NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 10.5, weight: .bold))
-            setAccessibilityLabel(label)
+            setAccessibilityLabel(spokenLabel ?? label)
             invalidateIntrinsicContentSize()
         }
     }
@@ -287,8 +289,12 @@ final class ScreenSessionBarView: NSView {
             case .handBack: pill.style = .accent; pill.symbol = "arrow.uturn.backward"
                 pill.toolTip = "이 Mac의 마우스나 트랙패드로 눌러야 다시 넘어갑니다"
             case .viewOnly: pill.style = .quiet; pill.symbol = "eye"
+            case .files: pill.style = .quiet; pill.symbol = "folder"
+                pill.toolTip = "다른 Mac이 보낸 파일을 Finder에서 보여 줍니다"
             case .end: pill.style = .stop; pill.symbol = "xmark"
             }
+            // Lowering pills only: an agent presses these by identity (ScreenReducingControl). 「다시 넘기기」 gets none.
+            if let identifier = action.reducingAccessibilityIdentifier { pill.setAccessibilityIdentifier(identifier) }
             pills[action] = pill
         }
         self.pills = pills
@@ -366,6 +372,10 @@ final class ScreenSessionBarView: NSView {
                  edgeColor: presentation.tone == .warning ? Palette.amber : nil)
         for (action, pill) in pills {
             pill.isHidden = !presentation.actions.contains(action)
+        }
+        if let files = pills[.files], presentation.receivedFiles > 0 {
+            files.label = "\(presentation.receivedFiles)"
+            files.spokenLabel = "\(ScreenSessionBarAction.files.label) \(ScreenSessionBarText.receivedFiles(presentation.receivedFiles))"
         }
         let end = pills[.end]
         if end?.hint != presentation.hotKey {

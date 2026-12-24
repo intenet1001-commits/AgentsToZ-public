@@ -1,6 +1,7 @@
 import {CommunityAccessClient,CommunityAccessReply,CommunityRelayTicket,communityBase64,communityBytes,communityObject,
   communityComponentSessionArgs,type CommunityAccessFetch,type CommunityAccessRequest,type CommunityMobileRelayPurpose} from './communityAccessClient';
 import {CommunityDeviceAuthorization,CommunityMobileUseSession,type CommunityMobileAuthority} from './communityMobilePrincipal';
+import {crossDeviceApprovalChallengeBytes,type CrossDeviceApprovalChallenge} from './crossDeviceApprovalProtocol';
 import {mobileControlPurpose,mobileControlUuid,validateMobileControlTranscript,verifyMobileControlProof,type MobileControlTranscript} from './communityMobileControlProtocol';
 
 export interface CommunityMobileMainLink {
@@ -45,7 +46,11 @@ export class NativeCommunityMobileIdentity {
   private live():void{if(this.stopped)return fail('NATIVE_IDENTITY_ENDED');if(!this.link.verifiedMain){this.stopped=true;return fail('NATIVE_MAIN_REQUIRED');}}
   private async invoke(request:Record<string,unknown>):Promise<Record<string,unknown>>{
     this.live();const result=await this.link.request(request);this.live();
-    if(result.success!==true||result.halted!==false)return fail('NATIVE_COMPONENT_REFUSED');return result;
+    if(result.success!==true||result.halted!==false){
+      // The helper's own short code says which gate refused; anything else stays the bare code.
+      const code=typeof result.code==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(result.code)?'_'+result.code.toUpperCase().replace(/-/g,'_'):'';
+      return fail('NATIVE_COMPONENT_REFUSED'+code);
+    }return result;
   }
   async context():Promise<NativeCommunityMobileContext>{
     const response=await this.invoke({operation:'community-component-context'});
@@ -106,7 +111,12 @@ export class NativeCommunityMobileIdentity {
       {communityId:c.communityId,deviceId:c.deviceId,deviceKind:'desktop',enrollmentId:c.enrollmentId,revision:c.revision,purpose},this.now());this.own(c,a,purpose);
     const installed=await this.invoke({operation:'community-component-refresh',requestId:reply.requestId,envelope:reply.envelope});
     communityObject(installed,['success','halted','installed','revision','expiresAt']);
-    if(installed.installed!==true||installed.revision!==a.body.revision||installed.expiresAt!==a.body.expiresAt)return fail('NATIVE_REFRESH_MISMATCH');
+    // installed:false is Control's 「superseded」 answer (CommunityControlState.install, 2026-11-07): this reply reached it after a
+    // newer lease of the very same revision, key epoch and policy, which stays active. The phone host refreshes four purposes
+    // every 15 s on the one FIFO Main link the desktop transport also refreshes on, so an older reply landing second is routine
+    // (2026-12-06: 280–680 NATIVE_REFRESH_MISMATCH a day, each one dropping that purpose's phone link for ~17 s). The desktop
+    // identity already accepts it. Only a boolean answer for this lease's own revision and expiry counts.
+    if(typeof installed.installed!=='boolean'||installed.revision!==a.body.revision||installed.expiresAt!==a.body.expiresAt)return fail('NATIVE_REFRESH_MISMATCH');
     await this.unchanged(c);this.own(c,a,purpose);this.keyEpoch??=a.body.keyEpoch;return a;
   }
   async directory(purpose:CommunityMobileRelayPurpose):Promise<CommunityDeviceAuthorization[]>{
@@ -161,6 +171,20 @@ export class NativeCommunityMobileIdentity {
     const v=communityObject(answer,['success','halted','publicKey','signature']);if(v.publicKey!==c.controlKey||typeof v.signature!=='string'
       ||!await verifyMobileControlProof(t,'host',c.controlKey,v.signature))return fail('NATIVE_INVALID_PROOF');
     await this.unchanged(c);this.own(c,refreshedOwn,purpose);if(!freshUse.isCurrent(this.now()))return fail('NATIVE_SESSION_EXPIRED');return v.signature;
+  }
+  /**
+   * 기기 간 결재 (2026-12-11): this Mac's challenge, signed by Control with this Mac's issuer-certified control key — the key a
+   * phone already checks this Mac's mobile-agent channel with, read from the phone's own issuer-signed directory. Control
+   * rebuilds the same length-prefixed bytes from the structured challenge and signs nothing else (approval-challenge kind).
+   */
+  async signApprovalChallenge(challenge:CrossDeviceApprovalChallenge):Promise<string>{
+    await this.authorization('mobile-agent');const c=await this.context();
+    if(challenge.executorDeviceId!==c.deviceId)return fail('NATIVE_INVALID_CHALLENGE');
+    let bytes:Uint8Array;try{bytes=crossDeviceApprovalChallengeBytes(challenge);}catch{return fail('NATIVE_INVALID_CHALLENGE');}
+    const answer=await this.invoke({operation:'community-component-sign',purpose:'mobile-agent',payload:{kind:'approval-challenge',challenge:{...challenge}}});
+    const v=communityObject(answer,['success','halted','publicKey','signature']);if(v.publicKey!==c.controlKey)return fail('NATIVE_INVALID_PROOF');
+    const signature=await verifyProof(c.controlKey,v.signature,bytes);
+    await this.unchanged(c);return Buffer.from(signature).toString('base64url');
   }
   close():void{this.stopped=true;}
 }

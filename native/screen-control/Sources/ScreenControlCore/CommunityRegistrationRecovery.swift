@@ -30,15 +30,16 @@ public struct CommunityRegistrationAbsence: Sendable {
 }
 /// Validate an old signed prepare as evidence only. It is never submitted again.
 struct CommunityOriginalPrepare {
-    let id:String,issuedAt:Int64,envelopeHash:String,plan:CommunityAccessPlan
+    /// A signed `prepare`, or a signed `auto-join` (revision 6) whose answer was lost; both carry the plan first.
+    let id:String,operation:String,issuedAt:Int64,envelopeHash:String,plan:CommunityAccessPlan
     init(_ envelope:ScreenCommunityEnvelope) throws {
         guard envelope.hostSignature==nil else { throw ScreenCommunityError.malformed }
         let bytes=try ScreenCommunityRequest.decodeBase64(envelope.payload,max:32000)
         guard bytes.count<=24000,let fields=try JSONSerialization.jsonObject(with:bytes) as? [Any],fields.count==7,
-              try AccessValue.integer(fields[0])==2,fields[1] as? String=="prepare",fields[5] is NSNull,
-              let args=fields[6] as? [Any],args.count==1,let nonce=fields[4] as? String,
+              try AccessValue.integer(fields[0])==2,let operation=fields[1] as? String,fields[5] is NSNull,
+              let args=fields[6] as? [Any],operation=="prepare" && (args.count==1 || args.count==2 && ((args[1] as? [String: Any])?["kind"] as? String)=="preapproved-phone-v1") || operation=="auto-join" && args.count==3,let nonce=fields[4] as? String,
               try ScreenCommunityRequest.decodeBase64(nonce,max:43).count==32 else { throw ScreenCommunityError.malformed }
-        id=try AccessValue.id(fields[2]);issuedAt=try AccessValue.integer(fields[3]);plan=try CommunityAccessPlan.checked(args[0])
+        self.operation=operation;id=try AccessValue.id(fields[2]);issuedAt=try AccessValue.integer(fields[3]);plan=try CommunityAccessPlan.checked(args[0])
         let signature=try P256.Signing.ECDSASignature(rawRepresentation:ScreenCommunityRequest.decodeBase64(envelope.signature,max:86))
         guard try P256.Signing.PublicKey(x963Representation:AccessValue.key(plan.hostKey)).isValidSignature(signature,for:Data("agentstoz.community-access.request/v2\0".utf8)+bytes) else { throw ScreenCommunityError.invalidSignature }
         envelopeHash=SHA256.hash(data:try JSONSerialization.data(withJSONObject:[envelope.payload,envelope.signature],options:.withoutEscapingSlashes)).map { String(format:"%02x",$0) }.joined()
@@ -55,7 +56,8 @@ public enum CommunityRegistrationLookup: Sendable {
         switch pinned.kind {
         case "authorization":
             let a=try pinned.authorization(authority:authority,now:now),b=a.body
-            guard b.profileId==plan.profileId,b.deviceId==plan.deviceId,b.deviceKind==plan.kind,b.name==plan.name,b.hostPublicKey==plan.hostKey,
+            guard b.version==plan.version,b.authenticationPolicy==plan.authenticationPolicy,
+                  b.profileId==plan.profileId,b.deviceId==plan.deviceId,b.deviceKind==plan.kind,b.name==plan.name,b.hostPublicKey==plan.hostKey,
                   b.biometricPublicKey==plan.biometricKey,b.publicKey==plan.operationKey,b.controlKey==plan.controlKey,b.agentDeviceId==plan.agentDeviceId,b.capabilities==plan.capabilities,
                   communityId==nil || b.communityId==communityId else { throw ScreenCommunityError.wrongCommunity }
             return .registered(a)

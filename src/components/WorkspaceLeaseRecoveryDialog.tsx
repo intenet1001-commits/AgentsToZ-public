@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { LockOpen, RefreshCw, X } from 'lucide-react';
 import { isTauri } from '../lib/env';
 import { isDialogDismissKey } from '../dialogEscape';
+import { AGENT_RUNTIME_LOCK_RECOVERED_TEXT } from '../agentRuntimeRecoveryText';
 import type {
   OrphanedWorkspaceLease,
   WorkspaceLeaseRecoveryOutcome,
@@ -65,9 +66,21 @@ const REFUSAL_LABEL: Partial<Record<WorkspaceLeaseRecoveryOutcome, string>> = {
   invalid: '요청이 올바르지 않습니다',
 };
 
+const isAgentRuntimeGroup = (group: OrphanedWorkspaceLeaseGroup) =>
+  group.locks.length > 0 && group.locks.every(lock => lock.kind === 'agent-runtime');
+
 function projectName(group: OrphanedWorkspaceLeaseGroup): string {
+  // The runtime lock has no workspace; 「알 수 없는 작업공간」 hid what it was (3호, 2026-11-06).
+  if (isAgentRuntimeGroup(group)) return '에이전트 런타임';
   // Separator-agnostic: a Windows path split on '/' alone yields the whole path.
   return group.workspacePath?.split(/[\\/]+/).filter(Boolean).at(-1) ?? '알 수 없는 작업공간';
+}
+
+/** Re-running the failed task cannot help the runtime lock: the runtime only starts with the app. */
+export function workspaceLeaseRecoveredMessage(group: OrphanedWorkspaceLeaseGroup): string {
+  return isAgentRuntimeGroup(group)
+    ? AGENT_RUNTIME_LOCK_RECOVERED_TEXT
+    : `${projectName(group)} 잠금을 복구했습니다. 실패했던 작업을 다시 실행하세요.`;
 }
 
 function formatLockedAt(value: string): string {
@@ -165,7 +178,7 @@ export function WorkspaceLeaseRecoveryDialog({ onClose, onToast }: {
       if (refused.length > 0) {
         onToast(`${projectName(group)}: 잠금 ${refused.length}개를 복구하지 않았습니다 — ${REFUSAL_LABEL[refused[0]!.outcome] ?? refused[0]!.outcome}`, 'error');
       } else {
-        onToast(`${projectName(group)} 잠금을 복구했습니다. 실패했던 작업을 다시 실행하세요.`, 'success');
+        onToast(workspaceLeaseRecoveredMessage(group), 'success');
       }
       setConfirmed(false);
       await load();

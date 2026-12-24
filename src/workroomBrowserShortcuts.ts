@@ -9,8 +9,8 @@ import {BROWSER_TAB_LIMIT} from './workroomBrowserProtocol';
  * - **Keys that belong to macOS and to this app are never taken.** ⌘W is the default menu's Close Window equivalent and
  *   fires before any page sees it, ⌘Q/⌘H/⌘M are the system's, ⌘F is the app's find (App.tsx) and ⌘⇧V is VOC
  *   (src/vocShortcut.ts). Those come back as `ignore`, with no preventDefault, so the owner of the key still gets it.
- * - **Navigation and tabs need the person to own the page.** Only ⌘L works for every owner, because reading and copying
- *   the address is not driving the page.
+ * - **Navigation and tabs need the person to own the page.** Only ⌘L and ⌘D work for every owner, because reading the
+ *   address and saving it as a bookmark is not driving the page.
  *
  * A key we do recognize is always consumed (`preventDefault`), even when it is blocked: in a Tauri window a stray ⌘R
  * would reload the whole app UI, and a blocked shortcut must not become that.
@@ -21,7 +21,10 @@ export type BrowserShortcutAction=
   |{kind:'back'}
   |{kind:'forward'}
   |{kind:'new-tab'}
-  |{kind:'select-tab';index:number};
+  |{kind:'reopen-tab'}
+  |{kind:'select-tab';index:number}
+  /** 「북마크에 추가」 (src/browserBookmarks.ts), or the bookmarks page when the page is bookmarked already. */
+  |{kind:'bookmark'};
 
 /** Why a recognized shortcut did nothing. */
 export type BrowserShortcutBlock='owner'|'nav-unsupported'|'no-history'|'tab-limit'|'no-such-tab'|'no-page';
@@ -79,14 +82,15 @@ export function isReservedBrowserShortcut(event:BrowserKeyEvent):boolean{
 export function browserShortcut(event:BrowserKeyEvent,context:BrowserShortcutContext):BrowserShortcutDecision{
   if(!metaOnly(event))return {outcome:'ignore',reason:'not-a-shortcut'};
   if(isReservedBrowserShortcut(event))return {outcome:'ignore',reason:'reserved'};
-  if(event.shiftKey)return {outcome:'ignore',reason:'not-a-shortcut'};
   const key=event.key.toLowerCase();
-  const action=actionFor(key);
+  const action:BrowserShortcutAction|null=event.shiftKey?(key==='t'?{kind:'reopen-tab'}:null):actionFor(key);
   if(!action)return {outcome:'ignore',reason:'not-a-shortcut'};
   const human=context.owner==='human'&&(context.connection??'connected')==='connected';
   // Reading the address is not driving the page: ⌘L belongs to the person at every moment.
   if(action.kind==='focus-omnibox')return {outcome:'run',action,preventDefault:true};
   const blocked=(reason:BrowserShortcutBlock):BrowserShortcutDecision=>({outcome:'blocked',action,reason,preventDefault:true});
+  // Saving the address is reading it too; it only needs a page.
+  if(action.kind==='bookmark')return (context.hasPage??true)?{outcome:'run',action,preventDefault:true}:blocked('no-page');
   if(!human)return blocked('owner');
   const tabs=context.tabCount??0;
   switch(action.kind){
@@ -95,7 +99,7 @@ export function browserShortcut(event:BrowserKeyEvent,context:BrowserShortcutCon
       if(!(context.navSupported??true))return blocked('nav-unsupported');
       if(action.kind==='back'?context.canGoBack===false:context.canGoForward===false)return blocked('no-history');
       return {outcome:'run',action,preventDefault:true};
-    case 'new-tab':return tabs>=BROWSER_TAB_LIMIT?blocked('tab-limit'):{outcome:'run',action,preventDefault:true};
+    case 'new-tab':case 'reopen-tab':return tabs>=BROWSER_TAB_LIMIT?blocked('tab-limit'):{outcome:'run',action,preventDefault:true};
     case 'select-tab':return action.index<tabs?{outcome:'run',action,preventDefault:true}:blocked('no-such-tab');
   }
 }
@@ -106,11 +110,13 @@ const actionFor=(key:string):BrowserShortcutAction|null=>{
   if(key==='[')return {kind:'back'};
   if(key===']')return {kind:'forward'};
   if(key==='t')return {kind:'new-tab'};
+  if(key==='d')return {kind:'bookmark'};
   if(/^[1-6]$/.test(key))return {kind:'select-tab',index:Number(key)-1};
   return null;
 };
 
 /** The keycap a tooltip shows for a tab (명세: 「tabs.jumpTip `탭 전환 ({key})`」). */
 export function browserTabShortcutKey(index:number):string|null{
-  return index>=0&&index<BROWSER_TAB_LIMIT?`⌘${index+1}`:null;
+  // ⌘1–⌘9 reach the first nine tabs; a later tab has no single-key shortcut.
+  return index>=0&&index<Math.min(9,BROWSER_TAB_LIMIT)?`⌘${index+1}`:null;
 }

@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path';
 import {TesterAgentHost} from '../src/testerAgentHost';
 import {parseTesterRequest,testerRequestId,type TesterRequest} from '../src/testerAgentContract';
 import {testerMcpAction,TESTER_MCP_TOOLS} from '../src/testerAgentMcp';
+import {testerReportForAgent,testerResultForAgent} from '../src/testerAgentView';
 import {parseAgentsToZUseActionRequest} from '../src/agentstozUseControl';
 // The same resolver the host uses in production. Repeating `Bun.which('python3')`
 // here reproduced the bug the resolver exists to fix: on Windows that lookup
@@ -297,3 +298,51 @@ test('ensure installs once, is idempotent, and skips a locally edited runner',as
   expect(edited.outcome).toBe('skipped');expect(edited.reason).toBeTruthy();
   expect(readFileSync(join(root,'scripts/agentstoz-maintainer.py'),'utf8')).toContain('# local edit');
 },30000);
+
+test('a failure late in the run keeps its cause in the report and the agent view',async()=>{
+  const {host,root}=await fixture();await setup(host);
+  const path=join(root,'.agentstoz/maintainer.json'),manifest=JSON.parse(readFileSync(path,'utf8'));
+  const loud="print('(pass) quiet line\\n'*2500)",bad="print('FAIL: test_total\\nAssertionError: 3 != 4'); print('(pass) quiet line\\n'*400); raise SystemExit(1)";
+  manifest.checks=[...Array.from({length:6},(_,i)=>({id:`loud-${i}`,title:`Loud ${i}`,argv:['{python}','-c',loud],timeoutSeconds:30,covers:[]})),
+    {id:'bad',title:'Bad',argv:['{python}','-c',bad],timeoutSeconds:30,covers:[]},
+    {id:'later',title:'Later',argv:['{python}','-c','pass'],timeoutSeconds:30,covers:[],needs:['bad']}];
+  manifest.profiles.quick=manifest.checks.map((c:{id:string})=>c.id);writeFileSync(path,JSON.stringify(manifest,null,2)+'\n');
+  const status=(await host.perform(req('status'))).status!;
+  const started=(await host.perform(req('start',{requestId:testerRequestId(),profileId:'quick',revision:status.configurationRevision}))).run!;
+  const run=await finish(host,started.id);
+  expect(run.state).toBe('failed');
+  expect(run.report!.checks.find(c=>c.id==='bad')!.failure).toContain('AssertionError: 3 != 4');
+  expect(run.report!.checks.find(c=>c.id==='bad')!.output).toContain('(pass) quiet line');
+  const result=await host.perform(req('status')),view=testerResultForAgent(result) as {status:{latest:{seeLatestRun?:boolean};latestRun:{report:ReturnType<typeof testerReportForAgent>}}};
+  const report=view.status.latestRun.report;
+  expect(report.counts).toEqual({passed:6,failed:1,blocked:1});
+  expect(report.checks.map(c=>c.id)).toEqual(['bad']);
+  expect(report.checks[0]!.output).toBeUndefined();
+  expect(report.notRun).toEqual([{state:'blocked',reason:'prerequisite-not-passed',count:1,ids:['later']}]);
+  expect(report.fullReport).toBe(`.agentstoz/maintainer/runs/${report.runId}/report.json`);
+  expect(view.status.latest.seeLatestRun).toBe(true);
+  // The agent reads a fraction of what the screen reads, and the screen still reads every check.
+  expect(JSON.stringify(view).length).toBeLessThan(JSON.stringify(result).length/2);
+  expect(result.status!.latest!.checks).toHaveLength(8);
+},60000);
+
+test('many failed checks each retain a diagnostic within the bounded agent view',async()=>{
+  const {host,root}=await fixture();await setup(host);
+  const path=join(root,'.agentstoz/maintainer.json'),manifest=JSON.parse(readFileSync(path,'utf8'));
+  manifest.checks=Array.from({length:12},(_,i)=>({id:`bad-${i}`,title:`Bad ${i}`,
+    argv:['{python}','-c',`print('FAIL: test_${i}\\n'+'\\n'.join('AssertionError: reason ${i}.'+str(j)+' ${'x'.repeat(80)}' for j in range(30))); raise SystemExit(1)`],
+    timeoutSeconds:30,covers:[]}));
+  manifest.profiles.quick=manifest.checks.map((c:{id:string})=>c.id);writeFileSync(path,JSON.stringify(manifest,null,2)+'\n');
+  const status=(await host.perform(req('status'))).status!;
+  const started=(await host.perform(req('start',{requestId:testerRequestId(),profileId:'quick',revision:status.configurationRevision}))).run!;
+  const run=await finish(host,started.id);
+  expect(run.state).toBe('failed');
+  const view=testerReportForAgent(run.report!);
+  expect(view.checks).toHaveLength(12);
+  for(let i=0;i<12;i++){
+    expect(view.checks[i]!.failure).toContain(`FAIL: test_${i}`);
+    expect(view.checks[i]!.output).toBeUndefined();
+    expect(run.report!.checks[i]!.output).toContain(`AssertionError: reason ${i}.29`);
+  }
+  expect(view.checks.reduce((n,c)=>n+(c.failure?.length??0),0)).toBeLessThanOrEqual(16000);
+},60000);

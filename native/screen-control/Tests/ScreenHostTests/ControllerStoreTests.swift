@@ -365,10 +365,9 @@ final class ControllerStoreTests: XCTestCase {
             XCTAssertEqual($0 as? ScreenControllerError, .registeredAsPhone)
         }
 
-        // However long unused: an expired phone is still stored here.
-        let expired = try phone(shared, at: enrolledAt.addingTimeInterval(-200 * day))
-        XCTAssertTrue(expired.isExpired(at: enrolledAt))
-        XCTAssertThrowsError(try empty.enrolling(try controller(shared), phones: [expired]))
+        // However long unused: a phone stays registered until revoked (D11), so its key still cannot become a controller.
+        let unused = try phone(shared, at: enrolledAt.addingTimeInterval(-200 * day))
+        XCTAssertThrowsError(try empty.enrolling(try controller(shared), phones: [unused]))
 
         // A phone row counts by its stored ID and by its own key's fingerprint, so one whose two disagree still holds both.
         var mislabeled = try object(JSONEncoder().encode(registered))

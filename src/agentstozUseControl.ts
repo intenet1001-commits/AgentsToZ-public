@@ -1,9 +1,21 @@
+import {hermesOpenCodeAppVariantError} from './hermesExternalVariants';
+import { GENERIC_AGENT_CLI_IDS, isGenericAgentCliId, type GenericAgentCliId } from './genericAgentCli';
+import { MANAGED_SESSION_NUMBER } from './managedSessionDirectory';
+import { ManagedSessionFollowupError, parseManagedSessionFollowup, type ManagedSessionFollowupRequest } from './managedSessionFollowupProtocol';
+import { parseManagedSessionMessage, ManagedSessionMessageError, type ManagedSessionMessageRequest } from './managedSessionMessageProtocol';
+import {parseManagedSessionAction, type ManagedSessionAction} from './managedSessionControlProtocol';
+import {parseWorkroomModelSelection,type WorkroomModelSelection} from './workroomModelSelectionProtocol';
+import {parsePaseoChatReceipt,parsePaseoLaunchRequest,PaseoLaunchError,type PaseoChatReceipt,type PaseoLaunchRequest} from './paseoLaunchProtocol';
 import {WORKROOM_EFFORT_CHOICE_LEVELS, type WorkroomEffortChoiceLevel} from './workroomEffortChoiceLevels';
+import {normalizeUserProfileConversation, type UserProfileConversationRequest} from './userProfileConversationContract';
+import {normalizeUserProfileRecallRequest} from './userProfileContract';
 import {AGENTSTOZ_MCP_AGENT_CHOICE_GUIDANCE} from './agentstozMcpAgentChoice';
 import {userMemoryQuery, userMemoryRange, UserMemoryHistoryCursorError} from './userMemoryRecall';
+import {normalizeCeoProfileRequest, type CeoProfileRequest} from './userProfileContract';
 import {parseAgentMentionReference} from './agentstozMention';
 import {parseServiceUseRequest,type ServiceUseRequest} from './serviceUseProtocol';
 import {validatePlatformCliRequest} from './platformCliRequestValidation';
+import {parseToolSetupRequest,type ToolSetupRequest} from './helpdeskToolSetup';
 import {parseCommonMemoryRequest} from './commonMemoryRequest';
 import {parseTesterOverviewRequest,type TesterOverviewRequest} from './testerOverviewContract';
 import { parseMetaMemoryRequest, type MetaMemoryRequest } from './metaCommonMemoryContract';
@@ -16,14 +28,23 @@ import {AI_INITIAL_PROMPT_MAX_BYTES} from './aiInitialPrompt';
 import {CODE_APP_TASK_MAX_BYTES} from './codeAppTask';
 import {normalizeWorkroomKeys,startsWithShellEscape,WORKROOM_READ_VIEWS,WORKROOM_WAIT_LIMITS,type WorkroomKey,type WorkroomReadView} from './workroomOrchestration';
 import {parseWorkroomTeamRequest,WorkroomTeamError,type WorkroomTeamRequest} from './workroomTeam';
+import {projectGitReadOptions,ProjectGitReadError,type ProjectGitReadOptions} from './projectGitRead';
+import {parseVaultEntryMcpRequest,type VaultEntryMcpRequest} from './accountVaultContract';
+import {parseIosAutomationRequest,type IosAutomationRequest} from './iosAutomationContract';
+import {parseIosRemoteMcpRequest,type IosRemoteMcpRequest} from './iosAutomationRemoteProtocol';
+import {parseThreadTarget,type ThreadTargetInput} from './threadProjectTarget';
 export const AGENTSTOZ_USE_CONTROL_ENDPOINT = "http://127.0.0.1:3001/api/agentstoz-use/action";
 
 export const AGENTSTOZ_USE_ACTIONS = [
+  'account-vault',
   'read-reference',
   'service-use',
   'common-memory',
   'sdk-project',
   'platform-cli',
+  'helpdesk-tool-setup',
+  'ios-automation',
+  'ios-automation-remote',
   'meta-common-memory',
   "tester",
   "tester-overview",
@@ -34,10 +55,16 @@ export const AGENTSTOZ_USE_ACTIONS = [
   "recall-user-memory",
   "list-user-memory-history",
   "recall-user-profile",
+  "ceo-profile",
+  "update-user-profile",
   "list-control-memory-candidates",
   "propose-control-memory",
   "list-projects",
   "resolve-target",
+  "managed-sessions",
+  "managed-session-message",
+  "managed-session-followup",
+  "managed-session-action",
   "list-workspace-roots",
   "create-project",
   "register-existing-project",
@@ -45,6 +72,9 @@ export const AGENTSTOZ_USE_ACTIONS = [
   "connect-buzz-channel",
   "create-github-repository",
   "project-status",
+  "project-git",
+  "device-backup-preview",
+  "paseo-launch",
   "list-workroom-sessions",
   'list-workroom-accounts',
   'select-workroom-account',
@@ -65,19 +95,39 @@ export const AGENTSTOZ_USE_ACTIONS = [
   "record-mission-project-result",
   "open-dashboard",
   "open-code-app",
+  "reopen-paseo-chat",
   "open-buzz-dev",
   "workroom-team",
+  // 세션 카드 (src/sessionCardMcp.ts): where the calling AI runs, as the host found it by process. No tool of its own.
+  "session-card-caller",
+  // 「Hermes 로그인」 (src/hermesSignIn.ts): which Hermes variants this Mac's Hermes can sign in with now, for
+  // prepare_agent_launch. Read-only, provider names and status words only. No tool of its own.
+  "hermes-sign-in-status",
 ] as const;
 
 export type AgentsToZUseAction = typeof AGENTSTOZ_USE_ACTIONS[number];
 export type AgentsToZUseCodeApp = "codex" | "claude" | "hermes";
 export type AgentsToZUseWorkroomAgent = AgentsToZUseCodeApp | "agy";
 export type AgentsToZUseGitHubVisibility = "private" | "public";
-export type AgentsToZUseSurface = 'app' | 'orca-floating' | 'orca-worktree';
+export const AGENTSTOZ_USE_CODE_APP_SURFACES=['app','paseo-app','orca-chat','orca-floating','orca-worktree'] as const;
+export type AgentsToZUseSurface = typeof AGENTSTOZ_USE_CODE_APP_SURFACES[number];
 
 export type AgentsToZUseActionRequest = {
+  accountVault?:VaultEntryMcpRequest;
+  managedSessionMessage?: ManagedSessionMessageRequest;
+  managedSessionFollowup?: ManagedSessionFollowupRequest;
+  managedSessionAction?: ManagedSessionAction;
   serviceUse?:ServiceUseRequest;
   platformCli?:Record<string,unknown>;
+  toolSetup?:ToolSetupRequest;
+  /** ios-automation: keep-alive WebDriverAgent for a USB iPhone (src/iosAutomationHost.ts). */
+  iosAutomation?:IosAutomationRequest;
+  /** ios-automation-remote: the same tool with deviceEndpointId — another of the owner's Macs (src/iosAutomationRemoteSender.ts). */
+  iosRemote?:IosRemoteMcpRequest;
+  /** project-git: validated read-only git view (src/projectGitRead.ts). */
+  projectGit?:ProjectGitReadOptions;
+  paseoLaunch?:PaseoLaunchRequest;
+  retryChat?:PaseoChatReceipt;
   sdkProject?:{op:'status'|'prepare'|'recommend';projectGoal?:string};
   commonMemory?:{analysis?:boolean;kind?:'recommend'|'update';projectIds?:string[];op:'read-cloud-source'|'topic-candidates'|'updates'|'prepare-workroom'|'knowledge'|'migration-preview'|'migration-execute'|'project-links'|'list'|'inspect'|'recommend'|'recall'|'manage'|'report'|'history'|'bind-project'|'catalog'|'read-source'|'projects-status'|'projects-plan'|'projects-add'|'operation-status'|'project-add-status';memoryIds?:string[];portId?:string;assignments?:unknown[];retireMemberIds?:string[];groupId?:string;projectGoal?:string;task?:string;revisionId?:string;scopeId?:string;request?:Record<string,unknown>;application?:unknown;offset?:number;groupIds?:string[];expectedSelections?:import('./commonMemory').CommonMemorySelection[];after?:string|null;entryId?:string;contentHash?:string;workspaceRootId?:string;plan?:unknown;requestId?:string;requestHash?:string;memoryId?:string;query?:string};
   projectGoal?:string;
@@ -96,25 +146,32 @@ export type AgentsToZUseActionRequest = {
   controlQuery?: string;
   includeRelations?: boolean;
   includeExplanation?: boolean;
+  ceoProfile?: CeoProfileRequest;
   userMemoryRange?: {start:string;end:string;cursor?:string;origin?:'all'|'human'};
+  profileCursor?: string;
+  userProfileUpdate?: UserProfileConversationRequest;
   controlProposal?: {requestId:string;title:string;body:string;evidence:string;expectedRevision:string};
   portId: string | null;
   target?: 'ops';
   surface?: AgentsToZUseSurface;
   bypass?: boolean;
-  agent: AgentsToZUseWorkroomAgent | null;
+  /** start-workroom-session may also name a generic agent CLI (src/genericAgentCli.ts); every other action keeps the four. */
+  agent: AgentsToZUseWorkroomAgent | GenericAgentCliId | null;
   mode?: AgentsToZUseCodeAppMode;
   /** open-code-app: a request for the desktop app. Only Codex takes it (composer prefill, never submitted). */
   task?: string;
   projectName: string | null;
   folderName?: string | null;
   targetAlias?: string | null;
+  /** resolve-target without a name: what the calling bot's thread knows (src/threadProjectTarget.ts). */
+  thread?: ThreadTargetInput;
   workspaceRootId: string | null;
   channelId: string | null;
   channelName: string | null;
   visibility: AgentsToZUseGitHubVisibility | null;
   archiveMemory: boolean;
   sessionId: string | null;
+  managedSessionNumber?: string;
   after: number;
   /** read-workroom-session: tail (default without after), screen, or the legacy stream (default with after). */
   view?: WorkroomReadView;
@@ -132,6 +189,7 @@ export type AgentsToZUseActionRequest = {
   effortLevel?: WorkroomEffortChoiceLevel;
   /** set-workroom-effort: the binding that read returned, passed back unchanged. */
   effortBinding?: string;
+  effortModel?: WorkroomModelSelection;
   idleMs?: number;
   timeoutMs?: number;
   afterEventId?: string | null;
@@ -199,7 +257,7 @@ const WORKROOM_SESSION_ACTIONS: readonly string[] = [
   'read-shared-shell', 'send-shared-shell-command',
 ];
 const OPS_SURFACE_ACTIONS: readonly string[] = [
-  'open-dashboard', 'open-code-app', 'list-workroom-sessions', 'start-workroom-session', 'list-workroom-accounts', 'select-workroom-account', ...WORKROOM_SESSION_ACTIONS,
+  'open-dashboard', 'open-code-app', 'reopen-paseo-chat', 'managed-sessions', 'managed-session-message', 'managed-session-followup', 'list-workroom-sessions', 'start-workroom-session', 'list-workroom-accounts', 'select-workroom-account', ...WORKROOM_SESSION_ACTIONS,
   'connect-buzz-channel', 'open-buzz-dev',
 ];
 
@@ -257,10 +315,12 @@ export function parseAgentsToZUseSurfaceTarget(action: string, body: Record<stri
 }
 
 export function parseAgentsToZUseLaunchOptions(body: Record<string, unknown>): {surface?: AgentsToZUseSurface; bypass?: boolean; mode?: AgentsToZUseCodeAppMode; task?: string} {
-  if (body.surface !== undefined && !['app', 'orca-floating', 'orca-worktree'].includes(body.surface as string)) {
+  if (body.surface !== undefined && !AGENTSTOZ_USE_CODE_APP_SURFACES.includes(body.surface as AgentsToZUseSurface)) {
     throw new AgentsToZUseControlError('지원하는 앱 또는 Orca 실행 표면을 선택하세요.', 'AGENTSTOZ_USE_SURFACE_INVALID');
   }
   const orca = body.surface === 'orca-floating' || body.surface === 'orca-worktree';
+  const chat = body.surface === 'paseo-app' || body.surface === 'orca-chat';
+  if (chat&&(body.mode!==undefined||body.bypass===true)) throw new AgentsToZUseControlError('Paseo·Orca 채팅에는 Codex 앱 모드나 승인 우회를 적용하지 않습니다.', 'AGENTSTOZ_USE_CODE_APP_MODE_INVALID');
   // agy on the desktop app surface = Antigravity.app launch/focus only (it takes no folder).
   if (!['codex', 'claude', 'hermes', 'agy'].includes(body.agent as string)) {
     throw new AgentsToZUseControlError('선택한 표면에서 지원하지 않는 AI입니다.', 'AGENTSTOZ_USE_AGENT_INVALID');
@@ -274,8 +334,9 @@ export function parseAgentsToZUseLaunchOptions(body: Record<string, unknown>): {
   let mode = body.mode !== undefined ? parseAgentsToZUseCodeAppMode(body.agent, body.mode) : undefined;
   let task: string | undefined;
   if (body.task !== undefined) {
-    // Orca runs a CLI tab, not an app composer; a task there would be dropped silently.
-    if (orca) throw new AgentsToZUseControlError('작업 요청(task)은 데스크톱 앱 표면에서만 받을 수 있습니다. Orca에는 워크룸을 쓰세요.', 'AGENTSTOZ_USE_CODE_APP_TASK_SURFACE_INVALID');
+    // Orca runs a CLI tab: the task becomes that CLI's first message in a new tab (src/orcaAgentTask.ts). Hermes' only
+    // launch prompt is one-shot (`chat -q`) and would exit after answering, so it stays refused there.
+    if (orca && body.agent === 'hermes') throw new AgentsToZUseControlError('Orca의 Hermes는 첫 요청을 함께 받지 못합니다. Hermes에는 워크룸을 쓰세요.', 'AGENTSTOZ_USE_CODE_APP_TASK_SURFACE_INVALID');
     // A task becomes a new Codex thread's composer prefill: reopening or first-conversation setup cannot carry it.
     if (mode === 'prepare' || mode === 'reopen') throw new AgentsToZUseControlError('작업 요청(task)은 Codex 새 대화(mode=new 또는 생략)에만 넣을 수 있습니다.', 'AGENTSTOZ_USE_CODE_APP_MODE_INVALID');
     // The same 24,000-byte bound as the sidecar: whether it fits the Codex link is the sidecar's call
@@ -283,7 +344,8 @@ export function parseAgentsToZUseLaunchOptions(body: Record<string, unknown>): {
     task = naturalLanguageText(body.task, CODE_APP_TASK_MAX_BYTES, {topic: '작업 요청(task)은', subject: '작업 요청(task)이'}, 'AGENTSTOZ_USE_CODE_APP_TASK');
     // Say `new` explicitly: an older AgentsToZ accepts only reopen/prepare and refuses it before opening
     // anything, instead of dropping the task and reopening the old conversation.
-    if (body.agent === 'codex' && mode === undefined) mode = 'new';
+    // Not on Orca: a CLI tab has no Codex app mode, and the host answers no mode for it.
+    if (body.agent === 'codex' && mode === undefined && !orca && !chat) mode = 'new';
   }
   return {
     ...(body.surface !== undefined ? {surface: body.surface as AgentsToZUseSurface} : {}),
@@ -336,6 +398,25 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
     );
   }
   const controllerPortId = requiredId(body.controllerPortId, "controllerPortId");
+  let accountVault:VaultEntryMcpRequest|undefined;
+  if (action==='account-vault') {
+    if (Object.keys(body).some(key=>!['action','controllerPortId','accountVault'].includes(key))) throw new AgentsToZUseControlError('금고 요청 형식을 확인하세요.','ACCOUNT_VAULT_INVALID');
+    try { accountVault=parseVaultEntryMcpRequest(body.accountVault); }
+    catch { throw new AgentsToZUseControlError('금고 요청 형식을 확인하세요.','ACCOUNT_VAULT_INVALID'); }
+  }
+  if (action === 'session-card-caller' && Object.keys(body).some(key => key !== 'action' && key !== 'controllerPortId'))
+    throw new AgentsToZUseControlError('세션 카드 호출 위치 요청에는 다른 값을 넣지 않습니다.', 'AGENTSTOZ_USE_REQUEST_INVALID');
+  if (action === 'hermes-sign-in-status' && Object.keys(body).some(key => key !== 'action' && key !== 'controllerPortId'))
+    throw new AgentsToZUseControlError('Hermes 로그인 상태 요청에는 다른 값을 넣지 않습니다.', 'AGENTSTOZ_USE_REQUEST_INVALID');
+  let ceoProfile: CeoProfileRequest | undefined;
+  if (action === 'ceo-profile') {
+    try {
+      if (Object.keys(body).some(key => !['action','controllerPortId','ceoProfile'].includes(key))) throw Error();
+      ceoProfile = normalizeCeoProfileRequest(body.ceoProfile);
+    } catch {
+      throw new AgentsToZUseControlError('CEO 프로필 조회 조건을 확인하세요.', 'USER_PROFILE_INVALID_INPUT', 400);
+    }
+  }
   for(const [key,allowed] of [['includeRelations','recall-control-context'],['includeExplanation','recall-user-profile']] as const){
     if(Object.hasOwn(body,key)&&(action!==allowed||typeof body[key]!=='boolean'))throw new AgentsToZUseControlError('회상 부가 정보는 지원하는 읽기 요청에 boolean으로 지정하세요.','AGENTSTOZ_USE_REQUEST_INVALID');
   }
@@ -346,8 +427,9 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
   const commonMemorySelections=action==='create-project'&&body.commonMemorySelections!==undefined?parseCommonSelections(body.commonMemorySelections):undefined;
   let commonMemoryIds:string[]|undefined;
   if(action==='create-project'&&body.commonMemoryIds!==undefined){if(!Array.isArray(body.commonMemoryIds)||body.commonMemoryIds.length>8)throw new AgentsToZUseControlError('공통기억은 최대 8개 선택하세요.','COMMON_MEMORY_INPUT_INVALID');commonMemoryIds=[...new Set(body.commonMemoryIds.map(commonMemoryId))];if(commonMemoryIds.length&&!projectGoal)throw new AgentsToZUseControlError('선택한 공통기억을 사용할 프로젝트 목표가 필요합니다.','COMMON_MEMORY_GOAL_REQUIRED');}
-  const requiresProject = action === 'service-use' || action === "recall-user-memory" || action === "list-user-memory-history" || action === "recall-user-profile" || action === 'platform-cli' || action === "tester" || action === "project-status" || action==='sdk-project' || action==='common-memory'&&commonMemory?.op==='bind-project'
+  const requiresProject = action === 'service-use' || action === "recall-user-memory" || action === "list-user-memory-history" || (action === 'recall-user-profile'||action === 'update-user-profile')&&body.portId!==undefined || action === 'platform-cli' || action === "tester" || action === "project-status" || action === "project-git" || action==='paseo-launch' || action==='sdk-project' || action==='common-memory'&&commonMemory?.op==='bind-project'
     || action === 'list-workroom-accounts' || action === 'select-workroom-account'
+    || action === "managed-sessions" || action === "managed-session-message" || action === "managed-session-followup" || action === 'managed-session-action'
     || action === "list-workroom-sessions"
     || action === "start-workroom-session"
     || WORKROOM_SESSION_ACTIONS.includes(action)
@@ -355,10 +437,83 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
     || action === "connect-buzz-channel"
     || action === "create-github-repository"
     || action === "open-code-app"
+    || action === "reopen-paseo-chat"
     || action === "open-buzz-dev";
   const selected = requiresProject || action === 'open-dashboard' || body.target !== undefined
     ? parseAgentsToZUseSurfaceTarget(action, body) : {};
   const portId = selected.portId ?? null;
+  const retryChat = action === 'reopen-paseo-chat' ? parsePaseoChatReceipt(body.retryChat) : null;
+  if (action === 'reopen-paseo-chat' && (!retryChat || Object.keys(body).some(key => !['action','controllerPortId','portId','target','retryChat'].includes(key)))
+    || action !== 'reopen-paseo-chat' && body.retryChat !== undefined) {
+    throw new AgentsToZUseControlError('원래 Paseo 대화 영수증과 등록 프로젝트 또는 OPS를 확인하세요.', 'PASEO_CHAT_RECEIPT_INVALID');
+  }
+  let managedSessionAction: ManagedSessionAction | undefined;
+  if (action === 'managed-session-action') {
+    try {
+      if (!portId || Object.keys(body).some(key => !['action', 'controllerPortId', 'portId', 'managedSessionAction'].includes(key)))
+        throw new TypeError();
+      managedSessionAction = parseManagedSessionAction(body.managedSessionAction);
+    } catch {
+      throw new AgentsToZUseControlError('등록 프로젝트 ID와 세션 동작을 확인하세요.', 'AGENTSTOZ_MANAGED_SESSION_INVALID');
+    }
+  }
+  if (action === 'managed-sessions' && (
+    Object.keys(body).some(key=>!['action','controllerPortId','portId','target','managedSessionNumber'].includes(key))
+    || body.managedSessionNumber !== undefined && (typeof body.managedSessionNumber !== 'string' || !MANAGED_SESSION_NUMBER.test(body.managedSessionNumber))
+  )) throw new AgentsToZUseControlError('아젠투지 세션 번호와 대상 프로젝트를 확인하세요.', 'AGENTSTOZ_MANAGED_SESSION_INVALID');
+  let managedSessionFollowup: ManagedSessionFollowupRequest | undefined;
+  if (action === 'managed-session-followup') {
+    if (Object.keys(body).some(key => !['action','controllerPortId','portId','target','managedSessionFollowup'].includes(key))) {
+      throw new AgentsToZUseControlError('외부 대화 후속 지시의 요청 항목을 확인하세요.', 'MANAGED_SESSION_FOLLOWUP_INVALID');
+    }
+    try { managedSessionFollowup = parseManagedSessionFollowup(body.managedSessionFollowup); }
+    catch (error) {
+      if (error instanceof ManagedSessionFollowupError) throw new AgentsToZUseControlError(error.message, error.code, error.status);
+      throw error;
+    }
+  } else if (body.managedSessionFollowup !== undefined) {
+    throw new AgentsToZUseControlError('기존 외부 대화의 요청은 managed-session-followup에서만 씁니다.', 'MANAGED_SESSION_FOLLOWUP_INVALID');
+  }
+  let managedSessionMessage: ManagedSessionMessageRequest | undefined;
+  if (action === 'managed-session-message') {
+    if (Object.keys(body).some(key => !['action', 'controllerPortId', 'portId', 'target', 'managedSessionMessage'].includes(key))) {
+      throw new AgentsToZUseControlError('세션 메시지 요청의 항목과 형식을 확인하세요.', 'MANAGED_SESSION_MESSAGE_INVALID');
+    }
+    try { managedSessionMessage = parseManagedSessionMessage(body.managedSessionMessage); }
+    catch (error) {
+      if (error instanceof ManagedSessionMessageError) throw new AgentsToZUseControlError(error.message, error.code, error.status);
+      throw error;
+    }
+  } else if (body.managedSessionMessage !== undefined) {
+    throw new AgentsToZUseControlError('세션 메시지 요청에만 쓰는 항목입니다.', 'MANAGED_SESSION_MESSAGE_INVALID');
+  }
+  let toolSetup:ToolSetupRequest|undefined;
+  if(action==='helpdesk-tool-setup'){
+    try {
+      if(Object.keys(body).some(key=>!['action','controllerPortId','toolSetup'].includes(key))) throw Error();
+      toolSetup=parseToolSetupRequest(body.toolSetup);
+    } catch {
+      throw new AgentsToZUseControlError('도구 연결 요청의 작업과 ID를 확인하세요.','TOOL_SETUP_REQUEST_INVALID');
+    }
+  }
+  let iosAutomation:IosAutomationRequest|undefined;
+  if(action==='ios-automation'){
+    try {
+      if(Object.keys(body).some(key=>!['action','controllerPortId','iosAutomation'].includes(key))) throw Error();
+      iosAutomation=parseIosAutomationRequest(body.iosAutomation,true);
+    } catch {
+      throw new AgentsToZUseControlError('iPhone 자동화 요청은 status·start·stop과 udid·buildId만 씁니다.','IOS_AUTOMATION_REQUEST_INVALID');
+    }
+  }
+  let iosRemote:IosRemoteMcpRequest|undefined;
+  if(action==='ios-automation-remote'){
+    try {
+      if(Object.keys(body).some(key=>!['action','controllerPortId','iosRemote'].includes(key))) throw Error();
+      iosRemote=parseIosRemoteMcpRequest(body.iosRemote);
+    } catch(error) {
+      throw new AgentsToZUseControlError(error instanceof Error&&error.name==='IosRemoteError'?error.message:'iPhone 원격 자동화 요청을 확인하세요.','IOS_REMOTE_INVALID');
+    }
+  }
   let platformCli:Record<string,unknown>|undefined;
   if(action==='platform-cli'){
     const v=body.platformCli as Record<string,unknown>;
@@ -369,10 +524,11 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
   if (action !== 'open-code-app' && (body.surface !== undefined || body.bypass !== undefined || body.mode !== undefined || body.task !== undefined)) {
     throw new AgentsToZUseControlError('이 동작은 앱 실행 옵션을 지원하지 않습니다.', 'AGENTSTOZ_USE_SURFACE_INVALID');
   }
-  let agent: AgentsToZUseWorkroomAgent | null = null;
+  let agent: AgentsToZUseWorkroomAgent | GenericAgentCliId | null = null;
   let projectName: string | null = null;
   let folderName: string | null = null;
   let targetAlias: string | null = null;
+  let thread: ThreadTargetInput | undefined;
   let workspaceRootId: string | null = null;
   let channelId: string | null = null;
   let channelName: string | null = null;
@@ -397,8 +553,11 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
   let verifiedResultPortIds: string[] = [];
   let resultSummary: string | null = null;
   if(action==='resolve-target'){
-    targetAlias=oneLine(body.targetAlias);
-    if(!targetAlias||targetAlias.length>200)throw new AgentsToZUseControlError('대상 호칭을 확인하세요.','AGENTSTOZ_USE_TARGET_ALIAS_INVALID');
+    // A bot's thread may ask without a name (src/threadProjectTarget.ts); a name, when given, decides as before.
+    try{thread=parseThreadTarget(body.thread)??undefined;}
+    catch(error){throw new AgentsToZUseControlError(`스레드 정보를 확인하세요. ${(error as Error).message}`,'AGENTSTOZ_USE_TARGET_THREAD_INVALID');}
+    targetAlias=body.targetAlias===undefined&&thread?null:oneLine(body.targetAlias);
+    if(targetAlias===null?!thread:!targetAlias||targetAlias.length>200)throw new AgentsToZUseControlError('대상 호칭을 확인하세요.','AGENTSTOZ_USE_TARGET_ALIAS_INVALID');
   }
   if (action === "create-mission") {
     title = oneLine(body.title); goal = typeof body.goal === "string" ? body.goal.trim() : "";
@@ -471,8 +630,9 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
     requestId = candidateRequestId;
     if (action === "start-workroom-session") {
       const candidate = oneLine(body.agent);
-      if (candidate !== "codex" && candidate !== "claude" && candidate !== "hermes" && candidate !== "agy") {
-        throw new AgentsToZUseControlError("새 워크룸 세션의 agent는 codex, claude, hermes 또는 agy여야 합니다.", "AGENTSTOZ_USE_AGENT_INVALID");
+      // 「다른 에이전트 CLI」 (src/genericAgentCli.ts): a Workroom start on this Mac may also name one of these.
+      if (candidate !== "codex" && candidate !== "claude" && candidate !== "hermes" && candidate !== "agy" && !isGenericAgentCliId(candidate)) {
+        throw new AgentsToZUseControlError(`새 워크룸 세션의 agent는 codex, claude, hermes, agy 또는 ${GENERIC_AGENT_CLI_IDS.join(", ")} 중 하나여야 합니다.`, "AGENTSTOZ_USE_AGENT_INVALID");
       }
       agent = candidate;
       // The CLI itself submits this first prompt (launch argument), so it shares the composer's bound.
@@ -491,13 +651,24 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
     if (!cliAccountAgent(body.agent)) throw new AgentsToZUseControlError('계정 선택은 codex 또는 claude에서 지원합니다.','AGENTSTOZ_USE_AGENT_INVALID');
     agent = body.agent;
   }
-  if (body.hermesVariant !== undefined && (action !== 'start-workroom-session' || agent !== 'hermes' || !['default','claude','codex'].includes(body.hermesVariant as string))) {
+  if (body.hermesVariant !== undefined && (action !== 'start-workroom-session' && action !== 'open-code-app' || (action === 'open-code-app' ? body.agent : agent) !== 'hermes' || !['default','claude','codex'].includes(body.hermesVariant as string))) {
     throw new AgentsToZUseControlError('Hermes 실행 구성은 워크룸의 default, claude 또는 codex 중에서 선택하세요.','AGENTSTOZ_USE_HERMES_VARIANT_INVALID');
+  }
+  // open_code_app: 「Hermes · Claude/Codex」 reaches only an Orca terminal (src/hermesExternalVariants.ts); the app and the chat
+  // surfaces take Hermes' current settings only. The same words the sidecar answers with.
+  if (action === 'open-code-app' && body.hermesVariant !== undefined && body.hermesVariant !== 'default') {
+    const refusal = hermesOpenCodeAppVariantError('hermes', body.surface, body.hermesVariant);
+    if (refusal) throw new AgentsToZUseControlError(refusal, 'AGENTSTOZ_USE_HERMES_VARIANT_INVALID');
   }
   if (body.accountId !== undefined && (action !== 'start-workroom-session' && action !== 'select-workroom-account' || !cliAccountId(body.accountId) || !cliAccountAgent(agent))
     || action === 'select-workroom-account' && !cliAccountId(body.accountId)) throw new AgentsToZUseControlError('등록된 CLI 계정 ID를 선택하세요.','AGENTSTOZ_USE_ACCOUNT_INVALID');
-  let effortLevel: WorkroomEffortChoiceLevel | undefined, effortBinding: string | undefined;
+  let effortLevel: WorkroomEffortChoiceLevel | undefined, effortBinding: string | undefined, effortModel: WorkroomModelSelection | undefined;
   if (action === 'set-workroom-effort') {
+    if (body.selection !== undefined) {
+      const choice=parseWorkroomModelSelection(body.selection);
+      if(!choice||body.level===undefined||body.level==='auto')throw new AgentsToZUseControlError('모델 조합에는 모델 이름·ID와 명시적인 에포트를 넣으세요.','AGENTSTOZ_USE_WORKROOM_EFFORT_INVALID');
+      effortModel=choice;
+    }
     if (body.level !== undefined) {
       if (typeof body.level !== 'string' || !(['auto', ...WORKROOM_EFFORT_CHOICE_LEVELS] as readonly string[]).includes(body.level)) {
         throw new AgentsToZUseControlError(`level은 auto, ${WORKROOM_EFFORT_CHOICE_LEVELS.join(', ')} 중 하나여야 합니다.`, 'AGENTSTOZ_USE_WORKROOM_EFFORT_INVALID');
@@ -602,15 +773,21 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
       throw new AgentsToZUseControlError('조회 기간 또는 이어보기 값이 올바르지 않습니다.', 'USER_MEMORY_RANGE_INVALID', 400);
     }
   }
-  if(action==='recall-user-memory'||action==='recall-user-profile'){
+  if(action==='recall-user-profile'){
+    try { const input=normalizeUserProfileRecallRequest({projectMemoryId:null,...(body.query===undefined?{}:{query:userMemoryQuery(body.query)}),...(body.cursor===undefined?{}:{cursor:body.cursor})}); controlQuery=input.query; }
+    catch { throw new AgentsToZUseControlError('프로필 검색 또는 이어 읽기 입력을 확인하세요.','USER_PROFILE_INVALID_INPUT',400); }
+  }else if(action==='recall-user-memory'){
     try{controlQuery=userMemoryQuery(body.query);}
-    catch{throw new AgentsToZUseControlError('조회할 주제와 짧은 검색어를 입력하세요.',action==='recall-user-profile'?'USER_PROFILE_INVALID_INPUT':'USER_MEMORY_QUERY_INVALID',400);}
+    catch{throw new AgentsToZUseControlError('조회할 주제와 짧은 검색어를 입력하세요.','USER_MEMORY_QUERY_INVALID',400);}
   }else if(action==='recall-control-context')controlQuery=controlProfileText(body.query,2000);
   const controlProposal = action === "propose-control-memory" ? {
     requestId: controlProfileText(body.requestId, 200), title: controlProfileText(body.title, 200),
     body: controlProfileText(body.body, 4000), evidence: controlProfileText(body.evidence, 1000),
     expectedRevision: controlProfileText(body.expectedRevision, 64),
   } : undefined;
+  let userProfileUpdate:UserProfileConversationRequest|undefined;
+  if(action==='update-user-profile'){try{userProfileUpdate=normalizeUserProfileConversation(body.update);}catch{throw new AgentsToZUseControlError('프로필 대화 입력과 실제 사용자 확인을 확인하세요.','USER_PROFILE_INVALID_INPUT',400);}}
+  const profileCursor=action==='recall-user-profile'&&typeof body.cursor==='string'?body.cursor:undefined;
   const tester = action === 'tester' ? parseTesterRequest(body.tester) : undefined;
   let team: WorkroomTeamRequest | undefined;
   if (action === 'workroom-team') {
@@ -620,12 +797,38 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
   if(tester && tester.portId !== portId) throw new AgentsToZUseControlError('테스터 프로젝트가 일치하지 않습니다.','TESTER_TARGET_MISMATCH');
   const overview=action==='tester-overview'?parseTesterOverviewRequest(body.testerOverview):undefined;
   const aiLabelJob=action==='read-ai-label-job'||action==='submit-ai-labels'?parseAiLabelJobRequest(action,body.aiLabelJob):undefined;
-  return { ...(team?{team}:{}), ...(platformCli?{platformCli}:{}), ...(aiLabelJob?{aiLabelJob}:{}), ...(overview?{testerOverview:overview}:{}), ...(tester?{tester}:{}), ...(controlQuery ? {controlQuery} : {}), ...(historyRange ? {userMemoryRange:historyRange} : {}), ...(controlProposal ? {controlProposal} : {}), action, controllerPortId, portId, agent, projectName, ...(action==='register-existing-project'?{folderName}:{}), workspaceRootId, channelId, channelName, visibility, archiveMemory, sessionId, after, requestId, instruction, ...(shellCommand?{shellCommand}:{}),
+  // 기기 백업 미리보기: device-wide and read-only; it takes nothing but the caller (the backup itself runs on the app screen).
+  if(action==='device-backup-preview'&&Object.keys(body).some(key=>!['action','controllerPortId'].includes(key)))
+    throw new AgentsToZUseControlError('기기 백업 미리보기는 조건 없이 읽습니다.','DEVICE_BACKUP_PREVIEW_INVALID');
+  let projectGit:ProjectGitReadOptions|undefined;
+  if(action==='project-git'){
+    const v=body.projectGit===undefined?{}:body.projectGit;
+    if(!v||typeof v!=='object'||Array.isArray(v))throw new AgentsToZUseControlError('git 읽기 조건을 확인하세요.','PROJECT_GIT_INPUT_INVALID');
+    const allowed=['view','limit','query','path','since','ref','rev'];
+    if(Object.keys(v).some(key=>!allowed.includes(key)))throw new AgentsToZUseControlError('문서화된 git 읽기 조건만 쓰세요.','PROJECT_GIT_INPUT_INVALID');
+    try{projectGit=projectGitReadOptions(v as Record<string,unknown>);}
+    catch(error){throw error instanceof ProjectGitReadError?new AgentsToZUseControlError(error.message,error.code,400):error;}
+  }else if(body.projectGit!==undefined)throw new AgentsToZUseControlError('git 읽기 조건은 project-git에서만 씁니다.','PROJECT_GIT_INPUT_INVALID');
+  let paseoLaunch:PaseoLaunchRequest|undefined;
+  if(action==='paseo-launch'){
+    if(Object.keys(body).some(key=>!['action','controllerPortId','portId','paseoLaunch'].includes(key)))
+      throw new AgentsToZUseControlError('Paseo 실행 요청과 등록 프로젝트를 확인하세요.','PASEO_LAUNCH_INVALID');
+    try{paseoLaunch=parsePaseoLaunchRequest(body.paseoLaunch);}
+    catch(error){throw error instanceof PaseoLaunchError?new AgentsToZUseControlError(error.message,error.code,error.status):error;}
+  }else if(body.paseoLaunch!==undefined)throw new AgentsToZUseControlError('Paseo 요청은 paseo-launch에서만 씁니다.','PASEO_LAUNCH_INVALID');
+  return { ...(userProfileUpdate?{userProfileUpdate}:{}), ...(profileCursor?{profileCursor}:{}), ...(accountVault?{accountVault}:{}), ...(team?{team}:{}), ...(platformCli?{platformCli}:{}), ...(toolSetup?{toolSetup}:{}), ...(iosAutomation?{iosAutomation}:{}), ...(iosRemote?{iosRemote}:{}), ...(projectGit?{projectGit}:{}), ...(aiLabelJob?{aiLabelJob}:{}), ...(overview?{testerOverview:overview}:{}), ...(tester?{tester}:{}), ...(controlQuery ? {controlQuery} : {}), ...(historyRange ? {userMemoryRange:historyRange} : {}), ...(controlProposal ? {controlProposal} : {}), action, controllerPortId, portId, agent, projectName, ...(action==='register-existing-project'?{folderName}:{}), workspaceRootId, channelId, channelName, visibility, archiveMemory, sessionId, after, requestId, instruction, ...(shellCommand?{shellCommand}:{}),
+    ...(paseoLaunch?{paseoLaunch}:{}),
+    ...(retryChat?{retryChat}:{}),
     ...(action==='service-use'?{serviceUse:parseServiceUseRequest(body.serviceUse)}:{}),
     ...(action==='read-reference'?{reference:parseAgentMentionReference(body.reference)}:{}),
+    ...(ceoProfile?{ceoProfile}:{}),
     ...(action==='recall-control-context'&&body.includeRelations===true?{includeRelations:true}:{}),
     ...(action==='recall-user-profile'&&body.includeExplanation===true?{includeExplanation:true}:{}),
-    ...(action==='resolve-target'?{targetAlias}:{}),
+    ...(action==='resolve-target'?{...(targetAlias===null?{}:{targetAlias}),...(thread?{thread}:{})}:{}),
+    ...(action==='managed-sessions'&&typeof body.managedSessionNumber==='string'?{managedSessionNumber:body.managedSessionNumber}:{}),
+    ...(managedSessionMessage ? { managedSessionMessage } : {}),
+    ...(managedSessionFollowup ? { managedSessionFollowup } : {}),
+    ...(managedSessionAction ? {managedSessionAction} : {}),
     ...(commonMemory?{commonMemory}:{}),...(sdkProject?{sdkProject}:{}),...(projectGoal?{projectGoal}:{}),...(commonMemoryIds?{commonMemoryIds}:{}),...(commonMemorySelections?{commonMemorySelections}:{}),
     ...(action === 'meta-common-memory' ? { metaMemory: parseMetaMemoryRequest(body.metaMemory) } : {}),
     ...(selected.target ? {target: selected.target} : {}),
@@ -642,7 +845,7 @@ export function parseAgentsToZUseActionRequest(input: unknown): AgentsToZUseActi
     ...(body.accountId !== undefined ? {accountId: body.accountId as string} : {}),
     ...(action === "close-workroom-session" ? { saveMemory: workroomFlag(body.saveMemory, "saveMemory", false) } : {}),
     ...(action === "send-workroom-keys" ? { keys } : {}),
-    ...(effortLevel ? { effortLevel, effortBinding } : {}),
+    ...(effortLevel ? { effortLevel, effortBinding, ...(effortModel?{effortModel}:{}) } : {}),
     ...(action === "wait-workroom-session" ? {
       idleMs: workroomWaitBound(body.idleMs, WORKROOM_WAIT_LIMITS.idleMs, "idleMs"),
       timeoutMs: workroomWaitBound(body.timeoutMs, WORKROOM_WAIT_LIMITS.timeoutMs, "timeoutMs"),
@@ -678,14 +881,16 @@ export function agentsToZUseControlPromptLines(input: {
     `The installed local bridge internally uses: ${endpoint}`,
     `Fixed controllerPortId: ${controllerPortId}`,
     AGENTSTOZ_MCP_AGENT_CHOICE_GUIDANCE,
-    "Execution calls repeat the settled choices: start_workroom_session uses surface=internal; open_code_app uses the selected app or Orca surface. Hermes also states hermesVariant: default/claude/codex in Workroom, or default for app/Orca current settings. Each fresh create_team member states its surface and, for Hermes, a variant or exact model/provider. Joined sessionId members keep their settings. A valid legacy v1 button block with omitted defaults already means internal and plain Hermes default: make those defaults explicit in the MCP call without asking again.",
-    "Use only the installed MCP tools named agentstoz_use_prepare_agent_launch, agentstoz_use_list_projects, agentstoz_use_platform_cli, agentstoz_use_list_workspace_roots, agentstoz_use_create_project, agentstoz_use_register_existing_project, agentstoz_use_connect_buzz_channel, agentstoz_use_create_github_repository, agentstoz_use_project_status, agentstoz_use_list_workroom_sessions, agentstoz_use_read_workroom_session, agentstoz_use_start_workroom_session, agentstoz_use_send_workroom_instruction, agentstoz_use_send_workroom_keys, agentstoz_use_set_workroom_effort, agentstoz_use_wait_workroom_session, agentstoz_use_close_workroom_session, agentstoz_use_send_shared_shell_command, agentstoz_use_read_shared_shell, agentstoz_use_list_missions, agentstoz_use_create_mission, agentstoz_use_read_mission, agentstoz_use_transition_mission, agentstoz_use_link_mission_utterance, agentstoz_use_record_mission_project_result, agentstoz_use_open_dashboard, agentstoz_use_open_code_app, and agentstoz_use_open_buzz_dev. Do not call the local endpoint through curl, shell networking, or node_repl.",
+    "Execution calls repeat the settled choices: start_workroom_session uses surface=internal; open_code_app uses the selected app or Orca surface. Hermes also states hermesVariant: default/claude/codex in Workroom and Orca terminals, default for the Hermes app. Each fresh create_team member states its surface and, for Hermes, a variant or exact model/provider. Joined sessionId members keep their settings. A valid legacy v1 button block with omitted defaults already means internal and plain Hermes default: make those defaults explicit in the MCP call without asking again.",
+    "Use only the installed MCP tools named agentstoz_use_prepare_agent_launch, agentstoz_use_list_projects, agentstoz_use_platform_cli, agentstoz_use_list_workspace_roots, agentstoz_use_create_project, agentstoz_use_register_existing_project, agentstoz_use_connect_buzz_channel, agentstoz_use_create_github_repository, agentstoz_use_project_status, agentstoz_use_read_project_git, agentstoz_use_list_workroom_sessions, agentstoz_use_read_workroom_session, agentstoz_use_start_workroom_session, agentstoz_use_send_workroom_instruction, agentstoz_use_send_workroom_keys, agentstoz_use_set_workroom_effort, agentstoz_use_wait_workroom_session, agentstoz_use_close_workroom_session, agentstoz_use_send_shared_shell_command, agentstoz_use_read_shared_shell, agentstoz_use_list_missions, agentstoz_use_create_mission, agentstoz_use_read_mission, agentstoz_use_transition_mission, agentstoz_use_link_mission_utterance, agentstoz_use_record_mission_project_result, agentstoz_use_open_dashboard, agentstoz_use_open_code_app, agentstoz_use_reopen_paseo_chat, agentstoz_use_computer_session, agentstoz_use_hands, and agentstoz_use_open_buzz_dev. Do not call the local endpoint through curl, shell networking, or node_repl.",
+    "For a direct Hands (아젠투지 핸즈) request, use agentstoz_use_hands with this Mac's existing computer_session grant and epoch. Stop cancels an outstanding decision on the same connection. Never relay the same press to a second agent.",
     "Use missions only for explicit durable orchestration or multi-project/multi-agent work. Listing projects and simply opening an app stay ephemeral. After interruption or restart, call resume only when the user explicitly asks to continue that mission.",
     "The bridge sends fixed credential-free JSON. Never provide a folder path, URL, private key, token, or credential to a control tool. Only agentstoz_use_send_shared_shell_command may receive a shell command, and only after this exact local Workroom's user has opened its bottom shell and enabled AI input. Ordinary Workroom instruction tools receive bounded natural language, not shell commands. For an explicit other-device task, the additional tools agentstoz_use_list_ops_devices, agentstoz_use_submit_ops_request, agentstoz_use_get_ops_request_result and agentstoz_use_wait_ops_request select an exact community device and return its configured OPS AI's result. Keep the same requestId on retry; admission is not completion. A receiving worker uses agentstoz_use_complete_ops_request with its task-only return capability; never expose it.",
     "For an existing project, first call agentstoz_use_list_projects and use only a portId returned by that tool. For a new project, first call agentstoz_use_list_workspace_roots and pass only a workspaceRootId returned by that tool. Never guess IDs and never call older path-based endpoints.",
     "The local bridge resolves every portId against the registered AgentsToZ project list and rejects actions outside the fixed tool set.",
-    "To open AgentsToZ OPS itself, use target=ops without portId on open_dashboard, open_code_app, or the Workroom tools. The existing profile token and bound Control memory resolve it independently of cwd; never substitute DEV or create a replacement project. App-data profiles support the OPS panel and memory, but app/Workroom/Orca launches require an explicitly connected registered Control folder. For Orca pass surface=orca-floating or orca-worktree to open_code_app. agy on the app surface only launches Antigravity.app (projectApplied=false): tell the user to pick the project there. Report fallback and permission-mode warnings; bypass must be explicitly requested.",
-    "To route a request to a desktop app, pass task (natural language, up to 24,000 UTF-8 bytes, no leading !) to agentstoz_use_open_code_app on the app surface. Codex is asked to prefill it into a new conversation without sending it (taskApplied=prefilled, not confirmed by the app); the user checks it and presses send. A task too long for the Codex link (about 900 Korean characters) is not prefilled (taskApplied=false, taskReason=too-large). Claude, Hermes and Antigravity apps cannot receive it (taskApplied=false): report the limitation and ask before changing the selected surface. Orca surfaces refuse task.",
+    "To open AgentsToZ OPS itself, use target=ops without portId on open_dashboard, open_code_app, or the Workroom tools. The existing profile token and bound Control memory resolve it independently of cwd; never substitute DEV or create a replacement project. App-data profiles support the OPS panel and memory, but app/Workroom/Orca launches require an explicitly connected registered Control folder. For Orca use the chat surface unless the person selects an Orca terminal. agy on the app surface only launches Antigravity.app (projectApplied=false): tell the user to pick the project there. Report fallback and permission-mode warnings; bypass must be explicitly requested.",
+    "To route a request to a desktop app, pass task (natural language, up to 24,000 UTF-8 bytes, no leading !) to agentstoz_use_open_code_app on the app surface. Codex is asked to prefill it into a new conversation without sending it (taskApplied=prefilled, not confirmed by the app); if asked to submit it, follow taskSubmission through agentstoz_use_computer_session on the same connection after the person approves the exact app scope. A task too long for the Codex link (about 900 Korean characters) is not prefilled (taskApplied=false, taskReason=too-large). Claude, Hermes and Antigravity apps cannot receive it (taskApplied=false): report the limitation and ask before changing the selected surface. On an explicitly selected Orca terminal surface, Claude, Codex and Antigravity start in a new tab with the task as their first message (taskApplied=initial-prompt); Hermes on Orca refuses task. Never ask the person to paste a request you could hand over this way.",
+    "For the native chat, call agentstoz_use_open_code_app with surface=paseo-app for Paseo chat and surface=orca-chat for Orca chat. Orca chat supports Claude Code and Codex. A task to either chat is a first message. On data.retryChat, call agentstoz_use_reopen_paseo_chat with the original portId or target=ops and receipt. It opens the same local Paseo chat without sending another message.",
     "For Codex Desktop first-conversation setup, agentstoz_use_open_code_app accepts mode=prepare only when the user requested starting the first conversation. It may send a fixed connection-test message. The default only reopens an existing conversation. Never substitute a Workroom session or a separately created Codex task and claim the original launch was repaired.",
     "To inspect Workroom, list sessions for a returned project ID first. Read output only with a sessionId returned for that same project. Never guess a session ID or describe a historical session as running.",
     "To start a Codex, Claude, Hermes, or agy Workroom session, use a returned project ID and a fresh requestId, then read its output before sending any instruction because the CLI may present a local setup, trust, profile, or login screen. To instruct an existing session, list it first, use its exact sessionId, and use a fresh requestId. Reuse a requestId only to retry the exact same action; never reuse it for different content.",

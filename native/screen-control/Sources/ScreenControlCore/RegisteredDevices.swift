@@ -2,39 +2,30 @@ import CryptoKit
 import Foundation
 import os
 
-// How long a registration lives (DESIGN SR-13, 사용자 결정 「90일 무사용 등록은 만료」). A registration nobody has used
-// for 90 days is refused at the key exchange like an unknown device, before anything is captured, and the menu bar shows
-// it as expired. Using it — a completed connection — or registering again at the Mac starts the 90 days over.
-// Measured on the Mac's wall clock, the only clock that survives a restart; setting it needs an administrator, and
-// setting it forward only expires registrations sooner.
+// How long a registration lives: until the person revokes it at this Mac (owner decision D11, 2026-11-14 「매번 인증은
+// 의미가 없으니 제거하자」, which replaced SR-13's 「90일 무사용 등록은 만료」). The device list and its 「등록 해지」 are the off
+// switch, and every connection still notifies the person's phones. No clock is read here: a registration is either stored
+// (its key exchange may run) or revoked (refused like an unknown device).
+// The 90-day rule shipped on 2026-10-25, so no registration made under it had run out when it was removed: dropping it
+// brings back nothing a Mac had already refused.
 
 public enum RegistrationLifetime {
-    /// 90 days without use.
-    public static let unused: TimeInterval = 90 * 24 * 60 * 60
-
     /// When the registration was last used: its approval at the Mac or its last completed connection, whichever is later.
+    /// Ordering only (which phones a push names first); it never ends a registration.
     public static func lastUse(registeredAt: Date, lastConnectedAt: Date?) -> Date {
         max(registeredAt, lastConnectedAt ?? registeredAt)
     }
-
-    public static func expiry(registeredAt: Date, lastConnectedAt: Date?, lifetime: TimeInterval = unused) -> Date {
-        lastUse(registeredAt: registeredAt, lastConnectedAt: lastConnectedAt).addingTimeInterval(lifetime)
-    }
-
-    public static func isExpired(registeredAt: Date, lastConnectedAt: Date?, at now: Date, lifetime: TimeInterval = unused) -> Bool {
-        now >= expiry(registeredAt: registeredAt, lastConnectedAt: lastConnectedAt, lifetime: lifetime)
-    }
 }
 
-/// A stored registration as far as its lifetime goes: whose it is, its approval at the Mac, its last connection.
-public protocol ExpiringRegistration: Identifiable {
+/// A stored registration as the merge below needs it: whose it is, its approval at the Mac, its last connection.
+public protocol StoredRegistration: Identifiable {
     var registeredAt: Date { get }
     var lastConnectedAt: Date? { get set }
 }
 
-extension Array where Element: ExpiringRegistration {
+extension Array where Element: StoredRegistration {
     /// One row per device. A store written before re-registering replaced the row can hold two for one key, and readers
-    /// that took the first or the last of them disagreed on when it expires. Merged, they all see one registration: the
+    /// that took the first or the last of them disagreed on which row it was. Merged, they all see one registration: the
     /// row of the latest approval, with the latest connection any of the rows saw, where that row stood.
     public func oneRowPerDevice() -> [Element] {
         var latest: [Element.ID: Int] = [:]
@@ -53,11 +44,11 @@ extension Array where Element: ExpiringRegistration {
     }
 }
 
-/// The registered device keys as the key exchange asks for them, off the main actor. A device whose registration has
-/// expired gets no key, so `MacHandshake` refuses it as unknown. Expiry is read at each lookup, so a Mac left on for
-/// days still refuses a device the day it expires.
+/// The registered device keys as the key exchange asks for them, off the main actor. A device that is not in the set —
+/// never registered, or revoked at this Mac — gets no key, so `MacHandshake` refuses it as unknown. A stored registration
+/// lasts until it is revoked (D11): no lookup refuses one for its age.
 public final class RegisteredDeviceKeys: Sendable {
-    public struct Entry: Sendable, ExpiringRegistration {
+    public struct Entry: Sendable, StoredRegistration {
         public let publicKey: P256.Signing.PublicKey
         public let registeredAt: Date
         public var lastConnectedAt: Date?
@@ -73,13 +64,8 @@ public final class RegisteredDeviceKeys: Sendable {
     }
 
     private let entries = OSAllocatedUnfairLock(initialState: [Data: Entry]())
-    private let lifetime: TimeInterval
-    private let now: @Sendable () -> Date
 
-    public init(lifetime: TimeInterval = RegistrationLifetime.unused, now: @escaping @Sendable () -> Date = { Date() }) {
-        self.lifetime = lifetime
-        self.now = now
-    }
+    public init() {}
 
     /// Replaces the whole set. Keyed by the fingerprint of each key, never by a stored ID. Entries for the same key are
     /// one registration (`oneRowPerDevice`), never whichever came last.
@@ -88,11 +74,8 @@ public final class RegisteredDeviceKeys: Sendable {
         entries.withLock { $0 = map }
     }
 
-    /// The key for `deviceID` while its registration lives; nil when unknown or expired.
+    /// The key for `deviceID` while it is registered; nil when unknown or revoked.
     public func key(for deviceID: Data) -> P256.Signing.PublicKey? {
-        guard let entry = entries.withLock({ $0[deviceID] }),
-              !RegistrationLifetime.isExpired(registeredAt: entry.registeredAt, lastConnectedAt: entry.lastConnectedAt,
-                                              at: now(), lifetime: lifetime) else { return nil }
-        return entry.publicKey
+        entries.withLock { $0[deviceID] }?.publicKey
     }
 }

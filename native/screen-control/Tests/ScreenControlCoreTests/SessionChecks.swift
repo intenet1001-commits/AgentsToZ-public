@@ -8,7 +8,8 @@ import os
 #endif
 
 // During a session (DESIGN 「3) 세션 동안」): the limits, the Mac's goodbye with a reason, local input winning, letting
-// go of held input however a session ends (SR-16), and registrations expiring after 90 days without use (SR-13).
+// go of held input however a session ends (SR-16), and registrations lasting until revoked (D11, which replaced SR-13's
+// 90 days without use).
 // Time is a clock the checks move by hand; nothing waits ten real minutes and nothing touches the real HID system.
 
 /// A clock a check moves by hand. Sleepers wake when `advance` passes their deadline, or throw when cancelled.
@@ -465,56 +466,43 @@ extension ScreenControlChecks {
         await session.close()
     }
 
-    func testRegistrationsExpireAfterNinetyDaysWithoutUse() async throws {
+    func testRegistrationsLastUntilRevoked() async throws {
         let day: TimeInterval = 24 * 60 * 60
-        try check(RegistrationLifetime.unused == 90 * day, "SR-13: ninety days")
-        let registered = Date(timeIntervalSince1970: 1_800_000_000)
+        // Years old and never used since its approval: D11 removed the 90 days, so its age refuses nothing.
+        let registered = Date().addingTimeInterval(-3_650 * day)
         @Sendable func days(_ n: Double) -> Date { registered.addingTimeInterval(n * day) }
-        try check(!RegistrationLifetime.isExpired(registeredAt: registered, lastConnectedAt: nil, at: days(89.99)), "alive at day 89")
-        try check(RegistrationLifetime.isExpired(registeredAt: registered, lastConnectedAt: nil, at: days(90)), "expired at day 90")
-        try check(!RegistrationLifetime.isExpired(registeredAt: registered, lastConnectedAt: days(60), at: days(149)),
-                  "a connection starts the ninety days over")
-        try check(RegistrationLifetime.isExpired(registeredAt: registered, lastConnectedAt: days(60), at: days(150)), "until it runs out")
-        try check(!RegistrationLifetime.isExpired(registeredAt: registered, lastConnectedAt: nil, at: days(-30)),
-                  "a clock set back never expires anything early")
+        try check(RegistrationLifetime.lastUse(registeredAt: registered, lastConnectedAt: days(60)) == days(60),
+                  "the last use is the later of the approval and the last connection (ordering only)")
+        try check(RegistrationLifetime.lastUse(registeredAt: days(10), lastConnectedAt: nil) == days(10), "no connection: the approval")
 
-        // At the key exchange, an expired device is refused like an unknown one, before the Mac signs anything.
-        let now = OSAllocatedUnfairLock(initialState: days(89))
-        let keys = RegisteredDeviceKeys(now: { now.withLock { $0 } })
+        // At the key exchange, a registration answers however long it went unused; a revoked one is refused like an
+        // unknown device, before the Mac signs anything.
+        let keys = RegisteredDeviceKeys()
         let macSigner = CountingSigner(), deviceSigner = SoftwareSigner()
         keys.set([.init(publicKey: deviceSigner.publicKey, registeredAt: registered, lastConnectedAt: nil)])
         let mac = MacHandshake(signer: macSigner, replay: NonceReplayCache()) { keys.key(for: $0) }
         func attempt() -> DeviceHandshake { DeviceHandshake(mac: pinned(macSigner.publicKey), devicePublicKey: deviceSigner.publicKey) }
         _ = try await mac.respond(to: attempt().hello)
-        now.withLock { $0 = days(90) }
+        keys.set([])
         let signed = await macSigner.counter.count
         try await expectError(HandshakeError.unknownDevice) { _ = try await mac.respond(to: attempt().hello) }
-        try check(await macSigner.counter.count == signed, "refused before the Mac signs")
+        try check(await macSigner.counter.count == signed, "revoked: refused before the Mac signs")
 
-        // Registering again at the Mac renews it; so does a connection while it lived.
+        // Registering again at the Mac brings it back, as before.
         keys.set([.init(publicKey: deviceSigner.publicKey, registeredAt: days(90), lastConnectedAt: nil)])
         _ = try await mac.respond(to: attempt().hello)
-        keys.set([.init(publicKey: deviceSigner.publicKey, registeredAt: registered, lastConnectedAt: days(80))])
-        now.withLock { $0 = days(169) }
-        _ = try await mac.respond(to: attempt().hello)
-        now.withLock { $0 = days(170) }
-        try await expectError(HandshakeError.unknownDevice) { _ = try await mac.respond(to: attempt().hello) }
 
         // A store written before re-registering replaced the row can hold two rows for one key: the first approval, which
-        // connections kept renewing, and a later one. They are one registration, alive from the last use of either,
-        // whatever their order.
+        // connections kept touching, and a later one. They are one registration, whatever their order.
         let renewed = RegisteredDeviceKeys.Entry(publicKey: deviceSigner.publicKey, registeredAt: registered, lastConnectedAt: days(150))
         let approvedAgain = RegisteredDeviceKeys.Entry(publicKey: deviceSigner.publicKey, registeredAt: days(50), lastConnectedAt: nil)
-        now.withLock { $0 = days(239) }
         for rows in [[renewed, approvedAgain], [approvedAgain, renewed]] {
             keys.set(rows)
             _ = try await mac.respond(to: attempt().hello)
         }
-        now.withLock { $0 = days(240) }
-        try await expectError(HandshakeError.unknownDevice) { _ = try await mac.respond(to: attempt().hello) }
         // The Mac's list merges such rows the same way when it reads them, so the menu, each connection and the key
         // exchange see one row: the latest approval, with the latest connection any of them saw.
-        struct Row: ExpiringRegistration, Equatable {
+        struct Row: StoredRegistration, Equatable {
             let id: String, name: String, registeredAt: Date
             var lastConnectedAt: Date?
         }

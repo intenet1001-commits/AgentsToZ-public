@@ -33,7 +33,7 @@ const bootId='00000000-0000-4000-8000-0000000000b1';
 let vite,browser;
 const results=[];
 try{
-  vite=await createServer({configFile:join(root,'vite.config.ts'),root,envDir:scratch,cacheDir:join(scratch,'node_modules/.vite'),mode:'maintainer-test',logLevel:'warn',plugins:[{name:'deny-live-api',configureServer(server){server.middlewares.use((request,response,next)=>{if(!request.url?.startsWith('/api/'))return next();response.statusCode=503;response.end('Unmocked fixture API rejected');});}}],server:{host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[root,realpathSync(join(root,'node_modules')),scratch]},watch:{ignored:['**/.agentstoz/**']}}});
+  vite=await createServer({configFile:join(root,'vite.config.ts'),root,envDir:scratch,cacheDir:join(scratch,'node_modules/.vite'),mode:'maintainer-test',logLevel:'warn',plugins:[{name:'deny-live-api',configureServer(server){server.middlewares.use((request,response,next)=>{if(!request.url?.startsWith('/api/'))return next();response.statusCode=503;response.end('Unmocked fixture API rejected');});}}],server:{host:'127.0.0.1',port:Number(process.env.ACTIVITY_VITE_PORT||9752),strictPort:true,fs:{allow:[root,realpathSync(join(root,'node_modules')),scratch]},watch:{ignored:['**/.agentstoz/**']}}});
   await vite.listen();const address=vite.httpServer.address();assert.ok(address&&typeof address!=='string'&&address.port!==3001);
   const origin=`http://127.0.0.1:${address.port}`;
   const [source,main]=await Promise.all(['/src/AiTerminalPanel.tsx','/src/main.tsx'].map(path=>fetch(origin+path).then(response=>{assert.equal(response.status,200);return response.text();})));
@@ -45,10 +45,10 @@ const {WorkroomDeviceSwitch}=await import('/src/WorkroomDeviceSwitch.tsx');const
 Date.now=()=>${now};
 // The App owns the window's one activity subscription; this stands in for it.
 function Shell(){useWorkroomActivity();return React.createElement(WorkroomDeviceSwitch,{sessionDirectory:true,visible:true,projects:${JSON.stringify(projects)},deviceName:'아젠투지1호'});}
-ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Shell));window.open=()=>null;
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Shell));if(!window.__realOpen)window.open=()=>null;
 </script></html>`;
   browser=await chromium.launch({headless:true});
-  for(const viewport of [{width:800,height:700},{width:1280,height:800}]){
+  for(const viewport of [{width:800,height:700},{width:1000,height:700},{width:1280,height:800}]){
     const context=await browser.newContext({viewport,serviceWorkers:'block'}),errors=[],external=[],unexpected=[];
     const state={inFlight:0,maxInFlight:0,activity:0,seen:[],hidden:false};
     await context.route('**/*',async route=>{
@@ -62,6 +62,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
       if(url.pathname==='/api/agent-runtime/terminals/access')return route.fulfill({json:{connections:[],workspaceRoots:[]}});
       if(url.pathname==='/api/agent-runtime/terminals/memory')return route.fulfill({json:{jobs:[]}});
       if(url.pathname==='/api/ai-usage/codex')return route.fulfill({json:{rateLimits:null}});
+      // Panels the session dialog mounts (Hermes variants, team status, the registry) are not under test: refused quietly.
+      if(['/api/agent-runtime/hermes-variants','/api/ports','/api/agent-runtime/workroom-teams'].includes(url.pathname))return route.fulfill({status:503,json:{error:'Fixture API blocked'}});
       if(url.pathname!=='/api/agent-runtime/terminals'){unexpected.push(url.pathname);return route.fulfill({status:503,json:{error:'Fixture API blocked'}});}
       if(body.operation==='activity'){
         state.activity++;state.inFlight++;state.maxInFlight=Math.max(state.maxInFlight,state.inFlight);
@@ -84,6 +86,20 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await page.goto(origin+'/__activity-fixture');
     await page.waitForFunction(()=>document.querySelectorAll('[data-testid="session-directory-row"][data-activity]').length===4&&!!document.querySelector('[data-activity="needs-answer"]'),undefined,{timeout:20_000})
       .catch(async error=>{throw new Error(`${error.message}\nerrors=${JSON.stringify(errors)} unexpected=${JSON.stringify(unexpected)} activity=${state.activity}\n${(await page.locator('body').innerText()).slice(0,1500)}`);});
+    // ux-b: the heading is 「세션」 with search, refresh and 「+ 새 세션」 in one row; no eyebrow or description; one device, no select.
+    assert.equal(await page.locator('.session-directory-heading h2').innerText(),'세션');
+    assert.match(await page.getByTestId('session-directory-new').innerText(),/새 세션/);
+    assert.equal(await page.locator('.session-directory-eyebrow').count(),0);
+    assert.equal(await page.getByLabel('대화 세션 기기').count(),0,'one device: no device select');
+    // Rows are grouped by state, so the state word is not shown (it stays for screen readers); the dot stays.
+    assert.equal(await page.locator('[data-testid="session-directory-row-state"]').first().evaluate(element=>element.getBoundingClientRect().width<=1),true);
+    // 「응답 필요」 is pinned first and clear of the voice dock.
+    await page.evaluate(()=>{const dock=document.createElement('div');dock.id='fixture-dock';dock.style.cssText='position:fixed;left:0;right:0;bottom:0;height:120px;background:var(--surface);z-index:5';document.body.append(dock);document.documentElement.style.setProperty('--voice-dock-offset','132px');});
+    const attention=await page.evaluate(()=>{const row=document.querySelector('[data-group="needs-answer"] [data-testid="session-directory-row"]').getBoundingClientRect(),dock=document.getElementById('fixture-dock').getBoundingClientRect();return {row:{top:row.top,bottom:row.bottom},dock:{top:dock.top},height:innerHeight};});
+    assert.ok(attention.row.top>=0&&attention.row.bottom<=attention.height,`the first 응답 필요 row is above the fold: ${JSON.stringify(attention)}`);
+    assert.ok(attention.row.bottom<=attention.dock.top,`the first 응답 필요 row is not under the dock: ${JSON.stringify(attention)}`);
+    await page.screenshot({path:join(shots,`directory-${viewport.width}-attention-dock.png`)});
+    await page.evaluate(()=>{document.getElementById('fixture-dock')?.remove();document.documentElement.style.removeProperty('--voice-dock-offset');});
     // Four states, four distinct labels, in attention order.
     const labels=await page.locator('[data-testid="session-directory-row-state"]').allTextContents();
     assert.deepEqual(labels,['응답 필요','작업 중','완료','종료(코드 2)']);
@@ -163,6 +179,55 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     assert.deepEqual(external,[],'No external access');
     assert.deepEqual(errors,[],'No React or browser errors');
     results.push({popout:true,passed:true,checks:['title-needs-answer','title-finished-exact','title-heuristic','seen-on-focused-popout','single-in-flight']});
+    await context.close();
+  }
+  {
+    // One window (ux-b): with a Workroom window open, a directory row focuses it and selects the session there; ⌥-click opens another.
+    const context=await browser.newContext({viewport:{width:1280,height:800},serviceWorkers:'block'}),errors=[],external=[];
+    await context.addInitScript(()=>{window.__realOpen=true;});
+    await context.route('**/*',async route=>{
+      const url=new URL(route.request().url());if(url.origin!==origin){external.push(url.origin);return route.abort();}
+      if(url.pathname==='/__activity-fixture')return route.fulfill({contentType:'text/html',body:html});
+      if(!url.pathname.startsWith('/api/'))return route.continue();
+      const body=route.request().postDataJSON()??{};
+      if(url.pathname==='/api/ports')return route.fulfill({json:projects.map((project,index)=>({id:project.targetId,name:project.label,folderPath:'/Users/fixture/project-'+index}))});
+      if(url.pathname==='/api/agent-runtime/terminals/history')return route.fulfill({json:{protocolVersion:'workroom-history-v1',storeInstanceId:'local-history-store-001',records:[],nextBefore:null}});
+      if(url.pathname==='/api/agent-runtime/targets')return route.fulfill({json:{protocolVersion:'agentstoz-tasks-v2',complete:true,targets:projects.map(project=>({...project,branch:null,locked:false,worktreeCapable:false}))}});
+      if(url.pathname==='/api/agent-dialogue/control')return route.fulfill({json:{success:true,inside:false,deviceId:'local-device-one',devices:[],unread:0,lastMessageAt:null}});
+      if(url.pathname==='/api/agent-runtime/terminals'){
+        if(body.operation==='activity')return route.fulfill({json:{activity:{bootId,cursor:4,reset:!body.after,sessions:activity,events:[]}}});
+        if(body.operation==='seen')return route.fulfill({json:{seen:true}});
+        if(body.operation==='list')return route.fulfill({json:{sessions}});
+        const selected=sessions.find(item=>item.id===body.sessionId);
+        if(body.operation==='read'&&selected)return route.fulfill({json:{session:selected,chunks:body.after?[]:[{seq:1,text:'Fixture terminal\r\n› '}],nextCursor:1,truncated:false,hasMore:false}});
+        if(selected)return route.fulfill({json:{session:selected}});
+        if(body.operation==='accounts')return route.fulfill({json:{accounts:{agent:body.agent,selectedAccountId:'host-default',items:[{id:'host-default',agent:body.agent,label:'현재 CLI 계정',authState:'unknown',checkedAt:null,loginState:'idle'}]}}});
+      }
+      return route.fulfill({status:503,json:{error:'Fixture API blocked'}});
+    });
+    const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
+    const popups=[];context.on('page',opened=>{if(opened!==page){popups.push(opened);opened.on('pageerror',error=>errors.push('popup: '+error.message));}});
+    await page.goto(origin+'/__activity-fixture');
+    await page.waitForFunction(()=>document.querySelectorAll('[data-testid="session-directory-row"][data-activity]').length===4,undefined,{timeout:20_000});
+    const selectedIn=popup=>popup.evaluate(()=>document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-session-id')??'');
+    await page.locator('[data-session-key="local:session-working1"]').click();
+    await page.waitForFunction(()=>!document.querySelector('[data-testid="session-directory-row"]:disabled'));
+    for(const deadline=Date.now()+10_000;Date.now()<deadline&&!popups.length;)await new Promise(done=>setTimeout(done,100));
+    assert.equal(popups.length,1,'the first open creates the Workroom window');
+    const popup=popups[0];await popup.waitForFunction(()=>!!document.querySelector('[role="tab"][aria-selected="true"]'),undefined,{timeout:20_000});
+    assert.equal(await selectedIn(popup),'session-working1');
+    assert.match(await page.getByTestId('session-directory-notice').innerText(),/워크룸을 열었습니다/,'a new window is announced');
+    await page.locator('[data-session-key="local:session-finished"]').click();
+    await popup.waitForFunction(()=>document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-session-id')==='session-finished',undefined,{timeout:10_000});
+    await page.waitForTimeout(500);
+    assert.equal(popups.length,1,'a second row focuses the same window instead of opening another');
+    assert.equal(await page.getByTestId('session-directory-notice').count(),0,'no 「열었습니다」 notice for a window that was only focused');
+    await page.locator('[data-session-key="local:session-asking-01"]').click({modifiers:['Alt']});
+    for(const deadline=Date.now()+10_000;Date.now()<deadline&&popups.length<2;)await new Promise(done=>setTimeout(done,100));
+    assert.equal(popups.length,2,`⌥-click opens another window; notice=${await page.getByTestId('session-directory-notice').innerText().catch(()=>'none')} selected=${await selectedIn(popup)}`);
+    await popup.screenshot({path:join(shots,'one-window-1280-popout.png')});
+    assert.deepEqual(errors,[],'No React or browser errors');assert.deepEqual(external,[],'No external access');
+    results.push({oneWindow:true,passed:true,checks:['first-open-new-window','second-open-focuses','no-notice-on-focus','alt-click-new-window']});
     await context.close();
   }
   await writeFile(join(shots,'directory-activity-results.json'),JSON.stringify(results,null,2));console.log(JSON.stringify({passed:results.length,failed:0,results,evidence:shots},null,2));

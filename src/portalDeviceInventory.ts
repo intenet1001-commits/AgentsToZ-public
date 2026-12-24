@@ -1,3 +1,5 @@
+import {deviceNameKey} from './deviceNameKey';
+
 export interface PortalDesktopDeviceRecord {
   id: string;
   name: string | null;
@@ -172,4 +174,30 @@ export function buildPortalRemoteInventory(input: {
       };
     })
     .sort((a, b) => (b.last_push_at ?? '').localeCompare(a.last_push_at ?? '') || a.name.localeCompare(b.name, 'ko'));
+}
+
+/**
+ * 이름이 같은(비교 키 기준 — src/deviceNameKey.ts: 「아젠투지2호」와 「아젠투지 2호」) 카드마다, 같은 이름을 쓰는 다른 카드의
+ * 이름을 적힌 그대로 돌려준다. 이름은 신원이 아니므로 카드를 합치지 않는다 — 같은 물리 기기의 재설치 ID는 위에서 별칭으로만
+ * 접는다. 화면은 이 표로 「이름 겹침」과 구분용 ID 앞자리를 보여 줄 뿐이고, 저장된 이름은 바꾸지 않는다.
+ */
+export function portalDeviceNameTwins(items: readonly {id: string; name: string | null | undefined}[]): Map<string, string[]> {
+  const byKey = new Map<string, {id: string; name: string}[]>();
+  for (const item of items) {
+    const name = (item.name ?? '').trim(), key = deviceNameKey(name);
+    if (!key) continue;
+    const group = byKey.get(key);
+    if (group) group.push({id: item.id, name}); else byKey.set(key, [{id: item.id, name}]);
+  }
+  const twins = new Map<string, string[]>();
+  for (const group of byKey.values()) {
+    if (group.length < 2) continue;
+    for (const item of group) twins.set(item.id, group.filter(other => other.id !== item.id).map(other => other.name));
+  }
+  return twins;
+}
+
+/** 「이름이 같은 기기 2대 · 구분 1a2b3c4d」 — 카드 한 줄. */
+export function portalDeviceTwinLine(id: string, others: readonly string[]): string {
+  return `이름이 같은 기기 ${others.length + 1}대 · 구분 ${id.slice(0, 8)}`;
 }

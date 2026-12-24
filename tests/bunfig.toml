@@ -1,0 +1,3 @@
+# `bun run test` runs `bun test --cwd tests`, which reads this file, not the repository's.
+[test]
+preload = ["./preload-isolate-agent-homes.ts"]

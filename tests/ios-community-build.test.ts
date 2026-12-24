@@ -22,7 +22,8 @@ function fixture(){
   return {dir,input,args:['--community-config',input,'--team',team,'--bundle',bundle],close:()=>rmSync(dir,{recursive:true,force:true})};
 }
 function context(f:ReturnType<typeof fixture>,overrides:{tamper?:string;sourceChange?:boolean;signature?:string;aps?:string|null;profileAPS?:string|null}={}){
-  const calls:{argv:readonly string[];env:Record<string,string>}[]=[];let sourceCalls=0,pushEnabled=false;
+  const calls:{argv:readonly string[];env:Record<string,string>}[]=[];
+  let sourceCalls=0,pushEnabled=false,appBundle=bundle;
   const deps:IOSCommunityBuildDependencies={
     source:()=>({commit:overrides.sourceChange&&sourceCalls++>0?'b'.repeat(40):commit,version:2000}),
     team:(requested)=>{expect(requested).toBe(team);return team;},now:()=>new Date('2026-11-03T00:01:02Z'),
@@ -32,19 +33,21 @@ function context(f:ReturnType<typeof fixture>,overrides:{tamper?:string;sourceCh
       if(argv[0]==='xcodebuild'){
         const get=(name:string)=>argv.find(x=>x.startsWith(name+'='))!.slice(name.length+1);
         pushEnabled=get('AGENTSTOZ_APP_ENTITLEMENTS').includes('.push.');
-        const snapshot=get('AGENTSTOZ_APP_INFO_PLIST');expect(readIOSBuildPlist(snapshot)[COMMUNITY_CONFIG_INFO_KEY]).toEqual(config);
+        appBundle=get('AGENTSTOZ_APP_BUNDLE_ID');
+        const snapshot=readIOSBuildPlist(get('AGENTSTOZ_APP_INFO_PLIST'));
+        if (appBundle===bundle) expect(snapshot[COMMUNITY_CONFIG_INFO_KEY]).toEqual(config);
         const output=argv[argv.indexOf('-derivedDataPath')+1]!,app=join(output,'Build/Products/Debug-iphoneos/AgentsToZMobile.app');
         mkdirSync(join(app,'PlugIns/AgentsToZShare.appex'),{recursive:true});
-        const info:Record<string,unknown>={...readIOSBuildPlist(snapshot),CFBundleIdentifier:bundle,CFBundlePackageType:'APPL',CFBundleVersion:'261103000102',CFBundleShortVersionString:'2000.0.0',AgentsToZSourceCommit:commit,AgentsToZReleaseChannel:'community-device-qa',AgentsToZAppGroup:`group.${bundle}`};
+        const info:Record<string,unknown>={...snapshot,CFBundleIdentifier:appBundle,CFBundlePackageType:'APPL',CFBundleVersion:'261103000102',CFBundleShortVersionString:'2000.0.0',AgentsToZSourceCommit:commit,AgentsToZReleaseChannel:'community-device-qa',AgentsToZAppGroup:`group.${appBundle}`};
         if(overrides.tamper==='config')info[COMMUNITY_CONFIG_INFO_KEY]={...config,origin:'https://other.workers.dev'};
         if(overrides.tamper==='qa')Object.assign(info,{AgentsToZScreenCommunityQA:true});
         if(overrides.tamper==='push')info.AgentsToZScreenPushURL='https://substituted.example.test';
         plist(join(app,'Info.plist'),info);
         writeFileSync(join(app,'embedded.mobileprovision'),'software CMS fixture');
-        plist(join(app,'PlugIns/AgentsToZShare.appex/Info.plist'),{...readIOSBuildPlist(join(f.dir,'mobile/ios/ShareExtension/Info.plist')),CFBundleIdentifier:bundle+(overrides.tamper==='share'?'':'.share'),CFBundlePackageType:'XPC!',CFBundleVersion:'261103000102',CFBundleShortVersionString:'2000.0.0',AgentsToZAppGroup:`group.${bundle}`});
+        plist(join(app,'PlugIns/AgentsToZShare.appex/Info.plist'),{...readIOSBuildPlist(join(f.dir,'mobile/ios/ShareExtension/Info.plist')),CFBundleIdentifier:appBundle+(overrides.tamper==='share'?'':'.share'),CFBundlePackageType:'XPC!',CFBundleVersion:'261103000102',CFBundleShortVersionString:'2000.0.0',AgentsToZAppGroup:`group.${appBundle}`});
       }
-      if(argv.includes('--entitlements'))return xml({'com.apple.security.application-groups':[`group.${bundle}`],...(pushEnabled&&overrides.aps!==null?{'aps-environment':overrides.aps??'development'}:{})});
-      if(argv[0]==='security')return xml({Entitlements:{'application-identifier':`${team}.${bundle}`,'get-task-allow':true,'com.apple.security.application-groups':[`group.${bundle}`],...(overrides.profileAPS!==null?{'aps-environment':overrides.profileAPS??'development'}:{})}});
+      if(argv.includes('--entitlements'))return xml({'com.apple.security.application-groups':[`group.${appBundle}`],...(pushEnabled&&overrides.aps!==null?{'aps-environment':overrides.aps??'development'}:{})});
+      if(argv[0]==='security')return xml({Entitlements:{'application-identifier':`${team}.${appBundle}`,'get-task-allow':true,'com.apple.security.application-groups':[`group.${appBundle}`],...(overrides.profileAPS!==null?{'aps-environment':overrides.profileAPS??'development'}:{})}});
       return argv.includes('--display')?(overrides.signature??`Authority=Apple Development: Fixture\nTeamIdentifier=${team}\n`):'';
     },
   };
@@ -137,4 +140,47 @@ test('an existing or linked build output refuses before any build command',async
     const actual=join(f.dir,'actual');mkdirSync(actual,{mode:0o700});const link=join(f.dir,'linked');symlinkSync(actual,link);const next=join(link,'new');
     await expect(executeIOSCommunityBuild(f.dir,[...f.args,'--output',next],c.deps)).rejects.toThrow();expect(c.calls.length).toBe(0);
   }finally{f.close();}
+});
+
+test('public runtime enrollment requires its own bundle, excludes a seal or push URL, and leaves other bundles unchanged',()=>{
+  const f=fixture();try{
+    const runtime=parseIOSCommunityBuildOptions(['--runtime-community']);
+    expect(runtime).toEqual({runtimeCommunity:true,bundleId:'com.intenet.agentstoz.mobile'});
+    for (const args of [['--runtime-community','--runtime-community'],['--runtime-community','--community-config',f.input],
+      ['--runtime-community','--push-endpoint',push],['--runtime-community','--bundle',bundle]])
+      expect(()=>parseIOSCommunityBuildOptions(args)).toThrow();
+    const source=join(f.dir,'mobile/ios/App/Info.plist'),out=join(f.dir,'runtime.plist');
+    prepareIOSCommunityInfoPlist(source,out,undefined,undefined,true);
+    const info=readIOSBuildPlist(out);
+    expect(info.AgentsToZCommunityTrustV1).toBe('runtime');
+    expect(info[COMMUNITY_CONFIG_INFO_KEY]).toBeUndefined();expect(info.AgentsToZScreenPushURL).toBe('');
+    expect(()=>prepareIOSCommunityInfoPlist(out,join(f.dir,'again.plist'),config)).toThrow();
+  }finally{f.close();}
+});
+
+test('public runtime QA can sign the APNs entitlement while its publisher URL and legacy seal remain absent',async()=>{
+  const runtime=['--runtime-community','--runtime-push-entitlement','--team',team];
+  const f=fixture();
+  try {
+    const c=context(f);
+    const receipt=await executeIOSCommunityBuild(f.dir,runtime,c.deps);
+    expect(receipt).toMatchObject({signed:true,runtimeCommunity:true,runtimeWorkroomPush:true,community:null,pushEndpoint:null,pushEnvironment:'development',testFlightReady:false});
+    expect(c.calls.find(c=>c.argv[0]==='xcodebuild')?.argv).toContain('AGENTSTOZ_APP_ENTITLEMENTS=App/AgentsToZMobile.push.entitlements');
+    expect(c.calls.some(c=>c.argv[0]==='security'&&c.argv[1]==='cms')).toBe(true);
+    const info=readIOSBuildPlist(join(receipt.app,'Info.plist'));
+    expect(info.AgentsToZScreenPushURL).toBe('');
+    expect(info.AgentsToZCommunityWorkroomPush).toBe(true);
+    expect(info[COMMUNITY_CONFIG_INFO_KEY]).toBeUndefined();
+    expect(()=>parseIOSCommunityBuildOptions([...runtime,'--push-endpoint',push])).toThrow('IOS_PUBLIC_COMMUNITY_CONFIGURATION');
+    expect(()=>parseIOSCommunityBuildOptions([...f.args,'--runtime-push-entitlement'])).toThrow('IOS_PUBLIC_COMMUNITY_CONFIGURATION');
+    expect(()=>parseIOSCommunityBuildOptions([...runtime,'--runtime-push-entitlement'])).toThrow('IOS_COMMUNITY_BUILD_OPTIONS');
+  } finally { f.close(); }
+  for (const overrides of [{aps:null},{profileAPS:null}]) {
+    const f=fixture();
+    try {
+      const out=join(f.dir,'invalid');
+      await expect(executeIOSCommunityBuild(f.dir,[...runtime,'--output',out],context(f,overrides).deps)).rejects.toThrow(/IOS_COMMUNITY_PUSH_/);
+      expect(existsSync(join(out,'community-device-build.receipt.json'))).toBe(false);
+    } finally { f.close(); }
+  }
 });

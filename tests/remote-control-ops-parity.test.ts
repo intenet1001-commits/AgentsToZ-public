@@ -86,7 +86,9 @@ test('LAN and portal surfaces open the registered OPS project in Workroom and ke
   const lan = readFileSync(new URL('../src/remoteControlMobilePage.ts', import.meta.url), 'utf8');
   const portal = readFileSync(new URL('../src/remote-control-portal-main.tsx', import.meta.url), 'utf8');
   const voicePanel = readFileSync(new URL('../src/VoiceSessionPanel.tsx', import.meta.url), 'utf8');
-  for (const label of ['아젠투지(OPS) 워크룸 열기', '운영기억 상태 확인', '저장 후보 확인']) expect(lan).toContain(label);
+  // Plain words for the same three reads (device lane 2026-12-21: 「운영기억」「저장 후보」 were jargon on the LAN page).
+  for (const label of ['아젠투지(OPS) 워크룸 열기', '>기억 상태 보기<', '>저장 기다리는 기억 보기<']) expect(lan).toContain(label);
+  for (const action of ['data-action="ops.status"', 'data-action="ops.memory.pending"']) expect(lan).toContain(action);
   // The portal reads the status on its own and offers one review button only when candidates exist.
   for (const label of ['data-testid="remote-ops-status"', '개 검토', 'data-testid="remote-ops-review"']) expect(portal).toContain(label);
   // The portal opens OPS through the dock only — the OPS card no longer repeats it (VOC 2026-10-06).
@@ -113,9 +115,9 @@ test('LAN and portal surfaces open the registered OPS project in Workroom and ke
 test('the phone voice dock lists every AgentsToZ, this Mac included (VOC 2026-10-05)', () => {
   const portal = readFileSync(new URL('../src/remote-control-portal-main.tsx', import.meta.url), 'utf8');
   const dock = readFileSync(new URL('../src/components/AgentsToZVoiceDock.tsx', import.meta.url), 'utf8');
-  // 「OPS 워크룸 열기 · <이 기기>」 줄은 `onOpenOpsWorkroom`이 있을 때만 그려진다. 폰이 그것을 넘기지
+  // 「<이 기기> 워크룸 열기」 줄은 `onOpenOpsWorkroom`이 있을 때만 그려진다. 폰이 그것을 넘기지
   // 않아서 2호·3호만 보이고 **연결한 1호만 빠져** 있었다 — 한 목록에 셋이 다 있어야 한다.
-  expect(dock).toContain('opsDevices?.length?`OPS 워크룸 열기 · ');
+  expect(dock).toContain("opsDevices?.length?t(lang,'openDeviceWorkroom',{name:deviceName?.trim()||t(lang,'thisDevice')})");
   const usage = portal.slice(portal.indexOf('<AgentsToZVoiceDock'));
   expect(usage).toContain('onOpenOpsWorkroom=');
   expect(usage.indexOf('onOpenOpsWorkroom=')).toBeLessThan(usage.indexOf('/>'));

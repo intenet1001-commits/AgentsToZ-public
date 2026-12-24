@@ -11,6 +11,7 @@ import {
   workroomEffortAdviceText,
   workroomEffortBadgeText,
   workroomEffortOptionsSuffix,
+  workroomEffortRaiseHeldText,
   workroomEffortUnsupported,
   workroomEffortView,
   type WorkroomEffortSessionView,
@@ -159,4 +160,161 @@ test('rolling upgrades keep legacy phone responses within the old strict effort 
   expect(local.session?.level).toBe('max');
   expect(workroomEffortBadgeText(local.session)).toBe('에포트 요청 · max · 적용 확인 전');
   expect(normalizeWorkroomEffortView(local)).toEqual(local);
+});
+
+// ── 「어려운 작업은 '높음'보다 더 올리기」 (owner decision 2026-12-12) ────────────────────────────────────────────────
+test('「더 올리기」: the badge names the raised level and every reason; a level held at high keeps its badge and says why', () => {
+  const raisedTo = (over: Partial<WorkroomEffortSessionView>) => session({mode: 'auto', tier: 'high', reason: 'security', origin: 'launch', ...over});
+  expect(workroomEffortBadgeText(raisedTo({level: 'xhigh', raise: {reasons: ['security', 'design-review'], level: 'xhigh', applied: true}})))
+    .toBe('에포트 자동 · xhigh (보안·권한+설계·리뷰)');
+  expect(workroomEffortBadgeText(raisedTo({level: 'max', origin: 'runtime', seen: 'max', runtimeStatus: 'applied', reason: 'concurrency',
+    raise: {reasons: ['concurrency', 'security', 'migration'], level: 'max', applied: true}}))).toBe('에포트 자동 변경 · max (동시성+보안·권한+데이터 마이그레이션)');
+  // A reader that did not negotiate the wider level enum gets no `level` above high: the badge still reads the raise.
+  expect(workroomEffortBadgeText(raisedTo({raise: {reasons: ['security'], level: 'xhigh', applied: true}}))).toBe('에포트 자동 · xhigh (보안·권한)');
+  // The CLI shows something else than what was applied: said beside it, as for every other level.
+  expect(workroomEffortBadgeText(raisedTo({level: 'xhigh', seen: 'high', raise: {reasons: ['security'], level: 'xhigh', applied: true}}))).toBe('에포트 자동 · xhigh (보안·권한) · CLI 표시 high');
+  // Wanted, but not what the session runs at (not applied): the session's own level and reason.
+  expect(workroomEffortBadgeText(raisedTo({level: 'high', raise: {reasons: ['security', 'migration'], level: 'xhigh'}}))).toBe('에포트 자동 · 높음 (보안·권한)');
+  const held = raisedTo({level: 'high', raise: {reasons: ['security', 'migration'], held: 'thinking-unknown'}});
+  expect(workroomEffortBadgeText(held)).toBe('에포트 자동 · 높음 (보안·권한)');
+  expect(workroomEffortRaiseHeldText(held)).toBe("이 Claude 모델에서는 '높음'보다 올려도 되는지 확인하지 못해 '높음'까지만 적용했습니다.");
+  expect(workroomEffortRaiseHeldText(raisedTo({level: 'high', raise: {reasons: ['security'], held: 'model-unknown'}}))).toContain('지원하는지 확인하지 못해');
+  expect(workroomEffortRaiseHeldText(raisedTo({level: 'high', raise: {reasons: ['security'], held: 'model-change'}}))).toContain('모델을 함께 바꿔');
+  expect(workroomEffortRaiseHeldText(raisedTo({level: 'xhigh', raise: {reasons: ['security'], level: 'xhigh', applied: true}}))).toBeNull();
+  expect(workroomEffortRaiseHeldText(raisedTo({level: 'high'}))).toBeNull();
+  expect(workroomEffortRaiseHeldText(undefined)).toBeNull();
+  // A pin or a person's choice is not Auto's, raise or not.
+  expect(workroomEffortBadgeText(session({level: 'xhigh', seen: 'xhigh'}))).toBe('에포트 요청 · xhigh · CLI 표시 xhigh');
+});
+
+test('「더 올리기」: advice names the level the ladder resolved and all its reasons; a held one stays at 높음', () => {
+  const advised = session({agent: 'codex', mode: 'recommend', skipped: 'recommend', tier: 'high', reason: 'concurrency', seen: 'medium', advice: {tier: 'high', reason: 'concurrency'},
+    raise: {reasons: ['concurrency', 'security'], level: 'xhigh'}});
+  expect(workroomEffortAdviceText(advised)).toBe('이번 요청은 xhigh가 맞아 보입니다 (동시성+보안·권한) · 지금 보통 · ' + workroomEffortAdviceText({...advised, raise: undefined})!.split(' · ').at(-1));
+  expect(workroomEffortAdviceText({...advised, raise: {reasons: ['concurrency', 'security'], held: 'model-unknown'}})).toContain('이번 요청은 높음이 맞아 보입니다 (동시성)');
+  // Under Auto: the change was not made, and the level it would have been is named.
+  const notChanged = workroomEffortAdviceText({...advised, mode: 'auto', skipped: undefined, level: 'medium'})!;
+  expect(notChanged).toContain('이번 요청의 권장 xhigh (동시성+보안·권한)로 바꾸지 않았습니다');
+  // Advice for a lower tier is never touched by a raise left on the record.
+  expect(workroomEffortAdviceText({...advised, advice: {tier: 'low', reason: 'typo'}})).toContain('낮음');
+  expect(workroomEffortAdviceText({...advised, advice: {tier: 'low', reason: 'typo'}})).not.toContain('xhigh');
+});
+
+test('「더 올리기」: the host view carries it only for a reader that asked — without the flag every byte is what it was', () => {
+  const record = {sessionId: 'session-1234', agent: 'codex' as const, tier: 'high' as const, reason: 'concurrency' as const, level: 'xhigh' as const, origin: 'runtime' as const,
+    runtimeStatus: 'applied' as const, seen: 'xhigh', manual: false};
+  const wanted = {want: 'xhigh' as const, reasons: ['concurrency' as const, 'security' as const], level: 'xhigh' as const};
+  // The four shapes a reader may ask for, before the option existed (these strings are the old answers).
+  expect(JSON.stringify(workroomEffortView(true, record))).toBe('{"auto":true,"session":{"agent":"codex","tier":"high","reason":"concurrency","seen":"xhigh","manual":false}}');
+  expect(JSON.stringify(workroomEffortView(true, record, 'auto'))).toBe('{"auto":true,"mode":"auto","session":{"agent":"codex","mode":"auto","tier":"high","reason":"concurrency","origin":"runtime","runtimeStatus":"applied","seen":"xhigh","manual":false}}');
+  expect(JSON.stringify(workroomEffortView(true, record, 'auto', true))).toBe('{"auto":true,"mode":"auto","session":{"agent":"codex","mode":"auto","tier":"high","reason":"concurrency","level":"xhigh","origin":"runtime","runtimeStatus":"applied","seen":"xhigh","manual":false}}');
+  expect(JSON.stringify(workroomEffortView(false))).toBe('{"auto":false}');
+  // An explicit `undefined` for the new parameter is the same as leaving it out.
+  expect(JSON.stringify(workroomEffortView(true, record, 'auto', true, undefined, undefined))).toBe(JSON.stringify(workroomEffortView(true, record, 'auto', true)));
+  // Asked with the flag: the Mac's option, and the session's raise.
+  const on = {setting: {mode: 'on' as const}};
+  expect(workroomEffortView(true, undefined, 'auto', true, undefined, on)).toEqual({auto: true, mode: 'auto', raise: {mode: 'on'}});
+  expect(workroomEffortView(false, undefined, 'off', true, undefined, {setting: {mode: 'off', unreadable: true}})).toEqual({auto: false, mode: 'off', raise: {mode: 'off', unreadable: true}});
+  const applied = workroomEffortView(true, record, 'auto', true, undefined, {...on, session: wanted});
+  expect(applied.session?.raise).toEqual({reasons: ['concurrency', 'security'], level: 'xhigh', applied: true});
+  // A reader without the wider enum: no level above high, the raise still says what runs.
+  const narrow = workroomEffortView(true, record, 'auto', false, undefined, {...on, session: wanted});
+  expect(narrow.session).not.toHaveProperty('level');
+  expect(narrow.session?.raise).toEqual({reasons: ['concurrency', 'security'], level: 'xhigh', applied: true});
+  expect(workroomEffortBadgeText(narrow.session)).toBe('에포트 자동 변경 · xhigh (동시성+보안·권한)');
+  // Applied only while the session runs at the very level the ladder resolved.
+  expect(workroomEffortView(true, {...record, level: 'max'}, 'auto', true, undefined, {...on, session: wanted}).session?.raise).toEqual({reasons: ['concurrency', 'security'], level: 'xhigh'});
+  expect(workroomEffortView(true, {...record, level: 'high'}, 'auto', true, undefined, {...on, session: wanted}).session?.raise).toEqual({reasons: ['concurrency', 'security'], level: 'xhigh'});
+  // A pinned level (no tier) that happens to equal it is not Auto's doing.
+  const {tier: _tier, reason: _reason, ...pinned} = record;
+  expect(workroomEffortView(true, pinned, 'auto', true, undefined, {...on, session: wanted}).session?.raise).toEqual({reasons: ['concurrency', 'security'], level: 'xhigh'});
+  // Held: no level, the reason it stayed.
+  expect(workroomEffortView(true, {...record, level: 'high'}, 'auto', true, undefined, {...on, session: {want: 'max', reasons: ['migration'], level: 'high', held: 'thinking-unknown'}}).session?.raise)
+    .toEqual({reasons: ['migration'], held: 'thinking-unknown'});
+  // Every answer the host builds passes the strict reader, and survives JSON unchanged.
+  for (const view of [applied, narrow, workroomEffortView(true, undefined, 'auto', true, undefined, on),
+    workroomEffortView(true, {...record, level: 'high'}, 'auto', true, undefined, {setting: {mode: 'off', unreadable: true}}),
+    workroomEffortView(true, {...record, level: 'high'}, 'auto', true, undefined, {...on, session: {want: 'max', reasons: ['migration'], level: 'high', held: 'model-change'}})])
+    expect(normalizeWorkroomEffortView(JSON.parse(JSON.stringify(view)))).toEqual(view);
+  // The host-only `want` never leaves the Mac.
+  expect(JSON.stringify(applied)).not.toContain('want');
+  // A reader that did not ask, on a session Auto raised (review 2026-12-12): no new key — and what it reads stays true.
+  const unasked = {session: wanted};
+  expect(JSON.stringify(workroomEffortView(true, record, undefined, false, undefined, unasked)))
+    .toBe('{"auto":true,"session":{"agent":"codex","tier":"high","reason":"concurrency","level":"high","seen":"xhigh","manual":false}}');
+  const older = workroomEffortView(true, record, 'auto', false, undefined, unasked);
+  expect(older.session).not.toHaveProperty('raise');expect(older).not.toHaveProperty('raise');
+  expect(workroomEffortBadgeText(older.session)).toBe('에포트 자동 변경 · 높음 (동시성) · CLI 표시 xhigh');
+  expect(normalizeWorkroomEffortView(JSON.parse(JSON.stringify(older)))).toEqual(older);
+  // A reader with the wide enum reads the level as it is, and nothing else changes for it.
+  expect(JSON.stringify(workroomEffortView(true, record, 'auto', true, undefined, unasked))).toBe(JSON.stringify(workroomEffortView(true, record, 'auto', true)));
+  // Not Auto's level (a pin, a held raise, a level the session is not at): nothing is made up for the narrow reader.
+  expect(workroomEffortView(true, pinned, 'auto', false, undefined, unasked).session).not.toHaveProperty('level');
+  expect(workroomEffortView(true, {...record, level: 'max'}, 'auto', false, undefined, unasked).session).not.toHaveProperty('level');
+  // Advice that exists only because of the raise (the CLI is at 높음, the request wanted xhigh) is not sent to it: it would
+  // read 「지금 높음 … 권장 높음」. A reader that asked keeps it, and so does a session without a raise.
+  const advised = {...record, level: 'high' as const, seen: 'high', skipped: 'recommend' as const, advice: {tier: 'high' as const, reason: 'concurrency' as const, at: '2026-12-12T00:00:00.000Z'}};
+  expect(workroomEffortView(false, advised, 'recommend', true, undefined, unasked).session).not.toHaveProperty('advice');
+  expect(workroomEffortView(false, advised, 'recommend', true, undefined, {...on, session: wanted}).session?.advice).toEqual({tier: 'high', reason: 'concurrency'});
+  expect(workroomEffortView(false, advised, 'recommend', true).session?.advice).toEqual({tier: 'high', reason: 'concurrency'});
+  expect(workroomEffortView(false, {...advised, seen: 'medium'}, 'recommend', true, undefined, unasked).session?.advice).toEqual({tier: 'high', reason: 'concurrency'});
+});
+
+test('「더 올리기」: the strict reader accepts exactly the new keys and values, and rejects everything else', () => {
+  const base = {agent: 'claude', manual: false, tier: 'high', reason: 'security', level: 'xhigh'};
+  const ok: unknown[] = [
+    {auto: true, raise: {mode: 'on'}}, {auto: false, raise: {mode: 'off'}}, {auto: true, mode: 'auto', raise: {mode: 'off', unreadable: true}},
+    {auto: true, raise: {mode: 'on'}, session: {...base, raise: {reasons: ['security'], level: 'xhigh', applied: true}}},
+    {auto: true, raise: {mode: 'on'}, session: {...base, raise: {reasons: ['security', 'concurrency', 'migration', 'unclear-failure', 'design-review'], level: 'max'}}},
+    {auto: true, raise: {mode: 'on'}, session: {...base, level: 'high', raise: {reasons: ['security'], held: 'thinking-unknown'}}},
+    {auto: true, raise: {mode: 'on'}, session: {...base, level: 'high', raise: {reasons: ['security'], held: 'model-unknown'}}},
+    {auto: true, raise: {mode: 'on'}, session: {...base, level: 'high', raise: {reasons: ['security'], held: 'model-change'}}},
+    // The option was turned off after the session's last request: its record still says what that request got.
+    {auto: true, raise: {mode: 'off'}, session: {...base, raise: {reasons: ['security'], level: 'xhigh', applied: true}}},
+  ];
+  for (const value of ok) expect(normalizeWorkroomEffortView(value)).toEqual(value as never);
+  const raise = {mode: 'on'};
+  const bad: unknown[] = [
+    {auto: true, raise: 'on'}, {auto: true, raise: {}}, {auto: true, raise: {mode: 'auto'}}, {auto: true, raise: {mode: true}}, {auto: true, raise: null}, {auto: true, raise: []},
+    {auto: true, raise: {mode: 'on', unreadable: true}},      // unreadable is always off
+    {auto: true, raise: {mode: 'off', unreadable: false}}, {auto: true, raise: {mode: 'off', unreadable: 'yes'}},
+    {auto: true, raise: {mode: 'on', source: 'file'}}, {auto: true, raise: {mode: 'on', updatedAt: '2026-12-12T00:00:00Z'}},
+    {auto: true, raiseMode: 'on'},
+    // A session raise without the Mac's option beside it.
+    {auto: true, session: {...base, raise: {reasons: ['security'], level: 'xhigh'}}},
+    {auto: true, raise, session: {...base, raise: {}}}, {auto: true, raise, session: {...base, raise: null}}, {auto: true, raise, session: {...base, raise: 'xhigh'}},
+    {auto: true, raise, session: {...base, raise: {level: 'xhigh'}}},                                    // reasons are required
+    {auto: true, raise, session: {...base, raise: {reasons: [], level: 'xhigh'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: 'security', level: 'xhigh'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['standard'], level: 'xhigh'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['typo'], level: 'xhigh'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['security', 'security'], level: 'xhigh'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['security', 'concurrency', 'migration', 'unclear-failure', 'design-review', 'security'], level: 'xhigh'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['security']}}},                             // neither a level nor a reason it was held
+    {auto: true, raise, session: {...base, raise: {reasons: ['security'], level: 'xhigh', held: 'model-unknown'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['security'], level: 'high'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['security'], level: 'ultra'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['security'], held: 'because'}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['security'], held: 'thinking-unknown', applied: true}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['security'], level: 'xhigh', applied: false}}},
+    {auto: true, raise, session: {...base, raise: {reasons: ['security'], level: 'xhigh', want: 'max'}}}, // host-only
+    {auto: true, raise, session: {...base, raise: {reasons: ['security'], level: 'xhigh', model: 'Opus 5.5'}}},
+  ];
+  for (const value of bad) expect(() => normalizeWorkroomEffortView(value)).toThrow();
+});
+
+test('an ultrathink request (owner decision 2026-12-13) reads on every reader as plain 높음 — no reason value an older strict reader rejects', () => {
+  // A phone, a pop-out or another community Mac built before the decision rejects an unknown reason, and with it the whole
+  // answer. The wire keeps to the reasons every reader knows: the session's reason is left out and the advice says only the tier.
+  const record = {sessionId: 'session-ultra', agent: 'claude' as const, tier: 'high' as const, reason: 'ultrathink' as const, level: 'high' as const,
+    origin: 'launch' as const, seen: 'high', manual: false, advice: {tier: 'high' as const, reason: 'ultrathink' as const, at: '2026-12-13T00:00:00Z'}};
+  for (const view of [workroomEffortView(true, record), workroomEffortView(true, record, 'auto', true)]) {
+    expect(JSON.stringify(view)).not.toContain('ultrathink');
+    expect(view.session?.tier).toBe('high');
+    expect(view.session?.advice).toEqual({tier: 'high', reason: 'standard'});
+    expect(normalizeWorkroomEffortView(JSON.parse(JSON.stringify(view)))).toEqual(view);
+  }
+  const launched = workroomEffortView(true, {...record, advice: undefined}, 'auto');
+  expect(normalizeWorkroomEffortView(JSON.parse(JSON.stringify(launched)))).toEqual(launched);
+  expect(workroomEffortBadgeText(launched.session)).toBe('에포트 자동 · 높음');
 });

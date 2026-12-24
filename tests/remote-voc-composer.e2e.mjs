@@ -63,6 +63,17 @@ try {
   await page.getByTestId('remote-voc-composer').waitFor({state: 'detached'});
   assert.equal((await page.evaluate(() => window.__sent))[1].source, 'phone-share');
 
+  // 7. Without a Mac the workroom action is off: it says why in visible text and no longer looks like the main button.
+  await page.goto(`${base}/tests/fixtures/remote-voc.html?offline=1`);
+  await page.evaluate(bytes => window.__share({comment: '오프라인 메모', images: [{bytes}]}), [...PNG]);
+  await page.getByTestId('remote-voc-composer').waitFor();
+  assert.equal(await page.getByTestId('remote-voc-workroom').isDisabled(), true);
+  assert.match(await page.getByTestId('remote-voc-workroom-reason').innerText(), /Mac에 연결되어 있어야/);
+  const looks = await page.getByTestId('remote-voc-workroom').evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.ok(/rgba\(0, 0, 0, 0\)|transparent/.test(looks), `disabled workroom button still filled: ${looks}`);
+  await page.getByTestId('remote-voc-send').click();
+  await page.getByTestId('remote-voc-composer').waitFor({state: 'detached'});
+
   assert.deepEqual(errors, []);
   console.log('remote-voc composer e2e: all checks passed');
 } finally {

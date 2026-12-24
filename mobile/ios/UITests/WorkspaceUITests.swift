@@ -14,16 +14,164 @@ import Vision
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
+    private func revealDisconnect(in app: XCUIApplication) -> XCUIElement {
+        // The half-height sheet renders its last row only after expanding and scrolling.
+        let disconnect = app.buttons["workroomDisconnect"]
+        for _ in 0..<6 {
+            if disconnect.exists && disconnect.isHittable { break }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+        }
+        return disconnect
+    }
+
+    private func revealWebButton(_ title: String, in web: XCUIElement) -> XCUIElement {
+        let button = web.buttons[title].firstMatch
+        for _ in 0..<6 {
+            if button.exists && button.isHittable { break }
+            web.swipeUp()
+        }
+        return button
+    }
+
+    func test01FirstLaunchExplainsWorkroomAlerts() throws {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication(); app.launch()
+        let guide = app.buttons["워크룸 알림 설정"].firstMatch
+        for _ in 0..<6 {
+            if guide.exists && guide.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(guide.isHittable)
+        guide.tap()
+        let unsupported = app.staticTexts["workroomAlertUnsupported"].firstMatch
+        if ProcessInfo.processInfo.environment["AGENTSTOZ_EXPECT_PUBLIC_RUNTIME"] == "1" {
+            let publicSetup = app.staticTexts["publicWorkroomAlertSetup"].firstMatch
+            XCTAssertTrue(publicSetup.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(publicSetup.label.contains("내 커뮤니티 등록"))
+            XCTAssertTrue(publicSetup.label.contains("워크룸 알림 받기 · Face ID"))
+            XCTAssertFalse(unsupported.exists)
+            capture("public-runtime-workroom-alert-setup")
+            return
+        }
+        let registration = app.staticTexts["workroomAlertRegistrationHelp"].firstMatch
+        XCTAssertTrue(unsupported.waitForExistence(timeout: 3) || registration.waitForExistence(timeout: 3), app.debugDescription)
+        // Plain and device-neutral on an iPad too (device lane 2026-12-21: 「이 iPhone 앱에는 워크룸 푸시 중계가…」).
+        for shown in [unsupported, registration] where shown.exists {
+            for word in ["iPhone", "휴대폰", "중계", "배포본", "Screen에"] { XCTAssertFalse(shown.label.contains(word), "「\(word)」 in: \(shown.label)") }
+        }
+        XCTAssertFalse(app.staticTexts["noScreenMacYet"].exists, "The alert guide already gives the next step.")
+        capture("first-launch-workroom-alert-state")
+        #else
+        throw XCTSkip("This check uses a fresh simulator with no registered Mac.")
+        #endif
+    }
+
+    /// Fresh simulator, signed plist chosen by the build. The public variant has a guide while the sealed
+    /// variant still opens its real enrollment controls. Opening either sheet must never create an enrollment.
+    func test02FirstLaunchExplainsCommunityAvailability() throws {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication(); app.launch()
+        let expectsRuntime = ProcessInfo.processInfo.environment["AGENTSTOZ_EXPECT_PUBLIC_RUNTIME"] == "1"
+        let guide = app.buttons["screenCommunityAvailabilityHelp"].firstMatch
+        let join = app.buttons["기능 한 번에 등록·공통 사용 인증…"].firstMatch
+        let approvals = app.buttons["screenRegistrationApprovalOpen"].firstMatch
+        for _ in 0..<6 {
+            if approvals.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(approvals.isHittable, "The approval entry must be visible before opening 「더 보기」.")
+        approvals.tap()
+        XCTAssertTrue(app.navigationBars["커뮤니티 기기 승인"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["screenCommunityRequestManagement"].exists, "A fresh install must not offer a role-only request.")
+        app.buttons["닫기"].firstMatch.tap()
+        let more = app.buttons["더 보기"].firstMatch
+        for _ in 0..<8 {
+            if more.exists && more.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(more.isHittable, "The Mac 화면 list must offer 「더 보기」 on first launch.")
+        more.tap()
+        for _ in 0..<8 {
+            if (guide.exists && guide.isHittable) || (join.exists && join.isHittable) { break }
+            app.swipeUp()
+        }
+        if guide.exists {
+            XCTAssertTrue(guide.isHittable)
+            XCTAssertFalse(join.exists)
+            guide.tap()
+            let runtime = app.staticTexts["개인 작업 공간에서 내 커뮤니티 연결"].firstMatch
+            let unavailable = app.staticTexts["이 버전에서는 내 커뮤니티를 추가할 수 없습니다."].firstMatch
+            if runtime.waitForExistence(timeout: 3) {
+                XCTAssertFalse(unavailable.exists)
+                XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@", "내 커뮤니티 등록")).firstMatch.exists)
+                XCTAssertFalse(app.buttons["커뮤니티 등록 QR 스캔"].exists)
+                capture("public-runtime-community-entry")
+            } else {
+                XCTAssertFalse(expectsRuntime, "The public runtime test must show the runtime enrollment path.")
+                XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
+                // The next step names this app's own control, not the portal's 「‘워크룸’」/「작업 기기 연결 · QR 스캔」.
+                // (The section's 「screenCommunityUnavailable」 identifier covers its rows, so find the row by its words.)
+                let next = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "커뮤니티 없이도 워크룸은")).firstMatch
+                XCTAssertTrue(next.waitForExistence(timeout: 5))
+                XCTAssertTrue(next.label.contains("「QR 스캔」"), next.label)
+                XCTAssertFalse(next.label.contains("작업 기기 연결"), next.label)
+                capture("unconfigured-community-guide")
+            }
+            XCTAssertFalse(app.buttons["등록 상태 새로 고침"].exists)
+        } else {
+            XCTAssertFalse(expectsRuntime, "The public runtime test must not use a sealed enrollment host.")
+            XCTAssertTrue(join.isHittable)
+            join.tap()
+            XCTAssertTrue(app.buttons["등록 상태 새로 고침"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.staticTexts["이 버전에서는 내 커뮤니티를 추가할 수 없습니다."].exists)
+            capture("sealed-community-enrollment")
+        }
+        app.buttons["닫기"].tap()
+        XCTAssertFalse(app.navigationBars["커뮤니티 간편 등록"].exists)
+        #else
+        throw XCTSkip("This check uses an empty simulator.")
+        #endif
+    }
+
     func test00OnboardingAcceptsKoreanInputAndRejectsUnsupportedAddress() {
         let app = XCUIApplication(); app.launch()
         XCTAssertTrue(app.buttons["startConnectionQR"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["startConnectionQR"].isHittable, "First launch must offer a usable primary action.")
-        XCTAssertTrue(app.buttons["startConnectionQR"].label.contains("프로젝트·워크룸"), "The first action must name the workspace, separately from screen control registration.")
+        XCTAssertEqual(app.buttons["startConnectionQR"].label, "QR 스캔", "The first action is the unified AgentsToZ QR scanner.")
         XCTAssertTrue(app.buttons["pasteConnectLink"].isHittable, "Data-only onboarding must be visible without expanding advanced address settings.")
+        for id in ["pasteConnectLink", "showConnectionOptions"] {
+            XCTAssertGreaterThanOrEqual(app.buttons[id].frame.height, 44, "\(id) is a first-launch action: 44 pt minimum touch target.")
+        }
         XCTAssertFalse(app.webViews.firstMatch.exists, "Do not show an unconfigured, empty portal.")
+        // 「기기 암호도 허용」 is below the fold on first launch: the toolbar's 「기기 인증」 brings it on screen (device lane 2026-12-21).
+        let unlock = app.buttons["openPhoneUnlockSettings"]
+        XCTAssertTrue(unlock.waitForExistence(timeout: 5) && unlock.isHittable, "The passcode switch needs a visible way in.")
+        XCTAssertEqual(unlock.label, "기기 인증")
+        unlock.tap()
+        let passcode = app.switches["allowDevicePasscode"]
+        XCTAssertTrue(passcode.waitForExistence(timeout: 5))
+        for _ in 0..<10 where !passcode.isHittable { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        XCTAssertTrue(passcode.isHittable, "「기기 인증」 must scroll 「기기 암호도 허용」 into view.")
+        for _ in 0..<6 where !app.buttons["startConnectionQR"].isHittable { app.swipeDown() }
+        #if targetEnvironment(simulator)
+        // A simulator has no camera: the scanner offers only what it names, and 「주소 직접 입력」 opens the address field.
+        // (On a device the scanner would open the camera, so the device lane opens the field directly.)
+        app.buttons["startConnectionQR"].tap()
+        let manual = app.buttons["scannerManualEntry"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 10), "Without a camera the scanner must offer the manual way it names.")
+        XCTAssertTrue(app.buttons["scannerOpenSettings"].exists)
+        for button in [manual, app.buttons["scannerOpenSettings"]] { XCTAssertGreaterThanOrEqual(button.frame.height, 44, button.label) }
+        capture("scanner-without-camera")
+        manual.tap()
+        let field = app.textFields["connectionAddress"]
+        XCTAssertTrue(field.waitForExistence(timeout: 15), "「주소 직접 입력」 must open the address field.")
+        XCTAssertFalse(manual.exists)
+        #else
         app.buttons["showConnectionOptions"].tap()
         let field = app.textFields["connectionAddress"]
         XCTAssertTrue(field.waitForExistence(timeout: 15))
+        #endif
         field.tap(); field.typeText("잘못된 연결 주소")
         XCTAssertTrue(app.buttons["reviewConnectionAddress"].isEnabled)
         app.buttons["reviewConnectionAddress"].tap()
@@ -53,7 +201,8 @@ import Vision
         app.terminate()
     }
 
-    func test10PersonalWorkspaceSettingsTabsAndColdLaunch() throws {
+    // Leave this journey after the onboarding tests. It deliberately saves the personal portal for the cold launch.
+    func test40PersonalWorkspaceSettingsTabsAndColdLaunch() throws {
         guard let portal = ProcessInfo.processInfo.environment["AGENTSTOZ_IOS_PORTAL_URL"], !portal.isEmpty else {
             throw XCTSkip("Personal HTTPS portal was not supplied; anonymous portal checks are separate from onboarding.")
         }
@@ -67,19 +216,30 @@ import Vision
         app.buttons["reviewConnectionAddress"].tap()
         let open = app.buttons["내 작업 공간 열기"]
         XCTAssertTrue(open.waitForExistence(timeout: 5)); open.tap()
-        let settings = app.buttons["workroomConnectionSettings"]
+        // The Mac items live in the toolbar's 「Mac」 menu; the menu itself proves the workspace opened.
+        let settings = app.buttons["workroomMacMenu"]
         XCTAssertTrue(settings.waitForExistence(timeout: 20))
         let web = app.webViews.firstMatch
         let home = web.buttons["홈"]
         XCTAssertTrue(home.waitForExistence(timeout: 30))
-        for label in ["프로젝트", "원격 작업", "북마크", "기록", "홈"] {
-            let tab = web.buttons[label]; XCTAssertTrue(tab.isHittable); tab.tap()
+        for label in ["프로젝트·폴더", "워크룸", "북마크", "기록", "현황", "홈"] {
+            let tab = web.buttons[label]
+            XCTAssertTrue(tab.waitForExistence(timeout: 5) && tab.isHittable, "워크스페이스 탭 \(label)을(를) 누를 수 있어야 합니다.")
+            tab.tap()
         }
         settings.tap()
-        XCTAssertTrue(app.buttons["workroomDisconnect"].waitForExistence(timeout: 5))
-        // The non-destructive way back to the app's scanner (the bundled portal's mismatch message names it).
+        XCTAssertTrue(app.buttons["workroomConnectionSettings"].waitForExistence(timeout: 5))
+        app.buttons["workroomConnectionSettings"].tap()
+        XCTAssertTrue(app.buttons["workroomConnectionDone"].waitForExistence(timeout: 10))
+        // The non-destructive way back to the app's scanner is available when the settings sheet opens.
         XCTAssertTrue(app.buttons["workroomScanOtherQR"].exists)
-        app.buttons["workroomDisconnect"].tap()
+        let disconnect = revealDisconnect(in: app)
+        if !(disconnect.exists && disconnect.isHittable) {
+            capture("workspace-connection-settings")
+            XCTFail("연결 설정에서 「이 앱의 연결 정보 지우기」에 도달하지 못했습니다.")
+            return
+        }
+        disconnect.tap()
         // SwiftUI's iOS 26 alert exposes nested buttons with the same identifier.
         let cancel = app.buttons["workroomForgetCancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 5)); cancel.tap()
@@ -90,9 +250,14 @@ import Vision
         // The presenting onboarding view remains in the AX tree beneath the cover.
         XCTAssertFalse(field.isHittable)
 
+        // The current web portal puts appearance controls in the collapsed footer settings.
+        let footerSettings = revealWebButton("설정", in: web)
+        XCTAssertTrue(footerSettings.exists && footerSettings.isHittable, "포털 하단에서 설정을 열 수 있어야 합니다.")
+        footerSettings.tap()
         // WK exposes summary and its labelled child as nested AX buttons.
-        let theme = web.buttons["화면 설정"].firstMatch
-        XCTAssertTrue(theme.exists); theme.tap()
+        let theme = revealWebButton("화면 설정", in: web)
+        XCTAssertTrue(theme.exists && theme.isHittable, "포털 설정에서 화면 설정을 열 수 있어야 합니다.")
+        theme.tap()
         // WebKit maps aria-pressed theme choices to AX switches.
         let systemTheme = web.switches["기기 설정 따름"]
         XCTAssertTrue(systemTheme.waitForExistence(timeout: 3))
@@ -142,6 +307,29 @@ import Vision
         #endif
     }
 
+    func test31ForgedCommunityPhoneLinkShowsNoEnrollmentAction() throws {
+        let fakeInvite = """
+        {"token":"\(String(repeating: "A", count: 43))","envelope":{"payload":"e30","signature":"\(String(repeating: "A", count: 86))"}}
+        """
+        let encoded = Data(fakeInvite.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["startConnectionQR"].waitForExistence(timeout: 15))
+        app.buttons["showConnectionOptions"].tap()
+        let address = app.textFields["connectionAddress"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("agentstoz://community-phone#" + encoded)
+        app.buttons["reviewConnectionAddress"].tap()
+        let rejection = app.staticTexts["connectionNotice"].firstMatch
+        XCTAssertTrue(rejection.waitForExistence(timeout: 10), "A forged invite must reach the guarded phone-link route.")
+        XCTAssertFalse(rejection.label.contains("https://"), "A recognized phone invite must use its specific refusal, not address validation.")
+        XCTAssertFalse(app.buttons["Face ID로 시작"].exists)
+        XCTAssertFalse(app.buttons["이 기기 등록"].exists)
+        capture("forged-community-phone-invite")
+    }
+
     /// J1-LAN-APP: the shipped app pairs by the same-network URL with check-ui.py's sandboxed fixture host, lists both
     /// fixture projects, starts A once (confirmed), opens the workroom (refused until the host's scripted consent),
     /// runs one command in the fake CLI and reads its output, comes back from the background over a socket that really
@@ -169,10 +357,35 @@ import Vision
 
         let app = XCUIApplication(); app.launch()
         XCTAssertTrue(app.buttons["startConnectionQR"].waitForExistence(timeout: 20))
+        // Run the cross-entry browser check when the same owned simulator also has the HTTPS fixture.
+        let privateBrowserFixture = ProcessInfo.processInfo.environment["AGENTSTOZ_QA_BROWSER_URL"]
+            .flatMap(URL.init(string:)).flatMap { $0.scheme == "https" && $0.host == "127.0.0.1" ? $0 : nil }
+        if let privateBrowserFixture {
+            app.buttons["openAZBrowser"].tap()
+            let address = app.textFields["azBrowserAddress"]
+            XCTAssertTrue(address.waitForExistence(timeout: 5))
+            address.tap()
+            address.typeText(privateBrowserFixture.absoluteString + "\n")
+            let next = app.links["Next fixture"]
+            XCTAssertTrue(next.waitForExistence(timeout: 15))
+            tapAZBrowserFixtureLink(next, in: app)
+            XCTAssertTrue(app.staticTexts["Second fixture"].waitForExistence(timeout: 5))
+            app.buttons["azBrowserClose"].tap()
+        }
         connectSameNetwork(app, url: pairingURL)
         let web = app.webViews.firstMatch
-        XCTAssertTrue(app.buttons["workroomConnectionSettings"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["workroomMacMenu"].waitForExistence(timeout: 30))
         XCTAssertTrue(web.waitForExistence(timeout: 30))
+        if privateBrowserFixture != nil {
+            app.buttons["workroomMacMenu"].tap()
+            app.buttons["workroomAZBrowser"].tap()
+            XCTAssertTrue(app.staticTexts["Second fixture"].waitForExistence(timeout: 5),
+                          "Home and Workroom open the same phone browser session.")
+            app.buttons["뒤로"].tap()
+            XCTAssertTrue(app.links["Next fixture"].waitForExistence(timeout: 5))
+            app.buttons["azBrowserClose"].tap()
+            XCTAssertTrue(app.buttons["workroomMacMenu"].waitForExistence(timeout: 5))
+        }
 
         // 1. Both fixture projects listed; A stopped.
         expectText(web, "Fixture project A", timeout: 30)
@@ -219,6 +432,28 @@ import Vision
         XCTAssertTrue(line.waitForExistence(timeout: 10))
         reveal(line, in: web); line.tap()
         line.typeText("hello")
+        if privateBrowserFixture != nil {
+            dismissKeyboard(app, web)
+            app.buttons["workroomMacMenu"].tap()
+            app.buttons["workroomAZBrowser"].tap()
+            XCTAssertTrue(app.links["Next fixture"].waitForExistence(timeout: 5))
+            let tabs = app.buttons["azBrowserTabs"]
+            tabs.tap()
+            let newTab = app.buttons["azBrowserNewTab"]
+            XCTAssertTrue(newTab.waitForExistence(timeout: 5))
+            newTab.tap()
+            tabs.tap()
+            let originalTab = app.buttons["azBrowserSelectTab-1"]
+            XCTAssertTrue(originalTab.waitForExistence(timeout: 5))
+            originalTab.tap()
+            XCTAssertTrue(app.links["Next fixture"].waitForExistence(timeout: 5))
+            let returnToWorkroom = app.buttons["azBrowserClose"]
+            XCTAssertEqual(returnToWorkroom.label, "워크룸으로 돌아가기")
+            returnToWorkroom.tap()
+            XCTAssertTrue(app.buttons["workroomMacMenu"].waitForExistence(timeout: 5))
+            XCTAssertEqual(composer(web).value as? String, "hello", "Return to the existing unsent draft.")
+            expectTerminalText(app, web, "REMOTEREADY", timeout: 10)
+        }
         let send = web.buttons["전송"].firstMatch; reveal(send, in: web); send.tap()
         try host.expect("sent", self)
         dismissKeyboard(app, web)
@@ -239,26 +474,41 @@ import Vision
         XCTAssertFalse(app.buttons["startConnectionQR"].isHittable, "Resuming must not fall back to the QR screen.")
         capture("lan-resumed")
 
-        // 6. Explicit disconnect: the app tells the Mac and forgets the connection.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["workroomMacMenu"].waitForExistence(timeout: 30), "An approved LAN workspace should reopen on a cold launch.")
+        expectText(web, "연결됨", timeout: 30)
+
+        // 6. Explicit disconnect: the app tells the Mac and forgets the connection. 연결 설정 still offers 「이 앱의 연결 정보
+        //    지우기」; this run ends from the page's own 「연결 해제」, which used to leave every control enabled and no way out
+        //    but the 「Mac」 menu (device lane 2026-12-21). Its 「처음 화면으로」 forgets the connection the same way.
+        app.buttons["workroomMacMenu"].tap()
+        XCTAssertTrue(app.buttons["workroomConnectionSettings"].waitForExistence(timeout: 5))
         app.buttons["workroomConnectionSettings"].tap()
         XCTAssertTrue(app.buttons["workroomConnectionDone"].waitForExistence(timeout: 10))
-        // The sheet opens at half height and its List renders lazily: 「이 앱의 연결 정보 지우기」 is the last row, so the
-        // sheet is dragged up (expand, then scroll) until the row exists and can be tapped.
-        let disconnect = app.buttons["workroomDisconnect"]
-        for _ in 0..<6 {
-            if disconnect.exists && disconnect.isHittable { break }
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
-        }
+        let disconnect = revealDisconnect(in: app)
         if !(disconnect.exists && disconnect.isHittable) {
             attachDiagnostics("connection-settings")
             XCTFail("「이 앱의 연결 정보 지우기」 was not reachable in 연결 설정.")
         }
-        disconnect.tap()
-        let confirmForget = app.alerts["이 앱의 연결 정보를 지울까요?"]
-        XCTAssertTrue(confirmForget.waitForExistence(timeout: 10))
-        let forgetById = app.buttons["workroomForgetConfirm"].firstMatch
-        (forgetById.exists ? forgetById : confirmForget.buttons["연결 정보 지우기"].firstMatch).tap()
+        app.buttons["workroomConnectionDone"].tap()
+        XCTAssertTrue(web.waitForExistence(timeout: 10))
+        let pageDisconnect = web.buttons["연결 해제"].firstMatch
+        XCTAssertTrue(pageDisconnect.waitForExistence(timeout: 10))
+        for _ in 0..<6 where !pageDisconnect.isHittable { web.swipeDown() }
+        pageDisconnect.tap()
+        let home = web.buttons["처음 화면으로"].firstMatch
+        if !home.waitForExistence(timeout: 15) {
+            attachDiagnostics("page-disconnected")
+            XCTFail("After 「연결 해제」 the page did not offer 「처음 화면으로」.")
+        }
+        XCTAssertTrue(web.buttons["QR로 다시 연결"].firstMatch.exists)
+        for gone in ["작업 시작", "작업 세션 새로고침", "상태 새로고침", "연결 해제"] {
+            XCTAssertFalse(web.buttons[gone].firstMatch.exists, "「\(gone)」 no longer works after 연결 해제 and must not be offered.")
+        }
+        capture("lan-page-disconnected")
+        for _ in 0..<6 where !home.isHittable { web.swipeDown() }
+        home.tap()
         XCTAssertTrue(app.buttons["startConnectionQR"].waitForExistence(timeout: 30))
         try host.expect("disconnected", self)
 
@@ -277,6 +527,10 @@ import Vision
         try host.expect("replayed", self)
         try host.expect("done", self)
         app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["startConnectionQR"].waitForExistence(timeout: 15), "A rejected QR must not reopen a LAN workspace.")
+        XCTAssertFalse(app.buttons["workroomMacMenu"].exists)
+        capture("lan-rejected-url-cold-launch")
         #else
         throw XCTSkip("The same-network journey runs only in check-ui.py's owned simulator with its sandboxed fixture host.")
         #endif
@@ -324,19 +578,20 @@ extension WorkspaceUITests {
         }
     }
 
-    /// 「실행 옵션」 → untick 「Bypass 권한」: the fixture session must run with the CLI's own permission settings.
+    /// 「실행 옵션」 → untick 「승인 없이 실행 (권한 우회)」 (the glossary's words for Bypass): the fixture session must run with the
+    /// CLI's own permission settings.
     fileprivate func turnBypassOff(_ web: XCUIElement) {
-        let off = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Bypass OFF")).firstMatch
+        let off = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "승인 없이 실행 꺼짐")).firstMatch
         if off.exists { return }
-        let summary = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "실행 옵션 · Bypass ON")).firstMatch
+        let summary = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "실행 옵션 · 승인 없이 실행 켜짐")).firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 10))
         reveal(summary, in: web); summary.tap()
-        let toggle = web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Bypass 권한")).firstMatch
+        let toggle = web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "승인 없이 실행 (권한 우회)")).firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         reveal(toggle, in: web); toggle.tap()
         if !off.waitForExistence(timeout: 5) {
             attachDiagnostics("bypass-toggle")
-            XCTFail("「Bypass 권한」 did not turn off.")
+            XCTFail("「승인 없이 실행 (권한 우회)」 did not turn off.")
         }
     }
 

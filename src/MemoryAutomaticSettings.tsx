@@ -6,6 +6,9 @@ import {memorySaveRecoveryDescription} from './memorySaveRecovery';
 type RecoveryReview={version:1;targetId:string;approvalId:string;reviewDigest:string;expiresAt:number;parentSaveId:string;parentAttemptId:string;sourceCount:number;inputBytes:number;additionalCalls:1;model:string;effort:string};
 type ProviderRecoveryReview=Omit<RecoveryReview,'sourceCount'|'inputBytes'>&{binaryChanged:boolean};
 type Status={version:1;targetId:string;supported:boolean;revision:number;enabled:boolean;excluded:boolean;scope:'project'|'all';inScope:boolean;
+ compaction?:{revision:number;enabled:boolean};
+ hermesEnabled?:boolean;
+ agyEnabled?:boolean;
  provider:null|{model:string;effort:string;configurationId:string;preparedAt:number};
  last:null|{state:string;localSaved:boolean;backupPending?:boolean;hasMore?:boolean;failure?:unknown;recovery?:unknown;historicalReceipt?:boolean};
  maintenance?:null|{expiry:string;backup:string};
@@ -30,6 +33,9 @@ export function MemoryAutomaticSettings({targetId}:{targetId:string}){
   if(g!==generation.current||ticket!==sequence.current)return;
   if(r?.version!==1||r.targetId!==targetId||typeof r.enabled!=='boolean'||!['project','all'].includes(r.scope)||typeof r.inScope!=='boolean'||!Number.isSafeInteger(r.revision))throw new Error('자동 정리 상태를 확인하지 못했습니다.');
   if(r.recoveryProvider!=null&&(!['claimed','ready','failed','unknown','unavailable'].includes(r.recoveryProvider.state)||(r.recoveryProvider.completedAt!==null&&(!Number.isSafeInteger(r.recoveryProvider.completedAt)||r.recoveryProvider.completedAt<0))))throw new Error('복구 연결 검사 상태를 확인하지 못했습니다.');
+  if(r.hermesEnabled!==undefined&&typeof r.hermesEnabled!=='boolean')throw new Error('Hermes 자동 기억 설정을 확인하지 못했습니다.');
+  if(r.agyEnabled!==undefined&&typeof r.agyEnabled!=='boolean')throw new Error('Antigravity 자동 기억 설정을 확인하지 못했습니다.');
+  if(r.compaction!==undefined&&(!r.compaction||typeof r.compaction.enabled!=='boolean'||!Number.isSafeInteger(r.compaction.revision)||r.compaction.revision<0))throw new Error('저장 후 압축 설정을 확인하지 못했습니다.');
   setValue(r);setStatusError('');
   if(extra.automaticOperation==='review-recovery-provider'){
    const v=r.providerRecoveryReview;
@@ -123,6 +129,30 @@ export function MemoryAutomaticSettings({targetId}:{targetId:string}){
    <button className="ai-terminal-btn" disabled={busy||!consent||!value?.provider||model!==value.provider.model||effort!==value.provider.effort} onClick={()=>void act('enable',{expectedRevision:value!.revision,configurationId:value!.provider!.configurationId,consentVersion:1,scope})}>V2 자동 기억 정리 켜기</button>
   </>}
   {value?.enabled&&<>
+   {value.targetId===targetId&&value.inScope&&value.hermesEnabled!==undefined&&<div>
+    <p className="ai-terminal-hint">{value.scope==='all'?'이 Mac의 자동 정리 범위':'이 프로젝트'}에서 동의 후 완료된 Hermes 대화도 Claude로 정리합니다. 설치된 Hermes의 최신 기억 훅과 초기화된 등록 프로젝트가 필요합니다.</p>
+    <button type="button" className="ai-terminal-btn" aria-pressed={value.hermesEnabled}
+     disabled={busy||!!statusError||value.excluded&&!value.hermesEnabled}
+     onClick={()=>void act('set-hermes',{expectedRevision:value.revision,enabled:!value.hermesEnabled,explicitConsent:!value.hermesEnabled})}>
+     {value.hermesEnabled?'Hermes 자동 정리 끄기':'동의하고 Hermes 자동 정리 켜기'}
+    </button>
+   </div>}
+   {value.targetId===targetId&&value.inScope&&value.agyEnabled!==undefined&&<div>
+    <p className="ai-terminal-hint">{value.scope==='all'?'이 Mac의 자동 정리 범위':'이 프로젝트'}에서 동의 후 완료된 Antigravity 대화의 사용자 입력과 답변을 Claude로 정리합니다. 최신 기억 훅과 초기화된 등록 프로젝트가 필요합니다.</p>
+    <button type="button" className="ai-terminal-btn" aria-pressed={value.agyEnabled}
+     disabled={busy||!!statusError||value.excluded&&!value.agyEnabled}
+     onClick={()=>void act('set-agy',{expectedRevision:value.revision,enabled:!value.agyEnabled,explicitConsent:!value.agyEnabled})}>
+     {value.agyEnabled?'Antigravity 자동 정리 끄기':'동의하고 Antigravity 자동 정리 켜기'}
+    </button>
+   </div>}
+   {value.targetId===targetId&&value.inScope&&value.compaction&&<div>
+    <p className="ai-terminal-hint">저장 후 자동 압축은 {value.scope==='all'?'이 Mac의 자동 정리 범위':'이 프로젝트'}에 적용됩니다. Claude Code·Codex·Hermes·Antigravity 워크룸과 Orca 터미널의 Claude Code 및 AgentsToZ가 관리하는 외부 Codex CLI에서 기억 저장을 마친 뒤, 컨텍스트를 80% 이상 사용한 대화가 입력을 기다리면 같은 대화를 한 번 압축합니다. Hermes와 Antigravity는 자동 기억 수집에 별도로 동의해야 합니다. Antigravity의 사용률은 이 설정을 켠 뒤 연 워크룸에서 확인합니다.</p>
+    <button type="button" className="ai-terminal-btn" aria-pressed={value.compaction.enabled}
+     disabled={busy||!!statusError||value.excluded&&!value.compaction.enabled}
+     onClick={()=>{const current=value.compaction;if(current)void act('set-compaction',{expectedRevision:value.revision,expectedCompactionRevision:current.revision,enabled:!current.enabled});}}>
+     {value.compaction.enabled?'저장 후 자동 압축 끄기':'저장 후 자동 압축 켜기'}
+    </button>
+   </div>}
    {value.inScope&&value.provider&&<>
     <p className="ai-terminal-hint">CLI 업데이트 후에는 같은 계정·모델로 연결을 다시 확인하세요. AI 호출 1회를 사용하며 기존 동의 시점, 미저장 대화와 호출 상한은 유지합니다. 계정이나 모델을 바꾸지는 않습니다.</p>
     {value.last?.state==='recovery-required'&&<p className="ai-terminal-hint">{value.last.recovery==='no-retained-plan'?'미확정 저장이 남아 있을 때는 위의 CLI 연결 변경 검토 절차를 사용하세요. 기존 연결을 바로 덮어쓰지 않습니다.':'남아 있는 저장 계획의 복구를 먼저 확인하세요. 미확정 저장이 있는 동안 기존 모델 연결을 바로 바꾸지 않습니다.'}</p>}

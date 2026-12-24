@@ -20,8 +20,9 @@ struct Case {
 }
 
 func bar(_ access: ScreenSessionAccess, model: String = "iPhone16,2", name: String = "민수 폰", elapsed: TimeInterval = 12 * 60 + 30,
-         limit: ScreenSessionLimit? = .init(kind: .idle, remaining: 48 * 60)) -> ScreenSessionBarState {
-    ScreenSessionBarState(kind: ScreenDeviceKind(model: model), name: name, access: access, elapsed: elapsed, limit: limit, hotKey: "⌃⌥⌘.")
+         limit: ScreenSessionLimit? = .init(kind: .idle, remaining: 48 * 60), files: Int = 0) -> ScreenSessionBarState {
+    ScreenSessionBarState(kind: ScreenDeviceKind(model: model), name: name, access: access, elapsed: elapsed, limit: limit, hotKey: "⌃⌥⌘.",
+                          receivedFiles: files)
 }
 
 let cases: [Case] = [
@@ -41,6 +42,13 @@ let cases: [Case] = [
     Case(name: "12-long-name", state: bar(.control(.heldAtMac), name: String(repeating: "가", count: 32)), titleMayTruncate: true),
     Case(name: "13-hand-back-double-click", state: bar(.control(.heldAtMac)), notice: .handBackRefused(.repeatedClick)),
     Case(name: "14-reconnected-held", state: bar(.control(.heldAtMac), elapsed: 5)),
+    Case(name: "15-take-over-from-remote", state: bar(.control(.flowing), model: "MacBookPro18,3", name: "아젠투지3호"),
+         notice: .takeOverFromRemote),
+    // Files from the other Mac add a fourth pill: the widest bar a session shows.
+    Case(name: "16-mac-controller-files", state: bar(.control(.flowing), model: "MacBookPro18,3", name: "사무실 MacBook Pro",
+                                                     elapsed: 48 * 60, limit: .init(kind: .maximum, remaining: 7 * 3600 + 12 * 60),
+                                                     files: 12)),
+    Case(name: "17-held-files", state: bar(.control(.heldAtMac), model: "Mac14,2", name: "아젠투지3호", files: 2)),
 ]
 
 /// Records what a pill's action receives, as ScreenSessionBar's `pressed(_:)` would.

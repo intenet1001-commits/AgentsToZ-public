@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { REMOTE_CONTROL_PROTOCOL_VERSION, type RemoteControlGateway } from '../src/remoteControlCore';
+import { REMOTE_CONTROL_MAX_SESSIONS, REMOTE_CONTROL_PROTOCOL_VERSION, type RemoteControlGateway } from '../src/remoteControlCore';
 import type { RemoteControlRegisteredTarget } from '../src/remoteControlProcessGateway';
 import {
   HOST_TASK_DEADLINE_MS,
@@ -31,6 +31,9 @@ import { remoteControlRelaySasCode } from '../src/remoteControlRelaySas';
 import { AGENT_RUNTIME_PROTOCOL_VERSION } from '../src/agentRuntimeProtocol';
 import { AGENT_RUNTIME_CONVERSATION_PROTOCOL_VERSION } from '../src/agentRuntimeConversationProtocol';
 import { REMOTE_CONTROL_TASK_TRANSPORT_VERSION } from '../src/remoteControlTaskProtocol';
+import { WorkroomPeerApprovalHost } from '../src/workroomPeerApprovalHost';
+import { WorkroomPeerApprovalRelay, WORKROOM_PEER_APPROVAL_REQUEST } from '../src/workroomPeerApprovalRelay';
+import { workroomPeerApprovalBytes, type SignedWorkroomPeerApprovalChallenge } from '../src/workroomPeerApprovalProtocol';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -364,11 +367,22 @@ describe('outbound-only Internet QR host agent', () => {
     transport.deliveries = [{ relaySequence: '1', envelope: pairEnvelope }];
     await agent.pollNow();
     expect(transport.acknowledgements).toEqual(['1']);
-    const ready = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({
+    // sent[0] is the session.ready this Mac pushed on approval, before the phone's own pair
+    // arrived; the answer to the pair is the one after it. The phone adopts every session.ready
+    // in order, so the token it ends up holding — and the only one still open — is the latest.
+    expect(transport.sent).toHaveLength(2);
+    const announced = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({
       key: controllerReceive,
       envelope: transport.sent[0]!.envelope,
       now,
+    }))) as { type: string; sessionToken: string };
+    const ready = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({
+      key: controllerReceive,
+      envelope: transport.sent[1]!.envelope,
+      now,
     }))) as { type: string; sessionToken: string; projects: Array<{ controlId: string }> };
+    expect(announced.type).toBe('session.ready');
+    expect(ready.sessionToken).not.toBe(announced.sessionToken);
     expect(Object.keys(ready).sort()).toEqual([
       'expiresAt', 'hostName', 'idleExpiresAt', 'nextPage', 'projectCount',
       'projects', 'protocolVersion', 'sessionToken', 'type',
@@ -430,7 +444,9 @@ describe('outbound-only Internet QR host agent', () => {
         type: 'tasks.request',
         protocolVersion: REMOTE_CONTROL_TASK_TRANSPORT_VERSION,
         taskProtocolVersion: AGENT_RUNTIME_PROTOCOL_VERSION,
-        sessionToken: ready.sessionToken,
+        // A token this Mac issued earlier and has since replaced: answered with a fresh
+        // session.ready, never run.
+        sessionToken: announced.sessionToken,
         operationId: 'task-operation-12345678',
         operation: 'capabilities',
         payload: {},
@@ -864,12 +880,24 @@ describe('outbound-only Internet QR host agent', () => {
     expect(failedDisableTransport.listSessionCalls).toBe(0);
     expect(failedDisableTransport.disableCalls).toBe(1);
   });
-  test('runs two phones at once and revokes them one at a time', async () => {
+  test('runs two phones at once, binds encrypted Workroom approvals, and revokes them one at a time', async () => {
     // A Mac used to hold a single core session, so the second phone to pair
     // over the relay got SESSION_ACTIVE and could never act. Revoking also
     // called closeSession() with no token, which closed EVERY device.
     const transport = new FakeTransport();
     const executions: string[] = [];
+    const roomId = '09000000-0000-4000-8000-000000000001';
+    const approverId = '88888888-8888-4888-8888-888888888888';
+    const checkedRooms: string[] = [];
+    let ordinaryWorkroomGrant = false;
+    const signingAlgorithm = { name: 'ECDSA', namedCurve: 'P-256' };
+    const signatureAlgorithm = { name: 'ECDSA', hash: 'SHA-256' };
+    const hostKeys = await crypto.subtle.generateKey(signingAlgorithm, true, ['sign', 'verify']);
+    const approvalKeys = await crypto.subtle.generateKey(signingAlgorithm, true, ['sign', 'verify']);
+    const approverPublicKey = new Uint8Array(await crypto.subtle.exportKey('raw', approvalKeys.publicKey));
+    const approverFingerprint = Buffer.from(await crypto.subtle.digest('SHA-256', approverPublicKey)).toString('hex');
+    const sign = async (key: CryptoKey, bytes: Uint8Array) =>
+      encodeRemoteControlRelayBase64Url(new Uint8Array(await crypto.subtle.sign(signatureAlgorithm, key, new Uint8Array(bytes))));
     const gateway: RemoteControlGateway = {
       listRegisteredProjects: () => [{
         internalId: 'private-project-id',
@@ -892,6 +920,34 @@ describe('outbound-only Internet QR host agent', () => {
       randomUuid: uuidSequence(),
       randomSecret: () => 'H'.repeat(43),
       autoPoll: false,
+      terminalGateway: async (request, bindings, owner, active) => {
+        expect(request).toMatchObject({ operation: 'read', sessionId: roomId });
+        expect(owner).toBe('internet:' + sessionId);
+        expect(bindings.some(binding => binding.target.internalId === 'private-project-id')).toBe(true);
+        expect(active?.()).toBe(true);
+        checkedRooms.push(roomId);
+        if (!ordinaryWorkroomGrant) throw Error('Workroom grant required');
+        return { session: {
+          id: roomId, targetId: bindings[0]!.controlId, agent: 'codex', state: 'running',
+          createdAt: new Date(now).toISOString(), exitCode: null, cols: 80, rows: 24,
+        }, chunks: [{ seq: 1, text: 'Private terminal output' }] };
+      },
+      createWorkroomPeerApproval: (hostId, isRegistered) => {
+        const host = new WorkroomPeerApprovalHost(hostId, {
+          binding: binding => isRegistered(binding) && binding.requesterDeviceId === controllerId &&
+            binding.approverKeyFingerprint === approverFingerprint && binding.workroomSessionId === roomId && binding.grantRevision === 1
+            ? { approverPublicKey, workroomLabel: '5G 워크룸' } : null,
+          wallClock: () => now,
+          signChallenge: bytes => sign(hostKeys.privateKey, bytes),
+        });
+        return new WorkroomPeerApprovalRelay({
+          host,
+          grantRevision: (actor, room, key) => actor.requesterDeviceId === controllerId && room === roomId && key === approverFingerprint ? 1 : null,
+          approverKey: actor => actor.requesterDeviceId === approverId && isRegistered(actor) ? approverFingerprint : null,
+          configuration: actor => ({ choices: actor.requesterDeviceId === controllerId
+            ? [{ fingerprint: approverFingerprint, name: '내 iPad' }] : [], approvalEnabled: actor.requesterDeviceId === approverId }),
+        });
+      },
     });
     const pairing = await agent.initialize();
     const parsed = parseRemoteControlRelayPairingUrl(pairing.pairingUrl);
@@ -987,6 +1043,63 @@ describe('outbound-only Internet QR host agent', () => {
     }
     expect(ready[0]!.sessionToken).not.toBe(ready[1]!.sessionToken);
 
+    const sequences = [1, 1];
+    const sendApproval = async (index: number, fields: Record<string, unknown>, invalidToken = false) => {
+      const phone = wired[index]!;
+      const requestId = crypto.randomUUID();
+      transport.deliveries = [{
+        relaySequence: String(++relaySequence),
+        envelope: await encryptRemoteControlRelayEnvelope({
+          key: phone.send,
+          metadata: {
+            schemaVersion: REMOTE_CONTROL_RELAY_SCHEMA_VERSION,
+            messageId: crypto.randomUUID(), sessionId: phone.sessionId, controllerId: phone.controllerId,
+            sequence: ++sequences[index]!, expiresAt: pairingExpiresAt,
+          },
+          plaintext: encoder.encode(JSON.stringify({
+            type: WORKROOM_PEER_APPROVAL_REQUEST, requestId,
+            sessionToken: invalidToken ? 'A'.repeat(43) : ready[index]!.sessionToken,
+            ...fields,
+          })),
+          now,
+        }),
+      }];
+      await agent.pollNow();
+      const { type, envelope } = transport.sent.at(-1)!;
+      const reply = JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({ key: phone.receive, envelope, now })));
+      expect(type).toBe('result');
+      expect(reply).toMatchObject({ type: 'workroom-peer-approval.result', requestId });
+      return reply;
+    };
+    const begin = { operation: 'begin-any', workroomSessionId: roomId };
+    expect(await sendApproval(0, begin, true)).toMatchObject({ ok: false, error: 'refused' });
+    expect(await sendApproval(0, { ...begin, requesterDeviceId: approverId })).toMatchObject({ ok: false, error: 'invalid' });
+    expect(await sendApproval(0, { ...begin, approverKeyFingerprint: approverFingerprint })).toMatchObject({ ok: false, error: 'invalid' });
+    const begun = await sendApproval(0, begin);
+    expect(begun).toMatchObject({ ok: true, body: { challenge: { controllerSessionId: sessionId, requesterDeviceId: controllerId, workroomSessionId: roomId } } });
+    const signed = begun.body as SignedWorkroomPeerApprovalChallenge;
+    const nonce = signed.challenge.nonce;
+    const reopen = { operation: 'reopen', nonce, workroomSessionId: roomId };
+    expect(await sendApproval(0, reopen)).toMatchObject({ ok: false, error: 'refused' });
+    expect(await sendApproval(0, { operation: 'inbox' })).toMatchObject({ ok: false, error: 'refused' });
+    expect(await sendApproval(1, { operation: 'status', nonce })).toMatchObject({ ok: false, error: 'refused' });
+    expect(await sendApproval(1, { operation: 'inbox' })).toMatchObject({ ok: true, body: [signed] });
+    const proof = { operation: 'approve', nonce, signature: await sign(approvalKeys.privateKey, workroomPeerApprovalBytes(signed.challenge)) };
+    expect(await sendApproval(0, proof)).toMatchObject({ ok: false, error: 'refused' });
+    expect(await sendApproval(1, proof)).toMatchObject({ ok: true, body: { state: 'approved' } });
+    expect(await sendApproval(0, { operation: 'consume', nonce })).toMatchObject({ ok: false, error: 'invalid' });
+    expect(await sendApproval(1, reopen)).toMatchObject({ ok: false, error: 'refused' });
+    expect(await sendApproval(0, { ...reopen, workroomSessionId: crypto.randomUUID() })).toMatchObject({ ok: false, error: 'refused' });
+    expect(checkedRooms).toEqual([]);
+    expect(await sendApproval(0, reopen)).toMatchObject({ ok: false, error: 'unavailable' });
+    expect(await sendApproval(0, { operation: 'status', nonce })).toMatchObject({ ok: true, body: { state: 'approved' } });
+    ordinaryWorkroomGrant = true;
+    const reopened = await sendApproval(0, reopen);
+    expect(reopened).toMatchObject({ ok: true, body: { state: 'consumed' } });
+    expect(JSON.stringify(reopened)).not.toContain('Private terminal output');
+    expect(await sendApproval(0, reopen)).toMatchObject({ ok: false, error: 'refused' });
+    expect(checkedRooms).toEqual([roomId, roomId]);
+
     // Revoke the first phone only.
     const afterRevoke = await agent.revokeSession(wired[0]!.sessionId);
     expect(afterRevoke.sessions.find(session => session.sessionId === wired[0]!.sessionId))
@@ -1007,7 +1120,7 @@ describe('outbound-only Internet QR host agent', () => {
           messageId: '55555555-5555-4555-8555-555555555555',
           sessionId: wired[1]!.sessionId,
           controllerId: wired[1]!.controllerId,
-          sequence: 2,
+          sequence: ++sequences[1]!,
           expiresAt: pairingExpiresAt,
         },
         plaintext: encoder.encode(JSON.stringify({
@@ -1575,5 +1688,164 @@ describe('outbound-only Internet QR host agent', () => {
     });
     await agent.pollNow();
     expect(await lastResponse()).toMatchObject({ type: 'tasks.result', operationId: 'task-operation-after-hang', ok: true });
+  });
+
+  // The relay core holds eight sessions and never evicts one on its own, so every core session
+  // this agent stops tracking without closing holds a slot until the process ends.
+  async function relayFixture() {
+    const transport = new FakeTransport();
+    const executions: string[] = [];
+    const agent = new RemoteControlInternetAgent({
+      gateway: {
+        listRegisteredProjects: () => [{
+          internalId: 'private-project-id',
+          name: '내 프로젝트',
+          port: null,
+          kind: 'main' as const,
+          folderPath: '/Users/private/project',
+          command: null,
+          status: 'unknown' as const,
+          actions: ['folder.open' as const],
+        }],
+        executeRegisteredProjectAction: async request => { executions.push(request.actionId); },
+      },
+      transport,
+      controllerOrigin: 'https://controller.example.test',
+      hostName: '테스트 Mac',
+      now: () => now,
+      randomUuid: uuidSequence(),
+      randomSecret: () => 'H'.repeat(43),
+      autoPoll: false,
+    });
+    const pairing = await agent.initialize();
+    const parsed = parseRemoteControlRelayPairingUrl(pairing.pairingUrl);
+    const importedHost = await importRemoteControlRelayPublicKey(parsed.bootstrap.hostPublicKey);
+    let relaySequence = 0;
+    let messages = 0;
+    const phone = async (digit: string) => {
+      const phoneSessionId = `${digit.repeat(8)}-2222-4222-8222-222222222222`;
+      const phoneControllerId = `${digit.repeat(8)}-3333-4333-8333-333333333333`;
+      const keys = await generateRemoteControlRelayKeyPair();
+      const publicKey = await exportRemoteControlRelayPublicKey(keys.publicKey);
+      const derive = (direction: 'controller-to-host' | 'host-to-controller', usage: 'encrypt' | 'decrypt') => (
+        deriveRemoteControlRelaySessionKey({
+          privateKey: keys.privateKey, peerPublicKey: importedHost,
+          sessionId: phoneSessionId, controllerId: phoneControllerId,
+          direction, usages: [usage],
+        })
+      );
+      const sendKey = await derive('controller-to-host', 'encrypt');
+      const receiveKey = await derive('host-to-controller', 'decrypt');
+      const row: RemoteControlInternetSessionRow = {
+        sessionId: phoneSessionId,
+        pairingId: parsed.bootstrap.pairingId,
+        controllerId: phoneControllerId,
+        controllerName: `휴대폰 ${digit}`,
+        controllerPublicKey: publicKey,
+        controllerKeyFingerprint: await fingerprintRemoteControlRelayPublicKey(publicKey),
+        approvalState: 'pending',
+        createdAt: new Date(now).toISOString(),
+        expiresAt: sessionExpiresAt,
+        approvedAt: null,
+        revokedAt: null,
+      };
+      let sequence = 0;
+      return {
+        sessionId: phoneSessionId,
+        row,
+        async approve() {
+          transport.sessions = [...transport.sessions, row];
+          await agent.pollNow();
+          const listed = agent.status().sessions.find(session => session.sessionId === phoneSessionId)!;
+          await agent.approveSession(phoneSessionId, listed.sasCode!);
+        },
+        /** One request on this session's next sequence, and the host's decrypted answer. */
+        async ask(payload: Record<string, unknown>): Promise<Record<string, any>> {
+          relaySequence += 1;
+          sequence += 1;
+          messages += 1;
+          const sentBefore = transport.sent.length;
+          transport.deliveries = [{
+            relaySequence: String(relaySequence),
+            envelope: await encryptRemoteControlRelayEnvelope({
+              key: sendKey,
+              metadata: {
+                schemaVersion: REMOTE_CONTROL_RELAY_SCHEMA_VERSION,
+                messageId: `${messages.toString(16).padStart(8, '0')}-4444-4444-8444-444444444444`,
+                sessionId: phoneSessionId,
+                controllerId: phoneControllerId,
+                sequence,
+                expiresAt: pairingExpiresAt,
+              },
+              plaintext: encoder.encode(JSON.stringify({ protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION, ...payload })),
+              now,
+            }),
+          }];
+          await agent.pollNow();
+          expect(transport.sent.length).toBeGreaterThan(sentBefore);
+          return JSON.parse(decoder.decode(await decryptRemoteControlRelayEnvelope({
+            key: receiveKey,
+            envelope: transport.sent.at(-1)!.envelope,
+            now,
+          })));
+        },
+        pair() {
+          return this.ask({ type: 'controller.pair', token: parsed.bootstrap.pairingSecret });
+        },
+      };
+    };
+    return { transport, agent, executions, phone, pairingSecret: parsed.bootstrap.pairingSecret };
+  }
+
+  test('a phone re-pairing on its own session does not use up the Mac\'s eight slots', async () => {
+    // The phone turns a request that outlived its envelope into a pairing checkpoint on the
+    // session it already holds. Each one used to mint a core session without closing the last,
+    // so the ninth was refused with SESSION_LIMIT and so was every new QR until the app restarted.
+    const { executions, phone } = await relayFixture();
+    const iphone = await phone('2');
+    await iphone.approve();
+    let ready: Record<string, any> = {};
+    const tokens = new Set<string>();
+    for (let attempt = 0; attempt < REMOTE_CONTROL_MAX_SESSIONS + 3; attempt += 1) {
+      ready = await iphone.pair();
+      expect(ready).toMatchObject({ type: 'session.ready' });
+      tokens.add(ready.sessionToken);
+    }
+    expect(tokens.size).toBe(REMOTE_CONTROL_MAX_SESSIONS + 3);
+
+    // A wrong secret is refused before anything is closed: the session the phone holds survives.
+    const refused = await iphone.ask({ type: 'controller.pair', token: 'Z'.repeat(ready.sessionToken.length) });
+    expect(refused).toMatchObject({ type: 'error', code: 'INVALID_PAIRING' });
+    await iphone.ask({
+      type: 'action.request',
+      sessionToken: ready.sessionToken,
+      actionId: 'after-checkpoints-1',
+      action: 'folder.open',
+      controlId: ready.projects[0].controlId,
+      remoteConfirmed: true,
+    });
+    expect(executions).toEqual(['after-checkpoints-1']);
+
+    // Another device still finds a free slot.
+    const ipad = await phone('7');
+    await ipad.approve();
+    expect(await ipad.pair()).toMatchObject({ type: 'session.ready' });
+  });
+
+  test('a relay session that goes away gives its core slot back', async () => {
+    // The relay stops listing a session (the phone disconnected, or the row expired). The poll
+    // dropped its crypto state but left the core session open, where nothing could close it.
+    const { transport, phone } = await relayFixture();
+    for (const digit of ['1', '2', '3']) {
+      const gone = await phone(digit);
+      await gone.approve();
+      expect(await gone.pair()).toMatchObject({ type: 'session.ready' });
+      transport.sessions = transport.sessions.filter(row => row.sessionId !== gone.sessionId);
+    }
+    for (let index = 0; index < REMOTE_CONTROL_MAX_SESSIONS; index += 1) {
+      const next = await phone((index + 4).toString(16));
+      await next.approve();
+      expect(await next.pair()).toMatchObject({ type: 'session.ready' });
+    }
   });
 });

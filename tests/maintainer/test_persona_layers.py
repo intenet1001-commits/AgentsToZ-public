@@ -19,13 +19,13 @@ class PersonaLayers(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name).resolve()
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
-        (self.root / '.gitignore').write_text('.agentstoz/maintainer/\n__pycache__/\nran\n')
+        (self.root / '.gitignore').write_text('.agentstoz/maintainer/\n__pycache__/\nran\n', encoding="utf-8")
         subprocess.run(['git', '-C', str(self.root), 'add', '.gitignore'], check=True)
         subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Fixture'], check=True)
         (self.root / '.agentstoz').mkdir()
         (self.root / m.CONFIG).write_text(json.dumps({'schemaVersion': 1, 'profiles': {'quick': ['search']}, 'checks': [
             {'id': 'search', 'argv': ['{python}', '-c', 'from pathlib import Path;Path("ran").write_text("ran")'], 'covers': ['프로젝트 찾기']}
-        ]}))
+        ]}), encoding="utf-8")
         self.install()
 
     def tearDown(self):
@@ -77,18 +77,18 @@ class PersonaLayers(unittest.TestCase):
 
     def test_locally_edited_common_template_is_preserved_and_reported(self):
         path = self.root / m.common_persona_path(m.COMMON_PERSONAS[0])
-        value = json.loads(path.read_text()); value['perspective'] = '로컬에서 편집한 관점'
-        path.write_text(json.dumps(value, ensure_ascii=False)); before = path.read_bytes()
+        value = json.loads(path.read_text(encoding="utf-8")); value['perspective'] = '로컬에서 편집한 관점'
+        path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8"); before = path.read_bytes()
         self.install()
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(m.persona_evolution(self.root)['commonPersonas']['state'], 'modified')
-        self.assertIn(str(path.relative_to(self.root)), m.persona_pack_state(self.root)['modified'])
+        self.assertIn(path.relative_to(self.root).as_posix(), m.persona_pack_state(self.root)['modified'])
 
     def test_stale_template_review_and_unknown_or_empty_evidence_do_not_create(self):
         revision = m.persona_evolution(self.root)['context']['revision']
         path = self.root / m.common_persona_path(m.COMMON_PERSONAS[0])
-        value = json.loads(path.read_text()); value['perspective'] += ' 최신 내용'
-        path.write_text(json.dumps(value, ensure_ascii=False))
+        value = json.loads(path.read_text(encoding="utf-8")); value['perspective'] += ' 최신 내용'
+        path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, 'context changed'):
             self.create(revision=revision)
         for changes in [{'template_id': 'unknown'}, {'check_ids': []}, {'check_ids': ['missing']}, {'journey': []}, {'success_criteria': []}]:
@@ -114,8 +114,8 @@ class PersonaLayers(unittest.TestCase):
         self.create(); m.run_personas(self.root)
         self.assertEqual(m.persona_summary(self.root)['latest']['verdicts'][0]['freshness'], 'current')
         path = self.root / m.common_persona_path(m.COMMON_PERSONAS[0])
-        value = json.loads(path.read_text()); value['perspective'] += ' 새로운 공통 기준'
-        path.write_text(json.dumps(value, ensure_ascii=False))
+        value = json.loads(path.read_text(encoding="utf-8")); value['perspective'] += ' 새로운 공통 기준'
+        path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
         self.assertEqual(m.persona_summary(self.root)['latest']['verdicts'][0]['freshness'], 'definition-changed')
         m.run_personas(self.root)
         self.assertEqual(m.persona_summary(self.root)['latest']['verdicts'][0]['freshness'], 'current')
@@ -124,21 +124,21 @@ class PersonaLayers(unittest.TestCase):
         path = self.root / m.common_persona_path(m.COMMON_PERSONAS[0])
         for patch_value in [{'argv': ['echo', 'unsafe']}, {'id': 'regular-user'}, {'schemaVersion': 999}]:
             value = dict(m.COMMON_PERSONAS[0]); value.update(patch_value)
-            path.write_text(json.dumps(value))
+            path.write_text(json.dumps(value), encoding="utf-8")
             with self.assertRaises(ValueError):
                 self.create()
 
     def test_cli_lists_templates_and_creates_only_the_reviewed_project_extension(self):
         prefix = [sys.executable, '-B', str(SCRIPT), 'personas']
         suffix = ['--root', str(self.root), '--json']
-        listed = subprocess.run(prefix + ['templates'] + suffix, capture_output=True, text=True)
+        listed = subprocess.run(prefix + ['templates'] + suffix, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertEqual(len(json.loads(listed.stdout)['templates']), 3)
         revision = m.persona_evolution(self.root)['context']['revision']
         created = subprocess.run(prefix + ['create', 'regular-user'] + suffix + ['--revision', revision,
             '--goal', 'repeat a project task', '--situation', 'an existing task is available',
             '--journey-step', 'find the task', '--success-criterion', 'keep the previous input',
-            '--evidence-check', 'search'], capture_output=True, text=True)
+            '--evidence-check', 'search'], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(created.returncode, 0, created.stderr)
         self.assertTrue(json.loads(created.stdout)['accepted'])
         self.assertFalse((self.root / 'ran').exists())
@@ -146,9 +146,9 @@ class PersonaLayers(unittest.TestCase):
     def test_newer_pack_is_not_downgraded_by_an_older_app(self):
         self.create()
         before = (self.root / m.PERSONA_CATALOG).read_bytes()
-        metadata = json.loads((self.root / m.TESTER_META).read_text())
+        metadata = json.loads((self.root / m.TESTER_META).read_text(encoding="utf-8"))
         metadata['personaPack']['version'] = '999.0.0'
-        (self.root / m.TESTER_META).write_text(json.dumps(metadata))
+        (self.root / m.TESTER_META).write_text(json.dumps(metadata), encoding="utf-8")
         self.assertEqual(m.inspect_project(self.root)['installation'], 'unsupported')
 
         with self.assertRaisesRegex(ValueError, 'Newer'):
@@ -158,7 +158,7 @@ class PersonaLayers(unittest.TestCase):
         self.assertEqual((self.root / m.PERSONA_CATALOG).read_bytes(), before)
         metadata['personaPack']['version'] = m.COMMON_PERSONA_PACK_VERSION
         metadata['personaPack']['hashes'] = []
-        (self.root / m.TESTER_META).write_text(json.dumps(metadata))
+        (self.root / m.TESTER_META).write_text(json.dumps(metadata), encoding="utf-8")
         self.assertEqual(m.inspect_project(self.root)['installation'], 'unsupported')
 
     def test_invalid_persona_catalog_does_not_hide_other_project_checks(self):
@@ -174,15 +174,15 @@ class PersonaLayers(unittest.TestCase):
 
     def test_large_inherited_context_cannot_cut_mandatory_brief_instructions(self):
         path = self.root / m.common_persona_path(m.COMMON_PERSONAS[0])
-        template = json.loads(path.read_text())
+        template = json.loads(path.read_text(encoding="utf-8"))
         template.update(title='가' * 500, perspective='나' * 500, situation='다' * 500)
-        path.write_text(json.dumps(template, ensure_ascii=False))
+        path.write_text(json.dumps(template, ensure_ascii=False), encoding="utf-8")
         long = ['라' * 299] * 16
         (self.root / m.PERSONA_CATALOG).write_text(json.dumps({'schemaVersion': 1, 'personas': [{
             'id': 'long-context', 'extends': 'first-time-user', 'goal': '마' * 500, 'situation': '바' * 500,
             'journey': long, 'successCriteria': long,
             'tests': [{'argv': ['{python}', '-c', 'pass'], 'kind': 'contract', 'name': f't{i}'} for i in range(32)],
-            'explore': {'successCriteria': long, 'forbidden': long, 'surfaces': long}}]}, ensure_ascii=False))
+            'explore': {'successCriteria': long, 'forbidden': long, 'surfaces': long}}]}, ensure_ascii=False), encoding="utf-8")
         brief = m.persona_brief(self.root, 'long-context')['brief']
         self.assertLessEqual(len(brief.encode('utf-8')), m.PERSONA_BRIEF_BYTES)
         for text in [*m.DEFAULT_FORBIDDEN, '실제 화면', '회귀 테스트', 'PASS/FAIL로 보고하지 마세요', '## 보고 형식', 'regressionTest:']:

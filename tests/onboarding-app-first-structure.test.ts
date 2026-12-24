@@ -26,8 +26,8 @@ describe('app-first onboarding structure', () => {
     for (const legacy of ['서버 RLS 허용 Google 이메일', 'Google 로그인 허용 이메일']) {
       expect(wizard).not.toContain(legacy);
     }
-    // 네 입력 화면(CLI·권장·원클릭·포털)이 모두 같은 필드를 쓴다.
-    expect((wizard.match(/<AllowedLoginEmailField /g) ?? [])).toHaveLength(4);
+    // 두 입력 화면(권장·포털)이 모두 같은 필드를 쓴다.
+    expect((wizard.match(/<AllowedLoginEmailField /g) ?? [])).toHaveLength(2);
   });
 
   test('email-code login cannot create accounts, so setup tells the user to add the Supabase user', () => {

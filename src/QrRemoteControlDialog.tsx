@@ -13,6 +13,8 @@ import {
 // Same wording the sidecar logs, so the screen and the log cannot disagree about the reason.
 import { remoteControlLanStallMessage } from './remoteControlLanRestorePlan';
 import { qrRemoteControlApi, type QrRemoteControlApi } from './qrRemoteControlClient';
+// 화면 등록으로 여는 워크룸 (C7): the phones that opened this Mac's Workroom under their AgentsToZ Screen registration.
+import { ScreenWorkroomDevicesSection } from './ScreenWorkroomDevicesSection';
 // The device cap is the host's, not a number to restate in copy. Import from
 // the protocol module: remoteControlCore pulls in node:crypto.
 import { REMOTE_CONTROL_MAX_SESSIONS } from './remoteControlProtocol';
@@ -59,9 +61,9 @@ const readableTime = (value: string | null): string => {
  */
 function ScreenHelperEntry() {
   const [lang] = useAppLanguage(), copy = workModeCopy(lang);
-  const { status, opening, statusFailed, note, error, open } = useScreenHelper(copy.screenUnverified);
+  const { status, opening, statusFailed, note, error, open, restart: reopen } = useScreenHelper(copy.screenUnverified);
   if (!status?.supported && !(statusFailed && !status)) return null;
-  const { line, notes, canOpen } = status ? screenHelperLines(status, copy) : { line: copy.screenInstanceUnknown, notes: [], canOpen: false };
+  const { line, notes, canOpen, restart } = status ? screenHelperLines(status, copy) : { line: copy.screenInstanceUnknown, notes: [], canOpen: false, restart: null };
   return (
     <section data-testid="qr-remote-screen" aria-labelledby="qr-remote-screen-title" className="mb-4 rounded-2xl border border-[rgb(var(--surface-highlight-rgb))]/[0.08] bg-[rgb(var(--surface-highlight-rgb))]/[0.02] p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -85,6 +87,18 @@ function ScreenHelperEntry() {
         )}
       </div>
       {notes.map(text => <p key={text} className="m-0 mt-2 text-xs leading-5 text-amber-100">{text}</p>)}
+      {restart && (
+        <button
+          type="button"
+          data-testid="qr-remote-screen-restart"
+          onClick={() => void reopen()}
+          disabled={opening || restart === 'viewing'}
+          className="mt-2 flex min-h-11 items-center gap-2 rounded-xl border border-[rgb(var(--surface-highlight-rgb))]/10 bg-[rgb(var(--surface-highlight-rgb))]/[0.03] px-3 text-xs text-zinc-200 hover:bg-[rgb(var(--surface-highlight-rgb))]/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {opening ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <MonitorSmartphone className="h-4 w-4" aria-hidden="true" />}
+          {opening ? copy.screenRestarting : copy.screenRestart}
+        </button>
+      )}
       {note && <p role="status" className="m-0 mt-2 text-xs leading-5 text-teal-100">{note}</p>}
       {error && <p role="alert" className="m-0 mt-2 text-xs leading-5 text-red-200">{error}</p>}
       {canOpen && <p className="m-0 mt-2 text-xs leading-5 text-zinc-400">{copy.screenHint}</p>}
@@ -413,6 +427,7 @@ export function QrRemoteControlDialog({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
           <ScreenHelperEntry />
+          <ScreenWorkroomDevicesSection />
 
           {(status?.enabled || status?.stalled || lanExpanded) && (
             <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-300/15 bg-amber-300/[0.05] p-3 text-xs leading-5 text-amber-100">

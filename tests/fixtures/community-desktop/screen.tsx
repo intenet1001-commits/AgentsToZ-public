@@ -6,6 +6,7 @@ import {WorkroomDeviceSwitch} from '../../../src/WorkroomDeviceSwitch';
 import {applyZoomToDocument} from '../../../src/uiZoom';
 import {CommunityWorkspace} from '../../../src/CommunityWorkspace';
 import {AgentsToZVoiceDock} from '../../../src/components/AgentsToZVoiceDock';
+import type {VoiceRequest,VoiceResponse,VoiceSnapshot} from '../../../src/voiceSessionProtocol';
 
 // Invented local data only. No installed app, project files, CLI, relay or paid AI.
 const projectId='desktop-project-001',peerId='10000000-0000-4000-8000-000000000002';
@@ -69,12 +70,43 @@ fixture.empty=query.has('empty');
 fixture.holdList=query.has('holdList');
 applyZoomToDocument(document,Number(query.get('zoom')??1));
 const portal=query.has('portal');
+const paseoRequestId='5104ffaa-dce2-4034-9106-b9cc9352c641';
+let voiceSession:VoiceSnapshot;
+async function portalVoice(request:VoiceRequest):Promise<VoiceResponse>{
+ switch(request.action){
+  case 'capabilities':
+   return {providers:{gemini:{configured:true,model:'fixture-gemini'}}};
+  case 'prepare':
+   voiceSession={id:'voice_portal_fixture',mode:'conversation',provider:'gemini',label:'AgentsToZ OPS',state:'prepared',
+    activeTarget:{kind:'ops',label:'AgentsToZ OPS'},draft:null,notice:'연결 준비 중',expiresAt:Date.now()+900000};
+   break;
+  case 'media.connect':
+   voiceSession={...voiceSession,state:'active',notice:`Paseo 요청 ID ${paseoRequestId} · 3호 · 원격 작업 시작 확인`};
+   break;
+  case 'stop':
+   voiceSession={...voiceSession,state:'ended',notice:'텍스트 대화를 종료했습니다.'};
+   break;
+  case 'partners':
+   return {partners:[]};
+  case 'state':
+   break;
+  case 'media.read':
+   await new Promise(resolve=>setTimeout(resolve,100));
+   return {};
+  case 'relay':
+  case 'media.end':
+   return {};
+  default:
+   throw Error('Unexpected portal voice action: '+request.action);
+ }
+ return {session:voiceSession};
+}
 function PortalFixture(){
- const [pane,setPane]=React.useState('community');
- return <main className="remote-shell" data-workspace-tab="workroom" data-remote-pane={pane}>
-  <div hidden={pane!=='community'}><CommunityWorkspace channels={[{id:'local',label:'아젠투지 1호',projects:async()=>projects,transport:workspace}]} onOpenWorkroom={()=>{}}/></div>
-  <nav className="workspace-navigation"><button onClick={()=>setPane('home')}>홈</button><button onClick={()=>setPane('community')}>커뮤니티</button></nav>
-  <AgentsToZVoiceDock remote transport={async()=>{throw Error('Voice cannot start in this fixture');}}/>
+ const [tab,setTab]=React.useState<'home'|'workroom'>('home');
+ return <main className="remote-shell" data-workspace-tab={tab} data-remote-pane="community">
+  <div hidden={tab!=='workroom'}><CommunityWorkspace channels={[{id:'local',label:'아젠투지 1호',projects:async()=>projects,transport:workspace}]} onOpenWorkroom={()=>{}}/></div>
+  <nav className="workspace-navigation"><button onClick={()=>setTab('home')}>홈</button><button onClick={()=>setTab('workroom')}>커뮤니티</button></nav>
+  <AgentsToZVoiceDock remote transport={portalVoice}/>
  </main>;
 }
 createRoot(document.getElementById('root')!).render(portal?<PortalFixture/>:<div className="workspace-shell" style={{height:'var(--ui-viewport-height,100dvh)'}} data-mobile="false">

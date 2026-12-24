@@ -3,7 +3,7 @@ import {isTauri} from '@tauri-apps/api/core';
 /** Local desktop management only. No cloud endpoint or remote controller fallback. */
 export async function requestUserProfile(body:Record<string,unknown>,signal?:AbortSignal){
  const response=await fetch(`${isTauri()?'http://127.0.0.1:3001':''}/api/user-profile`,{
-  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:signal??AbortSignal.timeout(15_000),
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:signal??AbortSignal.timeout(typeof body.operation==='string'&&body.operation.startsWith('community-')?60_000:15_000),
  });
  const result=await response.json();
  if(!response.ok||result.success!==true){

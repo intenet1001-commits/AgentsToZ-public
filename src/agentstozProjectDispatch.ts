@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
+import { macSafeGitOrThrow } from './macDeveloperToolsGuard';
 
 function comparableCanonicalPath(path: string): string {
   const withoutMacPrivatePrefix = process.platform === "darwin" && path.startsWith("/private/") ? path.slice("/private".length) : path;
@@ -44,8 +45,8 @@ export function readAgentsToZProjectWorkerEvidence(canonicalPath: string): Agent
     const config = JSON.parse(configBytes.toString("utf8"));
     const memoryId = typeof config?.memoryId === "string" ? config.memoryId.trim() : "";
     if (!memoryId) return { ok: false, code: "MEMORY_UNREADABLE", error: "project memory_id를 읽을 수 없습니다." };
-    const gitHead = execFileSync("git", ["-C", canonicalPath, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    const porcelain = execFileSync("git", ["-C", canonicalPath, "status", "--porcelain"], { encoding: "utf8" });
+    const gitHead = execFileSync(macSafeGitOrThrow(), ["-C", canonicalPath, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const porcelain = execFileSync(macSafeGitOrThrow(), ["-C", canonicalPath, "status", "--porcelain"], { encoding: "utf8" });
     if (!/^[0-9a-f]{40}$/.test(gitHead)) throw new Error("invalid HEAD");
     return {
       ok: true,
@@ -94,7 +95,7 @@ export function verifyAgentsToZProjectBinding(input: {
     return { ok: false, code: "MEMORY_ID_MISMATCH", error: "project memory identity가 일치하지 않습니다." };
   }
   try {
-    const gitRootRaw = execFileSync("git", ["-C", canonicalPath, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+    const gitRootRaw = execFileSync(macSafeGitOrThrow(), ["-C", canonicalPath, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
     if (comparableCanonicalPath(gitRootRaw) !== comparableCanonicalPath(canonicalPath)) {
       return { ok: false, code: "GIT_ROOT_MISMATCH", error: "Git root가 canonical project path와 일치하지 않습니다." };
     }
@@ -103,7 +104,7 @@ export function verifyAgentsToZProjectBinding(input: {
   }
   let gitRemote: string | null = null;
   try {
-    gitRemote = execFileSync("git", ["-C", canonicalPath, "remote", "get-url", "origin"], {
+    gitRemote = execFileSync(macSafeGitOrThrow(), ["-C", canonicalPath, "remote", "get-url", "origin"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim() || null;
@@ -137,12 +138,12 @@ export function commitApprovedAgentsToZProject(input: {
   try {
     const resolved = realpathSync(path);
     if (!statSync(path).isDirectory() || comparableCanonicalPath(resolved) !== comparableCanonicalPath(path)) return { ok: false, code: "PATH_INVALID" };
-    const gitRootRaw = execFileSync("git", ["-C", path, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+    const gitRootRaw = execFileSync(macSafeGitOrThrow(), ["-C", path, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
     if (comparableCanonicalPath(gitRootRaw) !== comparableCanonicalPath(path)) return { ok: false, code: "PATH_INVALID" };
-    execFileSync("git", ["-C", path, "diff", "--check", "--", ...paths], { stdio: "pipe" });
-    execFileSync("git", ["-C", path, "add", "--", ...paths], { stdio: "pipe" });
-    execFileSync("git", ["-C", path, "commit", "-m", message], { stdio: "pipe" });
-    const commitSha = execFileSync("git", ["-C", path, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    execFileSync(macSafeGitOrThrow(), ["-C", path, "diff", "--check", "--", ...paths], { stdio: "pipe" });
+    execFileSync(macSafeGitOrThrow(), ["-C", path, "add", "--", ...paths], { stdio: "pipe" });
+    execFileSync(macSafeGitOrThrow(), ["-C", path, "commit", "-m", message], { stdio: "pipe" });
+    const commitSha = execFileSync(macSafeGitOrThrow(), ["-C", path, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     if (!/^[0-9a-f]{40}$/.test(commitSha)) return { ok: false, code: "COMMIT_FAILED", error: "commit SHA readback이 유효하지 않습니다." };
     return { ok: true, commitSha, stagedPaths: paths };
   } catch (error: any) {

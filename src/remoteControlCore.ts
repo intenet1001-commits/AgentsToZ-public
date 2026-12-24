@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes as nodeRandomBytes, timingSafeEqual
 import { COMMON_MEMORY_RPC_V2_FEATURE } from './metaCommonMemoryRemoteProtocol';
 import { WORKROOM_HISTORY_REMOTE_FEATURE, WORKROOM_RESTART_REMOTE_FEATURE } from './workroomHistoryRemoteProtocol';
 import {WORKROOM_ATTACH_FEATURE} from './workroomRemoteAttachmentProtocol';
+import type { ActionReceiptAnswer } from './remoteControlActionReceipts';
 import {
   REMOTE_CONTROL_MAX_SESSIONS,
   REMOTE_CONTROL_PROTOCOL_VERSION,
@@ -232,14 +233,20 @@ export interface RemoteControlOpsReviewAction {
  * start may retain the same dependency self-heal as the Mac button, but the LAN
  * protocol must not expose a separate install or arbitrary-shell capability.
  */
+/**
+ * The listing calls receive the authority the session was paired under (or, for a session paired without one, the
+ * request's). Only the Screen-registered agent pairs with one (`screen:<deviceFp>`): its gateway bounds what it lists by that
+ * device's grant, so every project action, Codex thread and open — which act only on a control id the list issued, re-read
+ * right before they run — stays inside it. LAN and QR relay sessions pair without one and their gateways ignore it.
+ */
 export interface RemoteControlGateway {
-  listRegisteredProjects(): readonly RemoteControlRegisteredTarget[] | Promise<readonly RemoteControlRegisteredTarget[]>;
+  listRegisteredProjects(authority?: RemoteControlActionAuthority): readonly RemoteControlRegisteredTarget[] | Promise<readonly RemoteControlRegisteredTarget[]>;
   executeRegisteredProjectAction(action: RemoteControlGatewayAction): void | {codexNewChatReceipt: {actionId:string; state:'started'|'completed'|'acknowledged'|'cancelled'} | null} | Promise<void | {codexNewChatReceipt: {actionId:string; state:'started'|'completed'|'acknowledged'|'cancelled'} | null}>;
-  listWorkspaceRoots?(): readonly RemoteControlWorkspaceRootTarget[] | Promise<readonly RemoteControlWorkspaceRootTarget[]>;
+  listWorkspaceRoots?(authority?: RemoteControlActionAuthority): readonly RemoteControlWorkspaceRootTarget[] | Promise<readonly RemoteControlWorkspaceRootTarget[]>;
   createProject?(action: RemoteControlCreateProjectAction): void | {internalId: string} | Promise<void | {internalId: string}>;
-  readOpsStatus?(): RemoteControlOpsDto | Promise<RemoteControlOpsDto>;
+  readOpsStatus?(authority?: RemoteControlActionAuthority): RemoteControlOpsDto | Promise<RemoteControlOpsDto>;
   executeOpsAction?(action: RemoteControlOpsAction): void | Promise<void>;
-  listOpsMemoryCandidates?(): RemoteControlOpsCandidatesDto | Promise<RemoteControlOpsCandidatesDto>;
+  listOpsMemoryCandidates?(authority?: RemoteControlActionAuthority): RemoteControlOpsCandidatesDto | Promise<RemoteControlOpsCandidatesDto>;
   reviewOpsMemoryCandidate?(action: RemoteControlOpsReviewAction): void | Promise<void>;
 }
 
@@ -314,6 +321,8 @@ export type RemoteControlSessionReady = {
 
 export type RemoteControlActionResult =
   | {type:'action.result';actionId:string;ok:true;codexNewChatReceipt:{actionId:string;state:'started'|'completed'|'acknowledged'|'cancelled'}|null}
+  // Only ever sent in answer to `action.receipt.v1`, which a phone asks after proving the Mac keeps receipts.
+  | {type:'action.result';actionId:string;ok:true;actionReceipt:ActionReceiptAnswer}
   | {
       type: 'action.result';
       actionId: string;
@@ -658,6 +667,12 @@ export interface RemoteControlCoreOptions {
   codexFeatureInLegacy?: boolean;
   /** Bounded, additive protocol support; never an authorization grant. */
   supportedFeatures?: readonly RemoteControlSupportedFeature[];
+  /**
+   * Features that did not fit in the sixteen-name extended list. `protocol.codex-new-v2` answers them after its own
+   * `codex-new-receipt-v1` — every Mac that lists that feature answers this read with a matched result, so a phone
+   * can ask it without risking the bare refusal an unknown action gets from an older Mac.
+   */
+  overflowFeatures?: readonly RemoteControlSupportedFeature[];
   now?: () => number;
   randomBytes?: RandomBytes;
   pairingTtlMs?: number;
@@ -715,6 +730,8 @@ type SessionState = {
    * Page 0, actions and their permission re-check never read it — they stay fresh.
    */
   projectSnapshot?: { cards: RemoteControlProjectDto[]; at: number };
+  /** Fixed at pairing (the Screen-registered agent's `screen:<deviceFp>`); a request never replaces it. */
+  authority?: RemoteControlActionAuthority;
 };
 
 /** How long a list walk may reuse the cards its page 0 built. */
@@ -762,6 +779,7 @@ export class RemoteControlCore {
   #hostName: string;
   readonly #supportedFeatures: RemoteControlSupportedFeature[];
   readonly #codexFeatureInLegacy: boolean;
+  readonly #overflowFeatures: RemoteControlSupportedFeature[];
   readonly #now: () => number;
   readonly #randomBytes: RandomBytes;
   readonly #pairingTtlMs: number;
@@ -781,6 +799,7 @@ export class RemoteControlCore {
     this.#hostName = normalizedHostName(options.hostName);
     this.#supportedFeatures = normalizeRemoteControlSupportedFeatures(options.supportedFeatures ?? []);
     this.#codexFeatureInLegacy = options.codexFeatureInLegacy === true;
+    this.#overflowFeatures = normalizeRemoteControlSupportedFeatures(['codex-new-receipt-v1', ...(options.overflowFeatures ?? [])]).slice(1);
     this.#now = options.now ?? Date.now;
     this.#randomBytes = options.randomBytes ?? ((length) => nodeRandomBytes(length));
     this.#pairingTtlMs = positiveDuration(options.pairingTtlMs, REMOTE_CONTROL_PAIRING_TTL_MS, 'pairingTtlMs');
@@ -949,6 +968,18 @@ export class RemoteControlCore {
     return null;
   }
 
+  /** Test the current bearer without extending its idle deadline or reading project data. */
+  hasLiveSession(sessionToken: string): boolean {
+    const session = this.#sessionFor(sessionToken);
+    if (!session) return false;
+    try {
+      this.#assertSessionStillActive(session);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   #earliest(deadline: (session: SessionState) => number): string | null {
     let soonest: number | null = null;
     for (const session of this.#sessions.values()) {
@@ -975,13 +1006,38 @@ export class RemoteControlCore {
     return { closed };
   }
 
-  async pair(token: string): Promise<RemoteControlSessionReady> {
+  /** `authority` binds the new session for good: its listings are made under it (see RemoteControlGateway). */
+  async pair(token: string, authority?: RemoteControlActionAuthority): Promise<RemoteControlSessionReady> {
     if (!this.#enabled) throw new RemoteControlError('REMOTE_CONTROL_DISABLED', '원격 제어가 꺼져 있습니다.', 409);
     assertBase64Url256(token, 'INVALID_PAIRING', 'QR 연결 정보가 올바르지 않습니다.');
+    return this.#pairWhen(pairing => equalOpaqueToken(token, pairing.tokenHash), authority);
+  }
+
+  /**
+   * The digest of the pending QR token, or null when none is pending. A transport that pairs by proof keys the
+   * exchange with it, so the token itself never has to cross the wire. A copy: the caller cannot alter the pairing.
+   */
+  pendingPairingDigest(): Buffer | null {
+    if (!this.#enabled) return null;
+    this.sweep();
+    return this.#pairing ? Buffer.from(this.#pairing.tokenHash) : null;
+  }
+
+  /**
+   * Pair a controller that proved it holds the QR token without sending it. `digest` is the one the transport keyed
+   * that proof with; a QR rotated or consumed since then no longer matches and is refused like a wrong token.
+   */
+  pairProven(digest: Uint8Array): Promise<RemoteControlSessionReady> {
+    return this.#pairWhen(pairing => digest.byteLength === pairing.tokenHash.byteLength
+      && timingSafeEqual(Buffer.from(digest), pairing.tokenHash));
+  }
+
+  async #pairWhen(matches: (pairing: PairingState) => boolean, authority?: RemoteControlActionAuthority): Promise<RemoteControlSessionReady> {
+    if (!this.#enabled) throw new RemoteControlError('REMOTE_CONTROL_DISABLED', '원격 제어가 꺼져 있습니다.', 409);
     this.sweep();
     const pairing = this.#pairing;
     if (!pairing) throw new RemoteControlError('PAIRING_EXPIRED', 'QR 연결 시간이 만료되었습니다.', 401);
-    if (!equalOpaqueToken(token, pairing.tokenHash)) {
+    if (!matches(pairing)) {
       throw new RemoteControlError('INVALID_PAIRING', 'QR 연결 정보가 올바르지 않습니다.', 401);
     }
     // Consume before any async work. Two concurrent scans can never both pair.
@@ -1023,6 +1079,7 @@ export class RemoteControlCore {
       internalIdsByControlId: new Map(),
       workspaceRootIdsByControlId: new Map(),
       issuedControlIds: new Set(),
+      ...(authority ? { authority: { controllerId: authority.controllerId, expiresAt: authority.expiresAt } } : {}),
     };
     this.#sessions.set(session.sessionToken, session);
     try {
@@ -1204,7 +1261,7 @@ export class RemoteControlCore {
     authority?: RemoteControlActionAuthority,
   ): Promise<RemoteControlActionResult> {
     try {
-      if (request.action === 'protocol.codex-new-v2') return {type:'action.result',actionId:request.actionId,ok:true,supportedFeatures:['codex-new-receipt-v1']};
+      if (request.action === 'protocol.codex-new-v2') return {type:'action.result',actionId:request.actionId,ok:true,supportedFeatures:['codex-new-receipt-v1',...this.#overflowFeatures]};
       if (request.action === 'protocol.capabilities'||request.action==='protocol.capabilities.extended') {
         return {
           type: 'action.result',
@@ -1217,41 +1274,42 @@ export class RemoteControlCore {
         if (!this.#gateway.readOpsStatus) {
           throw new RemoteControlError('ACTION_NOT_AVAILABLE', '이 설치본에서는 원격 OPS 상태를 사용할 수 없습니다.', 409);
         }
-        return {type: 'action.result', actionId: request.actionId, ok: true, ops: await this.#gateway.readOpsStatus()};
+        return {type: 'action.result', actionId: request.actionId, ok: true, ops: await this.#gateway.readOpsStatus(this.#scope(session, authority))};
       }
       if (request.action === 'ops.memory.pending') {
         if (!this.#gateway.listOpsMemoryCandidates) {
           throw new RemoteControlError('ACTION_NOT_AVAILABLE', '이 설치본에서는 OPS 기억 후보 조회를 사용할 수 없습니다.', 409);
         }
-        return {type: 'action.result', actionId: request.actionId, ok: true, opsCandidates: await this.#gateway.listOpsMemoryCandidates()};
+        return {type: 'action.result', actionId: request.actionId, ok: true, opsCandidates: await this.#gateway.listOpsMemoryCandidates(this.#scope(session, authority))};
       }
       if (request.action === 'ops.memory.review') {
         if (!this.#gateway.reviewOpsMemoryCandidate || !this.#gateway.readOpsStatus) {
           throw new RemoteControlError('ACTION_NOT_AVAILABLE', '이 설치본에서는 원격 OPS 기억 검토를 사용할 수 없습니다.', 409);
         }
-        if (!authority?.controllerId.startsWith('internet:')) {
+        const reviewer = this.#scope(session, authority);
+        if (!reviewer?.controllerId.startsWith('internet:')) {
           throw new RemoteControlError('OPS_REVIEW_SAS_REQUIRED', '공유 OPS 기억 저장 승인은 SAS 승인된 개인 포털에서만 할 수 있습니다.', 403);
         }
-        await this.#gateway.reviewOpsMemoryCandidate({action:request.action,actionId:request.actionId,candidateId:request.candidateId!,expectedRevision:request.expectedRevision!,accept:request.accept!,authority});
-        return {type:'action.result',actionId:request.actionId,ok:true,ops:await this.#gateway.readOpsStatus()};
+        await this.#gateway.reviewOpsMemoryCandidate({action:request.action,actionId:request.actionId,candidateId:request.candidateId!,expectedRevision:request.expectedRevision!,accept:request.accept!,authority:reviewer});
+        return {type:'action.result',actionId:request.actionId,ok:true,ops:await this.#gateway.readOpsStatus(this.#scope(session, authority))};
       }
       if (request.action === 'ops.open') {
         if (!this.#gateway.executeOpsAction || !this.#gateway.readOpsStatus) {
           throw new RemoteControlError('ACTION_NOT_AVAILABLE', '이 설치본에서는 원격 OPS 열기를 사용할 수 없습니다.', 409);
         }
-        const resolvedAuthority = authority ?? {
+        const resolvedAuthority = this.#scope(session, authority) ?? {
           controllerId: `lan:${createHash('sha256').update(`agentstoz-lan-pairing-v1:${session.sessionToken}`).digest('hex')}`,
           expiresAt: new Date(session.createdAt + this.#absoluteTtlMs).toISOString(),
         };
         await this.#gateway.executeOpsAction({action: 'ops.open', actionId: request.actionId, authority: resolvedAuthority});
-        return {type: 'action.result', actionId: request.actionId, ok: true, ops: await this.#gateway.readOpsStatus()};
+        return {type: 'action.result', actionId: request.actionId, ok: true, ops: await this.#gateway.readOpsStatus(this.#scope(session, authority))};
       }
       if (request.action === 'projects.list') {
         const page = request.page ?? 0;
         const snapshot = session.projectSnapshot;
         const cards = page > 0 && snapshot && this.#now() - snapshot.at < PROJECT_PAGE_SNAPSHOT_MS
           ? snapshot.cards
-          : (await this.#refreshProjectCards(session)).cards;
+          : (await this.#refreshProjectCards(session, authority)).cards;
         this.#assertSessionStillActive(session, delivery);
         const result = this.#projectPage(cards, page);
         return {
@@ -1263,7 +1321,7 @@ export class RemoteControlCore {
         };
       }
       if (request.action === 'workspace-roots.list') {
-        const refreshed = await this.#refreshWorkspaceRoots(session);
+        const refreshed = await this.#refreshWorkspaceRoots(session, authority);
         this.#assertSessionStillActive(session, delivery);
         return {
           type: 'action.result', actionId: request.actionId, ok: true,
@@ -1277,7 +1335,7 @@ export class RemoteControlCore {
         const requestedRootId = request.workspaceRootId!;
         const priorInternalId = session.workspaceRootIdsByControlId.get(requestedRootId);
         if (!priorInternalId) throw new RemoteControlError('WORKSPACE_ROOT_NOT_FOUND', '현재 연결에서 사용할 수 있는 작업 루트가 아닙니다.', 404);
-        const refreshedRoots = await this.#refreshWorkspaceRoots(session);
+        const refreshedRoots = await this.#refreshWorkspaceRoots(session, authority);
         this.#assertSessionStillActive(session, delivery);
         if (session.workspaceRootIdsByControlId.get(requestedRootId) !== priorInternalId) {
           throw new RemoteControlError('WORKSPACE_ROOT_NOT_FOUND', '등록된 작업 루트가 변경되었습니다. 목록을 다시 확인하세요.', 404);
@@ -1288,10 +1346,10 @@ export class RemoteControlCore {
           workspaceRoot,
           projectName: request.input!.trim(),
           actionId: request.actionId,
-          controllerId: authority?.controllerId ?? `lan:${createHash('sha256').update(`agentstoz-lan-pairing-v1:${session.sessionToken}`).digest('hex')}`,
-          sessionExpiresAt: authority?.expiresAt ?? new Date(session.createdAt + this.#absoluteTtlMs).toISOString(),
+          controllerId: this.#scope(session, authority)?.controllerId ?? `lan:${createHash('sha256').update(`agentstoz-lan-pairing-v1:${session.sessionToken}`).digest('hex')}`,
+          sessionExpiresAt: this.#scope(session, authority)?.expiresAt ?? new Date(session.createdAt + this.#absoluteTtlMs).toISOString(),
         });
-        const refreshed = await this.#refreshProjectCards(session);
+        const refreshed = await this.#refreshProjectCards(session, authority);
         this.#assertSessionStillActive(session, delivery);
         if (created) {
           const entry = [...session.internalIdsByControlId.entries()].find(([, id]) => id === created.internalId);
@@ -1314,7 +1372,7 @@ export class RemoteControlCore {
       // Re-read the registered rows immediately before every operation. The
       // opaque mapping is rebuilt from current rows, so deletion/replacement
       // cannot leave a stale controlId executable.
-      const refreshedBeforeAction = await this.#refreshProjectCards(session);
+      const refreshedBeforeAction = await this.#refreshProjectCards(session, authority);
       this.#assertSessionStillActive(session, delivery);
       if (session.internalIdsByControlId.get(controlId) !== internalId) {
         throw new RemoteControlError('PROJECT_NOT_FOUND', '현재 등록된 프로젝트가 아닙니다.', 404);
@@ -1334,12 +1392,13 @@ export class RemoteControlCore {
         action: request.action as RemoteControlGatewayAction['action'],
         target: currentTarget,
         actionId: request.actionId,
-        ...(isCodexV2 ? {controllerId:authority?.controllerId ?? `lan:${createHash('sha256').update(`agentstoz-lan-pairing-v1:${session.sessionToken}`).digest('hex')}`,
-          sessionExpiresAt:authority?.expiresAt ?? new Date(session.createdAt + this.#absoluteTtlMs).toISOString()} : {}),
+        ...(isCodexV2 ? {controllerId:this.#scope(session, authority)?.controllerId ?? `lan:${createHash('sha256').update(`agentstoz-lan-pairing-v1:${session.sessionToken}`).digest('hex')}`,
+          sessionExpiresAt:this.#scope(session, authority)?.expiresAt ?? new Date(session.createdAt + this.#absoluteTtlMs).toISOString()} : {}),
         ...(request.action === 'codex.thread.start' || request.action === 'codex.thread.start.v2' ? {assertActive:async()=>{
           this.#assertSessionStillActive(session,delivery);
-          if(authority?.expiresAt && Date.parse(authority.expiresAt)<=this.#now()) throw new RemoteControlError('SESSION_EXPIRED','원격 연결이 만료되어 첫 메시지를 보내지 않았습니다.',401);
-          const latest=await this.#refreshProjectCards(session);
+          const scoped=this.#scope(session,authority);
+          if(scoped?.expiresAt && Date.parse(scoped.expiresAt)<=this.#now()) throw new RemoteControlError('SESSION_EXPIRED','원격 연결이 만료되어 첫 메시지를 보내지 않았습니다.',401);
+          const latest=await this.#refreshProjectCards(session, authority);
           this.#assertSessionStillActive(session,delivery);
           const target=latest.targetsByInternalId.get(internalId);
           const card=latest.cards.find(entry=>entry.controlId===controlId);
@@ -1355,7 +1414,7 @@ export class RemoteControlCore {
         this.#assertSessionStillActive(session, delivery);
         return {type:'action.result',actionId:request.actionId,ok:true,codexNewChatReceipt:gatewayResult.codexNewChatReceipt};
       }
-      const refreshed = await this.#refreshProjectCards(session);
+      const refreshed = await this.#refreshProjectCards(session, authority);
       if (request.action === 'worktree.add' || request.action === 'worktree.add.orca') {
         // Answer with the page the NEW card is on, not page 0. The controller
         // replaces its whole accumulated list on a page-0 result, so returning
@@ -1408,11 +1467,16 @@ export class RemoteControlCore {
     };
   }
 
-  async #refreshProjectCards(session: SessionState): Promise<{
+  /** Who a listing is made for: the authority the session was paired under, else (never paired with one) the request's. */
+  #scope(session: SessionState, authority?: RemoteControlActionAuthority): RemoteControlActionAuthority | undefined {
+    return session.authority ?? authority;
+  }
+
+  async #refreshProjectCards(session: SessionState, authority?: RemoteControlActionAuthority): Promise<{
     cards: RemoteControlProjectDto[];
     targetsByInternalId: Map<string, RemoteControlRegisteredTarget>;
   }> {
-    const registered = sanitizeRegisteredTargets(await this.#gateway.listRegisteredProjects());
+    const registered = sanitizeRegisteredTargets(await this.#gateway.listRegisteredProjects(this.#scope(session, authority)));
     const priorControlIdByInternalId = new Map<string, string>();
     for (const [controlId, internalId] of session.internalIdsByControlId) {
       priorControlIdByInternalId.set(internalId, controlId);
@@ -1447,14 +1511,14 @@ export class RemoteControlCore {
     };
   }
 
-  async #refreshWorkspaceRoots(session: SessionState): Promise<{
+  async #refreshWorkspaceRoots(session: SessionState, authority?: RemoteControlActionAuthority): Promise<{
     roots: RemoteControlWorkspaceRootDto[];
     targetsByInternalId: Map<string, RemoteControlWorkspaceRootTarget>;
   }> {
     if (!this.#gateway.listWorkspaceRoots) {
       throw new RemoteControlError('ACTION_NOT_AVAILABLE', '이 설치본에서는 원격 프로젝트 생성을 사용할 수 없습니다.', 409);
     }
-    const registered = sanitizeWorkspaceRoots(await this.#gateway.listWorkspaceRoots());
+    const registered = sanitizeWorkspaceRoots(await this.#gateway.listWorkspaceRoots(this.#scope(session, authority)));
     const priorControlIdByInternalId = new Map<string, string>();
     for (const [controlId, internalId] of session.workspaceRootIdsByControlId) {
       priorControlIdByInternalId.set(internalId, controlId);

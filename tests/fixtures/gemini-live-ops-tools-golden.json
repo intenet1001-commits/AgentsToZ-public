@@ -48,6 +48,9 @@
        "agy"
       ],
       "format": "enum"
+     },
+     "sessionId": {
+      "type": "STRING"
      }
     },
     "required": [
@@ -282,12 +285,56 @@
        ],
        "format": "enum"
       }
+     },
+     "ref": {
+      "type": "STRING"
      }
     },
     "required": [
      "keys"
     ]
    }
+  },
+  {
+   "name": "read_agent_effort",
+   "parameters": {
+    "properties": {
+     "ref": {
+      "type": "STRING"
+     }
+    },
+    "type": "OBJECT"
+   }
+  },
+  {
+   "name": "prepare_agent_effort",
+   "parameters": {
+    "properties": {
+     "level": {
+      "enum": [
+       "auto",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultra"
+      ],
+      "format": "enum",
+      "type": "STRING"
+     },
+     "ref": {
+      "type": "STRING"
+     }
+    },
+    "required": [
+     "level"
+    ],
+    "type": "OBJECT"
+   }
+  },
+  {
+   "name": "read_agent_effort_receipt"
   }
  ]
 }

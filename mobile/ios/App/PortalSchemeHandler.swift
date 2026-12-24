@@ -22,6 +22,16 @@ final class PortalSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Builds without a bundled portal (the web folder is produced by a separate step) fall back to the web.
     static var isAvailable: Bool { bundleRoot != nil }
 
+    // The signed bundle may provide only a public developer VOC endpoint fixed at build time.
+    static var developerVocEndpoint: String? {
+        guard let file = bundleRoot?.appendingPathComponent("developer-voc-endpoint.txt"),
+              let data = try? Data(contentsOf: file), data.count <= 256,
+              let contents = String(data: data, encoding: .utf8) else { return nil }
+        let value = contents.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"^https://[a-z0-9-]+[.]supabase[.]co/functions/v1/submit-voc$"#
+        return value.range(of: pattern, options: .regularExpression) == nil ? nil : value
+    }
+
     private let root: URL
     private let contentSecurityPolicy: String
     private let config: BundledPortalConfig

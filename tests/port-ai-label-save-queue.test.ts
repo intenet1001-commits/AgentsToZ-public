@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {mergePortSnapshots} from '../src/ports-merge';
 import {applyPortAiLabelPatches, type PortAiLabelPatch, type PortAiLabelPatchResult} from '../src/portAiLabelPatch';
 import {mergePortAiLabelReceipt, portAiLabelExpected, readPortAiLabelReceipt, rebasePortAiLabelReceipt} from '../src/portAiLabelView';
+import {repairGitHubUrlsShape} from '../src/githubUrls';
 
 // Execute the real App queue methods with an entirely in-memory transport.
 // This deliberately uses the production merge and patch implementations too:
@@ -15,6 +16,8 @@ if (queueStart < 0 || queueEnd <= queueStart) throw new Error('App persistence A
 const queueFactory = new Function(
   'fetch', 'invoke', 'isTauri', 'portsWriterId', 'readPortAiLabelReceipt',
   'mergePortAiLabelReceipt', 'rebasePortAiLabelReceipt',
+  // loadPorts repairs a string githubUrls at its read chokepoint (1727a6a5); the real repair runs here too.
+  'repairGitHubUrlsShape',
   new Bun.Transpiler({loader: 'ts'}).transformSync(
     appSource.slice(queueStart, queueEnd) + `};
       return {API, snapshot: () => ({baseline: clonePorts(portsSaveBaseline ?? []), pending: pendingPortSaves.size}),
@@ -88,7 +91,7 @@ async function fixture(initial: Row[] = [original], native = false) {
     throw new Error('Unexpected fixture command: ' + command);
   };
   const implementation = queueFactory(fetch, invoke, () => native, 'fixture-writer',
-    readPortAiLabelReceipt, mergePortAiLabelReceipt, rebasePortAiLabelReceipt) as {
+    readPortAiLabelReceipt, mergePortAiLabelReceipt, rebasePortAiLabelReceipt, repairGitHubUrlsShape) as {
       API: QueueApi; snapshot(): {baseline: Row[]; pending: number}; settled(): Promise<void>;
     };
   const ui = await implementation.API.loadPorts();

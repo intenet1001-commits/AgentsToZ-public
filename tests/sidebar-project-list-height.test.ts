@@ -25,11 +25,10 @@ describe('sidebar keeps a usable project list height', () => {
     expect(design).toContain('@media (max-height: 1100px)');
     const short = design.match(/@media \(max-height: 1100px\)\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
     expect(short).toBeTruthy();
-    expect(short).toContain('.workspace-project-sidebar > div:first-child');
-    // 검색 블록은 클래스로 집는다. 예전 `> div:nth-child(2)` 는 역할 칩 <nav> 가 두 번째 자식으로
-    // 끼어든 뒤 아무것도 가리키지 않아 이 규칙이 조용히 죽어 있었다(2026-09 감사).
+    // 검색·필터 토글의 줄은 자식 위치 대신 클래스로 집는다.
     expect(short).toContain('.workspace-project-sidebar > .workspace-sidebar-search');
     expect(design).not.toContain('.workspace-project-sidebar > div:nth-child(2)');
+    expect(design).toMatch(/\.workspace-project-filters \{[^}]*max-height:[^}]*overflow-y: auto/);
     expect(short).toContain('[data-testid="stale-projects-review-bar"]');
   });
 
@@ -49,14 +48,14 @@ describe('sidebar keeps a usable project list height', () => {
     expect(design).toMatch(/\.workspace-sidebar-host[^}]*overflow:\s*hidden/);
   });
 
-  test('rows collapse their meta lines on short viewports instead of stacking three', () => {
+  test('rows share an alias and time line instead of stacking three', () => {
     // 실측: 31행 중 24행이 88px 이었다. 행 안이 세 줄로 쌓인 탓이다.
     //   24px 이름+역할 / 21px 별명·태그 / 20px 시각
-    // 짧은 창에서는 별명·태그 줄과 시각 줄을 한 줄로 합쳐 행을 낮춘다.
+    // 별명·태그와 시각을 한 줄로 합쳐 짧은 창에서도 행이 높아지지 않게 한다.
     // 내용을 숨기지 않고 넘치는 부분만 말줄임한다.
-    const short = design.match(/@media \(max-height: 1100px\)\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    expect(short).toBeTruthy();
-    expect(short).toContain('[data-testid="sidebar-project-row"] > div');
-    expect(short).toContain('text-overflow: ellipsis');
+    expect(design).toMatch(/\.workspace-project-row-details \{[^}]*display: flex; align-items: baseline/);
+    expect(design).toMatch(/\.workspace-project-row-meta \{[^}]*flex: 1 1 auto; min-width: 0/);
+    expect(design).toMatch(/\.workspace-project-row-meta > span \{[^}]*text-overflow: ellipsis/);
+    expect(design).toMatch(/\.workspace-project-row-last-run \{[^}]*white-space: nowrap/);
   });
 });

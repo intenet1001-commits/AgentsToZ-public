@@ -24,7 +24,33 @@ describe('internet remote-control recovery after server connectivity loss', () =
 
   test('deletes identity only on relay rejection and status can trigger healing', () => {
     expect(apiSource).toContain('if (remoteControlHostRejected(error))');
-    expect(apiSource).toContain('disableRemoteControlHostRecord(APP_DATA_DIR);');
+    expect(apiSource).toContain("disableRemoteControlHostRecord(APP_DATA_DIR, 'relay-rejected');");
     expect(apiSource).toContain('if (!remoteControlInternetAgent) scheduleRemoteControlInternetRestore();');
+  });
+
+  // Every tombstone writer names its cause, so the sidecar log says why 「외부 인터넷 원격제어」 went off (2026-12-12).
+  test('names a cause at every relay-host tombstone writer and never re-enables on its own', () => {
+    expect(apiSource).not.toMatch(/disableRemoteControlHostRecord\(APP_DATA_DIR\)/);
+    expect(apiSource).not.toMatch(/markRemoteControlHostLocallyDisabled\(APP_DATA_DIR\)/);
+    for (const cause of ['relay-rejected', 'enable-failed', 'person-disabled']) {
+      expect(apiSource).toContain(`disableRemoteControlHostRecord(APP_DATA_DIR, '${cause}')`);
+    }
+    expect(apiSource).toContain("disableRemoteControlHostRecord(APP_DATA_DIR, remoteControlHostDisableCauseInFlight ?? 'no-active-pairing')");
+    // The person's 「전체 끄기」 files the agent's own empty record under the person's cause, then clears it.
+    const disableRoute = apiSource.slice(apiSource.indexOf("if (pathname === '/api/remote-control/internet/disable')"));
+    expect(disableRoute.indexOf("remoteControlHostDisableCauseInFlight = 'person-disabled';"))
+      .toBeLessThan(disableRoute.indexOf('await active.disable()'));
+    expect(disableRoute).toContain('remoteControlHostDisableCauseInFlight = null;');
+    // A failed enable files the agent's own empty record under 'enable-failed' too, then clears the cause.
+    const enableFailed = apiSource.slice(apiSource.indexOf("remoteControlHostDisableCauseInFlight = 'enable-failed';"));
+    expect(enableFailed.length).toBeLessThan(apiSource.length);
+    expect(enableFailed.indexOf('await created.agent.disable()')).toBeGreaterThan(0);
+    expect(enableFailed.indexOf('remoteControlHostDisableCauseInFlight = null;'))
+      .toBeGreaterThan(enableFailed.indexOf('await created.agent.disable()'));
+    expect(enableFailed.indexOf('remoteControlHostDisableCauseInFlight = null;'))
+      .toBeLessThan(enableFailed.indexOf("disableRemoteControlHostRecord(APP_DATA_DIR, 'enable-failed')"));
+    expect(apiSource.match(/await created\.agent\.disable\(\)/g)).toHaveLength(1);
+    // Only the explicit enable route clears the tombstone.
+    expect(apiSource.match(/clearRemoteControlHostDisabledTombstone\(APP_DATA_DIR\)/g)).toHaveLength(1);
   });
 });

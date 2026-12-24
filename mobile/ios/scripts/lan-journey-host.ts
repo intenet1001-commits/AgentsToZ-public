@@ -71,7 +71,7 @@ export const JOURNEY_RESULT = `RESULT:${JOURNEY_COMMAND}`;
  * The phases test20 walks through, in order. `backgrounded` is written while the app is in the background: the host
  * restarts its listener keeping its record (close 1012), so the page's socket really drops — a 3-second simulator
  * background never drops it by itself (LANWorkroomSession.end(.background) keeps the page) — and `resumed` can only pass
- * through the page's own session.restore.
+ * through the page's own resume (session.resume, proved to the Mac; session.restore from a page before that change).
  */
 export const JOURNEY_PHASES = Object.freeze(['listed', 'started', 'consent-required', 'sent', 'output-seen', 'backgrounded', 'resumed', 'disconnected', 'replayed', 'done'] as const);
 export type JourneyPhase = typeof JOURNEY_PHASES[number];
@@ -215,7 +215,7 @@ export interface HostSnapshot {
   controllers: number;
   /**
    * Distinct management ids seen. The host rotates one on every restore: the listener restart brings the session back
-   * detached under a new id, and the page's session.restore moves it to its new socket under another.
+   * detached under a new id, and the page's resume moves it to its new socket under another.
    */
   managementIds: number;
   pairingPending: boolean;
@@ -232,11 +232,11 @@ export interface HostSnapshot {
   restarts: number;
   /** From the transport tap: `/remote/` page loads the host served (200). */
   pageLoads: number;
-  /** controller.pair messages (one per QR/URL the page presented). */
+  /** Pairings presented: pairing.begin, or controller.pair from an older page (one per QR/URL the page presented). */
   pairAttempts: number;
-  /** controller.pair sockets the host closed with 1008 and a pairing error (consumed, expired or wrong token). */
+  /** Pairing sockets the host closed with 1008 and a pairing error (consumed, expired or wrong token). */
   pairRefusals: number;
-  /** session.restore messages (the page resuming its stored session on a new socket). */
+  /** Resumes: session.resume, or session.restore from an older page (the page resuming its stored session on a new socket). */
   restores: number;
   /** session.end messages (the page telling the Mac it is leaving for good). */
   sessionEnds: number;
@@ -295,7 +295,7 @@ export function phaseProblems(phase: JourneyPhase, s: HostSnapshot, earlier: Par
       oneController();
       expect(s.pairAttempts === 1, `the resume presented a pairing again (${s.pairAttempts} attempt(s)); it must restore the stored session`);
       if (before) {
-        expect(s.restores > before.restores, 'the page sent no session.restore after the drop');
+        expect(s.restores > before.restores, 'the page sent no session.resume (or session.restore) after the drop');
         expect(s.managementIds > before.managementIds, 'no fresh management id since the drop (the session was not restored onto a new socket)');
       }
       workUnchanged('the resume');
@@ -406,7 +406,7 @@ export function evaluateJourneyReceipts(receipts: readonly JourneyReceipt[], raw
   if (starts.some(start => start.seq > seqOf('sent'))) problems.push('a terminal start arrived after the command was sent');
 
   // The background drop is real: one listener restart (record kept, 1012) between the output and the resume, the session
-  // detached and then connected again, and the page's own session.restore in between.
+  // detached and then connected again, and the page's own resume in between.
   const restarts = of('lan.restart');
   const messages = of('lan.message');
   if (restarts.length !== 1) problems.push(`expected exactly one listener restart (the background drop), saw ${restarts.length}`);
@@ -420,12 +420,12 @@ export function evaluateJourneyReceipts(receipts: readonly JourneyReceipt[], raw
     if (!detached || !timeline.some(receipt => receipt.seq > detached.seq && receipt.count === 1 && receipt.connected === 1)) {
       problems.push('the session timeline shows no detached → connected transition between the restart and the resume');
     }
-    if (!messages.some(receipt => receipt.type === 'session.restore' && receipt.seq > restart.seq && receipt.seq < seqOf('resumed'))) {
-      problems.push('the page sent no session.restore between the restart and the resume');
+    if (!messages.some(receipt => isRestoreMessageType(receipt.type) && receipt.seq > restart.seq && receipt.seq < seqOf('resumed'))) {
+      problems.push('the page sent no session.resume (or session.restore) between the restart and the resume');
     }
   }
   // One pairing, used once: presented before the list, never again until the replay, and refused then.
-  const pairs = messages.filter(receipt => receipt.type === 'controller.pair');
+  const pairs = messages.filter(receipt => isPairMessageType(receipt.type));
   const firstPairs = pairs.filter(receipt => receipt.seq < seqOf('listed')).length;
   if (firstPairs !== 1) problems.push(`expected exactly one pairing before the projects were listed, saw ${firstPairs}`);
   if (pairs.some(receipt => receipt.seq > seqOf('listed') && receipt.seq < seqOf('disconnected'))) problems.push('a pairing was presented again before the disconnect (the resume must restore, not pair)');
@@ -450,7 +450,7 @@ export function evaluateJourneyReceipts(receipts: readonly JourneyReceipt[], raw
       consentGrants: grants.length,
       consentRefusals: refusals.length,
       listenerRestarts: restarts.length,
-      sessionRestores: messages.filter(receipt => receipt.type === 'session.restore').length,
+      sessionRestores: messages.filter(receipt => isRestoreMessageType(receipt.type)).length,
       pairAttempts: pairs.length,
       pairRefusals: pairRefusals.length,
       phases: seen,
@@ -482,8 +482,16 @@ export function readJourneyVerdict(evidenceDir: string): JourneyVerdict & {malfo
 
 // ───────────────────────── transport tap (pure; the host installs it around the listener's handlers) ─────────────────────────
 
-export const TAPPED_MESSAGE_TYPES = Object.freeze(['controller.pair', 'session.restore', 'session.end'] as const);
+/**
+ * The page pairs and resumes by proof (pairing.begin, session.resume — docs/claude/remote-lan.md); a page from before
+ * that change sent the tokens themselves (controller.pair, session.restore). Both are counted, as the same two things.
+ */
+export const TAPPED_MESSAGE_TYPES = Object.freeze(['controller.pair', 'pairing.begin', 'session.restore', 'session.resume', 'session.end'] as const);
 export type TappedMessageType = typeof TAPPED_MESSAGE_TYPES[number];
+/** A frame that presents a pairing (one per QR/URL). */
+export function isPairMessageType(type: unknown): boolean { return type === 'controller.pair' || type === 'pairing.begin'; }
+/** A frame that resumes a stored session on a new socket. */
+export function isRestoreMessageType(type: unknown): boolean { return type === 'session.restore' || type === 'session.resume'; }
 const PAGE_PATHS = new Set(['/remote/', '/remote/index.html']);
 
 export type TransportEvent =
@@ -551,8 +559,8 @@ export function tapServeOptions<T extends ServeOptionsShape>(options: T, onEvent
         const type = tappedMessageType(raw);
         if (type) {
           const found = entry(socket);
-          if (type === 'controller.pair') found.pair = true;
-          if (type === 'session.restore') found.restore = true;
+          if (isPairMessageType(type)) found.pair = true;
+          if (isRestoreMessageType(type)) found.restore = true;
           emit({kind: 'message', socket: found.n, type});
         }
         return message?.call(this, socket, raw);
@@ -762,6 +770,7 @@ async function serve(args: ServeArgs): Promise<void> {
   if (forbidden.length) fail(`refusing a non-isolated environment (forbidden: ${forbidden.sort().join(', ')})`);
 
   const {RemoteControlLanServer, isPrivateRemoteControlIpv4} = await import('../../../src/remoteControlLanServer');
+  const {createRemoteControlLanEphemeralKey} = await import('../../../src/remoteControlLanHostIdentity');
   const {AiTerminalService} = await import('../../../src/aiTerminalService');
   const {createAiTerminalRemoteGateway} = await import('../../../src/aiTerminalRemoteGateway');
   if (!isPrivateRemoteControlIpv4(args.address)) fail(`${args.address} is not a private remote-control IPv4 address`);
@@ -818,8 +827,8 @@ async function serve(args: ServeArgs): Promise<void> {
       if (event.status === 200) pageLoads++;
       receipt('lan.page', {path: event.path, status: event.status});
     } else if (event.kind === 'message') {
-      if (event.type === 'controller.pair') pairAttempts++;
-      if (event.type === 'session.restore') restores++;
+      if (isPairMessageType(event.type)) pairAttempts++;
+      if (isRestoreMessageType(event.type)) restores++;
       if (event.type === 'session.end') sessionEnds++;
       receipt('lan.message', {socket: event.socket, type: event.type});
     } else {
@@ -841,10 +850,14 @@ async function serve(args: ServeArgs): Promise<void> {
   });
   /** What the listener would persist across a restart (session tokens: kept in memory only, never written or logged). */
   let lanRecord: {sessions: NonNullable<ConstructorParameters<typeof RemoteControlLanServer>[0]['restore']>['sessions']} | null = null;
+  // One identity for the whole journey, in memory only: the page pins it when it pairs, and the restarted listener must
+  // still be that Mac or the page would rightly refuse to resume (as the app's own restart keeps its identity file).
+  const hostIdentity = createRemoteControlLanEphemeralKey();
   const makeServer = (restore?: NonNullable<ConstructorParameters<typeof RemoteControlLanServer>[0]['restore']>) => new RemoteControlLanServer({
     bindAddress: args.address,
     port: args.port,
     hostName: 'Isolated LAN journey host',
+    hostIdentity,
     pairingTtlMs: PAIRING_TTL_MS,
     ...(restore ? {restore} : {}),
     onRecordChanged: record => { if (record) lanRecord = {sessions: record.sessions}; },
@@ -956,7 +969,7 @@ async function serve(args: ServeArgs): Promise<void> {
   /**
    * The background drop (phase `backgrounded`): stop the listener keeping its record — every socket closes with 1012 and
    * no session.closed, as on a Mac restart — and start it again on the same address and port with that record. The
-   * session comes back detached under a new management id; only the page's own session.restore attaches it again. The
+   * session comes back detached under a new management id; only the page's own resume attaches it again. The
    * restarted listener issues a fresh one-time pairing of its own, which goes nowhere (no file, no receipt).
    */
   const restartKeepingRecord = (): Record<string, unknown> => {

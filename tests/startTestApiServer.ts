@@ -1,3 +1,5 @@
+import {connect,createServer} from 'node:net';
+
 const usedPorts = new Set<number>();
 
 function nextCandidatePort(): number {
@@ -9,6 +11,21 @@ function nextCandidatePort(): number {
     }
   }
   throw new Error('테스트용 API 포트 후보를 만들지 못했습니다.');
+}
+/** True only when nothing is listening on the loopback port right now; the child must be the one that answers there. */
+export async function loopbackPortIsFree(port: number): Promise<boolean> {
+  // A listener on any address (127.0.0.1 or a wildcard) accepts this connection; only a refusal means nobody is there.
+  const answered = await new Promise<boolean>(resolve => {
+    const socket = connect({host: '127.0.0.1', port});
+    socket.once('connect', () => { socket.destroy(); resolve(true); });
+    socket.once('error', () => resolve(false));
+  });
+  if (answered) return false;
+  return new Promise(resolve => {
+    const probe = createServer();
+    probe.once('error', () => resolve(false));
+    probe.listen({host: '127.0.0.1', port, exclusive: true}, () => probe.close(() => resolve(true)));
+  });
 }
 async function pipeText(pipe: Bun.Subprocess['stderr']): Promise<string> {
   if (!pipe || typeof pipe === 'number') return '';
@@ -24,10 +41,20 @@ export async function startTestApiServer(input: {
   cwd: string;
   env: Record<string, string | undefined>;
   entrypoint?: string;
+  /** Descriptors the child inherits as fd 3, 4, ... — opened afresh for every start attempt. */
+  inheritedDescriptors?: () => number[];
+  /** Tests of this helper only: the port candidates to try, in order. */
+  nextPort?: () => number;
 }): Promise<{ baseUrl: string; child: Bun.Subprocess }> {
   const failures: string[] = [];
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const port = nextCandidatePort();
+    const port = (input.nextPort ?? nextCandidatePort)();
+    // Regression (2026-11-06): a random port already served by another process answered /api/health, so the test
+    // talked to that server (onboarding-progress-api got 200 where its own API says 403). Skip a port someone holds.
+    if (!(await loopbackPortIsFree(port))) {
+      failures.push(`${port}: in use`);
+      continue;
+    }
     const baseUrl = `http://127.0.0.1:${port}`;
     const childEnv: Record<string, string | undefined> = {
       ...input.env,
@@ -66,8 +93,9 @@ export async function startTestApiServer(input: {
     const child = Bun.spawn([process.execPath, input.entrypoint ?? 'api-server.ts'], {
       cwd: input.cwd,
       env: childEnv,
-      stdout: 'pipe',
-      stderr: 'pipe',
+      ...(input.inheritedDescriptors
+        ? { stdio: ['ignore', 'pipe', 'pipe', ...input.inheritedDescriptors()] as ['ignore', 'pipe', 'pipe', ...number[]] }
+        : { stdout: 'pipe' as const, stderr: 'pipe' as const }),
     });
     let exitCode: number | null = null;
     void child.exited.then(code => { exitCode = code; });
@@ -75,7 +103,8 @@ export async function startTestApiServer(input: {
     for (let healthAttempt = 0; healthAttempt < 200; healthAttempt += 1) {
       if (exitCode !== null) break;
       try {
-        if ((await fetch(`${baseUrl}/api/health`)).ok) return { baseUrl, child };
+        // A child that already exited (e.g. EADDRINUSE after another process took the port) cannot be what answered.
+        if ((await fetch(`${baseUrl}/api/health`)).ok && exitCode === null) return { baseUrl, child };
       } catch { /* keep waiting for the child or its exit code */ }
       await Bun.sleep(50);
     }

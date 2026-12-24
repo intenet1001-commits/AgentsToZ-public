@@ -24,7 +24,8 @@ describe('screen registration boundaries', () => {
   test('only a simulator constructs a synthetic controller invitation and never invokes registration', () => {
     const source = readFileSync(join(root, 'mobile/ios/UITests/WorkspaceUITests.swift'), 'utf8');
     const start = source.indexOf('func test30MacControllerInviteIsRejectedByDeviceRegistration()');
-    const end = source.indexOf('/// J1-LAN-APP', start);
+    const end = source.indexOf('func test31ForgedCommunityPhoneLinkShowsNoEnrollmentAction()', start);
+    expect(end).toBeGreaterThan(start);
     const body = source.slice(start, end);
     expect(body).toContain('#if targetEnvironment(simulator)'); expect(body).toContain('throw XCTSkip');
     expect(body).toContain('app.open(url)'); expect(body).toContain('Mac 컨트롤러 전용 QR');

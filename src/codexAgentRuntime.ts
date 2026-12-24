@@ -300,8 +300,10 @@ export interface RunCodexConversationTurnInput
   executionMode: CodexConversationExecutionMode;
   /** AgentsToZ-owned durable conversation id. */
   conversationId: string;
-  /** Null starts a retained provider thread; a value resumes that exact thread. */
+  /** Null starts a new provider thread; a value resumes that exact thread. */
   providerThreadId: string | null;
+  /** An isolated read-only turn whose provider thread is not retained for reuse. */
+  ephemeral?: true;
   /**
    * Registers controls bound to this exact app-server connection and turn.
    * Provider IDs remain private inside the closures and never cross the
@@ -1715,11 +1717,12 @@ function validateThreadStartResponse(
 function validatePersistentThreadResponse(
   value: JsonRecord,
   expectedThreadId: string | null,
+  ephemeral = false,
 ): string {
   const thread = asRecord(value.thread);
   const threadId = typeof thread?.id === 'string' ? thread.id : '';
   if (!PERSISTENT_PROVIDER_ID_RE.test(threadId)
-    || thread?.ephemeral !== false
+    || thread?.ephemeral !== ephemeral
     || (expectedThreadId !== null && threadId !== expectedThreadId)) {
     throw runtimeError(
       'CODEX_TASK_POLICY_UNVERIFIED',
@@ -2390,6 +2393,10 @@ export async function runCodexConversationTurn(
   dependencies: CodexAgentRuntimeDependencies = {},
 ): Promise<CodexConversationTurnResult> {
   validateInput({ ...input, taskId: input.conversationId }, true);
+  if (input.ephemeral && (input.executionMode !== 'read-only' || input.providerThreadId !== null
+    || input.requestUserInput || input.registerLiveControl)) {
+    throw runtimeError('CODEX_TASK_INPUT_INVALID', '일회성 Codex 요청은 도구 없는 새 대화에서만 실행할 수 있습니다.');
+  }
   if (input.requestUserInput !== undefined && typeof input.requestUserInput !== 'function') {
     throw runtimeError(
       'CODEX_TASK_INPUT_INVALID',
@@ -2489,12 +2496,12 @@ export async function runCodexConversationTurn(
         sandbox: input.executionMode === 'dangerously-bypass-approvals-and-sandbox'
           ? 'danger-full-access'
           : input.executionMode,
-        ephemeral: false,
+        ephemeral: input.ephemeral === true,
         serviceName: 'agentstoz_bycs',
         threadSource: 'agentstoz_conversation_runtime',
         config: threadConfig,
       }, deadline);
-    const threadId = validatePersistentThreadResponse(opened, input.providerThreadId);
+    const threadId = validatePersistentThreadResponse(opened, input.providerThreadId, input.ephemeral === true);
     await bindProviderIds(input, { threadId });
 
     let resolveQuestionContext: (

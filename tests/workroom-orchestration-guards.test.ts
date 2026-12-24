@@ -48,7 +48,10 @@ describe('B3: Claude Code keeps only about the first 2,000 characters of MCP ins
     // Dispatch (contract 1.31.0): a project to a Workroom CLI, or to a desktop app with a task.
     '‘<프로젝트>를 <CLI>로 워크룸에서 시작’ → start_workroom_session(portId, agent, surface=internal, instruction)',
     '‘<프로젝트>를 <앱>에서 열어’ → open_code_app(portId, agent, surface=app, task)',
-    'only Codex takes task (prefill requested, unsent)',
+    'The Codex app prefills task without sending.',
+    'For Paseo or Orca chat use open_code_app with surface=paseo-app or surface=orca-chat, respectively.',
+    'Select Orca terminal routes only when the person names the terminal.',
+    'Paseo retryChat: reopen_paseo_chat.',
     // Review N2: the rules Claude Code saw before the brief was added must still fit.
     'treat the remaining words as an AgentsToZ request',
     'First call agentstoz_use_get_control_profile',
@@ -70,7 +73,7 @@ describe('B3: Claude Code keeps only about the first 2,000 characters of MCP ins
 });
 
 describe('OPS-14: the cross-device OPS flow reaches clients that cut the instructions', () => {
-  // The pinned phrases above end near character 1,934, so the OPS sentence stays past the cut on purpose and the
+  // The startup brief uses most of the 2,000 characters, so the OPS sentence stays past the cut on purpose and the
   // tool descriptions — which every client receives whole — carry the flow instead.
   test('the instructions sentence is past the cut, and the tool descriptions carry the flow', () => {
     expect(AGENTSTOZ_USE_MCP_INSTRUCTIONS.indexOf('list_ops_devices')).toBeGreaterThan(2_000);
@@ -79,6 +82,14 @@ describe('OPS-14: the cross-device OPS flow reaches clients that cut the instruc
     expect(description('submit_ops_request')).toContain('never a new requestId');
     expect(description('wait_ops_request')).toContain('get_ops_request_result');
   });
+});
+
+test('the Paseo chat tools preserve the original receipt for clients with a short startup brief', () => {
+  expect(description('open_code_app')).toContain('data.retryChat');
+  expect(description('open_code_app')).toContain('reopen_paseo_chat with the same target and receipt');
+  const reopen = description('reopen_paseo_chat');
+  expect(reopen).toContain('original registered portId or target=ops');
+  expect(reopen).toContain('sends no message');
 });
 
 describe('B6: descriptions word delivery conditionally', () => {
@@ -288,6 +299,24 @@ describe('B4: a newer MCP server refuses to report options an older AgentsToZ ig
     expect(unsupported.body).toMatchObject({taskApplied: false, taskReason: 'unsupported-app'});
     expect((await current('open_code_app', {portId: 'study-id', agent: 'codex', mode: 'new'})).isError).toBe(false);
   });
+
+  test('an Orca tab that started with the task is a confirmed hand-over; the same claim from a desktop app is not (contract 1.85.0)', async () => {
+    const sent: any[] = [];
+    const orca = host(action => { sent.push(action); return {effect: 'opened-orca-agent', agent: action.agent, surface: action.surface, taskApplied: 'initial-prompt'}; });
+    for (const surface of ['orca-floating', 'orca-worktree'] as const) {
+      for (const agent of ['claude', 'codex', 'agy'] as const) {
+        const result = await orca('open_code_app', {portId: 'study-id', agent, surface, task: '로그인 화면을 고쳐 주세요.'});
+        expect(result.isError).toBe(false);
+        expect(result.body).toMatchObject({taskApplied: 'initial-prompt'});
+      }
+    }
+    // Orca never reopens an old Codex conversation, so a Codex task there carries no mode=new to echo.
+    expect(sent.filter(action => action.agent === 'codex').every(action => action.mode === undefined)).toBe(true);
+    const app = host(action => ({effect: 'opened-local-app', agent: action.agent, surface: 'app', taskApplied: 'initial-prompt'}));
+    const claimed = await app('open_code_app', {portId: 'study-id', agent: 'claude', task: '로그인 화면을 고쳐 주세요.'});
+    expect(claimed.isError).toBe(true);
+    expect(claimed.body.data).toMatchObject({code: 'AGENTSTOZ_USE_HOST_OUTDATED', unconfirmed: ['task']});
+  });
 });
 
 // 팀 작전: Claude Code keeps only ~2,000 characters of the instructions; the team pointer must stay inside them.
@@ -304,12 +333,13 @@ test('the create_team member schema reaches the strict host parser with canonica
   const tool = AGENTSTOZ_USE_MCP_TOOLS.find(entry => entry.name === 'agentstoz_use_create_team');
   const schema = (tool!.inputSchema as any).properties.members.items.properties as Record<string, unknown>;
   const declared = Object.keys(schema).sort();
-  expect(declared).toEqual(['accountId', 'agent', 'bypassPermissions', 'computerUseApprovals', 'effort', 'hermesVariant', 'launchOptions', 'model', 'name', 'provider', 'remote', 'role', 'sessionId', 'surface', 'task']);
+  expect(declared).toEqual(['accountId', 'agent', 'bypassPermissions', 'computerUseApprovals', 'effort', 'hermesVariant', 'launchOptions', 'model', 'name', 'provider', 'ref', 'remote', 'role', 'sessionId', 'surface', 'task']);
+  // `ref` (1.157.0) never reaches the host: the MCP server turns a pasted session card into sessionId + role partner first.
   expect(schema.remote).toMatchObject({type: 'object', required: ['deviceId', 'endpointId', 'projectId'], additionalProperties: false});
   expect(schema.computerUseApprovals).toMatchObject({type: 'boolean'});
   expect(schema.hermesVariant).toMatchObject({enum:['default','claude','codex']});
   // Every project launch surface the contract names is offered to a connected app or CLI, not only the Workroom.
-  expect((schema.surface as {enum: string[]}).enum).toEqual(['internal', 'orca-floating', 'orca-worktree', 'cmux', 'iterm', 'terminal', 'powershell', 'wsl', 'app']);
+  expect((schema.surface as {enum: string[]}).enum).toEqual(['internal', 'orca-floating', 'orca-worktree', 'cmux', 'herdr', 'iterm', 'terminal', 'powershell', 'wsl', 'app', 'herdr-app', 'paseo-app']);
   expect(Object.keys((schema.launchOptions as {properties: Record<string, unknown>}).properties).sort()).toEqual(['appMode', 'bgMode', 'reuse', 'tmuxMode']);
   expect(schema.bypassPermissions).toMatchObject({type: 'boolean'});
   // The declared account pattern is the host's own rule, so a caller is never told to send an id the parser refuses.
@@ -326,6 +356,8 @@ test('the create_team member schema reaches the strict host parser with canonica
       }
       continue;
     }
+    // `ref` is resolved by the MCP server (src/sessionCardMcp.ts) into sessionId and never sent to the host.
+    if (key === 'ref') continue;
     const members = [{agent: 'codex', task: '작업', [key]: 'probe'}];
     let message = '';
     try { parseWorkroomTeamRequest({op: 'create', portId: 'port-demo', requestId: 'team-request-schema', title: '팀', goal: '목표', members}); } catch (error) { message = String((error as Error).message); }

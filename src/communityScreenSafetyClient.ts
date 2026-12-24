@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {CommunityAccessReply,CommunityAccessClientError,communityObject,communityBytes,communityId,type CommunityAccessEnvelope,type CommunityAccessRequest} from './communityAccessClient';
 import {CommunityDeviceAuthorization,CommunityMobileUseSession,type CommunityDeviceAuthorizationBody,type CommunityMobileAuthority,COMMUNITY_MOBILE_CAPABILITY_ORDER} from './communityMobilePrincipal';
-export interface CommunitySafetyWatcher {enrollmentId:string;deviceId:string;hostPublicKey:string;operationPublicKey:string;keyEpoch:number;revision:number;policyDigest:string;subscriptionGeneration:string;authorizationExpiresAt:number;administrator:true}
+export interface CommunitySafetyWatcher {enrollmentId:string;deviceId:string;hostPublicKey:string;operationPublicKey:string;keyEpoch:number;revision:number;policyDigest:string;subscriptionGeneration:string;authorizationExpiresAt:number;administrator:boolean}
 export interface CommunitySafetySnapshot {observationSequence:number;power:'on'|'waiting'|'off';held:boolean;session:null|{channelId:string;controllerEnrollmentId:string;since:number}}
 export interface CommunitySafetyCommand {commandId:string;sequence:number;acceptedAt:number;expiresAt:number;receiverPolicyDigest:string;subscriptionGeneration:string;authorization:CommunityAccessEnvelope;useSession:CommunityAccessEnvelope;request:CommunityAccessEnvelope}
 export interface CommunitySafetyRoundBody {version:1;receiver:CommunityDeviceAuthorizationBody;activationId:string;pollRequestId:string;pollNonce:string;communityRevision:number;watcherSetHash:string;watchers:readonly CommunitySafetyWatcher[];commands:readonly CommunitySafetyCommand[];nextSequence:number;issuedAt:number;expiresAt:number}
@@ -22,8 +22,14 @@ async function verifySignature(key:string,domain:string,bytes:Uint8Array,signatu
   const pub=await crypto.subtle.importKey('raw',new Uint8Array(communityBytes(key,65)),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
   if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},pub,new Uint8Array(raw),input))return fail();
 }
-export function communitySafetyPolicyDigest(b:CommunityDeviceAuthorizationBody):string{return hash('',[b.version,b.communityId,b.profileId,b.enrollmentId,b.deviceId,b.agentDeviceId,b.deviceKind,b.name,b.hostPublicKey,b.publicKey,b.biometricPublicKey,b.controlKey,b.capabilities,b.revision,b.keyEpoch]);}
-export function communitySafetyWatcherHash(receiver:CommunityDeviceAuthorizationBody,activation:string,watchers:readonly CommunitySafetyWatcher[]):string{return hash('agentstoz.community-screen-safety.watchers/v1\0',[1,receiver.communityId,receiver.enrollmentId,activation,communitySafetyPolicyDigest(receiver),watchers.map(w=>[w.enrollmentId,w.deviceId,w.hostPublicKey,w.operationPublicKey,w.keyEpoch,w.revision,w.policyDigest,w.subscriptionGeneration,true])]);}
+export function communitySafetyPolicyDigest(b:CommunityDeviceAuthorizationBody):string{
+  const body=b as Omit<CommunityDeviceAuthorizationBody,'version'>&{version:1|2;authenticationPolicy?:unknown};
+  const values:unknown[]=[b.version,b.communityId,b.profileId,b.enrollmentId,b.deviceId,b.agentDeviceId,b.deviceKind,b.name,b.hostPublicKey,b.publicKey,b.biometricPublicKey,b.controlKey,b.capabilities,b.revision,b.keyEpoch];
+  if(body.version===2){if(body.deviceKind!=='desktop'||body.authenticationPolicy!=='macos-owner-presence-v1')return fail();values.push(body.authenticationPolicy);}
+  else if(body.version!==1||body.authenticationPolicy!==undefined)return fail();
+  return hash('',values);
+}
+export function communitySafetyWatcherHash(receiver:CommunityDeviceAuthorizationBody,activation:string,watchers:readonly CommunitySafetyWatcher[]):string{return hash('agentstoz.community-screen-safety.watchers/v1\0',[1,receiver.communityId,receiver.enrollmentId,activation,communitySafetyPolicyDigest(receiver),watchers.map(w=>[w.enrollmentId,w.deviceId,w.hostPublicKey,w.operationPublicKey,w.keyEpoch,w.revision,w.policyDigest,w.subscriptionGeneration,w.administrator])]);}
 async function pin(reply:CommunityAccessReply,a:CommunityMobileAuthority,now:number):Promise<CommunityAccessReply>{
   if(!CommunityAccessReply.isVerified(reply)||!reply.requestId||!integer(now)||!uuid(a.profileId))return fail();
   let origin:URL;try{origin=new URL(a.origin);}catch{return fail();}
@@ -31,8 +37,9 @@ async function pin(reply:CommunityAccessReply,a:CommunityMobileAuthority,now:num
   await point(a.issuerPublicKey);return CommunityAccessReply.verify(reply.envelope,a.issuerPublicKey,reply.requestId,now);
 }
 async function receiver(value:unknown,a:CommunityMobileAuthority,at:number,now:number):Promise<CommunityDeviceAuthorizationBody>{
-  const b=communityObject(value,AUTH_FIELDS);
-  if(b.version!==1||b.profileId!==a.profileId||!['communityId','profileId','enrollmentId','deviceId'].every(k=>uuid(b[k]))||b.deviceKind!=='desktop'||!integer(b.revision)||b.revision<1||!integer(b.keyEpoch)||b.keyEpoch<1
+  const version=value!==null&&typeof value==='object'&&!Array.isArray(value)?(value as Record<string,unknown>).version:undefined;
+  const b=communityObject(value,[...AUTH_FIELDS,...(version===2?['authenticationPolicy']:[])]);
+  if(b.version!==1&&b.version!==2||b.version===2&&b.authenticationPolicy!=='macos-owner-presence-v1'||b.profileId!==a.profileId||!['communityId','profileId','enrollmentId','deviceId'].every(k=>uuid(b[k]))||b.deviceKind!=='desktop'||!integer(b.revision)||b.revision<1||!integer(b.keyEpoch)||b.keyEpoch<1
     ||b.issuedAt!==at||!integer(b.expiresAt)||b.expiresAt<=now||b.expiresAt>at+90_000||typeof b.name!=='string'||!b.name||b.name.trim()!==b.name||encoder.encode(b.name).length>120||/[\p{Cc}\p{Cf}]/u.test(b.name))return fail();
   if(!Array.isArray(b.capabilities)||!b.capabilities.includes('screen.receive.view')||JSON.stringify(b.capabilities)!==JSON.stringify(COMMUNITY_MOBILE_CAPABILITY_ORDER.filter(c=>b.capabilities instanceof Array&&b.capabilities.includes(c)))
     ||b.capabilities.includes('screen.control')&&!b.capabilities.includes('screen.view')||b.capabilities.includes('screen.receive.control')&&!b.capabilities.includes('screen.receive.view'))return fail();
@@ -53,7 +60,7 @@ export class CommunitySafetyRound {
     if(host.profileId!==own.profileId||host.communityId!==own.communityId||host.enrollmentId!==own.enrollmentId||host.deviceId!==own.deviceId||host.hostPublicKey!==own.hostPublicKey||host.keyEpoch!==own.keyEpoch||host.revision!==own.revision||communitySafetyPolicyDigest(host)!==own.policyDigest)return fail('WRONG_SAFETY_RECEIVER');
     const watchers:CommunitySafetyWatcher[]=[],seen=new Set<string>([host.hostPublicKey,host.publicKey,host.biometricPublicKey,...(host.controlKey?[host.controlKey]:[])]),ids=new Set<string>(),devices=new Set<string>();
     for(const value of raw.watchers){const w=communityObject(value,['enrollmentId','deviceId','hostPublicKey','operationPublicKey','keyEpoch','revision','policyDigest','subscriptionGeneration','authorizationExpiresAt','administrator']);
-      if(!uuid(w.enrollmentId)||!uuid(w.deviceId)||!uuid(w.subscriptionGeneration)||w.administrator!==true||!integer(w.keyEpoch)||w.keyEpoch<1||!integer(w.revision)||w.revision<1||!digest(w.policyDigest)||!integer(w.authorizationExpiresAt)||w.authorizationExpiresAt<=now||w.authorizationExpiresAt>p.issuedAt+90_000||ids.has(w.enrollmentId)||devices.has(w.deviceId)||w.enrollmentId===host.enrollmentId||w.deviceId===host.deviceId)return fail();
+      if(!uuid(w.enrollmentId)||!uuid(w.deviceId)||!uuid(w.subscriptionGeneration)||typeof w.administrator!=='boolean'||!integer(w.keyEpoch)||w.keyEpoch<1||!integer(w.revision)||w.revision<1||!digest(w.policyDigest)||!integer(w.authorizationExpiresAt)||w.authorizationExpiresAt<=now||w.authorizationExpiresAt>p.issuedAt+90_000||ids.has(w.enrollmentId)||devices.has(w.deviceId)||w.enrollmentId===host.enrollmentId||w.deviceId===host.deviceId)return fail();
       const keys=await Promise.all([point(w.hostPublicKey),point(w.operationPublicKey)]);for(const key of keys){if(seen.has(key))return fail();seen.add(key);}ids.add(w.enrollmentId);devices.add(w.deviceId);watchers.push(w as unknown as CommunitySafetyWatcher);
     }
     if(watchers.some((w,i)=>i>0&&watchers[i-1]!.enrollmentId.localeCompare(w.enrollmentId)>=0)||raw.watcherSetHash!==communitySafetyWatcherHash(host,raw.activationId,watchers))return fail();
@@ -63,7 +70,7 @@ export class CommunitySafetyRound {
       const request=communityObject(c.request,['payload','signature']),bytes=communityBytes(request.payload,24_000);let fields:unknown;try{fields=JSON.parse(decoder.decode(bytes));}catch{return fail();}
       if(!Array.isArray(fields)||fields.length!==7||fields[0]!==2||fields[1]!=='screen-safety-stop'||fields[2]!==c.commandId||!integer(fields[3])||Math.abs(fields[3]-c.acceptedAt)>60_000||communityBytes(fields[4],32).length!==32||!uuid(fields[5])||!Array.isArray(fields[6])||fields[6].length!==5)return fail();
       const args=fields[6],watcher=watchers.find(w=>w.enrollmentId===fields[5]);if(!watcher||args[0]!==host.communityId||!uuid(args[1])||args[2]!==host.enrollmentId||args[3]!==raw.activationId||watcher.subscriptionGeneration!==c.subscriptionGeneration)return fail();
-      const command=communityObject(args[4],['action','targetEnrollmentId','expectedSessionId']);if(!['end','turnOff','revoke'].includes(command.action as string))return fail();
+      const command=communityObject(args[4],['action','targetEnrollmentId','expectedSessionId']);if(!['end','turnOff','revoke'].includes(command.action as string)||(!watcher.administrator&&command.action!=='end'))return fail();
       if(command.action==='end'&&(!uuid(command.expectedSessionId)||command.targetEnrollmentId!==null||c.expiresAt>c.acceptedAt+600_000)||command.action==='turnOff'&&(command.expectedSessionId!==null||command.targetEnrollmentId!==null)||command.action==='revoke'&&(!uuid(command.targetEnrollmentId)||command.expectedSessionId!==null))return fail();
       const auth=await CommunityDeviceAuthorization.fromEnvelope(c.authorization,a,{communityId:host.communityId,deviceKind:'mobile',deviceId:watcher.deviceId,enrollmentId:watcher.enrollmentId,revision:watcher.revision,policyDigest:watcher.policyDigest},c.acceptedAt);
       if(auth.body.keyEpoch!==watcher.keyEpoch||auth.body.hostPublicKey!==watcher.hostPublicKey||auth.body.publicKey!==watcher.operationPublicKey||!auth.body.capabilities.includes('screen.view'))return fail();

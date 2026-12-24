@@ -78,6 +78,28 @@ async function scheduledFixture(){
   return {...f,store,host,adapter,create,failure:()=>failure};
 }
 
+test('mobile consent is rechecked inside the production terminal write boundary',async()=>{
+  for(const revokeJustBeforeWrite of [true,false]){
+    const f=await scheduledFixture();
+    let allowed=true,gateCalls=0;
+    const context={targetId:'integration_target',bindingId:'fixture-controller',grantRevision:7,active:()=>true};
+    const dispatch=f.adapter.dispatch;
+    const adapter={...f.adapter,dispatch:((schedule,run,snapshot,active,gate)=>dispatch(schedule,run,snapshot,active,effect=>{
+      gateCalls++;
+      if(revokeJustBeforeWrite)allowed=false;
+      return gate(effect);
+    })) as typeof dispatch};
+    const host=new WorkroomScheduleHost(f.store,adapter,{enabled:()=>true,now:f.clock,remoteGrantActive:o=>allowed&&o.bindingId===context.bindingId&&o.targetId===context.targetId&&o.grantRevision===context.grantRevision});
+    cleanups.push(()=>host.dispose());
+    const prompt='기기 권한으로 이 테스트 프로젝트를 확인해 줘.';
+    const result=await host.manage({operation:'create',id:crypto.randomUUID(),sessionId:f.session.id,title:'모바일 예약',prompt,mode:'continue',nextAt:f.clock(),intervalMs:0,maxRuns:1,expiresAt:f.clock()+3600000,consent:true},context);
+    await host.tick();
+    expect(gateCalls).toBeGreaterThan(0);
+    expect(f.child.writes.filter(data=>data.includes(prompt))).toHaveLength(revokeJustBeforeWrite?0:1);
+    expect((await f.store.runs(result.schedule!.id))[0]?.state).toBe(revokeJustBeforeWrite?'unknown':'submitted');
+    expect(f.children).toHaveLength(1);
+  }
+});
 test('same-host restore uses real history receipt and terminal binding before submitting once',async()=>{
   const f=await scheduledFixture();const created=await f.create(true),s=created.schedule!;await f.endOriginal();
   await f.host.tick();const run=(await f.store.runs(s.id))[0]!;

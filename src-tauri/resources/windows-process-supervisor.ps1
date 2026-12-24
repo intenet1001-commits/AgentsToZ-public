@@ -43,6 +43,7 @@ public static class AgentsToZWindowsJobSupervisor {
  [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr GetStdHandle(int n);
  [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
  [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr h,uint ms);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr p,out uint code);
  static void Fail(string op){throw new Win32Exception(Marshal.GetLastWin32Error(),op);}
  static string Q(string v){
   if(v.Length==0)return "\"\""; if(v.IndexOfAny(new[]{' ','\t','\n','\v','"'})<0)return v;
@@ -66,8 +67,9 @@ public static class AgentsToZWindowsJobSupervisor {
    if(!CreateProcessW(program,Line(program,args??new string[0]),IntPtr.Zero,IntPtr.Zero,true,CREATE_SUSPENDED|CREATE_NO_WINDOW,IntPtr.Zero,String.IsNullOrWhiteSpace(cwd)?null:cwd,ref si,out pi))Fail("CreateProcessW");
    if(!AssignProcessToJobObject(job,pi.process)){int e=Marshal.GetLastWin32Error();TerminateProcess(pi.process,1);throw new Win32Exception(e,"AssignProcessToJobObject");}
    if(ParentGone(parent))return 70;
-   if(ResumeThread(pi.thread)==0xffffffff)Fail("ResumeThread");CloseHandle(pi.thread);pi.thread=IntPtr.Zero;CloseHandle(pi.process);pi.process=IntPtr.Zero;
-   while(Active(job)>0){if(ParentGone(parent))return 70;Thread.Sleep(50);}return 0;
+   if(ResumeThread(pi.thread)==0xffffffff)Fail("ResumeThread");CloseHandle(pi.thread);pi.thread=IntPtr.Zero;
+   while(Active(job)>0){if(ParentGone(parent))return 70;Thread.Sleep(50);}
+   uint code;if(!GetExitCodeProcess(pi.process,out code))Fail("GetExitCodeProcess");return unchecked((int)code);
   }finally{if(pi.thread!=IntPtr.Zero)CloseHandle(pi.thread);if(pi.process!=IntPtr.Zero)CloseHandle(pi.process);if(parent!=IntPtr.Zero)CloseHandle(parent);if(job!=IntPtr.Zero)CloseHandle(job);}
  }
 }

@@ -1,5 +1,6 @@
 import {confirmAction} from './confirmAction';
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import brandMarkUrl from './assets/brand-mark.png';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId } from 'react';
 import { PortalEmailCodeLogin } from './PortalEmailCodeLogin';
 import { PORTAL_IS_BUNDLED, PORTAL_SUPABASE_ANON_KEY, PORTAL_SUPABASE_URL } from './portalRuntimeConfig';
 import type { PortalEmailCodeClient } from './portalEmailCodeAuth';
@@ -15,6 +16,7 @@ import {
 import { type SupabaseClient } from '@supabase/supabase-js';
 import { getAuthenticatedSupabaseClient, describeAuthenticatedPortalSupabaseError } from './lib/supabaseClient';
 import { isDeployedWeb, isLocalWeb } from './lib/env';
+import { catalogSettingsEntryLabel } from './remoteControlScreenText';
 import { createDesktopDeviceInvite } from './onboardingHandoff';
 import PortalMemoryDirectory from './PortalMemoryDirectory';
 import {
@@ -43,9 +45,11 @@ import {
   normalizeGitHubRepositoryUrl,
   parseGitHubRepositoryUrls,
 } from './githubUrls';
-import { formatDeviceLastPushAt } from './deviceDisplay';
+import { deviceSnapshotStaleNote, formatDeviceLastPushAt, isDeviceLongStale } from './deviceDisplay';
+import { DEVICE_LIST_LOADING, portalDevicePickerLabel, portalInventoryDeviceLine, rememberedDeviceNameFor } from './portalDevicePickerText';
 import RemoteDeviceManager from './RemoteDeviceManager';
-import { buildPortalDesktopInventory, buildPortalRemoteInventory } from './portalDeviceInventory';
+import { buildPortalDesktopInventory, buildPortalRemoteInventory, portalDeviceNameTwins, portalDeviceTwinLine } from './portalDeviceInventory';
+import { deviceNameClash } from './deviceName';
 import {
   normalizePortalDeviceSelectionMode,
   resolvePortalDeviceSelection,
@@ -392,9 +396,7 @@ function GoogleAuthGate({ onVerified }: { onVerified: () => void }) {
       </div>
       <main className="portal-login-card">
         <div className="portal-login-card__brand">
-          <div className="portal-brand-mark">
-            <BookMarked className="h-5 w-5" />
-          </div>
+          <img className="portal-brand-mark" src={brandMarkUrl} alt="" aria-hidden="true" />
           <div>
             <p>AGENTS TO Z</p>
             <span>Private workspace</span>
@@ -452,10 +454,10 @@ function Toast({ message, type }: { message: string; type: 'success' | 'error' }
       role={type === 'error' ? 'alert' : 'status'}
       aria-live={type === 'error' ? 'assertive' : 'polite'}
       aria-atomic="true"
-      className={`fixed z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2 animate-slide-in ${
+      className={`portal-catalog-toast fixed z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2 animate-slide-in ${
         type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-red-500/10 border-red-500/30 text-red-400'
       }`}
-      style={{top:'calc(env(safe-area-inset-top) + 1rem)',right:'calc(env(safe-area-inset-right) + 1rem)'}}
+      style={{top:'var(--portal-toast-top, calc(env(safe-area-inset-top) + 1rem))', bottom:'var(--portal-toast-bottom, auto)', right:'calc(env(safe-area-inset-right) + 1rem)'}}
     >{message}</div>
   );
 }
@@ -839,8 +841,11 @@ function PortsView({ deviceId, deviceIds, creds, showToast, onSwitchDevice, onRe
           <button
             onClick={() => { setInlineEdit({ id: p.id, field }); setInlineDraft(displayValue); }}
             title={`${label} 수정`}
-            className="p-1 text-zinc-600 hover:text-zinc-300 transition-colors"
-          ><Pencil className="w-2.5 h-2.5" /></button>
+            aria-label={`${p.name} ${label} 수정`}
+            data-testid="portal-project-link-edit"
+            // A 19pt pencil pressed against its link on the phone (real-device QA 2026-12-20): as tall as the row's other buttons there.
+            className="flex min-h-9 min-w-9 items-center justify-center rounded-md p-1 text-zinc-600 hover:text-zinc-300 transition-colors sm:min-h-0 sm:min-w-0"
+          ><Pencil className="w-3 h-3" /></button>
         </div>
       );
     }
@@ -855,18 +860,29 @@ function PortsView({ deviceId, deviceIds, creds, showToast, onSwitchDevice, onRe
     );
   };
 
+  const query = searchQuery.toLowerCase();
+  const matchingPorts = query.trim() ? ports.filter(project =>
+    project.name?.toLowerCase().includes(query)
+    || String(project.port ?? '').includes(query)
+    || project.folder_path?.toLowerCase().includes(query)
+    || githubRepositoryUrls({ githubUrl: project.github_url, githubUrls: project.github_urls })
+      .some(url => url.toLowerCase().includes(query))
+  ) : ports;
+
   return (
     <div>
       <div className="flex items-center justify-between mb-3">
-        <p className="text-xs text-zinc-500">{ports.length}개 프로젝트</p>
+        {/* No 「0개 프로젝트」 before the first answer (TestFlight 3921 HT-05): the spinner below already says it is loading. */}
+        <p className="text-xs text-zinc-500">{loading && ports.length === 0 ? '' : `${ports.length}개 프로젝트`}</p>
         <div className="flex items-center gap-1.5">
           <button onClick={() => { setAddDraft(emptyDraft); setShowAdd(true); }}
-            className="flex items-center gap-1 px-2.5 py-1.5 text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-lg transition-colors">
+            className="portal-touch-target flex items-center gap-1 px-2.5 py-1.5 text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-lg transition-colors">
             <Plus className="w-3 h-3" />목록에 등록
           </button>
-          <button onClick={loadPorts} disabled={loading}
-            className="p-1.5 text-zinc-500 hover:text-zinc-300 transition-colors disabled:opacity-50">
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          {/* An icon alone has no name for VoiceOver, and a 26px target on a phone (real-device QA 2026-11-10, L5). */}
+          <button onClick={loadPorts} disabled={loading} aria-label="프로젝트 목록 새로고침" title="프로젝트 목록 새로고침"
+            className="portal-touch-target p-1.5 text-zinc-500 hover:text-zinc-300 transition-colors disabled:opacity-50">
+            <RefreshCw aria-hidden="true" className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
@@ -876,6 +892,7 @@ function PortsView({ deviceId, deviceIds, creds, showToast, onSwitchDevice, onRe
           type="text"
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
+          aria-label="프로젝트 검색"
           placeholder="프로젝트 검색..."
           className="w-full pl-8 pr-3 py-1.5 bg-zinc-900/60 border border-zinc-800/60 rounded-lg text-xs text-zinc-300 placeholder:text-[var(--text-dim)] focus:outline-none focus:border-zinc-600 transition-colors"
         />
@@ -903,23 +920,24 @@ function PortsView({ deviceId, deviceIds, creds, showToast, onSwitchDevice, onRe
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-5 h-5 text-zinc-500 animate-spin" />
         </div>
+      ) : matchingPorts.length === 0 ? (
+        <div className="flex flex-col items-center justify-center py-12 text-center">
+          <p role="status" className="text-sm text-zinc-400">검색 결과가 없습니다</p>
+          <button type="button" onClick={() => setSearchQuery('')}
+            className="portal-touch-target mt-2 rounded-lg px-3 text-xs text-blue-400 hover:text-blue-300">
+            검색어 지우기
+          </button>
+        </div>
       ) : (
         <div className="divide-y divide-zinc-800/60">
-          {ports.filter(p => {
-            if (!searchQuery.trim()) return true;
-            const q = searchQuery.toLowerCase();
-            return (p.name?.toLowerCase().includes(q)
-              || String(p.port ?? '').includes(q)
-              || p.folder_path?.toLowerCase().includes(q)
-              || githubRepositoryUrls({ githubUrl: p.github_url, githubUrls: p.github_urls })
-                .some(url => url.toLowerCase().includes(q)));
-          }).map(p => (
+          {matchingPorts.map(p => (
             <div key={p.id} className="flex flex-wrap items-center gap-2 sm:gap-3 py-3 px-1 hover:bg-zinc-800/30 rounded-lg transition-colors group">
               <div className="flex-1 min-w-[120px]">
                 <span className="text-sm text-zinc-200 font-medium truncate block">{p.name}</span>
                 <div className="flex items-center gap-2 text-[10px] text-zinc-600 font-mono mt-0.5">
                   {p.port && <span>:{p.port}</span>}
-                  {p.category && <span className="text-zinc-500">· {p.category}</span>}
+                  {/* The dot separates the port from the category; with no port it opened the line alone (「· 프로젝트」, real-device QA 2026-12-20). */}
+                  {p.category && <span className="text-zinc-500" data-testid="portal-project-row-category">{p.port ? '· ' : ''}{p.category}</span>}
                 </div>
               </div>
               {/* shrink-0 금지 — 랩핑 flex 의 max-content 가 "한 줄 전체 폭"으로 굳어
@@ -929,7 +947,7 @@ function PortsView({ deviceId, deviceIds, creds, showToast, onSwitchDevice, onRe
                   "취소하려다 삭제"가 남는다. 간격이 오탭에 가장 직접적이다. */}
               {(() => { const expanded = expandedRowId === p.id || pendingDeleteId === p.id; return (<>
               <div className="flex items-center gap-2 sm:hidden">
-                {onRemoteWork&&<button type="button" className="portal-mini-button" onClick={()=>onRemoteWork({name:p.name,deviceId})}>작업</button>}
+                {onRemoteWork&&<button type="button" className="portal-mini-button" data-testid="portal-project-row-work" aria-label={`${p.name} 작업 · 워크룸에서 열기`} onClick={()=>onRemoteWork({name:p.name,deviceId})}>작업</button>}
                 <button type="button" className="portal-mini-button" data-testid="portal-project-row-more" aria-expanded={expanded}
                   aria-label={`${p.name} ${expanded ? '접기' : '더 보기 · 배포·GitHub·기억·수정·제거'}`}
                   onClick={() => { setExpandedRowId(expanded ? null : p.id); if (expanded) setPendingDeleteId(null); }}>{expanded ? '접기' : '더 보기'}</button>
@@ -1119,16 +1137,17 @@ function PortFormModal({ mode, draft, setDraft, submitting, onSubmit, onClose }:
   const inpCls = 'w-full px-3 py-2 bg-zinc-950 border border-zinc-700 rounded-md text-zinc-200 placeholder:text-[var(--text-dim)] focus:outline-none focus:border-blue-500';
   return (
     <div
-      className="fixed inset-0 z-50 bg-[var(--dialog-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[1300] bg-[var(--dialog-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
+        role="dialog" aria-modal="true" aria-labelledby="portal-project-form-title" data-testid="portal-project-form"
         className="bg-zinc-900 border border-zinc-700 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md max-h-[calc(var(--ui-viewport-height,100dvh)*0.88)] overflow-y-auto shadow-[var(--dialog-shadow)]"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800 sticky top-0 bg-zinc-900">
-          <span className="text-sm font-semibold text-[var(--text-primary)]">{mode === 'add' ? '프로젝트 목록에 등록' : '프로젝트 정보 수정'}</span>
-          <button onClick={onClose} className="p-1 text-zinc-500 hover:text-zinc-300 transition-colors">
+          <span id="portal-project-form-title" className="text-sm font-semibold text-[var(--text-primary)]">{mode === 'add' ? '프로젝트 목록에 등록' : '프로젝트 정보 수정'}</span>
+          <button onClick={onClose} aria-label="닫기" className="p-1 text-zinc-500 hover:text-zinc-300 transition-colors">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -1229,8 +1248,17 @@ function DeviceManagerModal({ devices, creds, onClose, onUpdate, showToast }: {
   const [pairingBusy, setPairingBusy] = useState(false);
   const [remoteActiveCount, setRemoteActiveCount] = useState(0);
 
+  // Cards that share a name (spacing and case ignored) are flagged, never merged: a name is not an identity.
+  const nameTwins = portalDeviceNameTwins(devices);
+  // A name another card already has: say so and let the person decide. Nothing is refused, and no other card is renamed.
+  const nameClashAccepted = (name: string, exceptId?: string) => {
+    const clash = deviceNameClash(name, devices.filter(device => device.id !== exceptId).map(device => device.name));
+    return !clash || window.confirm(`${clash.message}\n\n그래도 「${name.trim()}」(으)로 정할까요? 다른 기기의 이름은 바뀌지 않습니다.`);
+  };
+
   async function saveEdit(id: string) {
     if (!editName.trim()) return;
+    if (editName.trim() !== (devices.find(device => device.id === id)?.name ?? '').trim() && !nameClashAccepted(editName, id)) return;
     setSaving(true);
     try {
       const sb = getDefaultSupabaseClient(creds.url, creds.key);
@@ -1252,6 +1280,7 @@ function DeviceManagerModal({ devices, creds, onClose, onUpdate, showToast }: {
 
   async function copyDesktopPairing() {
     if (!desktopDeviceName.trim()) return;
+    if (!nameClashAccepted(desktopDeviceName)) return;
     setPairingBusy(true);
     try {
       const invite = createDesktopDeviceInvite({
@@ -1280,7 +1309,7 @@ function DeviceManagerModal({ devices, creds, onClose, onUpdate, showToast }: {
           </div>
           <button onClick={onClose} className="text-zinc-500 hover:text-zinc-300 transition-colors"><X className="w-4 h-4" /></button>
         </div>
-        <div className="border-b border-zinc-800 px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">Mac·Windows · {devices.length}대</div>
+        <div className="border-b border-zinc-800 px-4 py-2 text-[10px] font-semibold tracking-wide text-zinc-500">Mac·Windows · {devices.length}대</div>
         <div className="max-h-80 overflow-y-auto divide-y divide-zinc-800">
           {devices.length === 0 ? (
             <div className="px-4 py-6 text-xs text-zinc-500 text-center">등록된 기기가 없습니다</div>
@@ -1309,6 +1338,7 @@ function DeviceManagerModal({ devices, creds, onClose, onUpdate, showToast }: {
                     </p>
                     {d.projectNames.length > 0 && <p className="mt-0.5 truncate text-[10px] text-zinc-500" title={d.projectNames.join(', ')}>{d.projectNames.slice(0, 4).join(' · ')}{d.projectNames.length > 4 ? ` 외 ${d.projectNames.length - 4}개` : ''}</p>}
                     {d.sourceIds.length > 1 && <p className="mt-0.5 text-[10px] text-sky-400">같은 기기의 이전 ID {d.sourceIds.length - 1}개 연결됨</p>}
+                    {nameTwins.has(d.id) && <p className="mt-0.5 text-[10px] text-amber-300" data-testid="portal-device-name-twin" title={`같은 이름: ${nameTwins.get(d.id)!.join(', ')}. 서로 다른 기기로 등록돼 있어 합치지 않습니다.`}>{portalDeviceTwinLine(d.id, nameTwins.get(d.id)!)}</p>}
                   </div>
                   <button onClick={() => { setEditingId(d.id); setEditName(d.name ?? ''); }}
                     className="shrink-0 px-2.5 py-2 sm:px-2 sm:py-1 text-[11px] text-zinc-400 border border-zinc-700 rounded hover:bg-zinc-800 transition-colors flex items-center gap-1">
@@ -1362,8 +1392,32 @@ function DeviceManagerModal({ devices, creds, onClose, onUpdate, showToast }: {
 
 // ─── App ──────────────────────────────────────────────────────────────────────
 
-export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonMemory }: { tab: Tab; visible?: boolean; onRemoteWork?: (project?: {name: string; deviceId: string}) => void;
-  /** The phone portal: a memory row's 「공통기억」 opens the connected Mac's common memory on that memory. */onOpenCommonMemory?: (memoryId?: string) => void }) {
+/**
+ * The device picker's list scrolls (max-h-72), and iOS shows no scrollbar: the only cloud row sat clipped under the list's
+ * bottom edge with nothing saying there was more (TestFlight 3921 HT-08). While more is below, a fade and a chevron say so.
+ * Each picker instance measures itself — several are mounted (header, toolbar, sidebar) and only one is laid out.
+ */
+function DevicePickerScrollList({ children }: { children: React.ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const measure = useCallback(() => {
+    const el = list.current;
+    if (el) setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 4);
+  }, []);
+  useLayoutEffect(measure);
+  return <div className="relative">
+    <div ref={list} onScroll={measure} className="max-h-72 overflow-y-auto" data-testid="portal-device-picker-list">{children}</div>
+    {more && <div aria-hidden="true" data-testid="portal-device-picker-more" className="pointer-events-none absolute inset-x-0 bottom-0 flex h-10 items-end justify-center bg-gradient-to-t from-zinc-900 to-transparent pb-1">
+      <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+    </div>}
+  </div>;
+}
+
+export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonMemory, deviceChosen = false }: { tab: Tab; visible?: boolean; onRemoteWork?: (project?: {name: string; deviceId: string}) => void;
+  /** The phone portal: a memory row's 「공통기억」 opens the connected Mac's common memory on that memory. */onOpenCommonMemory?: (memoryId?: string) => void;
+  /** The phone portal already has a Mac chosen: the device list does not open by itself (it covered 「설정」, 2026-12-12). */deviceChosen?: boolean }) {
+  // Read when the device list answers (asynchronously), not when the load started.
+  const deviceChosenRef = useRef(deviceChosen); deviceChosenRef.current = deviceChosen;
   useLayoutEffect(() => { setActiveTab(tab); }, [tab]);
   // Never trust a localStorage marker for authorization. The login gate opens
   // only after the current Supabase session passes portmgr_is_member().
@@ -1376,14 +1430,22 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
   const [activeTab, setActiveTab] = useState<Tab>(
     () => tab
   );
+  const catalogSettingsLabel = activeTab === 'bookmarks' ? null : catalogSettingsEntryLabel(activeTab, isDeployedWeb());
   const [viewMode, setViewMode] = useState<ViewMode>(
     () => (localStorage.getItem(VIEW_MODE_KEY) as ViewMode) ?? 'auto'
   );
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1024);
   const [devices, setDevices] = useState<DeviceRow[]>([]);
+  // Until the first device list answers, the remembered device has no row yet (HT-05): the picker shows its stored name.
+  const [devicesLoaded, setDevicesLoaded] = useState(false);
+  const [rememberedDevice] = useState(() => {
+    try { return { id: localStorage.getItem(SELECTED_DEVICE_KEY) ?? '', name: localStorage.getItem(SELECTED_DEVICE_NAME_KEY) ?? '' }; }
+    catch { return { id: '', name: '' }; }
+  });
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>(
     readInitialSelectedDeviceId
   );
+  const rememberedDeviceName = rememberedDeviceNameFor({ selectedDeviceId, storedId: rememberedDevice.id, storedName: rememberedDevice.name });
   const [deviceSelectionMode, setDeviceSelectionMode] = useState<PortalDeviceSelectionMode>(
     () => normalizePortalDeviceSelectionMode(localStorage.getItem(DEVICE_SELECTION_MODE_KEY))
   );
@@ -1391,6 +1453,7 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
     () => localStorage.getItem(DEFAULT_DEVICE_KEY) ?? ''
   );
   const [showDevicePicker, setShowDevicePicker] = useState(false);
+  const devicePickerId = useId();
   const [showDeviceManager, setShowDeviceManager] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showPortsHistory, setShowPortsHistory] = useState(false);
@@ -1527,21 +1590,37 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
         lastViewedDeviceId: localStorage.getItem(SELECTED_DEVICE_KEY) ?? '',
         fixedDeviceId: localStorage.getItem(DEFAULT_DEVICE_KEY) ?? '',
         devices: list,
+        deviceChosenElsewhere: deviceChosenRef.current,
       });
       setSelectedDeviceId(resolution.selectedDeviceId);
       if (resolution.selectedDeviceId) {
         const resolved = list.find(device => device.id === resolution.selectedDeviceId);
-        if (resolved) localStorage.setItem(SELECTED_DEVICE_NAME_KEY, resolved.name);
+        // The name key pairs with the last-viewed id; a fixed default device's name stored there would name the wrong device later.
+        if (resolved && resolved.id === localStorage.getItem(SELECTED_DEVICE_KEY)) localStorage.setItem(SELECTED_DEVICE_NAME_KEY, resolved.name);
       }
       if (resolution.shouldOpenPicker) setShowDevicePicker(true);
       // 저장된 기기가 있으면 activeTab의 초기값이 이미 ports다. 여기서 비동기 조회 완료 후
       // 다시 ports로 강제하면 그 사이 사용자가 누른 장기기억/북마크 탭을 덮어쓴다.
     } catch (e) {
       showToast('기기 목록 조회 실패: ' + String(e), 'error');
+    } finally {
+      setDevicesLoaded(true);
     }
   }
 
   useEffect(() => { if (pwOk) loadDevices(); }, [pwOk, creds?.url]);
+
+  // Any tap outside the picker closes it (HT-08). The .portal-shell click-away does not reach a tap on the phone page's own
+  // header, which is drawn outside this catalog; a document listener does.
+  useEffect(() => {
+    if (!showDevicePicker) return;
+    const closeOnOutside = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.portal-device-picker')) return;
+      setShowDevicePicker(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutside, true);
+    return () => document.removeEventListener('pointerdown', closeOnOutside, true);
+  }, [showDevicePicker]);
 
   // Auto-open settings when no Supabase credentials (fresh/incognito browser)
   useEffect(() => {
@@ -1624,6 +1703,9 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
   if (!pwOk) return <GoogleAuthGate onVerified={() => setPwOk(true)} />;
 
   const selectedDevice = devices.find(d => d.id === selectedDeviceId);
+  const pickerNameTwins = portalDeviceNameTwins(devices);
+  // A desktop snapshot past a day says so (QA 2026-11-10, M3). Remote (AWS) devices are dated by their own view.
+  const selectedStaleNote = selectedDevice && selectedDevice.kind !== 'remote' ? deviceSnapshotStaleNote(selectedDevice.last_push_at) : null;
 
   const viewModeIcon = viewMode === 'full'
     ? <Monitor className="w-3.5 h-3.5" />
@@ -1631,24 +1713,34 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
     ? <Smartphone className="w-3.5 h-3.5" />
     : <RefreshCw className="w-3.5 h-3.5" />;
 
-  const devicePickerEl = (
-    <div className="relative portal-device-picker" onClick={e => e.stopPropagation()}>
+  const restoreDevicePickerFocus = (picker: Element | null) =>
+    picker?.querySelector<HTMLButtonElement>(':scope > button')?.focus({ preventScroll: true });
+  const renderDevicePicker = (panelId: string) => (
+    <div className="relative portal-device-picker" onClick={e => e.stopPropagation()} onKeyDown={event => {
+      if (event.key !== 'Escape' || !showDevicePicker) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setShowDevicePicker(false);
+      restoreDevicePickerFocus(event.currentTarget);
+    }}>
       <button
+        type="button"
+        aria-expanded={showDevicePicker}
+        aria-controls={showDevicePicker ? panelId : undefined}
         onClick={() => setShowDevicePicker(s => !s)}
         className="flex min-h-11 items-center gap-1.5 px-2.5 py-1.5 text-xs bg-zinc-800/60 hover:bg-zinc-700/60 text-zinc-300 border border-zinc-700/50 rounded-lg transition-all max-w-[180px]"
       >
         <Server className="w-3 h-3 shrink-0 text-zinc-500" />
         <span className="truncate text-zinc-500 shrink-0 hidden sm:inline">프로젝트 기기:</span>
-        <span className="truncate">{selectedDevice?.name ?? '기기 선택'}</span>
+        <span className="truncate">{portalDevicePickerLabel({ selectedName: selectedDevice?.name, devicesLoaded: devicesLoaded || !creds, selectedDeviceId, rememberedName: rememberedDeviceName })}</span>
         <ChevronDown className="w-3 h-3 shrink-0 text-zinc-600" />
       </button>
       {showDevicePicker && (
-        <div className="portal-device-picker__popover absolute top-full mt-1 left-0 z-50 w-72 max-w-[calc(100vw-32px)] bg-zinc-900 border border-zinc-700 rounded-xl shadow-xl overflow-hidden">
+        <div id={panelId} className="portal-device-picker__popover absolute top-full mt-1 left-0 z-50 w-72 max-w-[calc(100vw-32px)] bg-zinc-900 border border-zinc-700 rounded-xl shadow-xl overflow-hidden">
           <div className="px-3 py-2 text-[10px] text-zinc-500 border-b border-zinc-800 flex items-center justify-between">
             <span>어떤 기기의 프로젝트를 볼까요?</span>
             <div className="flex items-center gap-2">
-              <button onClick={() => { setShowDevicePicker(false); setShowDeviceManager(true); }}
-                className="flex min-h-11 min-w-11 items-center justify-center text-zinc-600 hover:text-zinc-300 text-[10px] transition-colors">기기 관리</button>
+              {/* 「기기 관리」 is this list's last row (「+ 기기 관리 · Mac/Windows/AWS」); a second link up here repeated it (uxp-pb). */}
               <button aria-label="기기 목록 새로고침" onClick={loadDevices} className="flex min-h-11 min-w-11 items-center justify-center text-zinc-600 hover:text-zinc-400 transition-colors">
                 <RefreshCw className="w-3 h-3" />
               </button>
@@ -1675,29 +1767,37 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
                 : deviceSelectionMode === 'none' ? '다음 방문에는 기기를 고르지 않은 상태로 엽니다.' : '마지막으로 직접 조회한 기기를 다음 방문에도 엽니다.'}
             </p>
           </div>
-          <div className="max-h-72 overflow-y-auto">
-            {devices.length === 0 ? (
+          <DevicePickerScrollList>
+            {!devicesLoaded && devices.length === 0 ? (
+              <div className="px-3 py-3 text-xs text-zinc-500" role="status">{DEVICE_LIST_LOADING}</div>
+            ) : devices.length === 0 ? (
               <div className="px-3 py-3 text-xs text-zinc-500">기기가 없습니다.<br />앱에서 올리기(Push) 또는 클라우드 등록을 먼저 진행하세요.</div>
             ) : (['desktop', 'remote'] as const).map(kind => {
               const group = devices.filter(device => device.kind === kind);
               if (group.length === 0) return null;
               return <div key={kind}>
-                <div className="border-b border-zinc-800/70 bg-zinc-950/50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+                <div className="border-b border-zinc-800/70 bg-zinc-950/50 px-3 py-1.5 text-[10px] font-semibold tracking-wide text-zinc-500">
                   {kind === 'desktop' ? `Mac·Windows · ${group.length}대` : `클라우드·서버 · ${group.length}대`}
                 </div>
                 {group.map(device => (
                   <div key={device.id} className={`flex items-stretch border-b border-zinc-800/50 last:border-0 ${device.id === selectedDeviceId ? 'bg-blue-500/5' : ''}`}>
-                    <button onClick={() => selectDevice(device.id, device.name)}
+                    <button type="button" aria-pressed={device.id === selectedDeviceId} onClick={event => {
+                      const picker = event.currentTarget.closest('.portal-device-picker');
+                      selectDevice(device.id, device.name);
+                      restoreDevicePickerFocus(picker);
+                    }}
                       className={`min-h-11 min-w-0 flex-1 px-3 py-2.5 text-left text-xs transition-colors hover:bg-zinc-800 ${device.id === selectedDeviceId ? 'text-blue-300' : 'text-zinc-300'}`}>
                       <div className="flex items-center gap-1.5 font-medium">
                         {device.kind === 'remote' ? <Cloud className="h-3 w-3 shrink-0 text-emerald-400" /> : <Server className="h-3 w-3 shrink-0 text-zinc-500" />}
                         <span className="truncate">{device.name}</span>
                         {device.environmentLabel && <span className="shrink-0 font-normal text-zinc-500">· {device.environmentLabel}</span>}
                       </div>
-                      <div className="mt-0.5 text-[10px] text-zinc-500">프로젝트 {device.projectCount}개 · {formatDeviceLastPushAt(device.last_push_at)}</div>
+                      <div className="mt-0.5 text-[10px] text-zinc-500">프로젝트 {device.projectCount}개 · {formatDeviceLastPushAt(device.last_push_at)}{device.kind !== 'remote' && isDeviceLongStale(device.last_push_at) && <span className="text-amber-300" data-testid="portal-device-long-stale"> · 오래된 현황</span>}</div>
+                      {pickerNameTwins.has(device.id) && <div className="mt-0.5 text-[10px] text-amber-300" data-testid="portal-device-picker-name-twin">{portalDeviceTwinLine(device.id, pickerNameTwins.get(device.id)!)}</div>}
                     </button>
                     <button
                       aria-label={`${device.name} 기본 기기로 지정`}
+                      aria-pressed={defaultDeviceId === device.id && deviceSelectionMode === 'fixed'}
                       title={defaultDeviceId === device.id ? '현재 기본 기기' : '기본 기기로 지정'}
                       onClick={() => makeDefaultDevice(device)}
                       className={`flex min-h-11 min-w-11 items-center justify-center transition-colors ${defaultDeviceId === device.id && deviceSelectionMode === 'fixed' ? 'text-amber-300' : 'text-zinc-600 hover:text-amber-300'}`}
@@ -1708,7 +1808,7 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
                 ))}
               </div>;
             })}
-          </div>
+          </DevicePickerScrollList>
           <button onClick={() => { setShowDevicePicker(false); setShowDeviceManager(true); }}
             className="flex min-h-11 w-full items-center px-3 py-2 text-left text-[11px] text-blue-400 hover:bg-zinc-800 border-t border-zinc-800 transition-colors">
             + 기기 관리 · Mac/Windows/AWS
@@ -1742,9 +1842,7 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
         <div className="portal-app-header__inner">
           <h1 className="sr-only">AgentsToZ 프로젝트 관리 포털</h1>
           <div className="portal-app-brand">
-            <div className="portal-brand-mark portal-brand-mark--compact">
-              <BookMarked className="h-4 w-4" />
-            </div>
+            <img className="portal-brand-mark portal-brand-mark--compact" src={brandMarkUrl} alt="" aria-hidden="true" />
             <div className="portal-app-brand__copy">
               <strong>AgentsToZ</strong>
               <span>Private workspace</span>
@@ -1755,7 +1853,7 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
 
           <div className="flex items-center gap-1.5 shrink-0">
             {/* Device picker — compact header, desktop only */}
-            {!isFullLayout && <div className="hidden sm:block">{devicePickerEl}</div>}
+            {!isFullLayout && <div className="hidden sm:block">{renderDevicePicker(`${devicePickerId}-header`)}</div>}
 
             {/* Bookmark actions — desktop: inline buttons / mobile: ... dropdown */}
             {activeTab === 'bookmarks' && <>
@@ -1846,7 +1944,7 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
         {!isFullLayout && (
           <div className="portal-app-header__secondary lg:hidden">
             <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">{tabsEl}</div>
-            <div className="sm:hidden flex items-center">{devicePickerEl}</div>
+            <div className="sm:hidden flex items-center">{renderDevicePicker(`${devicePickerId}-narrow-header`)}</div>
           </div>
         )}
       </header>
@@ -1856,12 +1954,14 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
         onClose={() => setShowRemoteQrScanner(false)}
       />
 
-      <div className="portal-catalog-toolbar">
-        {activeTab==='ports'&&<div><span>조회 기기</span>{devicePickerEl}</div>}
-        <button type="button" onClick={() => setOpenSettings(true)}>{activeTab==='bookmarks'?'북마크 설정':'계정 자료 설정'}</button>
+      {/* The settings entry is named for what its dialog holds here, and is absent where nothing relates to it (기록 on the
+          deployed portal: the dialog is the shared bookmarks only) — src/remoteControlScreenText.ts. */}
+      {activeTab!=='bookmarks'&&(activeTab==='ports'||catalogSettingsLabel)&&<div className="portal-catalog-toolbar">
+        {activeTab==='ports'&&<div><span>조회 기기</span>{renderDevicePicker(`${devicePickerId}-toolbar`)}</div>}
+        {catalogSettingsLabel&&<button type="button" data-testid="portal-catalog-settings" onClick={() => setOpenSettings(true)}>{catalogSettingsLabel}</button>}
         {activeTab==='ports'&&<button type="button" onClick={()=>setShowDeviceManager(true)}>기기 관리</button>}
-      </div>
-      {activeTab==='ports'&&<section className="workspace-inventory-note"><p>{selectedDevice ? `${selectedDevice.name} · ${formatDeviceLastPushAt(selectedDevice.last_push_at)}` : '조회할 기기를 선택하세요.'}</p><p>동기화된 프로젝트 현황입니다. 원격 연결 없이 조회할 수 있으며, 이후 Mac·PC에서 변경한 내용은 아직 반영되지 않았을 수 있습니다.</p>{onRemoteWork&&<button type="button" onClick={()=>onRemoteWork()}>원격 작업으로 이동</button>}</section>}
+      </div>}
+      {activeTab==='ports'&&<section className="workspace-inventory-note"><p>{portalInventoryDeviceLine({ selected: selectedDevice, devicesLoaded: devicesLoaded || !creds, selectedDeviceId, rememberedName: rememberedDeviceName, lastPushText: selectedDevice ? formatDeviceLastPushAt(selectedDevice.last_push_at) : '' })}</p>{selectedStaleNote&&<p className="workspace-inventory-stale" role="status" data-testid="workspace-inventory-stale">{selectedStaleNote}</p>}<p>동기화된 프로젝트 현황입니다. 원격 연결 없이 조회할 수 있으며, 이후 Mac·PC에서 변경한 내용은 아직 반영되지 않았을 수 있습니다.</p>{onRemoteWork&&<button type="button" onClick={()=>onRemoteWork()}>워크룸으로 이동</button>}</section>}
       {/* ── Body ── */}
       <div className="portal-workspace">
         {isFullLayout && (
@@ -1870,7 +1970,7 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
             <aside className="portal-app-sidebar">
               <div>
                 <p className="text-[10px] text-zinc-600 uppercase tracking-wide mb-2">기기</p>
-                {devicePickerEl}
+                {renderDevicePicker(`${devicePickerId}-sidebar`)}
               </div>
               <div>
                 <p className="text-[10px] text-zinc-600 uppercase tracking-wide mb-1">메뉴</p>
@@ -1896,7 +1996,7 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
           </>
         )}
         <main className={`portal-main ${isFullLayout ? 'portal-main--full' : ''}`}>
-          <PortalManager showToast={showToast} openSettings={openSettings}
+          <PortalManager showToast={showToast} openSettings={openSettings} onOpenBookmarkSettings={() => setOpenSettings(true)}
             requiresUserSession={true}
             supabaseClientFactory={getAuthenticatedSupabaseClient}
             describeSupabaseFailure={describeAuthenticatedPortalSupabaseError}
@@ -1923,7 +2023,7 @@ export function PortalCatalog({ tab, visible = true, onRemoteWork, onOpenCommonM
             ) : (
               <div className="flex flex-col items-center justify-center py-20 gap-3 text-center">
                 <p className="text-sm text-zinc-500">
-                  {!creds ? '설정에서 Supabase URL/Key를 입력하세요' : isFullLayout ? '좌측에서 기기를 선택하세요' : '헤더에서 기기를 선택하세요'}
+                  {!creds ? '설정에서 Supabase URL/Key를 입력하세요' : !devicesLoaded ? DEVICE_LIST_LOADING : isFullLayout ? '좌측에서 기기를 선택하세요' : '위에서 기기를 고르세요'}
                 </p>
                 {creds && <button onClick={event => { event.stopPropagation(); setShowDevicePicker(true); }} className="min-h-11 rounded-lg border border-blue-500/30 px-3 py-2 text-xs text-blue-300 hover:bg-blue-500/10">기기 선택</button>}
               </div>

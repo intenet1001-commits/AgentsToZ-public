@@ -20,10 +20,32 @@ const purposeCap=(p:CommunityMobileRelayPurpose)=>({'mobile-agent':'agent.commun
 const epoch=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 const key=(p:string,id:string)=>p+'\0'+id;
 function fail(code:string):never{throw new Error(code);}
+/** A loggable reason: an upper-case code from our own throws, otherwise only the error's class name (never a message that could carry data). */
+export function mobileHostErrorDetail(error:unknown):string{const m=(error as Error)?.message;return typeof m==='string'&&/^[A-Z][A-Z0-9_]{2,95}$/.test(m)?m:((error as Error)?.name||typeof error).slice(0,40);}
 function canonical(value:unknown,maximum=MOBILE_CONTROL_MAX_RESULT):string {
   const sort=(v:unknown):unknown=>Array.isArray(v)?v.map(sort):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,sort((v as Record<string,unknown>)[k])])):v;
   const text=JSON.stringify(sort(value));if(typeof text!=='string'||utf8.encode(text).length>maximum)fail('MOBILE_RESULT_UNAVAILABLE');return text;
 }
+/**
+ * Whether a refresh failure leaves an already-connected relay link up (2026-12-06, F1 hardening). Every phone operation still
+ * re-runs the full Native and issuer check (hello, fresh(), signHandshake), and the relay lease renewal asks for a new ticket
+ * through the same authorization, so a kept link carries no authority by itself. Only failures that say nothing about this
+ * Mac's identity keep it: an issuer that did not answer (an unsigned or missing reply is `unknown`, never a refusal), and the
+ * shared Main link being busy or answering late. Everything else — a changed context, local off, an ended lineage, a refused
+ * or narrowed authorization, an unknown error — ends it as before. So does NATIVE_REFRESH_MISMATCH: the superseded-refresh
+ * race is accepted where it happens (communityMobileNativeIdentity.authorization), so that code now means Control answered
+ * with no boolean `installed` or another lease's revision or expiry, which cannot happen.
+ */
+export function mobileHostKeepsLink(error:unknown):boolean{
+  const e=error as {message?:unknown;code?:unknown;outcome?:unknown;notDispatched?:unknown;name?:unknown}|null|undefined;
+  if(!e||typeof e!=='object')return false;
+  if(e.name==='NativeCommunityMobileIdentityError')return false;
+  if(e.name==='CommunityAccessClientError')return e.outcome==='unknown';
+  // ComputerUseLinkError (src/computerUseMainLink.ts) carries `code` and `notDispatched`; its link stays open for these.
+  return typeof e.notDispatched==='boolean'&&(e.code==='busy'||e.code==='queue-timeout'||e.code==='outcome-unknown');
+}
+/** The relay client's own end reason (`RENEWAL_FAILED`, `LEASE_EXPIRED`, …) for the log; anything else is a fixed word. */
+export const relayEndReason=(reason:unknown)=>typeof reason==='string'&&/^[A-Z][A-Z0-9_]{1,47}$/.test(reason)?reason:'UNSPECIFIED';
 const code=(error:unknown)=>['MOBILE_STORE_FULL','MOBILE_OPERATION_EXPIRED','MOBILE_OPERATION_ID_CONFLICT','MOBILE_OPERATION_RESULT_CONFLICT'].includes((error as Error)?.message)?(error as Error).message:'MOBILE_REQUEST_REFUSED';
 
 /** Mobile-only receiver. A ready cryptographic channel is still subject to current Native and consumer scope checks. */
@@ -32,7 +54,9 @@ export class CommunityMobileControlHost {
   private readonly links=new Map<CommunityMobileRelayPurpose,Link>();private readonly channels=new Map<string,Channel>();
   private readonly pending=new Set<Channel>();private readonly queues=new Map<string,{count:number;tail:Promise<void>}>();
   private readonly running=new Map<string,{ledger:CommunityMobileControlLedger;owner:string;id:string}>();
-  private readonly errors=new Map<CommunityMobileRelayPurpose,string>();private closed=false;private refreshing?:Promise<void>;private interval?:ReturnType<typeof setInterval>;
+  private readonly errors=new Map<CommunityMobileRelayPurpose,string>();private readonly details=new Map<CommunityMobileRelayPurpose,string>();
+  /** Purposes whose connected link outlived a passing refresh failure; their log line is cleared by the next good refresh. */
+  private readonly kept=new Set<CommunityMobileRelayPurpose>();private closed=false;private refreshing?:Promise<void>;private interval?:ReturnType<typeof setInterval>;
   private ledger?:Promise<CommunityMobileControlLedger>;private ledgerScope?:string;
   constructor(private readonly identity:CommunityMobileHostIdentity,private readonly consumers:CommunityMobileConsumers,private readonly sockets:CommunityRelaySocketFactory,
     private readonly ledgerFactory:(receiver:CommunityDeviceAuthorization,purpose:CommunityMobileRelayPurpose)=>Promise<CommunityMobileControlLedger>,options:CommunityMobileHostOptions={}){
@@ -48,12 +72,12 @@ export class CommunityMobileControlHost {
     if(this.closed)return Promise.resolve();if(this.refreshing)return this.refreshing;
     const task=(async()=>{
       let context:Awaited<ReturnType<CommunityMobileHostIdentity['context']>>;
-      try{context=await this.identity.context();}catch{for(const p of COMMUNITY_MOBILE_RELAY_PURPOSES)this.endLink(p,'MOBILE_NATIVE_UNAVAILABLE');return;}
+      try{context=await this.identity.context();}catch(error){for(const p of COMMUNITY_MOBILE_RELAY_PURPOSES)this.failRefresh(p,error);return;}
       for(const p of COMMUNITY_MOBILE_RELAY_PURPOSES){
         if(this.closed)return;if(!context.capabilities.includes(purposeCap(p))){this.endLink(p,'MOBILE_PURPOSE_UNAVAILABLE');continue;}
-        try{const own=await this.identity.authorization(p);if(this.closed)return;if(!CommunityDeviceAuthorization.isVerified(own)||!own.permits(p,this.now())||own.body.deviceKind!=='desktop'||own.body.deviceId!==context.deviceId||own.body.communityId!==context.communityId)fail('MOBILE_NATIVE_UNAVAILABLE');
-          this.errors.delete(p);if(!this.links.has(p))await this.connect(p,own);
-        }catch{this.endLink(p,'MOBILE_NATIVE_UNAVAILABLE');}
+        let connecting=false;try{const own=await this.identity.authorization(p);if(this.closed)return;if(!CommunityDeviceAuthorization.isVerified(own))fail('AUTH_UNVERIFIED');if(!own.permits(p,this.now()))fail('AUTH_NOT_PERMITTED');if(own.body.deviceKind!=='desktop')fail('AUTH_NOT_DESKTOP');if(own.body.deviceId!==context.deviceId)fail('AUTH_DEVICE_MISMATCH');if(own.body.communityId!==context.communityId)fail('AUTH_COMMUNITY_MISMATCH');
+          this.errors.delete(p);if(this.kept.delete(p))this.details.delete(p);if(!this.links.has(p)){connecting=true;await this.connect(p,own);}
+        }catch(error){if(!connecting||this.links.has(p))this.failRefresh(p,error);}
       }
     })();this.refreshing=task;void task.finally(()=>{if(this.refreshing===task)this.refreshing=undefined;}).catch(()=>{});return task;
   }
@@ -62,12 +86,22 @@ export class CommunityMobileControlHost {
     const client=new CommunityRelayClient(own.authority.origin,{communityId:own.body.communityId,enrollmentId:own.body.enrollmentId,deviceId:own.body.deviceId,purpose,role:'host',sessionId:null},
       {publicKey:own.body.controlKey!,signRelayProof:({challenge})=>this.identity.signRelayProof(purpose,link.ticket!,challenge)},
       async connection=>{link.connection=connection;const ticket=await this.identity.ticket(purpose,connection);link.ticket=ticket;return ticket;},this.sockets,
-      record=>this.enqueue(link,record),()=>{if(this.links.get(purpose)===link)this.endLink(purpose,'MOBILE_RELAY_ENDED');},this.now,
+      record=>this.enqueue(link,record),reason=>{if(this.links.get(purpose)===link)this.endLink(purpose,'MOBILE_RELAY_ENDED',relayEndReason(reason));},this.now,
       peer=>{for(const c of this.channels.values())if(c.purpose===purpose&&c.from===peer.from&&c.connection===peer.fromConnection)this.drop(c);});
     link={purpose,client,connection:'',ended:false,ready:false,own};this.links.set(purpose,link);
-    try{await client.connect();link.ready=true;if(this.closed||this.links.get(purpose)!==link){client.close();return;}}catch(error){if(this.links.get(purpose)===link)this.endLink(purpose,'MOBILE_RELAY_UNAVAILABLE');throw error;}
+    try{await client.connect();link.ready=true;if(this.details.has(purpose)){this.details.delete(purpose);console.warn(`[CommunityMobile] ${new Date(this.now()).toISOString()} ${purpose} ready`);}if(this.closed||this.links.get(purpose)!==link){client.close();return;}}catch(error){if(this.links.get(purpose)===link)this.endLink(purpose,'MOBILE_RELAY_UNAVAILABLE',mobileHostErrorDetail(error));throw error;}
   }
-  private endLink(purpose:CommunityMobileRelayPurpose,reason:string){
+  /** A refresh that failed: a connected link survives only a failure that says nothing about this Mac (mobileHostKeepsLink). */
+  private failRefresh(purpose:CommunityMobileRelayPurpose,error:unknown){
+    const link=this.links.get(purpose),detail=mobileHostErrorDetail(error);
+    if(!link||!link.ready||link.ended||this.identity.ended===true||!mobileHostKeepsLink(error)){this.endLink(purpose,'MOBILE_NATIVE_UNAVAILABLE',detail);return;}
+    // Logged once per distinct reason, like an end; the next successful refresh clears it so a later one is logged again.
+    const label=`MOBILE_NATIVE_UNAVAILABLE:${detail} link kept`;this.kept.add(purpose);
+    if(this.details.get(purpose)!==label){this.details.set(purpose,label);console.warn(`[CommunityMobile] ${new Date(this.now()).toISOString()} ${purpose} ${label}`);}
+  }
+  private endLink(purpose:CommunityMobileRelayPurpose,reason:string,detail=''){
+    this.kept.delete(purpose);
+    const label=detail?`${reason}:${detail}`:reason;if(this.details.get(purpose)!==label){this.details.set(purpose,label);console.warn(`[CommunityMobile] ${new Date(this.now()).toISOString()} ${purpose} ${label}`);}
     this.errors.set(purpose,reason);const link=this.links.get(purpose);if(link){this.links.delete(purpose);link.ended=true;link.client.close();}
     for(const c of [...this.channels.values()])if(c.purpose===purpose)this.drop(c);
   }
@@ -194,7 +228,14 @@ export class CommunityMobileControlHost {
       active:()=>this.alive(c)&&c.phase==='active'&&this.now()<=deadline,
       beforeEffect:async()=>{if(!guard.active())fail('MOBILE_EFFECT_DEADLINE');const current=await this.fresh(c);const check=await this.consumers.prepare(current,c.purpose,r.mode,r.command);if(!guard.active()||check.scope!==prepared.scope)fail('MOBILE_SCOPE_CHANGED');}};
     if(r.mode==='query'){
-      try{await guard.beforeEffect();raw=canonical(await prepared.run(guard));}catch{raw=canonical({outcome:'unknown',code:'MOBILE_QUERY_UNAVAILABLE'});}await this.response(c,r.requestId,raw);return;
+      try{
+        // Continuation reads an in-memory address. Admission and the encrypted response both recheck the live session.
+        if(c.purpose==='mobile-browser'&&r.command.op==='continuation'){
+          if(!guard.active())fail('MOBILE_QUERY_DEADLINE');
+        }else await guard.beforeEffect();
+        raw=canonical(await prepared.run(guard));
+      }catch{raw=canonical({outcome:'unknown',code:'MOBILE_QUERY_UNAVAILABLE'});}
+      await this.response(c,r.requestId,raw);return;
     }
     const ledger=await this.store(principal.receiver,c.purpose),owner=principal.mobile.receiptOwnerHash;let receipt:MobileControlReceipt;
     try{const reserved=ledger.reserve({owner,operationId:r.operationId,createdAt:r.createdAt,purpose:c.purpose,commandDigest:mobileControlHash(canonical(r.command,24_000)),scope:prepared.scope,executionBoot:this.boot});receipt=reserved.receipt;

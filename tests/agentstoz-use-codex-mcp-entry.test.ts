@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import {
   agentsToZUseCodexMcpAddArgv,
+  agentsToZUseCodexMcpControllerPin,
   classifyAgentsToZUseCodexMcpEntry,
 } from '../src/agentstozUseCodexMcpEntry';
 import { createControlProfileConnections } from '../src/controlProfileConnections';
@@ -96,11 +97,83 @@ describe('앱 번들 경로로 적힌 옛 항목은 충돌이 아니라 올릴 �
     expect(classifyAgentsToZUseCodexMcpEntry(entry(LAUNCHER), {executable: LAUNCHER, bundledExecutable: BUNDLED})).toBe('ready');
   });
 
+  test('Windows per-user 설치 경로(백슬래시)는 outdated, 남의 경로는 conflict (2026-12-06)', () => {
+    const perMachine = 'C:\\Program Files\\AgentsToZ_byCS\\resources\\agentstoz-use-mcp.exe';
+    const expected = {executable: perMachine, bundledExecutable: perMachine};
+    expect(classifyAgentsToZUseCodexMcpEntry(entry('C:\\Users\\u\\AppData\\Local\\AgentsToZ_byCS\\resources\\agentstoz-use-mcp.exe'), expected)).toBe('outdated');
+    expect(classifyAgentsToZUseCodexMcpEntry(entry('c:/program files/agentstoz_bycs/resources/agentstoz-use-mcp.exe'), expected)).toBe('outdated');
+    expect(classifyAgentsToZUseCodexMcpEntry(entry('C:\\tools\\agentstoz-use-mcp.exe'), expected)).toBe('conflict');
+    expect(classifyAgentsToZUseCodexMcpEntry(entry(perMachine), expected)).toBe('ready');
+  });
+
   test('두 설치기가 같은 명령을 기대한다 — 런처가 있으면 런처, 없으면 번들', () => {
     expect(agentsToZUseMcpConfiguredCommand('/Users/x', BUNDLED, path => path === LAUNCHER, 'darwin')).toBe(LAUNCHER);
     expect(agentsToZUseMcpConfiguredCommand('/Users/x', BUNDLED, () => false, 'darwin')).toBe(BUNDLED);
     // Windows 는 셸 런처를 쓰지 않는다.
     expect(agentsToZUseMcpConfiguredCommand('/Users/x', BUNDLED, () => true, 'win32')).toBe(BUNDLED);
     expect(agentsToZUseMcpConfiguredCommand('/Users/x', null, () => true, 'darwin')).toBeNull();
+  });
+});
+
+describe('옛 명령으로 적힌 항목은 우리가 적은 모양일 때만 올린다 — 인자·다른 env는 충돌, 컨트롤러 고정은 옮긴다 (2026-12-06)', () => {
+  const PER_USER = 'C:\\Users\\u\\AppData\\Local\\AgentsToZ_byCS\\resources\\agentstoz-use-mcp.exe';
+  const PER_MACHINE = 'C:\\Program Files\\AgentsToZ_byCS\\resources\\agentstoz-use-mcp.exe';
+  const expected = {executable: PER_MACHINE, bundledExecutable: PER_MACHINE};
+  const old = (transport: Record<string, unknown> = {}) => ({enabled: true, transport: {type: 'stdio', command: PER_USER, args: [], env: null, cwd: null, ...transport}});
+
+  test('인자나 고정 말고 다른 env가 있으면 올리지 않는다 — `codex mcp add`가 그것을 지우므로', () => {
+    expect(classifyAgentsToZUseCodexMcpEntry(old(), expected)).toBe('outdated');
+    expect(classifyAgentsToZUseCodexMcpEntry(old({args: ['--x']}), expected)).toBe('conflict');
+    expect(classifyAgentsToZUseCodexMcpEntry(old({env: {OTHER: '1'}}), expected)).toBe('conflict');
+    expect(classifyAgentsToZUseCodexMcpEntry(old({env: {AGENTSTOZ_CONTROLLER_PORT_ID: 7}}), expected)).toBe('conflict');
+    // 프로필 쪽에서는 고정이 있어도 올린다(고정은 옮겨진다). Buzz 쪽에서는 같은 컨트롤러일 때만.
+    const pinned = old({env: {AGENTSTOZ_CONTROLLER_PORT_ID: 'ctrl-1'}});
+    expect(classifyAgentsToZUseCodexMcpEntry(pinned, expected)).toBe('outdated');
+    expect(classifyAgentsToZUseCodexMcpEntry(pinned, {...expected, controllerPortId: 'ctrl-1'})).toBe('outdated');
+    expect(classifyAgentsToZUseCodexMcpEntry(pinned, {...expected, controllerPortId: 'other'})).toBe('conflict');
+    expect(agentsToZUseCodexMcpControllerPin(pinned)).toBe('ctrl-1');
+    expect(agentsToZUseCodexMcpControllerPin(old())).toBeNull();
+  });
+
+  const host = (entry: unknown) => {
+    let config: unknown = entry;
+    const calls: string[][] = [];
+    const connections = createControlProfileConnections({
+      home: '/nonexistent-home', appDataDir: '/nonexistent-app', executable: PER_MACHINE, bundledExecutable: PER_MACHINE,
+      agents: {codex: 'C:\\codex.exe'},
+      // The global AI instruction files are a separate, consented install; not part of this check.
+      invocationAllowed: () => false,
+      run: async argv => {
+        calls.push(argv);
+        if (argv[2] === 'get') return {stdout: JSON.stringify(config), exitCode: config ? 0 : 1};
+        config = codexGet(argv);
+        return {stdout: '', exitCode: 0};
+      },
+    });
+    return {connections, calls, config: () => config};
+  };
+
+  test('올릴 때 Buzz가 박은 컨트롤러 고정을 지우지 않는다', async () => {
+    const {connections, calls, config} = host(old({env: {AGENTSTOZ_CONTROLLER_PORT_ID: 'ctrl-1'}}));
+    const [codex] = await connections.list();
+    expect(codex).toMatchObject({agent: 'codex', state: 'configured', upgradable: true});
+    const result = await connections.install('codex');
+    expect(result.changed).toBe(true);
+    expect(calls.find(argv => argv[2] === 'add')).toEqual(['C:\\codex.exe', 'mcp', 'add', '--env', 'AGENTSTOZ_CONTROLLER_PORT_ID=ctrl-1', 'agentstoz_use', '--', PER_MACHINE]);
+    expect(classifyAgentsToZUseCodexMcpEntry(config(), {...expected, controllerPortId: 'ctrl-1', profileAvailable: false})).toBe('ready');
+  });
+
+  test('고정이 없던 항목은 고정 없이 올린다', async () => {
+    const {connections, calls} = host(old());
+    await connections.install('codex');
+    expect(calls.find(argv => argv[2] === 'add')).toEqual(['C:\\codex.exe', 'mcp', 'add', 'agentstoz_use', '--', PER_MACHINE]);
+  });
+
+  test('인자가 붙은 옛 항목은 건드리지 않는다', async () => {
+    const {connections, calls} = host(old({args: ['--x']}));
+    const [codex] = await connections.list();
+    expect(codex).toMatchObject({agent: 'codex', state: 'needs-attention'});
+    await expect(connections.install('codex')).rejects.toMatchObject({code: 'CONTROL_CONNECTION_CONFLICT'});
+    expect(calls.some(argv => argv[2] === 'add')).toBe(false);
   });
 });

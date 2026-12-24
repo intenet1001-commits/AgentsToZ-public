@@ -366,7 +366,7 @@ describe("encrypted local What-I-said authority", () => {
     expect(readWhatISaidStatus(location).enabled).toBe(false);
     verifyWhatISaidStoreKey({ ...location, key: KEY });
     const migrated = new Database(path, { readonly: true });
-    expect((migrated.query(`PRAGMA user_version`).get() as any).user_version).toBe(7);
+    expect((migrated.query(`PRAGMA user_version`).get() as any).user_version).toBe(8);
     // v5는 수집 기기를 행에 남긴다. 기존 행은 소급해 채우지 않는다 — 그 프롬프트가
     // 어느 기기에서 왔는지는 지나간 사실이고, 지금 기기를 박으면 추측이 기록이 된다.
     {
@@ -377,11 +377,94 @@ describe("encrypted local What-I-said authority", () => {
       expect(columns).toContain('prompt_origin');
     }
     const row = migrated.query(`SELECT schema_version, key_version, key_verifier, feed_registration_id FROM what_i_said_settings`).get() as any;
-    expect(row.schema_version).toBe(7);
+    expect(row.schema_version).toBe(8);
     expect(row.key_version).toBe(1);
     expect(row.key_verifier).toMatch(/^[0-9a-f]{64}$/);
     expect(row.feed_registration_id).toBeNull();
     migrated.close();
+  });
+
+  /**
+   * 2026-11-06: Antigravity (agy) joined as a third prompt source. A v7 store names only Claude and Codex in its
+   * CHECK constraints, so v8 rebuilds those two tables. Rows must survive byte for byte (they are encrypted with
+   * the event as AAD), and the seq high-water mark must not drop — the cloud copy's upload cursor is the highest
+   * local seq it holds, so a reused seq after a hard delete would hide the next prompt from it.
+   */
+  test("rebuilds a v7 store for Antigravity without losing rows, indexes or the seq high-water mark", () => {
+    const location = fixture("memory-v7-to-v8");
+    configureWhatISaidCapture({ ...location, enabled: true, retention: 90, analysisAllowed: false, now: "2026-08-30T10:00:00.000Z" });
+    prompt(location, { agent: "claude", sourceEventIdentity: "1", text: "첫 번째" });
+    prompt(location, { agent: "codex", sourceEventIdentity: "2", text: "두 번째", promptOrigin: "agentstoz", deviceId: "mac-1" });
+    prompt(location, { agent: "codex", sourceEventIdentity: "3", text: "세 번째" });
+    const sourceId = deriveWhatISaidTranscriptSourceId({ ...location, key: KEY, agent: "claude", sourceIdentity: "/tmp/a.jsonl" });
+    commitWhatISaidTranscriptCursor({
+      ...location, key: KEY, agent: "claude", sourceIdentity: "/tmp/a.jsonl", expected: null,
+      next: { generation: 0, fileIdentity: "1:2:3", byteOffset: 10, lineNumber: 2, anchor: Buffer.from("0123456789"), discardUntilNewline: false },
+      now: "2026-08-30T10:03:00.000Z",
+    });
+    const path = whatISaidDatabasePath(location);
+    // Turn the v8 store back into the shape a v7 store has on disk: the two-agent CHECKs, a hard-deleted last row.
+    {
+      const db = new Database(path);
+      const tableSql = (name: string) => (db.query(`SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?`).get(name) as { sql: string }).sql;
+      const narrow = (sql: string, from: string, to: string) => sql
+        .replace(`CREATE TABLE ${from}`, `CREATE TABLE ${to}`)
+        .replace("CHECK(source_agent IN ('claude', 'codex', 'antigravity'))", "CHECK(source_agent IN ('claude', 'codex'))");
+      const events = narrow(tableSql("what_i_said_events"), "what_i_said_events", "v7_events");
+      const cursors = narrow(tableSql("what_i_said_transcript_cursors"), "what_i_said_transcript_cursors", "v7_cursors");
+      expect(events).toContain("CHECK(source_agent IN ('claude', 'codex'))");
+      db.exec(`
+        ${events};
+        INSERT INTO v7_events SELECT * FROM what_i_said_events;
+        DROP TABLE what_i_said_events;
+        ALTER TABLE v7_events RENAME TO what_i_said_events;
+        CREATE INDEX what_i_said_events_active_seq ON what_i_said_events(seq) WHERE deleted_at IS NULL;
+        CREATE INDEX what_i_said_events_retention ON what_i_said_events(retention_until) WHERE purged_at IS NULL;
+        CREATE UNIQUE INDEX what_i_said_events_replay_hash ON what_i_said_events(replay_hash) WHERE replay_hash IS NOT NULL;
+        ${cursors};
+        INSERT INTO v7_cursors SELECT * FROM what_i_said_transcript_cursors;
+        DROP TABLE what_i_said_transcript_cursors;
+        ALTER TABLE v7_cursors RENAME TO what_i_said_transcript_cursors;
+        DELETE FROM what_i_said_events WHERE seq = 3;
+        UPDATE sqlite_sequence SET seq = 7 WHERE name = 'what_i_said_events';
+        UPDATE what_i_said_settings SET schema_version = 7;
+        PRAGMA user_version = 7;
+      `);
+      expect(() => db.query(`INSERT INTO what_i_said_transcript_cursors(source_id, source_agent, generation, file_identity, byte_offset, line_number, anchor_length, updated_at) VALUES (?, 'antigravity', 0, 'x', 0, 0, 0, 'now')`).run(`wisc_${"0".repeat(64)}`)).toThrow();
+      db.close();
+    }
+    // Read-only probes answer a v7 store before it is migrated.
+    expect(probeWhatISaidMaxSeqReadOnly(location).maxSeq).toBe("2");
+
+    // A fixed clock: the rows were written 2026-08-30 with 90-day retention, so a real clock past 11-28 lists none.
+    const listed = listWhatISaidEntries({ ...location, key: KEY, afterSeq: "0", limit: 10, now: "2026-08-30T10:05:00.000Z" });
+    expect(listed.items.map(item => [item.seq, item.agent, item.text, item.promptOrigin, item.deviceId])).toEqual([
+      ["1", "claude", "첫 번째", "unknown", null],
+      ["2", "codex", "두 번째", "agentstoz", "mac-1"],
+    ]);
+    const migrated = new Database(path, { readonly: true });
+    expect((migrated.query(`PRAGMA user_version`).get() as any).user_version).toBe(8);
+    expect((migrated.query(`SELECT schema_version FROM what_i_said_settings`).get() as any).schema_version).toBe(8);
+    expect((migrated.query(`SELECT seq FROM sqlite_sequence WHERE name = 'what_i_said_events'`).get() as any).seq).toBe(7);
+    const indexes = (migrated.query(`SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'what_i_said_events' AND sql IS NOT NULL ORDER BY name`).all() as Array<{ name: string }>).map(row => row.name);
+    expect(indexes).toEqual(["what_i_said_events_active_seq", "what_i_said_events_replay_hash", "what_i_said_events_retention"]);
+    expect((migrated.query(`SELECT name FROM sqlite_schema WHERE name LIKE '%_v8'`).all() as unknown[]).length).toBe(0);
+    expect((migrated.query(`PRAGMA integrity_check`).get() as any).integrity_check).toBe("ok");
+    migrated.close();
+    const cursor = readWhatISaidTranscriptCursor({ ...location, key: KEY, agent: "claude", sourceIdentity: "/tmp/a.jsonl" });
+    expect(cursor && { offset: cursor.byteOffset, line: cursor.lineNumber, sourceId }).toEqual({ offset: 10, line: 2, sourceId });
+
+    // The next prompt continues above the old high-water mark, and Antigravity is now a valid source.
+    const agy = prompt(location, { agent: "antigravity", sourceIdentity: "/tmp/history.jsonl", sourceEventIdentity: "9", text: "안티그래비티" });
+    expect(agy.stored).toBe(true);
+    const after = listWhatISaidEntries({ ...location, key: KEY, afterSeq: "2", limit: 10, now: "2026-08-30T10:05:00.000Z" });
+    expect(after.items.map(item => [item.seq, item.agent, item.text])).toEqual([["8", "antigravity", "안티그래비티"]]);
+    commitWhatISaidTranscriptCursor({
+      ...location, key: KEY, agent: "antigravity", sourceIdentity: "/tmp/history.jsonl", expected: null,
+      next: { generation: 0, fileIdentity: "4:5:6", byteOffset: 0, lineNumber: 0, anchor: Buffer.alloc(0), discardUntilNewline: false },
+      now: "2026-08-30T10:04:00.000Z",
+    });
+    expect(readWhatISaidTranscriptCursor({ ...location, key: KEY, agent: "antigravity", sourceIdentity: "/tmp/history.jsonl" })?.fileIdentity).toBe("4:5:6");
   });
 
   test("revokes legacy v2 feed verifiers instead of carrying a forgeable key into v3", () => {
@@ -421,7 +504,7 @@ describe("encrypted local What-I-said authority", () => {
     verifyWhatISaidStoreKey({ ...location, key: KEY });
     const migrated = new Database(path, { readonly: true });
     const row = migrated.query(`SELECT * FROM what_i_said_settings WHERE singleton = 1`).get() as any;
-    expect((migrated.query(`PRAGMA user_version`).get() as any).user_version).toBe(7);
+    expect((migrated.query(`PRAGMA user_version`).get() as any).user_version).toBe(8);
     // v5는 수집 기기를 행에 남긴다. 기존 행은 소급해 채우지 않는다 — 그 프롬프트가
     // 어느 기기에서 왔는지는 지나간 사실이고, 지금 기기를 박으면 추측이 기록이 된다.
     {
@@ -1054,6 +1137,24 @@ describe("encrypted local What-I-said authority", () => {
     expect(replay).toMatchObject({ stored: true, duplicate: true, id: first.id });
     expect(listWhatISaidEntries({ ...location, key: KEY, now: "2026-08-30T10:05:00Z" }).items)
       .toEqual([]);
+  });
+
+  // 2026-11-06: schema 8 left v7 off these two version lists. A v7 store (not opened since the update) was then
+  // counted unavailable by the retention sweep, and its enabled feed made revocation fail as ambiguous.
+  test("the retention sweep and pathless revocation still read a v7 store", () => {
+    const location = fixture("memory-v7-sweeps");
+    configureWhatISaidCapture({ ...location, enabled: true, retention: 30, analysisAllowed: false, now: "2026-08-30T10:00:00.000Z" });
+    prompt(location, { agent: "claude", sourceEventIdentity: "1", text: "보관 기한이 지난 것" });
+    enableWhatISaidFeed({ ...location, key: KEY, registrationId: "v7-project", now: "2026-08-30T10:01:00.000Z" });
+    {
+      const db = new Database(whatISaidDatabasePath(location));
+      db.exec(`UPDATE what_i_said_settings SET schema_version = 7; PRAGMA user_version = 7;`);
+      db.close();
+    }
+    expect(purgeExpiredWhatISaidDatabases({ appDataDir: location.appDataDir, now: "2027-01-01T00:00:00Z" }))
+      .toEqual({ databases: 1, purged: 1, unavailable: 0 });
+    expect(revokeWhatISaidFeedByRegistrationId({ appDataDir: location.appDataDir, registrationId: "v7-project" }))
+      .toEqual({ revoked: 1 });
   });
 
   test("fails closed when pathless revocation sees a hash-named unsafe database entry", () => {

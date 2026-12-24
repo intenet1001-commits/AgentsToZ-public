@@ -1,0 +1,352 @@
+{
+  "gray-1440": {
+    "rowHeights": [
+      89,
+      90,
+      90,
+      90,
+      90,
+      90
+    ],
+    "listHeight": 229,
+    "rowsFullyVisible": 2,
+    "sidebarFontSizes": [
+      0,
+      9,
+      9.5,
+      10,
+      10.5,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14
+    ],
+    "detailFontSizes": [
+      9,
+      10,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14,
+      15,
+      18,
+      22
+    ],
+    "sidebarBlocks": [
+      {
+        "block": "div",
+        "h": 35
+      },
+      {
+        "block": "flex flex-wrap gap-1 px-3 py-2 sm:py-1.5",
+        "h": 80
+      },
+      {
+        "block": "workspace-sidebar-search",
+        "h": 50
+      },
+      {
+        "block": "stale-projects-review-bar",
+        "h": 32
+      },
+      {
+        "block": "workspace-sidebar-tags",
+        "h": 43
+      },
+      {
+        "block": "sidebar-project-list",
+        "h": 229
+      },
+      {
+        "block": "workspace-sidebar-roots",
+        "h": 43
+      }
+    ],
+    "sidebarHostHeight": 518,
+    "detailTop": 131,
+    "scrollWidth": 1440,
+    "viewport": 1440
+  },
+  "gray-390": {
+    "rowHeights": [
+      103,
+      104,
+      104,
+      104,
+      104,
+      104
+    ],
+    "listHeight": 228,
+    "rowsFullyVisible": 1,
+    "sidebarFontSizes": [
+      0,
+      9,
+      9.5,
+      10,
+      10.5,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14
+    ],
+    "detailFontSizes": [],
+    "sidebarBlocks": [
+      {
+        "block": "div",
+        "h": 114
+      },
+      {
+        "block": "flex flex-wrap gap-1 px-3 py-2 sm:py-1.5",
+        "h": 135
+      },
+      {
+        "block": "workspace-sidebar-search",
+        "h": 50
+      },
+      {
+        "block": "stale-projects-review-bar",
+        "h": 65
+      },
+      {
+        "block": "workspace-sidebar-tags",
+        "h": 56
+      },
+      {
+        "block": "sidebar-project-list",
+        "h": 228
+      },
+      {
+        "block": "workspace-sidebar-roots",
+        "h": 43
+      }
+    ],
+    "sidebarHostHeight": 635,
+    "detailTop": -1,
+    "scrollWidth": 390,
+    "viewport": 390
+  },
+  "gray-390-detail": {
+    "rowHeights": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "listHeight": 0,
+    "rowsFullyVisible": -1,
+    "sidebarFontSizes": [
+      0,
+      9,
+      9.5,
+      10,
+      10.5,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14
+    ],
+    "detailFontSizes": [
+      9,
+      10,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14,
+      15,
+      18,
+      22
+    ],
+    "sidebarBlocks": [],
+    "sidebarHostHeight": 225,
+    "detailTop": 550,
+    "scrollWidth": 390,
+    "viewport": 390
+  },
+  "dark-1440": {
+    "rowHeights": [
+      89,
+      90,
+      90,
+      90,
+      90,
+      90
+    ],
+    "listHeight": 229,
+    "rowsFullyVisible": 2,
+    "sidebarFontSizes": [
+      0,
+      9,
+      9.5,
+      10,
+      10.5,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14
+    ],
+    "detailFontSizes": [
+      9,
+      10,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14,
+      15,
+      18,
+      22
+    ],
+    "sidebarBlocks": [
+      {
+        "block": "div",
+        "h": 35
+      },
+      {
+        "block": "flex flex-wrap gap-1 px-3 py-2 sm:py-1.5",
+        "h": 80
+      },
+      {
+        "block": "workspace-sidebar-search",
+        "h": 50
+      },
+      {
+        "block": "stale-projects-review-bar",
+        "h": 32
+      },
+      {
+        "block": "workspace-sidebar-tags",
+        "h": 43
+      },
+      {
+        "block": "sidebar-project-list",
+        "h": 229
+      },
+      {
+        "block": "workspace-sidebar-roots",
+        "h": 43
+      }
+    ],
+    "sidebarHostHeight": 518,
+    "detailTop": 131,
+    "scrollWidth": 1440,
+    "viewport": 1440
+  },
+  "dark-390": {
+    "rowHeights": [
+      103,
+      104,
+      104,
+      104,
+      104,
+      104
+    ],
+    "listHeight": 228,
+    "rowsFullyVisible": 1,
+    "sidebarFontSizes": [
+      0,
+      9,
+      9.5,
+      10,
+      10.5,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14
+    ],
+    "detailFontSizes": [],
+    "sidebarBlocks": [
+      {
+        "block": "div",
+        "h": 114
+      },
+      {
+        "block": "flex flex-wrap gap-1 px-3 py-2 sm:py-1.5",
+        "h": 135
+      },
+      {
+        "block": "workspace-sidebar-search",
+        "h": 50
+      },
+      {
+        "block": "stale-projects-review-bar",
+        "h": 65
+      },
+      {
+        "block": "workspace-sidebar-tags",
+        "h": 56
+      },
+      {
+        "block": "sidebar-project-list",
+        "h": 228
+      },
+      {
+        "block": "workspace-sidebar-roots",
+        "h": 43
+      }
+    ],
+    "sidebarHostHeight": 635,
+    "detailTop": -1,
+    "scrollWidth": 390,
+    "viewport": 390
+  },
+  "dark-390-detail": {
+    "rowHeights": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "listHeight": 0,
+    "rowsFullyVisible": -1,
+    "sidebarFontSizes": [
+      0,
+      9,
+      9.5,
+      10,
+      10.5,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14
+    ],
+    "detailFontSizes": [
+      9,
+      10,
+      11,
+      11.5,
+      12,
+      12.5,
+      13,
+      14,
+      15,
+      18,
+      22
+    ],
+    "sidebarBlocks": [],
+    "sidebarHostHeight": 225,
+    "detailTop": 550,
+    "scrollWidth": 390,
+    "viewport": 390
+  }
+}

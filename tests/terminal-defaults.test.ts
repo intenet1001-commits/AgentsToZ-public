@@ -83,10 +83,11 @@ describe('tmux toggle reach', () => {
 describe('terminal choices per platform', () => {
   test('Windows offers PowerShell/Orca/WSL only — the Workroom PTY is unsupported there', () => {
     expect(terminalAppChoices(true)).toEqual(['powershell', 'orca', 'wsl']);
-    expect(terminalAppChoices(false)).toEqual(['internal', 'cmux', 'orca', 'iterm', 'terminal']);
+    expect(terminalAppChoices(false)).toEqual(['internal', 'cmux', 'orca', 'herdr', 'iterm', 'terminal']);
   });
   test('a saved choice the platform cannot run falls back quietly to its default', () => {
-    for (const app of ['internal', 'cmux', 'iterm', 'terminal'] as const) {
+    // Herdr's Windows build is a beta; a choice saved on a Mac falls back there too.
+    for (const app of ['internal', 'cmux', 'herdr', 'iterm', 'terminal'] as const) {
       expect(terminalAppForPlatform(app, true)).toBe('powershell');
     }
     expect(terminalAppForPlatform('wsl', true)).toBe('wsl');

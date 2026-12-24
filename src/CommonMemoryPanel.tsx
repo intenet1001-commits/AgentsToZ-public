@@ -1,4 +1,4 @@
-import {commonMemoryUpdateAdvice,commonMemoryTracking,rememberCommonMemoryNavigation,recallCommonMemoryNavigation,peekCommonMemoryNavigation,type CommonMemoryWorkroomBridge,type CommonMemoryActiveProject,type CommonMemoryUpdate} from './commonMemoryFollowup';
+import {commonMemoryUpdateAdvice,commonMemoryTracking,rememberCommonMemoryNavigation,recallCommonMemoryNavigation,peekCommonMemoryNavigation,type CommonMemoryWorkroomBridge,type CommonMemoryActiveProject,type CommonMemoryRecommendation,type CommonMemoryUpdate} from './commonMemoryFollowup';
 import MetaCommonMemoryPanel from './MetaCommonMemoryPanel';
 import {type MetaMemoryRequester} from './metaCommonMemoryClient';
 import {readCommonMemoryIntents,retainCommonMemoryIntent,forgetCommonMemoryIntent,commonMemoryIntentPayload,type CommonMemoryIntent} from './commonMemoryIntent';
@@ -19,12 +19,13 @@ type PanelSnapshot={scopeId:string;groups:any[];groupsNext:number|null;legacyPen
 const phoneSnapshots=new Map<string,PanelSnapshot>();
 /** Source-change advice (`updates`) only concerns groups that track source memories; a list without any needs no call. */
 const tracksSources=(groups:any[])=>groups.some(r=>!r.state.archived&&((r.state.sourceMemoryIds?.length??0)>0||(r.state.knowledgeSourceHeads?.length??0)>0));
-export function CommonMemoryPanel({memories:provided=[],client=defaultApi,initiallyOpen=false,onProjectsChanged,workroom,workroomUnavailable,activeProjects=[],phoneCacheKey,focusGroupId,focusMemoryId,onFocusHandled,onCloudList,onOpenOps,onOpenCloudSettings}:{
+export function CommonMemoryPanel({memories:provided=[],client=defaultApi,initiallyOpen=false,onProjectsChanged,workroom,workroomUnavailable,activeProjects=[],phoneCacheKey,focusGroupId,focusMemoryId,recommendation,onFocusHandled,onCloudList,onOpenOps,onOpenCloudSettings}:{
   memories?:SourceChoice[];client?:CommonMemoryClient;initiallyOpen?:boolean;onProjectsChanged?:()=>void;workroom?:CommonMemoryWorkroomBridge;activeProjects?:CommonMemoryActiveProject[];
   /** Why AI work cannot start here (a phone whose connection has no OPS project); replaces the default no-OPS line. */workroomUnavailable?:string;
   /** Set by the phone: requests run one after another over the relay, and the last list is cached per Mac. */phoneCacheKey?:string;
   /** Opens this group when the panel opens (instead of the remembered selection). */focusGroupId?:string;
   /** Opens the first live group linking this long-term memory, or knowledge creation with it preset when none does. */focusMemoryId?:string;
+  /** Recommendations carried from the notification, scoped to the cloud that produced them. */recommendation?:CommonMemoryRecommendation;
   /** Called once a focus prop has been acted on, so a parent that remounts this panel can drop it instead of focusing again. */onFocusHandled?:()=>void;
   /** After each list read: whether the cloud list really answered, and (a phone) how many of the Mac's local groups the cloud does not hold yet (null from an older Mac). */onCloudList?:(state:{ok:boolean;localPending:number|null})=>void;
   /** Mac only: opens 아젠투지 settings, where an OPS workroom is set up. */onOpenOps?:()=>void;
@@ -66,7 +67,14 @@ export function CommonMemoryPanel({memories:provided=[],client=defaultApi,initia
     onCloudList?.({ok:true,localPending:typeof result.localPending==='number'?result.localPending:null});
     let scopeId:string|undefined=result.scopeId??followups?.scopeId,catalog:any=null;if(!scopeId){catalog=await api.catalog();scopeId=catalog.scopeId as string;}
     if(seq!==loadSeq.current)return;
-    const snapshot:PanelSnapshot={scopeId,groups:result.groups,groupsNext:result.nextOffset??null,legacyPending:result.legacyPending??[],updates:followups?.scopeId===scopeId?followups.updates:[],hostCapabilities:Array.isArray(result.hostCapabilities)?result.hostCapabilities:[]};
+    const fresh=followups?.scopeId===scopeId?followups:null;
+    const byGroup=new Map<string,CommonMemoryUpdate>();
+    // The panel reloads only page one. Keep banner results from later pages until their group is read.
+    if(recommendation?.scopeId===scopeId&&(!fresh||fresh.nextOffset!=null)){
+      for(const update of recommendation.updates)byGroup.set(update.groupId,update);
+    }
+    for(const update of fresh?.updates??[])byGroup.set(update.groupId,update);
+    const snapshot:PanelSnapshot={scopeId,groups:result.groups,groupsNext:result.nextOffset??null,legacyPending:result.legacyPending??[],updates:[...byGroup.values()],hostCapabilities:Array.isArray(result.hostCapabilities)?result.hostCapabilities:[]};
     applySnapshot(snapshot);if(phoneCacheKey)phoneSnapshots.set(phoneCacheKey,snapshot);if(catalog){setMemories(catalog.sources);setAfter(catalog.nextAfter);setCatalogScope(scopeId);}return snapshot;};
   const refreshIntents=()=>setIntents(readCommonMemoryIntents().filter(i=>i.scopeId===scopeRef.current&&['manage','report'].includes(i.kind)));
   /** After one group changes, its fresh read replaces (or adds) that list row; the rest of the list is not re-read. */
@@ -75,12 +83,36 @@ export function CommonMemoryPanel({memories:provided=[],client=defaultApi,initia
   // A new version of the open group makes the embedded knowledge panel re-read; block actions until it reports back.
   const showGroup=(r:any,groupId:string)=>{if(selected?.state.id===groupId&&selected.version!==r.version)setKnowledgeBlocked(true);setCreating(false);setCreatingKnowledge(false);setManagingList(false);setSelected((prior:any)=>{const same=prior?.state.id===groupId&&prior.version===r.version&&prior.scopeId===r.scopeId;return {...r,projectStatus:same?prior.projectStatus:null,projectStatusWarning:same?prior.projectStatusWarning:''};});edit(r.state);rememberCommonMemoryNavigation(r.scopeId,groupId);patchGroup(r);};
   const inspect=async(groupId:string)=>showGroup(await api.inspect(groupId,0),groupId);
+  const updateAdvice=(r:any)=>commonMemoryUpdateAdvice({groupId:r.state.id,name:r.state.name,version:r.version,...commonMemoryTracking(r.state),heads:r.currentTrackedSourceHeads??r.sourceHeads??[],publishedAt:r.state.publication?.publishedAt,archived:r.state.archived});
+  const reviewUpdate=async(groupId:string,expectedScope:string)=>{
+    const group=await api.inspect(groupId,0);
+    if(group.scopeId!==expectedScope||scopeRef.current!==expectedScope)throw Error('클라우드 연결이 바뀌었습니다. 공통기억 목록을 새로고침하세요.');
+    const advice=updateAdvice(group);
+    setUpdates(current=>current.map(update=>update.groupId===groupId?advice:update));
+    if(advice.suggested)showGroup(group,groupId);
+    else setNotice(group.state.archived?'보관된 공통기억을 추천에서 제외했습니다.':advice.reason);
+  };
   const needCatalog=open&&!!scope&&catalogScope!==scope&&(creating&&!creatingKnowledge||sourcesOpen||!!topicDiscovery);
   useEffect(()=>{if(!needCatalog||catalogLoading.current===scope)return;const wanted=scope;catalogLoading.current=wanted;
     void api.catalog().then((c:any)=>{if(scopeRef.current!==wanted||c.scopeId&&c.scopeId!==wanted)return;setMemories(c.sources);setAfter(c.nextAfter);setCatalogScope(wanted);}).catch(e=>setError(e instanceof Error?e.message:'원본 장기기억 목록을 확인하지 못했습니다.')).finally(()=>{if(catalogLoading.current===wanted)catalogLoading.current=undefined;});},[needCatalog,scope,api]);
   // A remembered selection is read together with the list; it is shown only if both answered for the same scope.
   // A focused group is read in parallel with the list too; a focused long-term memory needs the list's capabilities first.
   const openPanel=async()=>{
+    if(recommendation){
+      const snapshot=await load();
+      setOpen(true);
+      if(snapshot?.scopeId!==recommendation.scopeId){
+        setNotice('클라우드 연결이 바뀌어 이전 추천을 열 수 없습니다. 현재 공통기억 목록에서 확인하세요.');
+      }else if(recommendation.updates.length===1){
+        const groupId=recommendation.updates[0]!.groupId;
+        const current=snapshot.updates.find(update=>update.groupId===groupId);
+        if(!current?.suggested)setNotice(current?.reason??'현재 확인한 범위에 이 공통기억의 추천 업데이트가 없습니다.');
+        else await reviewUpdate(groupId,snapshot.scopeId);
+      }else if(!snapshot.updates.some(update=>update.suggested)){
+        setNotice('현재 확인한 범위에 추천 업데이트가 없습니다.');
+      }
+      return;
+    }
     const saved=focusGroupId||focusMemoryId?null:peekCommonMemoryNavigation(),wanted=focusGroupId??saved?.groupId;
     const [snapshot,picked]=await Promise.all([load(),wanted?api.inspect(wanted,0).catch(()=>null):Promise.resolve(null)]);
     if(focusGroupId){focusedKey.current=focusKey;if(picked&&picked.scopeId===scopeRef.current)showGroup(picked,focusGroupId);else setError('선택한 공통기억을 찾지 못했습니다. 목록에서 다시 선택하세요.');onFocusHandled?.();}
@@ -130,7 +162,7 @@ export function CommonMemoryPanel({memories:provided=[],client=defaultApi,initia
   };
   const sourceNames=selected?commonMemoryTracking(selected.state).sourceMemoryIds.map((id:string)=>knownSources.find(m=>m.memoryId===id)?.name??`기억 ${id.slice(0,8)}`):[];
   const useNames=selected?(selected.state.portableKnowledge?.current.members??[]).filter((m:any)=>m.mode==='include').map((m:any)=>m.name):[];
-  const advice=selected?commonMemoryUpdateAdvice({groupId:selected.state.id,name:selected.state.name,version:selected.version,...commonMemoryTracking(selected.state),heads:selected.currentTrackedSourceHeads??selected.sourceHeads??[],publishedAt:selected.state.publication?.publishedAt,archived:selected.state.archived}):null;
+  const advice=selected?updateAdvice(selected):null;
   // The goal/source-review/publication model ('이전 방식') shows only for a group that carries it, and opens by default
   // only when the group has nothing else (no knowledge entries, candidates or linked memories) and either holds reviewed
   // items or a publication, or was just created here through that model. Sources alone (a topic made from the
@@ -177,8 +209,10 @@ export function CommonMemoryPanel({memories:provided=[],client=defaultApi,initia
     {intents.filter(i=>i.requestId!==(pending?.input.requestId??pending?.input.application?.id)).map(i=><div key={i.requestId} role="status"><p>이전 공통기억 저장 결과를 확인해야 합니다.</p><button className={button} disabled={busy} onClick={()=>void run(async()=>{const r=i.kind==='report'?await api.applicationStatus(i.groupId,i.requestId,i.scopeId):await api.operationStatus(i.groupId,i.requestId,i.requestHash,i.scopeId);if(r.found){forgetCommonMemoryIntent(i.requestId);refreshIntents();await inspect(i.groupId);setNotice('이전 요청의 저장을 확인했습니다.');}else{const p=commonMemoryIntentPayload(i.requestId);if(p)setPending(p);setNotice('완료 영수증이 아직 없습니다. 원래 요청의 결과를 다시 확인하세요. 새 요청을 자동 실행하지 않습니다.');}})}>이전 저장 영수증 확인</button></div>)}
     {pending&&<div role="status" className="grid gap-2"><p>{busy?'공통기억 요청을 처리하고 있습니다. 결과를 기다려주세요.':'저장 결과가 미확정입니다. 같은 요청으로 확인하면 중복 저장을 막을 수 있습니다.'}</p><button className={button} disabled={busy} onClick={()=>void run(()=>sendMutation(pending))}>같은 요청으로 결과 확인</button></div>}
     {open&&<div className="mt-4 grid gap-4">
+      {!creating&&!selected&&updates.some(u=>u.suggested)&&<div className="grid gap-2" data-testid="common-memory-update-suggestions"><h4 className="m-0 text-sm font-semibold">지금 정리하면 좋은 공통기억</h4>{updates.filter(u=>u.suggested).map(u=><button key={u.groupId} className={`${button} text-left`} disabled={blocked} onClick={()=>void run(()=>reviewUpdate(u.groupId,scope!))}><b className="block">{u.name}</b><span className="block text-xs">{u.reason}</span></button>)}</div>}
       {/* Without an AI target the AI actions below are disabled, so what can be done now comes first. */}
       {!creating&&!selected&&!target&&listActions}
+      {!creating&&selected&&!selected.state.archived&&<p className="m-0 text-xs text-[var(--ink-3)]">자동 갱신을 지원하는 클라우드에서는 같은 변경이 원본 두 곳 이상에서 확인되면 확정 항목에 반영됩니다.</p>}
       {!creating&&<div className="flex flex-wrap gap-2"><button className={`${button} bg-[var(--accent-soft)]`} disabled={blocked||!target||!scope||selected?.state.archived} onClick={()=>void run(async()=>continueInWorkroom(selected?'update':'recommend'))}>{selected?'AI로 정리·업데이트':'AI로 공통기억 추천받기'}</button>{selected&&<button className={button} disabled={blocked} onClick={()=>void run(async()=>{await inspect(selected.state.id);setNotice('현재 기억과 새 검토 후보를 확인했습니다.');})}>진행 내용 확인</button>}</div>}
       {!creating&&<p className="m-0 text-xs text-[var(--ink-3)]" data-testid="common-memory-workroom-help">{workroomHelp}</p>}
       {!creating&&!target&&onOpenOps&&<div><button type="button" className={button} onClick={onOpenOps}>아젠투지 설정 열기</button></div>}
@@ -200,7 +234,6 @@ export function CommonMemoryPanel({memories:provided=[],client=defaultApi,initia
         {unread?<div role="status" data-testid="common-memory-unread-warning" className="grid gap-2 rounded-lg border border-[var(--warn)] bg-[var(--warn-soft)] p-3"><p className="m-0 text-sm">아직 어떤 장기기억에도 연결되지 않아 프로젝트 AI가 이 내용을 읽지 않습니다.</p><button type="button" className={button} disabled={blocked} onClick={openLinkPicker}>연결할 장기기억 선택</button></div>
           :(selected.state.knowledgeSummary?.entryCount??0)>0&&<p className="m-0 text-xs text-[var(--ink-3)]">공통 항목을 연결된 장기기억에서 함께 읽습니다.</p>}
       </article>}
-      {!creating&&!selected&&updates.some(u=>u.suggested)&&<div className="grid gap-2" data-testid="common-memory-update-suggestions"><h4 className="m-0 text-sm font-semibold">지금 정리하면 좋은 공통기억</h4>{updates.filter(u=>u.suggested).map(u=><button key={u.groupId} className={`${button} text-left`} disabled={blocked} onClick={()=>void run(()=>inspect(u.groupId))}><b className="block">{u.name}</b><span className="block text-xs">{u.reason}</span></button>)}</div>}
 
       {!creating&&!selected?target&&listActions:<div className="flex flex-wrap items-center justify-between gap-2"><h4 className="m-0 text-base font-semibold">{selected?`${selected.state.name} 관리·수정`:'새 공통기억 만들기'}</h4><button className={button} disabled={busy||knowledgeBlocked||!!pending||intents.length>0} onClick={()=>{rememberCommonMemoryNavigation(scope??'',null);setSelected(null);setCreating(false);setCreatingKnowledge(false);setEntry(null);}}>목록으로 돌아가기</button><p className="m-0 w-full text-xs">목록으로 돌아가면 미저장 입력은 취소됩니다.</p></div>}
       {creating&&!selected&&<details>

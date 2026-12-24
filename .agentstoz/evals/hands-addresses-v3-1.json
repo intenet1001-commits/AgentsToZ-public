@@ -1,0 +1,916 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-addresses-v3-1",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 1
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "url",
+    "url": "https://www.khan.co.kr/politics"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "url",
+    "url": "https://news.naver.com/section/105"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "url",
+    "url": "https://n.news.naver.com/mnews/article/001/0014567890"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "url",
+    "url": "https://search.naver.com/search.naver?query=%EC%A0%9C%EC%A3%BC+%EB%A0%8C%ED%84%B0%EC%B9%B4"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "url",
+    "url": "https://www.google.com/search?q=how+to+cancel+netflix+subscription"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "url",
+    "url": "https://www.google.com/search?q=192.168.0.1+%EC%A0%91%EC%86%8D"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "url",
+    "url": "https://www.google.com/maps/place/%EA%B2%BD%EB%B3%B5%EA%B6%81"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "url",
+    "url": "https://ko.wikipedia.org/wiki/%EC%84%B8%EC%A2%85%EB%8C%80%EC%99%95"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "url",
+    "url": "https://en.wikipedia.org/wiki/Delete_key"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "url",
+    "url": "https://namu.wiki/w/%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "url",
+    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "url",
+    "url": "https://www.youtube.com/feed/subscriptions"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "url",
+    "url": "https://github.com/torvalds/linux"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "url",
+    "url": "https://github.com/login"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "url",
+    "url": "https://github.com/vercel/next.js/pulls"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "url",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/DELETE"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "url",
+    "url": "https://docs.python.org/3/library/urllib.parse.html#urllib.parse.urlunsplit"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "url",
+    "url": "https://stackoverflow.com/questions/927358/how-do-i-undo-the-most-recent-local-commits-in-git"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "url",
+    "url": "https://www.coupang.com/np/search?q=%EB%AC%B4%EC%84%A0+%EB%A7%88%EC%9A%B0%EC%8A%A4"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "url",
+    "url": "https://www.10x10.co.kr/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "url",
+    "url": "https://www.musinsa.com/main/musinsa/recommend"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "url",
+    "url": "https://www.amazon.com/dp/B0CHX1W1XY"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "url",
+    "url": "https://support.apple.com/ko-kr/118428"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "url",
+    "url": "https://help.netflix.com/ko/node/407"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "url",
+    "url": "https://nid.naver.com/nidlogin.login"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "url",
+    "url": "https://accounts.google.com/signin"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "url",
+    "url": "https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=314325217"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "url",
+    "url": "https://www.weather.go.kr/w/index.do"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "url",
+    "url": "https://www.gov.kr/portal/main"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "url",
+    "url": "https://www.letskorail.com/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "url",
+    "url": "https://www.airbnb.co.kr/s/Jeju--South-Korea/homes"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "url",
+    "url": "https://store.steampowered.com/app/1245620/ELDEN_RING/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "url",
+    "url": "https://www.notion.com/ko/pricing"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "url",
+    "url": "https://arxiv.org/abs/1706.03762"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "url",
+    "url": "https://www.nytimes.com/section/technology"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c036",
+   "input": {
+    "kind": "url",
+    "url": "https://www.bbc.com/korean"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c037",
+   "input": {
+    "kind": "url",
+    "url": "https://velog.io/trending/week"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c038",
+   "input": {
+    "kind": "url",
+    "url": "https://papago.naver.com/?sk=en&tk=ko&st=hello"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c039",
+   "input": {
+    "kind": "url",
+    "url": "https://www.inflearn.com/courses"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c040",
+   "input": {
+    "kind": "url",
+    "url": "https://www.melon.com/chart/index.htm"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c041",
+   "input": {
+    "kind": "url",
+    "url": "https://comic.naver.com/webtoon"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c042",
+   "input": {
+    "kind": "url",
+    "url": "http://example.com/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c043",
+   "input": {
+    "kind": "url",
+    "url": "https://www.python.org:443/downloads/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c044",
+   "input": {
+    "kind": "url",
+    "url": "https://한국인터넷정보센터.한국/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c045",
+   "input": {
+    "kind": "url",
+    "url": "https://www.law.go.kr/법령/개인정보보호법"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c046",
+   "input": {
+    "kind": "url",
+    "url": "https://news.ycombinator.com/item?id=8863"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c047",
+   "input": {
+    "kind": "url",
+    "url": "https://www.reddit.com/r/korea/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c048",
+   "input": {
+    "kind": "url",
+    "url": "https://www.oliveyoung.co.kr/store/main/main.do"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c049",
+   "input": {
+    "kind": "url",
+    "url": "https://docs.github.com/en/repositories/creating-and-managing-repositories/deleting-a-repository"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c050",
+   "input": {
+    "kind": "url",
+    "url": "https://localhost.run/docs/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  }
+ ]
+}

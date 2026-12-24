@@ -2,10 +2,12 @@ import { Database } from 'bun:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
 import { closeSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { uptime } from 'node:os';
 import { normalizeWorkroomConversation, WORKROOM_HISTORY_PAGE_SIZE, type WorkroomConversation } from './workroomConversationProtocol';
 import type { WorkroomSessionContext } from './workroomConversationHost';
 import type {StoredSubmission} from './workroomSubmissions';
-import type {CorrectionTaskExposure} from './projectMemoryCorrectionContext';
+import {PASEO_LAUNCH_SCOPE} from './paseoLaunchProtocol';
+import type {CorrectionTaskExposure,TaskMemoryExposure} from './projectMemoryCorrectionHostContract';
 
 export interface StoredWorkroomConversation extends WorkroomConversation {
   bootId: string;
@@ -40,6 +42,21 @@ export interface WorkroomJournalOptions {
   pid?: number;
   /** Whether a process still answers (default: `process.kill(pid, 0)`). Injectable for tests. */
   alive?: (pid: number) => boolean;
+  /**
+   * When this computer last started, epoch ms in the journal's own clock, or null when it cannot be told (M5-1). Default:
+   * the clock's now minus `os.uptime()`, rounded down to 10 s — no process is started and nothing is waited for. Injectable.
+   */
+  osBootedAt?: (nowMs: number) => number | null;
+}
+/** A boot opened more than this before the computer last started belongs to an earlier start of the computer (M5-1). */
+export const WORKROOM_OS_BOOT_SLACK_MS = 10_000;
+/** The default `osBootedAt`: the clock's now minus the OS uptime, rounded down to 10 s; null when uptime is unknown. */
+export function workroomOsBootedAt(nowMs: number): number | null {
+  try {
+    const up = uptime();
+    if (!Number.isFinite(up) || up <= 0 || !Number.isFinite(nowMs)) return null;
+    return Math.floor((nowMs - up * 1000) / WORKROOM_OS_BOOT_SLACK_MS) * WORKROOM_OS_BOOT_SLACK_MS;
+  } catch { return null; }
 }
 export interface WorkroomRestartOfferRecord {
   offerId: string; bootId: string; createdAt: string; revision: number;
@@ -75,6 +92,11 @@ export const WORKROOM_SUBMISSION_OPEN_LIMIT = 20_000;
 /** Every row, rejected included: rejected rows stay as dedupe records, so the table needs its own ceiling. */
 export const WORKROOM_SUBMISSION_TOTAL_LIMIT = 40_000;
 const WORKROOM_SUBMISSION_AGING_BATCH = 5_000;
+export const MANAGED_FOLLOWUP_RESULT_TTL_MS = 15 * 60_000;
+const MANAGED_FOLLOWUP_RESULT_LIMIT = 80;
+type SealedFollowupResult = {
+  nonce: Uint8Array; ciphertext: Uint8Array; tag: Uint8Array; expiresAt: number;
+};
 const stamp = (path: string, directory: boolean, privateRoot = false) => {
   const s = lstatSync(path);
   if (s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1)
@@ -85,7 +107,7 @@ export function publicWorkroomConversation(r: StoredWorkroomConversation): Workr
   const { id, targetId, agent, accountId, accountLabel, title, createdAt, updatedAt, revision, archived, state, sessionId, binding } = r;
   return normalizeWorkroomConversation({ id, targetId, agent, accountId, accountLabel, title, createdAt, updatedAt, revision, archived, state, sessionId, binding });
 }
-/** Host metadata only. No transcript, prompt, credential, environment or absolute path. */
+/** Host metadata and short-lived encrypted final replies. No plaintext prompt, transcript, credential, environment or absolute path. */
 export class WorkroomConversationJournal {
   readonly storeInstanceId: string;
   readonly bootId: string;
@@ -98,6 +120,8 @@ export class WorkroomConversationJournal {
   readonly #parentIdentity: string;
   readonly #build: string;
   readonly #alive: (pid: number) => boolean;
+  readonly #pid: number;
+  readonly #osBootedAt: (nowMs: number) => number | null;
   #closed = false;
   constructor(appDataDir: string, private readonly now = () => new Date().toISOString(), bootId: string = randomUUID(), options: WorkroomJournalOptions = {}) {
     if (!isAbsolute(appDataDir)) throw new Error('대화 기록 저장 위치를 확인하세요.');
@@ -121,6 +145,8 @@ export class WorkroomConversationJournal {
     this.bootId = bootId;
     this.#build = typeof options.build === 'string' ? options.build.slice(0, 40) : '';
     this.#alive = options.alive ?? workroomProcessAlive;
+    this.#pid = options.pid ?? process.pid;
+    this.#osBootedAt = options.osBootedAt ?? workroomOsBootedAt;
     try {
       this.#db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=100; PRAGMA trusted_schema=OFF; PRAGMA cache_size=-2048;');
       if (fresh) this.#db.exec(`
@@ -157,8 +183,11 @@ export class WorkroomConversationJournal {
         const agedBefore = new Date(Date.parse(now()) - WORKROOM_SUBMISSION_PREPARED_AGE_MS).toISOString();
         this.#db.query("UPDATE workroom_submissions SET state='rejected' WHERE rowid IN (SELECT rowid FROM workroom_submissions WHERE state='prepared' AND boot_id!=? AND (json_extract(body,'$.preparedAt') IS NULL OR json_extract(body,'$.preparedAt')<?) LIMIT ?)").run(bootId, agedBefore, WORKROOM_SUBMISSION_AGING_BATCH);
         this.#db.exec(RESTART_TABLES);
+        // An older app can still read the unchanged v2 submission journal after a rollback.
+        this.#db.exec('CREATE TABLE IF NOT EXISTS workroom_managed_followup_results(key TEXT PRIMARY KEY REFERENCES workroom_submissions(key), nonce BLOB NOT NULL, ciphertext BLOB NOT NULL, tag BLOB NOT NULL, expires_at INTEGER NOT NULL);');
+        this.#db.query('DELETE FROM workroom_managed_followup_results WHERE expires_at<=?').run(Date.parse(now()));
         const opened = now();
-        this.#db.query('INSERT OR REPLACE INTO workroom_boots VALUES(?,?,?,?,?,NULL)').run(bootId, options.pid ?? process.pid, this.#build, opened, opened);
+        this.#db.query('INSERT OR REPLACE INTO workroom_boots VALUES(?,?,?,?,?,NULL)').run(bootId, this.#pid, this.#build, opened, opened);
         // Only a boot that is gone gives up its running rows. Another sidecar on the same data folder (`bun api-server.ts`
         // beside the app) keeps its live sessions; they are detached by a later check once that boot is gone.
         this.#detachStale();
@@ -180,6 +209,14 @@ export class WorkroomConversationJournal {
     if(value.key!==key||!['prepared','write_started','written','unknown','rejected'].includes(row.state))throw Error('제출 기록을 확인하지 못했습니다.');
     return {...value,state:row.state};
   }
+  submissionByFingerprint(owner:string,scope:string,sessionId:string,targetId:string,fingerprint:string):StoredSubmission|null {
+    this.#validate();
+    const row=this.#db.query(`SELECT key FROM workroom_submissions WHERE target_id=? AND
+      json_extract(body,'$.owner')=? AND json_extract(body,'$.scope')=? AND
+      json_extract(body,'$.sessionId')=? AND json_extract(body,'$.fingerprint')=? LIMIT 1`
+    ).get(targetId,owner,scope,sessionId,fingerprint) as {key:string}|null;
+    return row?this.submission(row.key):null;
+  }
   prepareSubmission(value:StoredSubmission):StoredSubmission {
     return this.#transaction(()=>{
       const previous=this.submission(value.key);
@@ -192,19 +229,58 @@ export class WorkroomConversationJournal {
       return stored;
     });
   }
-  transitionSubmission(key:string,from:StoredSubmission['state'],to:StoredSubmission['state'],exposure?:CorrectionTaskExposure) {
+  transitionSubmission(key:string,from:StoredSubmission['state'],to:StoredSubmission['state'],exposure?:CorrectionTaskExposure,memoryExposure?:TaskMemoryExposure) {
     this.#transaction(()=>{
       const record=this.submission(key);
       if(!record||record.state!==from||record.bootId!==this.bootId)throw Error('제출 상태가 변경되었습니다. 자동으로 다시 보내지 않습니다.');
       // Metadata times ride inside the body JSON — no new column and no workroom_meta version bump, so a v2 reader that
       // only checks key and state still opens a stamped record after a rollback.
       const stamps=from==='prepared'&&to==='write_started'?{startedAt:this.now()}:to==='written'?{writtenAt:this.now()}:{};
-      const body=JSON.stringify({...record,...stamps,...(exposure?{exposure}:{})});if(body.length>4096)throw Error('제출 근거의 크기 한도를 초과했습니다.');
+      const base={...record,...stamps,...(exposure?{exposure}:{})};
+      // The memory receipt is evidence only: when it would push the row over the limit it is left out (that delivery can
+      // then never be attested) rather than failing a send that fits without it.
+      let body=JSON.stringify(memoryExposure?{...base,memoryExposure}:base);
+      if(body.length>4096&&memoryExposure){body=JSON.stringify(base);memoryExposure=undefined;}
+      if(body.length>4096)throw Error('제출 근거의 크기 한도를 초과했습니다.');
       // The exposure becomes visible only now, so the row takes the next rowid: an outcome observer reading by rowid
       // cursor must not have already passed it. Without this, a submission prepared earlier but committed after a later
       // one sat below the cursor and its exposure was never read. Rows are never deleted, so MAX(rowid)+1 only grows.
-      const reorder=exposure&&from==='prepared'?',rowid=(SELECT MAX(rowid)+1 FROM workroom_submissions)':'';
+      // A memory receipt is read by its own observer with its own cursor (src/taskMemoryOutcomeObserver.ts), so it moves too.
+      const reorder=(exposure||memoryExposure)&&from==='prepared'?',rowid=(SELECT MAX(rowid)+1 FROM workroom_submissions)':'';
       this.#db.query(`UPDATE workroom_submissions SET state=?,body=?${reorder} WHERE key=? AND state=?`).run(to,body,key,from);
+    });
+  }
+  recordManagedFollowupResult(key:string, result:SealedFollowupResult):boolean {
+    return this.#transaction(()=>{
+      const now=Date.parse(this.now());
+      if (this.submission(key)?.state!=='written'||result.nonce.byteLength!==12||result.tag.byteLength!==16
+        ||result.ciphertext.byteLength>8200||!Number.isSafeInteger(result.expiresAt)
+        ||result.expiresAt<=now||result.expiresAt>now+MANAGED_FOLLOWUP_RESULT_TTL_MS)return false;
+      this.#db.query('DELETE FROM workroom_managed_followup_results WHERE expires_at<=?').run(now);
+      const {count}=this.#db.query('SELECT count(*) AS count FROM workroom_managed_followup_results').get() as {count:number};
+      if(count>=MANAGED_FOLLOWUP_RESULT_LIMIT)return false;
+      return this.#db.query('INSERT OR IGNORE INTO workroom_managed_followup_results VALUES(?,?,?,?,?)')
+        .run(key,result.nonce,result.ciphertext,result.tag,result.expiresAt).changes===1;
+    });
+  }
+
+  managedFollowupResult(key:string):SealedFollowupResult|null {
+    this.#validate();
+    return this.#db.query('SELECT nonce,ciphertext,tag,expires_at AS expiresAt FROM workroom_managed_followup_results WHERE key=? AND expires_at>?')
+      .get(key,Date.parse(this.now())) as SealedFollowupResult|null;
+  }
+
+  recordPaseoLaunchResult(key:string,fingerprint:string,result:NonNullable<StoredSubmission['paseoResult']>):boolean {
+    return this.#transaction(()=>{
+      const row=this.submission(key);
+      if(!row||row.scope!==PASEO_LAUNCH_SCOPE||row.fingerprint!==fingerprint
+        ||!['write_started','unknown','written'].includes(row.state)
+        ||!result.turnId||result.turnId.length>256||!(/^[a-f0-9]{64}$/).test(result.replyHash))return false;
+      if(row.paseoResult)return row.paseoResult.turnId===result.turnId&&row.paseoResult.replyHash===result.replyHash;
+      const body=JSON.stringify({...row,paseoResult:result});
+      if(body.length>4096)return false;
+      this.#db.query('UPDATE workroom_submissions SET body=? WHERE key=?').run(body,key);
+      return true;
     });
   }
   /**
@@ -222,6 +298,21 @@ export class WorkroomConversationJournal {
       const value=JSON.parse(row.body) as StoredSubmission;
       return {rowid:row.rowid,key:value.key,state:row.state,targetId:value.targetId,sessionId:value.sessionId,
         startedAt:value.startedAt??null,writtenAt:value.writtenAt??null,exposure:value.exposure??null};
+    });
+  }
+  /**
+   * Submissions that carried delivered project memory (`memoryExposure`), after a rowid cursor. Same ordering guarantee as
+   * correctionExposureUnits: the row moved to the next rowid when the receipt was attached. Metadata only.
+   */
+  taskMemoryExposureUnits(afterRowid:number,limit:number){
+    this.#validate();
+    if(!Number.isSafeInteger(afterRowid)||afterRowid<0||!Number.isSafeInteger(limit)||limit<1||limit>256)throw Error('기억 전달 기록 조회 범위를 확인하세요.');
+    const rows=this.#db.query(`SELECT rowid,state,body FROM workroom_submissions WHERE rowid>? AND body LIKE '%"memoryExposure":%' ORDER BY rowid LIMIT ?`).all(afterRowid,limit) as {rowid:number;state:StoredSubmission['state'];body:string}[];
+    return rows.map(row=>{
+      if(row.body.length>4096)throw Error('제출 기록 크기를 확인하세요.');
+      const value=JSON.parse(row.body) as StoredSubmission;
+      return {rowid:row.rowid,key:value.key,state:row.state,targetId:value.targetId,sessionId:value.sessionId,
+        writtenAt:value.writtenAt??null,memoryExposure:value.memoryExposure??null};
     });
   }
   /** Unsettled receipts (write_started · unknown, and prepared of this boot — an older boot's prepared row is «held» and
@@ -321,14 +412,37 @@ export class WorkroomConversationJournal {
     const page = rows.slice(0, WORKROOM_HISTORY_PAGE_SIZE).map(row => this.#decode(row.body));
     return { records: page, nextBefore: rows.length > WORKROOM_HISTORY_PAGE_SIZE ? page.at(-1)!.id : null };
   }
-  /** One project's records, newest first, keyset paged like `list`. Host-only: used for a phone's history list. */
+  /** Session segments started at or after `since` (ISO), with the conversation's agent: the phone's 통계 counts (counts only leave the Mac). */
+  segmentsSince(since: string, limit: number) {
+    this.#validate();
+    return this.#db.query(`SELECT s.created_at AS createdAt, s.ended_at AS endedAt, s.state AS state, json_extract(c.body,'$.agent') AS agent
+      FROM workroom_segments s JOIN workroom_conversations c ON c.id=s.conversation_id WHERE s.created_at>=? ORDER BY s.created_at DESC LIMIT ?`)
+      .all(since, limit) as { createdAt: string; endedAt: string | null; state: string; agent: string }[];
+  }
+  /**
+   * M5: a conversation's segments (each a session of it: the first start and every resume), oldest first. Metadata only —
+   * the earlier turns themselves come from this boot's memory or the encrypted turn store (src/workroomHistoryTurnsHost.ts).
+   */
+  segmentsOf(conversationId: string, limit = 9999): { sessionId: string; createdAt: string; endedAt: string | null; state: string }[] {
+    this.#validate();
+    return this.#db.query('SELECT session_id AS sessionId, created_at AS createdAt, ended_at AS endedAt, state FROM workroom_segments WHERE conversation_id=? ORDER BY created_at, rowid LIMIT ?')
+      .all(conversationId, Math.max(1, Math.min(9999, limit))) as { sessionId: string; createdAt: string; endedAt: string | null; state: string }[];
+  }
+  /** One exact checkout's records. The phone remains scoped to the checkout it was granted. */
   listTarget(targetId: string, archived: boolean, before: string | undefined, limit: number) {
+    return this.listTargets([targetId], archived, before, limit);
+  }
+  /** Newest first across a host-verified family, using the same keyset pagination as `list`. */
+  listTargets(targetIds: readonly string[], archived: boolean, before: string | undefined, limit: number) {
     this.#validate();
     const cursor = before ? this.get(before) : null;
-    if (cursor && (cursor.archived !== archived || cursor.targetId !== targetId)) throw new Error('대화 기록 필터가 변경되었습니다. 첫 페이지부터 확인하세요.');
+    if (cursor && (cursor.archived !== archived || !targetIds.includes(cursor.targetId))) throw new Error('대화 기록 필터가 변경되었습니다. 첫 페이지부터 확인하세요.');
     const size = Math.max(1, Math.min(limit, WORKROOM_HISTORY_PAGE_SIZE));
-    const rows = this.#db.query("SELECT body FROM workroom_conversations WHERE archived=? AND json_extract(body,'$.targetId')=? AND (? IS NULL OR created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
-      .all(archived ? 1 : 0, targetId, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, size + 1) as { body: string }[];
+    const single = targetIds.length === 1;
+    const condition = single ? "json_extract(body,'$.targetId')=?" : "json_extract(body,'$.targetId') IN (SELECT value FROM json_each(?))";
+    const selector = single ? targetIds[0]! : JSON.stringify(targetIds);
+    const rows = this.#db.query(`SELECT body FROM workroom_conversations WHERE archived=? AND ${condition} AND (? IS NULL OR created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?`)
+      .all(archived ? 1 : 0, selector, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, size + 1) as { body: string }[];
     const page = rows.slice(0, size).map(row => this.#decode(row.body));
     return { records: page, nextBefore: rows.length > size ? page.at(-1)!.id : null };
   }
@@ -361,6 +475,24 @@ export class WorkroomConversationJournal {
         .run(s.id, r.id, context.submitted ? 1 : 0);
       this.#heartbeat(now);
       return r;
+    });
+  }
+  /** Rebind a physically reattached PTY; no new segment or restart request is created. */
+  reattached(context: WorkroomSessionContext) {
+    return this.#transaction(() => {
+      const s=context.summary, prior=this.forSession(s.id);
+      if(!prior||prior.sessionId!==s.id||prior.restricted||context.restricted||prior.state==='ended'
+        ||prior.pendingResumeId!==null||s.state!=='running'||prior.targetId!==s.targetId||prior.agent!==s.agent
+        ||prior.accountId!==(s.accountId??'host-default')||prior.targetFingerprint!==context.targetFingerprint
+        ||prior.accountFingerprint!==context.accountFingerprint) return null;
+      if(prior.bootId===this.bootId&&prior.state==='running')return prior;
+      const now=this.now();
+      const active={...prior,bootId:this.bootId,state:'running' as const,exitedAt:null,updatedAt:now,revision:prior.revision+1};
+      this.#save(active);
+      this.#db.query("UPDATE workroom_segments SET boot_id=?,state='running',ended_at=NULL WHERE session_id=? AND conversation_id=?")
+        .run(this.bootId,s.id,prior.id);
+      this.#heartbeat(now);
+      return active;
     });
   }
   observe(context: WorkroomSessionContext, providerId: string | null) {
@@ -437,11 +569,19 @@ export class WorkroomConversationJournal {
     return row?.opened ?? null;
   }
   #bootAlive(bootId: string, nowMs: number) {
-    const row = this.#db.query('SELECT pid,last_seen_at,closed_at FROM workroom_boots WHERE boot_id=?').get(bootId) as { pid: number; last_seen_at: string; closed_at: string | null } | null;
+    const row = this.#db.query('SELECT pid,opened_at,last_seen_at,closed_at FROM workroom_boots WHERE boot_id=?').get(bootId) as { pid: number; opened_at: string; last_seen_at: string; closed_at: string | null } | null;
     // A boot from before this table existed cannot prove it is alive; it is treated as gone, as every boot was before.
     if (!row || row.closed_at) return false;
     const seen = Date.parse(row.last_seen_at);
     if (!Number.isFinite(seen) || nowMs - seen > WORKROOM_BOOT_STALE_MS) return false;
+    // M5-1: a sidecar opened before the computer last started is gone, whatever answers to its pid now (a reboot reuses
+    // pids). The existing columns only — no schema change, so an older app after a rollback reads the same table.
+    let booted: number | null = null;
+    try { booted = this.#osBootedAt(nowMs); } catch { booted = null; }
+    const opened = Date.parse(row.opened_at);
+    if (booted !== null && Number.isFinite(booted) && Number.isFinite(opened) && opened < booted - WORKROOM_OS_BOOT_SLACK_MS) return false;
+    // Another boot recorded under this very process's pid is not this process: it ended (the pid came back after a reboot).
+    if (bootId !== this.bootId && row.pid === this.#pid) return false;
     try { return this.#alive(row.pid); } catch { return false; }
   }
   /** Rows still `running` under a boot that is gone become `detached` (bounded per call), and they become one offer. */

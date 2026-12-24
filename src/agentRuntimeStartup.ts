@@ -1,4 +1,5 @@
 import { AgentRuntimeHttpError } from './agentRuntimeHttp';
+import { AGENT_RUNTIME_LOCK_RECOVERY_TEXT } from './agentRuntimeRecoveryText';
 
 export type AgentRuntimeStartupState = 'ready' | 'recovery-required' | 'unavailable';
 
@@ -14,7 +15,7 @@ export function throwAgentRuntimeUnavailable(state: AgentRuntimeStartupState): n
   if (state === 'recovery-required') {
     throw new AgentRuntimeHttpError(
       'AGENT_RUNTIME_SUPERVISOR_RECOVERY_REQUIRED',
-      '이전 AI 실행의 잠금 복구가 필요합니다. 관련 작업이 모두 종료됐는지 확인해야 하며, 앱 재시작만으로 잠금이 해제되지는 않습니다.',
+      AGENT_RUNTIME_LOCK_RECOVERY_TEXT,
       503,
     );
   }

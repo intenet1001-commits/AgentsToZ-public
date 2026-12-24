@@ -45,6 +45,14 @@
     "responseField": "agentRuntimeSidecarProof",
     "domain": "agentstoz-agent-runtime-health-proof-v1\u0000"
   },
+  "viewerWorkroomHealthProof": {
+    "algorithm": "hmac-sha256",
+    "encoding": "lowercase-hex",
+    "nonceBytes": 32,
+    "queryParameter": "nonce",
+    "responseField": "viewerWorkroomSidecarProof",
+    "domain": "agentstoz-viewer-workroom-health-proof-v1\u0000"
+  },
   "whatISaidFeedAuth": {
     "scheme": "AgentsToZ-HMAC",
     "version": 1,

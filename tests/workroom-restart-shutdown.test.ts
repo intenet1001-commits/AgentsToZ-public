@@ -18,7 +18,7 @@ const closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const c of closers.splice(0).reverse()) { try { await c(); } catch { /* closed */ } } for (const d of directories.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const request = (operation: string, body: object = {}) => ({ protocolVersion: WORKROOM_HISTORY_VERSION, operation, ...body });
 
-function fixture() {
+function fixture(options: { now?: () => number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'workroom-restart-shutdown-'))); directories.push(root);
   const cwd = join(root, 'project'), provider = join(root, '.claude'); mkdirSync(cwd); mkdirSync(provider);
   const env = { HOME: root, CLAUDE_CONFIG_DIR: provider };
@@ -29,7 +29,7 @@ function fixture() {
     const children = new Map<number, () => void>();
     let terminals!: AiTerminalService;
     const history = new WorkroomConversationService({
-      appDataDir: root, platform: 'darwin', tickMs: 0, build: '700', processAlive: () => false,
+      appDataDir: root, platform: 'darwin', tickMs: 0, build: '700', processAlive: () => false, now: options.now,
       contexts: () => terminals.historySessions(), prepare: r => terminals.prepareHistoryContext(r),
       assertNoWriter: async () => {}, resolveBinding: async c => c.providerConversationId ?? null,
       launch: (r, requestId, cols, rows, historyResume) => terminals.perform({ operation: 'start', requestId, targetId: r.targetId, agent: r.agent, accountId: r.accountId, cols, rows }, undefined, { historyResume }),
@@ -83,6 +83,26 @@ test('a running session is verified at the next liveness tick once it has had in
   expect(journal.forSession(session.id)?.binding).toBe('verified');
   expect((await list()).state).toBe('running');
 });
+
+test('sessions that ended unverified never fill the capture table: a later session is still verified at its tick', async () => {
+  let clock = Date.now();
+  const f = fixture({ now: () => clock }), current = f.boot();
+  const list = () => current.history.perform(request('list', { archived: false }));
+  // Hermes/agy sessions, and Claude/Codex ones closed with no saved conversation, stay unverified after they exit. A
+  // list re-probes them, and the terminal service prunes exited sessions past 24 — the probes' entries used to stay
+  // behind and, at 32, every later capture was refused until restart.
+  for (let i = 0; i < 70; i++) {
+    const s = (await current.terminals.perform({ operation: 'start', requestId: randomUUID(), targetId: 'project-target-001', agent: 'claude', cols: 100, rows: 30 })).session!;
+    await current.terminals.perform({ operation: 'close', requestId: randomUUID(), sessionId: s.id });
+    await list();
+    clock += 20_000;
+  }
+  const live = (await current.terminals.perform({ operation: 'start', requestId: randomUUID(), targetId: 'project-target-001', agent: 'claude', cols: 100, rows: 30 })).session!;
+  f.save(live.id);
+  await current.terminals.perform({ operation: 'input', requestId: randomUUID(), sessionId: live.id, data: 'hello\r' });
+  await current.history.tick();
+  expect(current.history.submissionJournal().forSession(live.id)?.binding).toBe('verified');
+}, 60_000);
 
 test('a session started with the approval bypass is marked, and comes back without it', async () => {
   const f = fixture(), first = f.boot();

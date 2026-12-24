@@ -35,7 +35,8 @@ export function createDeviceOperatingMemoryHost(options:{
     }),
     pull:async(root,memoryId)=>{
       const result=await pullProjectMemory({folderPath:root,portalDataFile:options.portalDataFile,expectedMemoryId:memoryId,assertActive,projectName:`${options.scope().name} · 기기 운영기억`});
-      return {current:result.success===true,reason:result.success?'current':'needs-attention'};
+      const current=result.success===true && (!('ledgerComplete' in result) || result.ledgerComplete!==false);
+      return {current,reason:current?'current':'needs-attention'};
     },
     lease:(root,run)=>options.lease(root,'Device OPS memory write',run),
   });

@@ -117,14 +117,7 @@ public enum ComputerUseApproval {
                                                            [.privateKeyUsage, .userPresence], &error) else {
             throw ApprovalError.secureEnclave
         }
-        let attributes: [String: Any] = [
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrKeySizeInBits as String: 256,
-            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: true,
-                                            kSecAttrApplicationTag as String: tag,
-                                            kSecAttrAccessControl as String: access]]
+        let attributes = ControlKeychainQuery.keyAttributes(tag: tag, label: nil, access: access)
         guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error) else { throw ApprovalError.secureEnclave }
         return key
     }
@@ -132,14 +125,9 @@ public enum ComputerUseApproval {
     /// time. Only the person's final approve action calls this, after LocalAuthentication succeeded with `context`,
     /// which the key's presence requirement then reuses. Reading a request or the status never reaches the keychain.
     public static func approvalKey(tag: Data, authenticationContext context: AnyObject) throws -> SecKey {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassKey,
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
-            kSecAttrApplicationTag as String: tag,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecReturnRef as String: true,
-            kSecUseAuthenticationContext as String: context]
+        var query = ControlKeychainQuery.keyQuery(tag: tag)
+        query[kSecReturnRef as String] = true
+        query[kSecUseAuthenticationContext as String] = context
         func lookup() throws -> SecKey? {
             var item: CFTypeRef?
             let status = SecItemCopyMatching(query as CFDictionary, &item)
@@ -163,35 +151,22 @@ public enum ComputerUseApproval {
     }
 
     /// The standing allowance (상시 허용): a Secure Enclave P-256 key with no presence requirement, so Control can sign
-    /// a desktop approval without asking again. Its existence is the allowance and deleting it ends it. Only Control's
+    /// a desktop approval without asking again. Deleting it or storing a disabled record ends the allowance. Only Control's
     /// own window calls this, after LocalAuthentication succeeded; no other process can create or use a key in Control's
     /// keychain access group. `label` records when and for what it was made.
     public static func makeStandingKey(tag: Data, label: String) throws -> SecKey {
         var error: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
                                                            [.privateKeyUsage], &error) else { throw ApprovalError.secureEnclave }
-        let attributes: [String: Any] = [
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrKeySizeInBits as String: 256,
-            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: true,
-                                            kSecAttrApplicationTag as String: tag,
-                                            kSecAttrLabel as String: label,
-                                            kSecAttrAccessControl as String: access]]
+        let attributes = ControlKeychainQuery.keyAttributes(tag: tag, label: label, access: access)
         guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error) else { throw ApprovalError.secureEnclave }
         return key
     }
     /// The standing key and its label, or nil when there is none. Reading it asks for nothing.
     public static func standingKey(tag: Data) throws -> (key: SecKey, label: String)? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassKey,
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
-            kSecAttrApplicationTag as String: tag,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecReturnRef as String: true,
-            kSecReturnAttributes as String: true]
+        var query = ControlKeychainQuery.keyQuery(tag: tag)
+        query[kSecReturnRef as String] = true
+        query[kSecReturnAttributes as String] = true
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
@@ -201,12 +176,52 @@ public enum ComputerUseApproval {
     }
     /// Ends the standing allowance. Nothing to delete is not an error.
     public static func deleteStandingKey(tag: Data) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: tag,
-            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
-            kSecUseDataProtectionKeychain as String: true]
-        let status = SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(ControlKeychainQuery.deleteKeyQuery(tag: tag) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw ApprovalError.secureEnclave }
+    }
+
+    /// The stored standing restriction, or nil when there is none. At most 64 bytes.
+    public static func readStandingPause() throws -> Data? {
+        var query = ControlKeychainQuery.standingPause
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data, data.count <= 64 else { throw ApprovalError.secureEnclave }
+        return data
+    }
+    /// `expected` fences a timed pause against a concurrent off or a newer pause in another Control process.
+    public static func writeStandingPause(_ data: Data, expected: Data? = nil,
+                                          items: any ControlKeychainItems = SystemControlKeychainItems()) throws {
+        var query = ControlKeychainQuery.standingPause
+        let fields: [String: Any] = [kSecValueData as String: data, kSecAttrGeneric as String: data]
+        if let expected { query[kSecAttrGeneric as String] = expected }
+        let status = expected == nil ? errSecItemNotFound : items.update(query, fields)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw ApprovalError.secureEnclave }
+        var item = ControlKeychainQuery.standingPause.merging(fields) { _, new in new }
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard items.add(item) == errSecSuccess else { throw ApprovalError.secureEnclave }
+    }
+    /// Off may supersede any timed record. Publish it before attempting to remove the signing key.
+    public static func writeStandingDisabled(_ data: Data, items: any ControlKeychainItems = SystemControlKeychainItems()) throws {
+        let query = ControlKeychainQuery.standingPause
+        let fields = [kSecValueData as String: data, kSecAttrGeneric as String: data]
+        let status = items.update(query, fields)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw ApprovalError.secureEnclave }
+        var item = query.merging(fields) { _, new in new }
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let added = items.add(item)
+        if added == errSecSuccess { return }
+        // A Stop could have inserted a timed record after the failed update and before the add.
+        guard added == errSecDuplicateItem, items.update(query, fields) == errSecSuccess else { throw ApprovalError.secureEnclave }
+    }
+    /// A physical hand-back or authenticated Enable can remove only the exact item shown to the person.
+    public static func deleteStandingPause(expected: Data, items: any ControlKeychainItems = SystemControlKeychainItems()) throws {
+        var query = ControlKeychainQuery.standingPause
+        query[kSecAttrGeneric as String] = expected
+        guard items.delete(query) == errSecSuccess else { throw ApprovalError.secureEnclave }
     }
 }

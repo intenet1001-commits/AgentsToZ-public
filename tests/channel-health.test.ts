@@ -59,7 +59,7 @@ describe('MCP channel health', () => {
   // UX audit 2026-10-25: the detail sent people to a 「운영 프로필 패널」 no screen is called.
   test('a missing registration names the real place to connect it', () => {
     const detail = mcp({ ...configured, state: 'not-configured' }).detail;
-    expect(detail).toContain('도구 및 설정 → 아젠투지 설정');
+    expect(detail).toContain('도구 및 설정 → AI 대화·도구 → 아젠투지 설정');
     expect(detail).not.toContain('운영 프로필 패널');
   });
 });

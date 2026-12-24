@@ -18,7 +18,7 @@ process.env.VITE_SUPABASE_ANON_KEY='fixture-anon-key';
 let vite,child;
 try {
   const contracts=await new Promise((resolve,reject)=>{
-    child=spawn('bun',["test", "./tests/workroom-submission.test.ts", "./tests/workroom-conversation-history.test.ts", "./tests/ai-terminal.test.ts", "./tests/workroom-submission-effort-gate.test.ts", "./tests/remote-control-mobile-submission-never-ran.test.ts"],{cwd:root,stdio:'inherit'});
+    child=spawn('bun',["test", "./tests/workroom-submission.test.ts", "./tests/workroom-conversation-history.test.ts", "./tests/ai-terminal.test.ts", "./tests/workroom-submission-effort-gate.test.ts", "./tests/remote-control-mobile-submission-never-ran.test.ts", "./tests/workroom-pty-owner.test.ts"],{cwd:root,stdio:'inherit'});
     child.once('error',reject);
     child.once('exit',(code,signal)=>resolve({code,signal}));
   });
@@ -41,15 +41,18 @@ try {
   const address=vite.httpServer.address();
   assert.ok(address&&typeof address!=='string'&&address.port!==3001&&address.port!==9000);
   const origin='http://127.0.0.1:'+address.port;
-  const result=await new Promise((resolve,reject)=>{
-    child=spawn(process.execPath,['tests/workroom-submission-refusal.e2e.mjs'],{
-      cwd:root,stdio:'inherit',env:{...process.env,WORKROOM_REFUSAL_ORIGIN:origin}
+  for(const [file,variables] of [
+    ['workroom-submission-refusal.e2e.mjs',{WORKROOM_REFUSAL_ORIGIN:origin}],
+    ['workroom-usability.e2e.mjs',{WORKROOM_USABILITY_ORIGIN:origin,WORKROOM_USABILITY_CASE:'workroom-keep-running-in-native-settings'}],
+  ]){
+    const result=await new Promise((resolve,reject)=>{
+      child=spawn(process.execPath,['tests/'+file],{cwd:root,stdio:'inherit',env:{...process.env,...variables}});
+      child.once('error',reject);
+      child.once('exit',(code,signal)=>resolve({code,signal}));
     });
-    child.once('error',reject);
-    child.once('exit',(code,signal)=>resolve({code,signal}));
-  });
-  assert.equal(result.signal,null,'UI test was terminated');
-  assert.equal(result.code,0,'Submission refusal UI journeys failed');
+    assert.equal(result.signal,null,file+' was terminated');
+    assert.equal(result.code,0,file+' failed');
+  }
 } finally {
   if(child&&child.exitCode===null&&child.signalCode===null)child.kill('SIGTERM');
   await vite?.close();

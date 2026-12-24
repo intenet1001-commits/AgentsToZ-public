@@ -100,14 +100,41 @@ export class CodexDesktopRegistrationError extends Error {
   }) { super(message); }
 }
 
-/** Shared desktop/MCP wording must not turn a selected unsent draft into a bound chat. */
-export function codexDesktopLaunchNotice(result: { projectApplied?: unknown; projectNote?: unknown }): {
+export const CODEX_WINDOWS_REGISTRATION_GUIDANCE =
+  'Windows에서는 Codex 앱의 프로젝트 추가에서 이 프로젝트의 기존 폴더를 선택한 뒤 연결 상태를 다시 확인하세요.';
+
+/**
+ * Shared desktop/MCP wording must not turn a selected unsent draft into a bound chat — nor a reopened existing
+ * conversation into a 「new」 one: `reopened` (the default 「열기」 continues the latest project thread) says so.
+ */
+export function codexDesktopLaunchNotice(result: { projectApplied?: unknown; projectNote?: unknown; mode?: unknown }): {
   message: string; severity: 'success' | 'warning';
 } {
-  return result.projectApplied === true
-    ? { message: '확인된 Codex 프로젝트 대화를 Mac 앱에 여는 요청을 보냈습니다', severity: 'success' }
-    : { message: typeof result.projectNote === 'string' ? result.projectNote
+  if (result.projectApplied !== true) {
+    return { message: typeof result.projectNote === 'string' ? result.projectNote
       : 'Codex 앱 열기를 요청했지만 채팅의 프로젝트 소속과 작업 폴더는 확인되지 않았습니다', severity: 'warning' };
+  }
+  return {
+    severity: 'success',
+    message: result.mode === 'reopened' ? '새 대화가 아니라 이 프로젝트의 기존 Codex 대화를 이어서 열도록 Mac 앱에 요청했습니다'
+      : result.mode === 'prepared' ? '이 프로젝트의 첫 Codex 대화를 새로 준비해 Mac 앱에 열도록 요청했습니다'
+        : result.mode === 'new' ? '새 Codex 대화를 Mac 앱에 열도록 요청했습니다'
+          : '확인된 Codex 프로젝트 대화를 Mac 앱에 여는 요청을 보냈습니다',
+  };
+}
+
+/** The notice as one sentence for a status line: a server `projectNote` may already end with its own period. */
+export function codexDesktopLaunchSentence(result: { projectApplied?: unknown; projectNote?: unknown; mode?: unknown }): string {
+  const message = codexDesktopLaunchNotice(result).message.trim();
+  return /[.!?。]$/.test(message) ? message : `${message}.`;
+}
+
+/** The MCP/OPS one-line summary of what an app-surface Codex open actually did. */
+export function codexOpenModeSummary(mode: unknown, projectName: string): string | null {
+  return mode === 'reopened' ? `Codex 앱에서 ${projectName}의 기존 대화를 이어서 열도록 요청했습니다(새 대화가 아닙니다).`
+    : mode === 'prepared' ? `Codex 앱에서 ${projectName}의 첫 대화를 새로 준비해 열도록 요청했습니다.`
+      : mode === 'new' ? `Codex 앱에서 ${projectName} 새 대화를 열도록 요청했습니다.`
+        : null;
 }
 
 /** Opening an existing directory must never initialize Git or install a missing app. */
@@ -117,15 +144,42 @@ export function codexDesktopFolderOpenCommand(folderPath: string, platform: stri
   return ['/usr/bin/open', '-b', 'com.openai.codex', folderPath];
 }
 
+/**
+ * Codex Desktop that finished its app-server project migration keeps its
+ * sidebar catalog in the app-server (`project/list`) and no longer writes new
+ * folders into `local-projects`. Waiting for `local-projects` then always ends
+ * in CODEX_DESKTOP_PROJECT_CATALOG_PENDING (live 2026-12-01).
+ */
+export function codexDesktopUsesAppServerProjects(state: unknown): boolean {
+  const root = record(state);
+  if (!root) return false;
+  for (const [key, value] of Object.entries(root)) {
+    if (key !== 'app-server-projects-migration-by-host'
+      && !key.startsWith('electron-owner-value:app-server-projects-migration-by-host:')) continue;
+    for (const [host, migration] of Object.entries(record(value) ?? {})) {
+      if (host.startsWith('local:') && record(migration)?.projectsMigrated === true) return true;
+    }
+  }
+  return false;
+}
+
+const AMBIGUOUS_MESSAGE = 'Codex에 이 폴더를 가리키는 프로젝트가 둘 이상 있어 어느 것인지 고르지 않았습니다. Codex 앱 사이드바에서 같은 폴더의 중복 프로젝트를 하나만 남긴 뒤 다시 시도하세요.';
+const inventoryKind = (error: unknown): unknown => error && typeof error === 'object' ? (error as { kind?: unknown }).kind : undefined;
+
+type RegisterBackend = (options?: { create: boolean }) => Promise<{ backendRegistered: true; backendProjectId: string }>;
+
 /** Reuse first; wait for a real registration after the supported folder-open request. */
 export async function ensureCodexDesktopRegistration(input: {
   read: () => unknown; folderPath: string; openFolder: () => Promise<void>;
-  registerBackend?: () => Promise<{ backendRegistered: true; backendProjectId: string }>;
+  registerBackend?: RegisterBackend;
+  requireExistingRegistration?: boolean;
   now: () => number; sleep: (ms: number) => Promise<unknown>; timeoutMs?: number;
 }): Promise<CodexDesktopProject> {
+  const usesAppServer = input.registerBackend && codexDesktopUsesAppServerProjects(input.read());
   const checked = () => {
     const result = resolveCodexDesktopRegistration(input.read(), input.folderPath);
-    if (result.state === 'ambiguous' || (result.state === 'unavailable' && !input.registerBackend)) {
+    if (result.state === 'ambiguous' || (result.state === 'unavailable'
+      && (!input.registerBackend || (input.requireExistingRegistration && !usesAppServer)))) {
       throw new CodexDesktopRegistrationError('CODEX_PROJECT_REGISTRATION_UNVERIFIED',
         'Codex의 기존 프로젝트 등록을 정확히 확인하지 못해 새 대화를 만들지 않았습니다. Codex 앱의 프로젝트 목록을 확인하세요.');
     }
@@ -133,10 +187,17 @@ export async function ensureCodexDesktopRegistration(input: {
   };
   const existing = checked();
   if (existing.state === 'found') return existing.project;
-  let backend: Awaited<ReturnType<NonNullable<typeof input.registerBackend>>> | undefined;
+  if (input.registerBackend && usesAppServer) {
+    return ensureAppServerCatalogRegistration({ ...input, registerBackend: input.registerBackend });
+  }
+  if (input.requireExistingRegistration) {
+    throw new CodexDesktopRegistrationError('CODEX_PROJECT_REGISTRATION_UNSUPPORTED', CODEX_WINDOWS_REGISTRATION_GUIDANCE);
+  }
+  let backend: Awaited<ReturnType<RegisterBackend>> | undefined;
   if (input.registerBackend) {
     try { backend = await input.registerBackend(); }
-    catch {
+    catch (error) {
+      if (inventoryKind(error) === 'ambiguous') throw new CodexDesktopRegistrationError('CODEX_PROJECT_AMBIGUOUS', AMBIGUOUS_MESSAGE);
       throw new CodexDesktopRegistrationError('CODEX_PROJECT_API_UNAVAILABLE',
         'Codex 프로젝트 API의 기존 등록과 생성 결과를 확인하지 못했습니다. 별도 독립 채팅을 만들지 않았습니다.');
     }
@@ -162,4 +223,45 @@ export async function ensureCodexDesktopRegistration(input: {
     { backendRegistered: true, backendProjectId: backend.backendProjectId, desktopProjectVisible: false });
   throw new CodexDesktopRegistrationError('CODEX_PROJECT_REGISTRATION_UNVERIFIED',
     'Codex 앱에 폴더 열기를 요청했지만 프로젝트 등록은 확인되지 않았습니다. Codex 앱에서 기존 폴더를 프로젝트로 추가한 뒤 다시 시도하세요.');
+}
+
+/**
+ * Migrated desktop: the app-server inventory *is* the sidebar. Never create a
+ * project here — `open -b com.openai.codex <folder>` makes the desktop add its
+ * own, and a second one from us is a duplicate that blocks every later call.
+ * Exactly one project with this root is the only accepted answer.
+ */
+async function ensureAppServerCatalogRegistration(input: {
+  folderPath: string; openFolder: () => Promise<void>; registerBackend: RegisterBackend;
+  requireExistingRegistration?: boolean;
+  now: () => number; sleep: (ms: number) => Promise<unknown>; timeoutMs?: number;
+}): Promise<CodexDesktopProject> {
+  const lookup = async (): Promise<CodexDesktopProject | 'absent'> => {
+    try {
+      const found = await input.registerBackend({ create: false });
+      return { projectId: found.backendProjectId, hostId: 'local', folderPath: input.folderPath, backendProjectId: found.backendProjectId };
+    } catch (error) {
+      const kind = inventoryKind(error);
+      if (kind === 'absent') return 'absent';
+      if (kind === 'ambiguous') throw new CodexDesktopRegistrationError('CODEX_PROJECT_AMBIGUOUS', AMBIGUOUS_MESSAGE);
+      throw new CodexDesktopRegistrationError('CODEX_PROJECT_API_UNAVAILABLE',
+        'Codex 프로젝트 목록을 읽지 못했습니다. 새 프로젝트나 별도 독립 채팅을 만들지 않았습니다.');
+    }
+  };
+  const before = await lookup();
+  if (before !== 'absent') return before;
+  if (input.requireExistingRegistration) {
+    throw new CodexDesktopRegistrationError('CODEX_PROJECT_REGISTRATION_UNSUPPORTED', CODEX_WINDOWS_REGISTRATION_GUIDANCE);
+  }
+  await input.openFolder();
+  const deadline = input.now() + (input.timeoutMs ?? 20_000);
+  for (;;) {
+    const remaining = deadline - input.now();
+    if (remaining <= 0) break;
+    await input.sleep(Math.min(1_000, remaining));
+    const after = await lookup();
+    if (after !== 'absent') return after;
+  }
+  throw new CodexDesktopRegistrationError('CODEX_DESKTOP_PROJECT_CATALOG_PENDING',
+    'Codex 앱에 폴더 열기를 요청했지만 앱이 이 폴더를 프로젝트로 추가한 것은 아직 확인되지 않았습니다. 프로젝트를 직접 만들지 않았고 별도 독립 채팅도 만들지 않았습니다.');
 }

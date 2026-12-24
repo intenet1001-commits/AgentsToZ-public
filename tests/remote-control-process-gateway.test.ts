@@ -6,7 +6,46 @@ import {
   publicRemoteControlProject,
   registeredRemoteControlTarget,
   sortRemoteControlTargetsByName,
+  waitForRemoteProjectListener,
 } from '../src/remoteControlProcessGateway';
+
+describe('remote start listener observation', () => {
+  test('returns as soon as the registered port opens after launching', async () => {
+    const delays: number[] = [];
+    let probes = 0;
+    const ready = await waitForRemoteProjectListener({
+      signal: new AbortController().signal,
+      sleep: async ms => { delays.push(ms); },
+      listening: async () => ++probes === 3,
+    });
+    expect(ready).toBe(true);
+    expect(delays).toEqual([250, 750]);
+    expect(probes).toBe(3);
+  });
+
+  test('stops after a bounded set of probes if the process never listens', async () => {
+    let probes = 0;
+    const ready = await waitForRemoteProjectListener({
+      signal: new AbortController().signal,
+      sleep: async () => {},
+      listening: async () => { probes += 1; return false; },
+    });
+    expect(ready).toBe(false);
+    expect(probes).toBe(5);
+  });
+
+  test('leaves a successful launch receipt intact if its observation is interrupted', async () => {
+    const controller = new AbortController();
+    let probes = 0;
+    const ready = await waitForRemoteProjectListener({
+      signal: controller.signal,
+      sleep: async () => { controller.abort(); controller.signal.throwIfAborted(); },
+      listening: async () => { probes += 1; return false; },
+    });
+    expect(ready).toBe(false);
+    expect(probes).toBe(1);
+  });
+});
 
 describe('remote control registered-project gateway', () => {
   test('keeps main cards but removes persisted worktree authority when Git discovery throws', async () => {

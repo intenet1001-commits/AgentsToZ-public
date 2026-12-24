@@ -6,7 +6,7 @@ import {
 import {teamLeaderInstruction, teamMemberLabel} from '../src/workroomTeamInstruction';
 import {blankTeamRow, teamRowMember, type TeamBuilderRow} from '../src/WorkroomTeamBuilder';
 import {hermesVariantItems} from '../src/hermesVariants';
-import {teamEffortIsRequest, teamEffortLevels} from '../src/teamEffortCatalog';
+import {teamEffortIsRequest, teamEffortLevels, teamExternalAutoEffort, teamExternalAutoEffortApplies} from '../src/teamEffortCatalog';
 import {AGENTSTOZ_USE_MCP_TOOLS} from '../agentstoz-use-mcp-server';
 import type {WorkroomEffortLevel} from '../src/workroomEffortPolicy';
 
@@ -83,6 +83,26 @@ test('a pinned level is a request wherever the start cannot hold it: outside the
   expect(teamEffortIsRequest('claude', 'orca-floating')).toBe(true);
 });
 
+// 「에포트 자동」 for a member outside the Workroom (2026-11-14): its start is the one place a level can ride.
+test('auto effort reaches an outside member only where its start can carry the planned level', () => {
+  expect(teamExternalAutoEffort({agent: 'claude', surface: 'orca-worktree', level: 'low'})).toBe('low');
+  expect(teamExternalAutoEffort({agent: 'claude', surface: 'powershell', level: 'high'})).toBe('high');
+  for (const surface of ['internal', 'app'] as const) expect(teamExternalAutoEffort({agent: 'claude', surface, level: 'low'})).toBe(null);
+  // Never above high, and nothing when the mode planned nothing (recommend, off, or a pin elsewhere).
+  expect(teamExternalAutoEffort({agent: 'claude', surface: 'terminal', level: 'xhigh'})).toBe(null);
+  expect(teamExternalAutoEffort({agent: 'claude', surface: 'terminal', level: null})).toBe(null);
+  // Codex only with an explicit catalog model offering the level: that shell's own config may choose another model.
+  expect(teamExternalAutoEffort({agent: 'codex', surface: 'terminal', level: 'low'})).toBe(null);
+  expect(teamExternalAutoEffort({agent: 'codex', surface: 'cmux', model: 'gpt-5.5', level: 'medium'})).toBe('medium');
+  expect(teamExternalAutoEffort({agent: 'codex', surface: 'terminal', model: 'not-a-catalog-model', level: 'medium'})).toBe(null);
+  for (const agent of ['hermes', 'agy'] as const) expect(teamExternalAutoEffort({agent, surface: 'terminal', level: 'low'})).toBe(null);
+  // The builder and the status strip say the same thing the start does.
+  expect(teamExternalAutoEffortApplies('claude', 'orca-floating')).toBe(true);
+  expect(teamExternalAutoEffortApplies('codex', 'iterm')).toBe(false);
+  expect(teamExternalAutoEffortApplies('codex', 'iterm', 'gpt-5.5')).toBe(true);
+  expect(teamExternalAutoEffortApplies('claude', 'internal')).toBe(false);
+});
+
 test('create_team tells an MCP leader the Hermes levels the shared parser accepts, per provider', () => {
   const description = AGENTSTOZ_USE_MCP_TOOLS.find(tool => tool.name === 'agentstoz_use_create_team')!.description;
   expect(description).not.toContain('Hermes supports low/medium/high');
@@ -102,9 +122,10 @@ test('create_team tells an MCP leader the Hermes levels the shared parser accept
 
 describe('surfaces and what each takes', () => {
   test('the header terminals of each platform plus the Workroom and the desktop app, in contract order', () => {
-    expect(teamLaunchSurfacesFor(false)).toEqual(['internal', 'orca-floating', 'orca-worktree', 'cmux', 'iterm', 'terminal', 'app']);
+    // 2026-12-01: Herdr (TUI) joins the terminals and the project page's 「다른 앱·새 대화 열기」 apps (Herdr app, Paseo) join `app`.
+    expect(teamLaunchSurfacesFor(false)).toEqual(['internal', 'orca-floating', 'orca-worktree', 'cmux', 'herdr', 'iterm', 'terminal', 'app', 'herdr-app', 'paseo-app']);
     expect(teamLaunchSurfacesFor(true)).toEqual(['internal', 'orca-floating', 'orca-worktree', 'powershell', 'wsl', 'app']);
-    expect([...TEAM_LAUNCH_SURFACES]).toEqual(['internal', 'orca-floating', 'orca-worktree', 'cmux', 'iterm', 'terminal', 'powershell', 'wsl', 'app']);
+    expect([...TEAM_LAUNCH_SURFACES]).toEqual(['internal', 'orca-floating', 'orca-worktree', 'cmux', 'herdr', 'iterm', 'terminal', 'powershell', 'wsl', 'app', 'herdr-app', 'paseo-app']);
   });
 
   test('model, effort and account ride a Workroom start only', () => {
@@ -201,7 +222,7 @@ describe('the strict member parser', () => {
 
   test('refuses what a surface or an open session would not run, instead of dropping it', () => {
     refuse({agent: 'codex', colour: 'red'}, /팀원 1: 알 수 없는 필드: colour/);
-    refuse({agent: 'gemini'}, /AI는/);
+    refuse({agent: 'bash'}, /AI는/);
     refuse({agent: 'codex', name: 'Bad Name'}, /이름은/);
     refuse({agent: 'codex', task: 'x'.repeat(4001)}, /4000바이트/);
     refuse({agent: 'codex', sessionId: SESSION, model: 'gpt-6-sol'}, /열린 세션.*model/);
@@ -330,7 +351,8 @@ describe('the leader instruction', () => {
       {agent: 'hermes', surface: 'orca-worktree', launchOptions: {reuse: 'new'}},
     ]});
     expect(text).toContain('- 팀원 1: Codex · 실행 위치 iTerm(iterm) · 권한 우회 · tmux · 기존 창 재사용 · 수동 합류: 터미널 창에는 지시·결과 연결이 없습니다 — 화면');
-    expect(text).toContain('- 팀원 2: Codex · 실행 위치 Codex 앱(app) · 최근 대화 다시 열기 · 수동 합류: Codex 앱 입력칸에 채우기만 하고 보내지 않습니다 · 검토 담당');
+    // Reopening a Codex conversation fills nothing (the host prefills only a new one): the app opens and a person sends the brief.
+    expect(text).toContain('- 팀원 2: Codex · 실행 위치 Codex 앱(app) · 최근 대화 다시 열기 · 수동 합류: 앱은 열리지만 작업을 받지 않습니다 · 직접 보내기 필요: 지시문을 사람이 그 화면에 붙여 보내야 합니다 · 검토 담당');
     expect(text).toContain('- 팀원 3: Claude Code · 에포트 자동 · 계정 「회사 계정」(accountId host-default) — 작업은 리더가 배분');
     expect(text).toContain('- 팀원 4: Antigravity · 실행 위치 cmux(cmux) · 연결 대기: cmux 제어 연결이 확인된 뒤에 지시합니다');
     expect(text).toContain('- 팀원 5: Hermes · 실행 위치 Orca 사이드바(orca-worktree) · 새 창 · 자동 관리: Orca CLI로 지시하고 화면을 읽습니다');

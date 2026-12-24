@@ -75,8 +75,10 @@ const browser = await (mobileTouch ? webkit : chromium).launch({ headless: true 
 const results = [];
 async function fixture(options = {}) {
   const context = await browser.newContext({ viewport: mobileTouch ? {width:393,height:852} : { width: 1000, height: 1050 }, hasTouch:mobileTouch, serviceWorkers: 'block' });
+  // These cases press the on-screen keys: open the Mac's 「키·명령」 fold (T8, closed by default) as a person would once.
+  await context.addInitScript(()=>{try{localStorage.setItem('portmanager-workroom-keys-open','1');}catch{}});
   const state = {
-    sessions: [session(A, projects[0].targetId), session(B, projects[1].targetId, 'claude')],
+    sessions: [session(A, projects[0].targetId, options.agent), session(B, projects[1].targetId, 'claude')],
     requests: [], unexpected: [], errors: [], chunks: new Map([[A, []], [B, []]]), beforeRead: null, beforeOperation: null,
   };
   await context.route('**/*', async route => {
@@ -148,8 +150,8 @@ async function fixture(options = {}) {
   return { context, page, state };
 }
 async function run(name, execute, options) {
-  if(mobileTouch && name !== 'number-and-application-cursor-buttons') return;
-  if(focusedCase && name !== focusedCase) return;
+  if(mobileTouch && name !== 'number-and-application-cursor-buttons' && !name.startsWith('new-conversation-command-')) return;
+  if(focusedCase && name !== focusedCase && !name.startsWith(focusedCase+'-')) return;
   const f = await fixture(options);
   try {
     const measurements = await execute(f);
@@ -225,6 +227,7 @@ try {
     assert.equal(await page.evaluate(()=>localStorage.getItem('portmanager-workroom-font-size')),'15');
     await page.getByTestId('workroom-font-size').click();
     await until(async()=>(await term()).font===13,'Clicking the size resets it');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('portmanager-workroom-font-size')),'13');
     const wide=page.getByTestId('workroom-wide-toggle');
     assert.equal(await wide.getAttribute('aria-pressed'),'false');
     const narrowCols=(await term()).cols;
@@ -240,7 +243,7 @@ try {
   await run('codex-context-usage-button', async ({page}) => {
     // VOC 2026-09-24: Codex 0.156 shows "Context 73% left", which read as 확인 불가.
     const usage=page.getByTestId('workroom-context-usage');
-    await usage.waitFor();
+    await page.waitForFunction(()=>window.__workroom.instances.length>0);
     await page.evaluate(()=>new Promise(resolve=>window.__workroom.instances.at(-1).write('\r\n  Context 73% left\r\n\r\n\r\n\r\n\r\n',resolve)));
     await until(async()=>(await usage.textContent()).includes('27%'),'The footer must read the Codex context line');
     assert.equal(await usage.getAttribute('aria-expanded'),'false');
@@ -306,6 +309,24 @@ try {
     await page.getByRole('button',{name:'←',exact:true}).click();
     await until(()=>sent(from)==='\x1b[D','← reaches the CLI');
   });
+
+  for (const [agent, command] of [['claude','/clear'],['codex','/new'],['hermes','/new'],['agy','/clear']]) {
+    await run(`new-conversation-command-${agent}`, async ({page,state})=>{
+      const composer=page.getByRole('textbox',{name:'워크룸 입력'});
+      const from=state.requests.length;
+      await composer.fill(command.slice(0,-1));
+      await page.getByRole('listbox',{name:'CLI 명령과 스킬'}).getByRole('option').filter({hasText:command}).waitFor();
+      await composer.press('Enter');
+      await until(async()=>await composer.inputValue()===command,'The partial command must complete in the composer');
+      await composer.dispatchEvent('keydown',{key:'Enter',repeat:true,bubbles:true});
+      await wait(180);
+      assert.deepEqual(inputs(state,from),[],'A prefix or a held Enter must not reset the conversation');
+      await composer.press('Enter');
+      await until(()=>inputs(state,from).length===1,'A separate explicit Enter sends the exact reset command once');
+      assert.equal(inputs(state,from)[0].data,command+'\r');
+      assert.equal(inputs(state,from)[0].sessionId,A);
+    },{agent});
+  }
 
   await run('read-outage-backoff-and-recovery', async ({ page, state }) => {
     let unavailable = true;

@@ -20,6 +20,10 @@ export const LABELS = {
   /** A weekly AI allowance alert the main AgentsToZ app handed to AgentsToZ Screen (src/weeklyUsagePushHost.ts). Its own
    * label, so a signature over one never passes as a screen event; kinds 1–4 keep their layout byte for byte. */
   usage: `${BASE} push weekly usage`,
+  live: `${BASE} push live report`,
+  /** A Workroom activity notice (응답 필요 / 작업 끝 / 종료) the main app handed to AgentsToZ Screen
+   * (src/workroomPushHost.ts). Its own label and layout: kinds 1–4 and the weekly alert keep theirs byte for byte. */
+  workroom: `${BASE} push workroom activity`,
 } as const;
 
 export const WIRE = { nonce: 16, key: 65, id: 32, signature: 64, maxDevices: 16, maxMessage: 4096, result: 32 + 1 + 64 } as const;
@@ -39,6 +43,10 @@ export const RATE_LIMITS = {
   /** Weekly allowance alerts have a budget of their own, so they can never use up the screen notifications' (a connection or
    * a new registration is a security notice). A week has at most 10 per provider; AgentsToZ Screen caps itself the same. */
   usage: { windowSeconds: 3600, limit: 12 },
+  live: { windowSeconds: 3600, limit: 12 },
+  /** Workroom notices have a budget of their own, apart from `usage` (12/hour), so a busy afternoon of turns can never
+   * starve a weekly allowance alert, nor a screen security notice. AgentsToZ Screen caps itself the same. */
+  workroom: { windowSeconds: 3600, limit: 30 },
 } as const;
 export type RequestKind = keyof typeof RATE_LIMITS;
 
@@ -216,6 +224,63 @@ export function decodeWeeklyUsage(data: Uint8Array): WeeklyUsageEvent {
 /** `<provider>:<windowKey>:<mark>`: the main app's alert key (src/weeklyUsageAlerts.ts), one per boundary per window. */
 export const weeklyUsageKey = (usage: Pick<WeeklyUsageEvent, 'provider' | 'windowKey' | 'mark'>) => `${usage.provider}:${usage.windowKey}:${usage.mark}`;
 
+export const LIVE_REPORT_AGE_MS = 6 * 3600_000;
+export function decodeLiveReport(data: Uint8Array) {
+  const f = decodeFields(data, LABELS.live, 6);
+  const macKey = field(f, 0), recipient = field(f, 1), report = strictText.decode(field(f, 2));
+  const observedAt = uint64(field(f, 3)), issuedAt = uint64(field(f, 4));
+  if (!isKey(macKey) || recipient.length !== WIRE.id || !/^[A-Za-z0-9_-]{8,128}$/.test(report) ||
+      observedAt <= 0 || observedAt > issuedAt || issuedAt - observedAt > LIVE_REPORT_AGE_MS) throw malformed();
+  return { macKey, recipient, report, observedAt, issuedAt, nonce: nonce(field(f, 5)) };
+}
+
+// MARK: Workroom activity
+
+/** Kind byte → what happened (src/workroomNotifyPolicy.ts). 3 is a screen-heuristic turn end, never worded as done. */
+export const WORKROOM_KINDS = { 1: 'needs-answer', 2: 'turn-finished', 3: 'turn-stalled', 4: 'exited' } as const;
+export type WorkroomPushKind = typeof WORKROOM_KINDS[keyof typeof WORKROOM_KINDS];
+/** How long after the main app decided it a notice is still news. AgentsToZ Screen drops older hand-offs unsent. */
+export const WORKROOM_MAX_AGE_MS = 2 * 3600_000;
+/** The hashed session ID: 16 bytes (sha256 of `agentstoz workroom push session v1\n` + session ID, cut). */
+export const WORKROOM_SESSION_BYTES = 16;
+/** The short project label in the banner, in UTF-8 bytes. Empty is allowed (the host found no label). */
+export const WORKROOM_LABEL_MAX_BYTES = 48;
+
+export interface WorkroomActivityEvent { macKey: Bytes; macName: string; kind: WorkroomPushKind; session: Bytes; turn: number; label: string; observedAt: number; recipients: Bytes[]; issuedAt: number; nonce: Bytes }
+
+/** label ‖ Mac key ‖ Mac name ‖ kind ‖ session hash ‖ turn ‖ project label ‖ observed at ‖ recipients ‖ issued at ‖ nonce
+ * (WorkroomActivityEvent in PushCommands.swift). No prompt, screen text, path or session ID in the clear. */
+export function decodeWorkroomActivity(data: Uint8Array): WorkroomActivityEvent {
+  const f = decodeFields(data, LABELS.workroom, 10);
+  const macKey = field(f, 0), kind = WORKROOM_KINDS[byte(field(f, 2)) as keyof typeof WORKROOM_KINDS], session = field(f, 3);
+  const labelBytes = field(f, 5);
+  if (!isKey(macKey) || !kind || session.length !== WORKROOM_SESSION_BYTES || labelBytes.length > WORKROOM_LABEL_MAX_BYTES) throw malformed();
+  const turn = uint64(field(f, 4));
+  return {
+    macKey, macName: name(field(f, 1)), kind, session, turn, label: labelBytes.length ? name(labelBytes) : '',
+    observedAt: uint64(field(f, 6)), recipients: ids(field(f, 7)), issuedAt: uint64(field(f, 8)), nonce: nonce(field(f, 9)),
+  };
+}
+
+/** The banner, from the Mac-signed fields only: the project label, the Mac's name and fixed copy (workroomNotifyText). */
+export function workroomActivityText(event: Pick<WorkroomActivityEvent, 'macName' | 'kind' | 'label'>): { title: string; body: string } {
+  const what = event.kind === 'needs-answer' ? '답이 필요합니다' : event.kind === 'turn-finished' ? '작업이 끝났습니다'
+    : event.kind === 'turn-stalled' ? '응답이 멈췄습니다 · 확인해 보세요' : '종료됨';
+  return { title: event.label ? `워크룸 · ${event.label}` : '워크룸', body: `‘${event.macName}’ · ${what}` };
+}
+
+/** One banner per (session, turn, kind) on a device, whatever reaches APNs twice. */
+export const workroomCollapseID = (event: Pick<WorkroomActivityEvent, 'session' | 'turn' | 'kind'>) =>
+  `workroom-${hex(event.session)}-${event.turn}-${event.kind === 'needs-answer' ? 'a' : event.kind === 'exited' ? 'x' : 'f'}`;
+
+/** The APNs body: the banner and the signed message, so the phone opens that Mac's session only for what the Mac said. */
+export function workroomActivityPayload(event: WorkroomActivityEvent, message: Uint8Array, signature: Uint8Array): string {
+  return JSON.stringify({
+    aps: { alert: workroomActivityText(event), sound: 'default', 'thread-id': `workroom-${hex(event.session)}` },
+    workroom: { m: base64(message), s: base64(signature) },
+  });
+}
+
 /** What the Mac signs for a result: label ‖ Mac fingerprint ‖ command ID ‖ outcome (RemoteCommandResult.signedData). */
 export const resultSignedData = (macFingerprint: Uint8Array, result: CommandResult) =>
   encodeFields([encoder.encode(LABELS.result), macFingerprint, result.commandID, new Uint8Array([result.outcome])]);
@@ -283,6 +348,28 @@ export function weeklyUsagePayload(usage: WeeklyUsageEvent): string {
 export interface ApnsResult { status: number; reason?: string }
 export interface ApnsSender { send(target: PushTarget, payload: string, expiresAt: number, collapseID: string): Promise<ApnsResult> }
 
+// Only documented APNs values may reach the Workroom delivery log.
+const APNS_REJECTION_REASONS: Partial<Record<number, readonly string[]>> = {
+  400: ['BadCollapseId', 'BadDeviceToken', 'BadExpirationDate', 'BadMessageId', 'BadPriority', 'BadTopic',
+    'DeviceTokenNotForTopic', 'DuplicateHeaders', 'IdleTimeout', 'InvalidPushType', 'MissingDeviceToken',
+    'MissingTopic', 'PayloadEmpty', 'TopicDisallowed'],
+  403: ['BadCertificate', 'BadCertificateEnvironment', 'BadEnvironmentKeyIdInToken', 'ExpiredProviderToken',
+    'Forbidden', 'InvalidProviderToken', 'MissingProviderToken', 'UnrelatedKeyIdInToken'],
+  404: ['BadPath'],
+  405: ['MethodNotAllowed'],
+  410: ['ExpiredToken', 'Unregistered'],
+  413: ['PayloadTooLarge'],
+  429: ['TooManyProviderTokenUpdates', 'TooManyRequests'],
+  500: ['InternalServerError'],
+  503: ['ServiceUnavailable', 'Shutdown'],
+};
+
+function apnsRejectionCode({status, reason}: ApnsResult): string {
+  const knownReasons = APNS_REJECTION_REASONS[status];
+  if (!knownReasons) return 'other';
+  return reason && knownReasons.includes(reason) ? `${status}/${reason}` : String(status);
+}
+
 /** A token APNs says is gone for good: drop it. */
 export const isDeadToken = (result: ApnsResult) =>
   result.status === 410 || (result.status === 400 && ['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered'].includes(result.reason ?? ''));
@@ -330,6 +417,15 @@ export function createApnsSender(options: { keyP8: string; keyID: string; teamID
 
 // MARK: the handler
 
+interface WorkroomDeliveryLog {
+  requested: number;
+  attempted: number;
+  accepted: number;
+  rejected: number;
+  unconfirmed: number;
+  rejectionCodes: Record<string, number>;
+}
+
 export interface ScreenPushDeps {
   /** A PostgREST RPC with the service key. Throws when the call fails. */
   rpc(name: string, args: Record<string, unknown>): Promise<unknown>;
@@ -337,6 +433,7 @@ export interface ScreenPushDeps {
   apns: ApnsSender | null;
   /** The app bundle IDs this relay pushes to (APNS_TOPICS). */
   allowedTopics: readonly string[];
+  reportWorkroomDelivery?: (delivery: WorkroomDeliveryLog) => void;
   now?: () => number;
   randomHex?: (bytes: number) => string;
 }
@@ -402,17 +499,29 @@ export function createScreenPushHandler(deps: ScreenPushDeps): (request: Request
     if (!isFresh(issuedAt, now(), skew)) throw new ProtocolError('expired', 400);
   }
 
-  /** One APNs request per target; a token APNs calls dead is dropped. Returns how many Apple accepted. */
-  async function deliver(mac: string, targets: PushTarget[], payload: string, expiresAt: number, collapseID: string): Promise<number> {
+  /** One APNs request per target. Report only aggregate outcomes; the device tokens stay at the relay. */
+  async function deliver(mac: string, targets: PushTarget[], payload: string, expiresAt: number, collapseID: string) {
     if (encoder.encode(payload).length > 4096) throw malformed();
     const results = await Promise.all(targets.map(async target => {
       try {
         const result = await deps.apns!.send(target, payload, expiresAt, collapseID);
-        if (isDeadToken(result)) await deps.rpc('portmgr_screen_push_drop_token', { p_mac: mac, p_device: target.deviceID, p_token: target.token });
-        return result.status === 200;
-      } catch { return false; }
+        if (isDeadToken(result)) {
+          await deps.rpc('portmgr_screen_push_drop_token', { p_mac: mac, p_device: target.deviceID, p_token: target.token }).catch(() => {});
+        }
+        return result.status === 200 ? 'sent' : result;
+      } catch { return 'unconfirmed'; }
     }));
-    return results.filter(Boolean).length;
+    const counts = { sent: 0, rejected: 0, unconfirmed: 0, rejectionCodes: {} as Record<string, number> };
+    for (const result of results) {
+      if (typeof result === 'string') {
+        counts[result]++;
+      } else {
+        counts.rejected++;
+        const code = apnsRejectionCode(result);
+        counts.rejectionCodes[code] = (counts.rejectionCodes[code] ?? 0) + 1;
+      }
+    }
+    return counts;
   }
 
   const routes: Record<string, (body: Record<string, unknown>) => Promise<Response>> = {
@@ -452,7 +561,8 @@ export function createScreenPushHandler(deps: ScreenPushDeps): (request: Request
       const targets = pushTargets(Array.isArray(rows) ? rows : [], event, deps.allowedTopics);
       const payload = apnsPayload(event, message, signature);
       const collapseID = `screen-${event.kind}-${hex(event.actorID).slice(0, 16)}`;
-      return json({ ok: true, sent: await deliver(mac, targets, payload, event.eventAt + 3600_000, collapseID) });
+      const { sent } = await deliver(mac, targets, payload, event.eventAt + 3600_000, collapseID);
+      return json({ ok: true, sent });
     },
 
     /** A weekly allowance alert: signed by the Mac key like a screen event, for the devices the Mac named, under its own
@@ -469,7 +579,47 @@ export function createScreenPushHandler(deps: ScreenPushDeps): (request: Request
       await admit(mac, 'usage', hex(usage.nonce));
       const rows = (await deps.rpc('portmgr_screen_push_targets', { p_mac: mac, p_devices: usage.recipients.map(hex) })) as PushTarget[];
       const targets = pushTargets(Array.isArray(rows) ? rows : [], { recipients: usage.recipients }, deps.allowedTopics);
-      const sent = await deliver(mac, targets, weeklyUsagePayload(usage), usage.observedAt + 6 * 3600_000, `weekly-${weeklyUsageKey(usage)}`);
+      const { sent } = await deliver(mac, targets, weeklyUsagePayload(usage), usage.observedAt + 6 * 3600_000, `weekly-${weeklyUsageKey(usage)}`);
+      return json({ ok: true, sent });
+    },
+
+    /** A Workroom notice: signed by the Mac key, for the devices the Mac named, under the `workroom` budget (never `usage`). */
+    async 'workroom-activity'(body) {
+      if (!deps.apns) throw new ProtocolError('not_configured', 503);
+      const { message, signature } = await signed(body);
+      const event = decodeWorkroomActivity(message);
+      await verified(event.macKey, message, signature);
+      fresh(event.issuedAt, FRESHNESS.mac);
+      if (event.observedAt > event.issuedAt + FRESHNESS.mac || event.issuedAt - event.observedAt > WORKROOM_MAX_AGE_MS) throw new ProtocolError('expired', 400);
+      const mac = hex(await sha256(event.macKey));
+      await admit(mac, 'workroom', hex(event.nonce));
+      const rows = (await deps.rpc('portmgr_screen_push_targets', { p_mac: mac, p_devices: event.recipients.map(hex) })) as PushTarget[];
+      const targets = pushTargets(Array.isArray(rows) ? rows : [], { recipients: event.recipients }, deps.allowedTopics);
+      const { sent, rejected, unconfirmed, rejectionCodes } = await deliver(mac, targets, workroomActivityPayload(event, message, signature), event.observedAt + WORKROOM_MAX_AGE_MS, workroomCollapseID(event));
+      const delivery = { attempted: targets.length, rejected, unconfirmed };
+      try {
+        deps.reportWorkroomDelivery?.({ requested: event.recipients.length, accepted: sent, ...delivery, rejectionCodes });
+      } catch { /* Delivery already happened. Preserve its receipt if logging fails. */ }
+      return json({ ok: true, sent, delivery });
+    },
+
+    async 'live-report'(body) {
+      if (!deps.apns) throw new ProtocolError('not_configured', 503);
+      const { message, signature } = await signed(body);
+      const report = decodeLiveReport(message);
+      await verified(report.macKey, message, signature);
+      fresh(report.issuedAt, FRESHNESS.mac);
+      if (now() - report.observedAt > LIVE_REPORT_AGE_MS) throw new ProtocolError('expired', 400);
+      const mac = hex(await sha256(report.macKey));
+      await admit(mac, 'live', hex(report.nonce));
+      const recipients = [report.recipient];
+      const rows = await deps.rpc('portmgr_screen_push_targets', { p_mac: mac, p_devices: recipients.map(hex) });
+      const targets = pushTargets(Array.isArray(rows) ? rows as PushTarget[] : [], { recipients }, deps.allowedTopics);
+      const payload = JSON.stringify({
+        aps: { alert: { title: '아젠투지 라이브', body: '작업 완료 보고가 도착했습니다.' }, sound: 'default', 'thread-id': 'agentstoz-live' },
+        agentstozLive: { m: base64(message), s: base64(signature) },
+      });
+      const { sent } = await deliver(mac, targets, payload, report.observedAt + LIVE_REPORT_AGE_MS, `live-${hex(report.nonce)}`);
       return json({ ok: true, sent });
     },
 
@@ -488,8 +638,14 @@ export function createScreenPushHandler(deps: ScreenPushDeps): (request: Request
           results.push({ command_id: hex(result.commandID), result: base64(result.encoded) });
         }
       }
-      const commands = await deps.rpc('portmgr_screen_push_sync', { p_mac: mac, p_devices: poll.deviceIDs.map(hex), p_results: results });
-      return json({ ok: true, commands: Array.isArray(commands) ? commands.slice(0, WIRE.maxDevices) : [] });
+      const devices = poll.deviceIDs.map(hex);
+      const commands = await deps.rpc('portmgr_screen_push_sync', { p_mac: mac, p_devices: devices, p_results: results });
+      // How many of the devices this Mac named hold a token for it here, for an app this relay pushes to. The Mac lets its
+      // own QR-registered phones watch a Cloudflare connection only while one of them would hear about it and could stop
+      // it (ScreenHost `PushLiveness.isWatching`); a device that never turned on 「알림 받기」 for that Mac is not counted.
+      const rows = devices.length ? (await deps.rpc('portmgr_screen_push_targets', { p_mac: mac, p_devices: devices })) as PushTarget[] : [];
+      const watching = new Set(pushTargets(Array.isArray(rows) ? rows : [], { recipients: poll.deviceIDs }, deps.allowedTopics).map(t => t.deviceID)).size;
+      return json({ ok: true, commands: Array.isArray(commands) ? commands.slice(0, WIRE.maxDevices) : [], watching });
     },
 
     async command(body) {

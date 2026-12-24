@@ -1,4 +1,6 @@
 // Tauri dialog 2.4 returns Promise<boolean> from window.confirm. Real panel, synthetic runtimes only.
+// mode=native stands in for the app's bridge (`__TAURI_INTERNALS__`): the restart asks plugin:dialog|confirm with
+// 「다시 시작」/「취소」 buttons (Q2, 2026-12-12). mode=denied is a window without the confirm permission: window.confirm.
 // Owns an ephemeral Vite server; denies all live APIs and external origins.
 import assert from 'node:assert/strict';
 import {chromium, webkit} from 'playwright';
@@ -23,7 +25,15 @@ try {
  const html=`<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module">
  import R from '/@react-refresh';import React from ${JSON.stringify(react)};import ReactDOM from ${JSON.stringify(dom)};
  R.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;
- import '/src/index.css';import '/src/workspaceDesign.css';const {AiTerminalPanel}=await import('/src/AiTerminalPanel.tsx');
+ import '/src/index.css';import '/src/workspaceDesign.css';
+ const mode=new URLSearchParams(location.search).get('mode')||'browser';window.nativeArgs=[];window.unexpectedCommands=[];
+ if(mode!=='browser')window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
+  if(cmd==='load_ports')return [];
+  if(cmd!=='plugin:dialog|confirm'){window.unexpectedCommands.push(cmd);throw Error('Fixture: no command '+cmd);}
+  if(mode==='denied')throw Error('dialog.confirm not allowed. Permissions associated with this command: dialog:allow-confirm');
+  window.nativeArgs.push(args);window.prompts.push(args.message);return new Promise((resolve,reject)=>window.answers.push({resolve,reject}));
+ }};
+ const {AiTerminalPanel}=await import('/src/AiTerminalPanel.tsx');
  const target='confirm-project',make=id=>({id,targetId:target,agent:'codex',state:'running',createdAt:new Date().toISOString(),exitCode:null,cols:100,rows:28});
  let rows=[make('confirm-original'),make('confirm-other')];window.calls=[];window.prompts=[];window.answers=[];
  window.confirm=message=>{window.prompts.push(message);return new Promise((resolve,reject)=>window.answers.push({resolve,reject}));};
@@ -50,12 +60,12 @@ try {
  for(const [name,engine] of Object.entries({chromium,webkit})){
   const browser=await engine.launch();
   try {
-   for(const outcome of ['cancel','reject','approve','selection-changed']){
+   for(const [mode,outcome] of [...['cancel','reject','approve','selection-changed'].map(o=>['browser',o]),['native','cancel'],['native','approve'],['denied','approve']]){
     const context=await browser.newContext({viewport:{width:1100,height:1000},serviceWorkers:'block'});
     try {
      const errors=[],blocked=[];
      await context.route('**/*',route=>{const u=new URL(route.request().url());if(u.origin!==origin){blocked.push(u.origin);return route.abort();}if(u.pathname==='/__confirm')return route.fulfill({contentType:'text/html',body:html});if(u.pathname.startsWith('/api/'))return route.fulfill({status:404,json:{error:'Fixture only'}});return route.continue();});
-     const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/__confirm');
+     const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/__confirm?mode='+mode);
      const restart=page.getByTestId('workroom-restart');await restart.waitFor();
      await page.waitForFunction(()=>window.calls.some(r=>r.operation==='read'&&r.sessionId==='confirm-original'));
      await page.getByLabel('워크룸 입력',{exact:true}).fill('아직 보내지 않은 초안');
@@ -65,6 +75,10 @@ try {
      await page.waitForTimeout(80);
      assert.equal(await page.evaluate(()=>window.calls.filter(r=>r.operation==='start'||r.operation==='close').length),0,`${name}/${outcome}: pending confirmation changed a runtime`);
      assert.equal(await page.evaluate(()=>window.prompts.length),1,'Only one prompt in flight');
+     const asked=await page.evaluate(()=>({prompt:window.prompts[0],native:window.nativeArgs}));
+     assert.ok(asked.prompt.startsWith('「')&&!asked.prompt.includes('을(를)'),`${name}/${mode}: the restart names the session without 을(를): ${asked.prompt.slice(0,40)}`);
+     if(mode==='native')assert.deepEqual([asked.native.length,asked.native[0].okButtonLabel,asked.native[0].cancelButtonLabel],[1,'다시 시작','취소'],`${name}: the app dialog says what the button does`);
+     else assert.equal(asked.native.length,0);
      if(outcome==='selection-changed'){await page.evaluate(()=>window.selectOther());await page.waitForFunction(()=>window.calls.some(r=>r.operation==='read'&&r.sessionId==='confirm-other'));}
      await page.evaluate(outcome=>{const answer=window.answers[0];if(outcome==='reject')answer.reject(Error('Dialog unavailable'));else answer.resolve(outcome==='approve'||outcome==='selection-changed');},outcome);
      if(outcome==='approve'){
@@ -76,7 +90,10 @@ try {
       assert.equal(await page.evaluate(()=>window.calls.filter(r=>r.operation==='start'||r.operation==='close').length),0,`${name}/${outcome}: unapproved or stale answer changed a runtime`);
       if(outcome==='cancel')assert.equal(await page.getByLabel('워크룸 입력',{exact:true}).inputValue(),'아직 보내지 않은 초안');
      }
-     assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);console.log(`${name} ${outcome}: passed`);
+     // With the bridge present the app addresses its local API by absolute origin; the route aborts it, so it never leaves the page.
+     assert.deepEqual(errors,[]);assert.deepEqual(mode==='browser'?blocked:blocked.filter(o=>o!=='http://127.0.0.1:3001'),[]);
+     if(mode!=='browser')console.log(`${name} ${mode} unbridged commands: ${JSON.stringify(await page.evaluate(()=>[...new Set(window.unexpectedCommands)]))}`);
+     console.log(`${name} ${mode} ${outcome}: passed`);
     }finally{await context.close();}
    }
    for(const approved of [false,true]){

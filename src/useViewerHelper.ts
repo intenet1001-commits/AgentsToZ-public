@@ -1,15 +1,10 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import type {workModeCopy} from './i18n';
+import {createRemoteScreenClient,type ViewerHelperStatus,type OpenMacScreenResult} from './remoteScreenClient';
 
-/**
- * Mirrors src-tauri/src/screen_helper.rs `ViewerHelperStatus`: AgentsToZ Viewer, the app on this Mac that shows another
- * Mac (docs/design/mac-to-mac-2026-11-01/DESIGN.md 5.4). The Viewer writes no status file, so the main app never knows
- * whether it is connected or to which Mac. `bundled`: this app carries a Viewer, so opening can (re)try installing it.
- * `updatePending`: a newer Viewer waits for this app to quit (SR-35). Other-path or unobserved instances block opening;
- * neither is proof that the selected installation is running or updated.
- */
-export interface ViewerHelperStatus {supported:boolean;installed:boolean;bundled:boolean;running:boolean;updatePending:boolean;otherInstanceRunning:boolean;instanceStatusUnknown:boolean}
+const remoteScreen = createRemoteScreenClient(invoke);
+export type {ViewerHelperStatus,OpenMacScreenResult} from './remoteScreenClient';
 type Copy=ReturnType<typeof workModeCopy>;
 
 /**
@@ -18,7 +13,8 @@ type Copy=ReturnType<typeof workModeCopy>;
  */
 export function viewerHelperLines(status:ViewerHelperStatus|null|undefined,copy:Copy):{line:string;notes:string[]}|null {
   if(!status?.supported||!(status.installed||status.bundled||status.running||status.otherInstanceRunning||status.instanceStatusUnknown))return null;
-  const line=status.instanceStatusUnknown?copy.viewerInstanceUnknown:status.otherInstanceRunning?copy.viewerOtherInstance
+  const line=status.instanceStatusUnknown?copy.viewerInstanceUnknown
+    :status.otherInstanceRunning?(status.embeddedInstanceRunning===true?copy.viewerEmbeddedInstance:copy.viewerOtherInstance)
     :status.running?copy.viewerRunning:status.installed?copy.viewerStopped:copy.viewerMissing;
   return {line,notes:status.updatePending?[copy.viewerUpdatePending]:[]};
 }
@@ -33,14 +29,24 @@ export function useViewerHelper(unverified:string){
   const native=isTauri(),busy=useRef(false),readRevision=useRef(0),appliedRevision=useRef(0);
   const [status,setStatus]=useState<ViewerHelperStatus|null>(null),[opening,setOpening]=useState(false),[statusFailed,setStatusFailed]=useState(false),[note,setNote]=useState(''),[error,setError]=useState('');
   // A pending newer query proves nothing: retain a rejection unless a newer outcome was already applied.
-  const refresh=useCallback(()=>{if(!native||document.hidden)return;const revision=++readRevision.current;void invoke<ViewerHelperStatus>('get_viewer_helper')
+  const refresh=useCallback(()=>{if(!native||document.hidden)return;const revision=++readRevision.current;void remoteScreen.viewerStatus()
     .then(value=>{if(revision!==readRevision.current)return;appliedRevision.current=revision;setStatus(value??null);setStatusFailed(false);})
     .catch(()=>{if(revision<=appliedRevision.current)return;appliedRevision.current=revision;setStatusFailed(true);setStatus(value=>value?{...value,instanceStatusUnknown:true}:null);});},[native]);
   useEffect(()=>{if(!native)return;refresh();const timer=window.setInterval(refresh,5000);return()=>{clearInterval(timer);appliedRevision.current=++readRevision.current;};},[native,refresh]);
   const open=useCallback(async()=>{
     if(busy.current)return;busy.current=true;setOpening(true);setError('');setNote('');
-    try{if(!(await invoke<{verified:boolean}>('open_viewer_helper'))?.verified)setNote(unverified);}
+    try{if(!(await remoteScreen.openViewer())?.verified)setNote(unverified);}
     catch(e){setError(String(e));}finally{busy.current=false;setOpening(false);refresh();}
   },[unverified,refresh]);
   return {status,opening,statusFailed,note,error,open};
+}
+
+/**
+ * 「화면 보기」 on one community Mac (Revision 7 of docs/design/community-desktop-trust-2026-11-03.md): names that Mac's
+ * community device id for the Viewer and opens the Viewer, 3-state like `open`. It grants nothing: the Viewer looks the id
+ * up in its own issuer-signed directory and connects only with current device trust. Rust accepts it only from the main
+ * window and 「아젠투지 대화」 (src-tauri/src/screen_helper.rs `open_viewer_for_mac`).
+ */
+export async function openMacScreen(deviceId:string):Promise<OpenMacScreenResult>{
+  return remoteScreen.openViewerForMac(deviceId);
 }

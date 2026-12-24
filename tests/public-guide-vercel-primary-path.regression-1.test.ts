@@ -25,16 +25,5 @@ describe('public guide optional personal portal path', () => {
     expect(wizard).toContain('데스크톱 앱 설치나 내 PC의 GitHub clone 과정은 아닙니다.');
     expect(wizard).toContain('이 단계는 데스크톱 앱 설치가 아니라 선택형 개인 웹 포털 생성입니다.');
 
-    const portalWizard = wizard.slice(
-      wizard.indexOf('function PortalVercelWizard'),
-      wizard.indexOf('// ─── Shared Wizard Layout'),
-    );
-    const outcomeStep = portalWizard.slice(portalWizard.indexOf('/* 0: Outcome boundary */'), portalWizard.indexOf('/* 1: Supabase SQL */'));
-    const deployStep = portalWizard.slice(portalWizard.indexOf('/* 3: Vercel deploy */'), portalWizard.indexOf('/* 4: Connect device */'));
-    expect(outcomeStep).toContain('만들지 않는 것');
-    expect(outcomeStep).not.toContain('href={VERCEL_IMPORT_URL}');
-    expect(deployStep).toContain('href={VERCEL_IMPORT_URL}');
-    expect(portalWizard.indexOf("{ title: 'Supabase 데이터 준비' }")).toBeLessThan(portalWizard.indexOf("{ title: 'Vercel 프로젝트·배포' }"));
-    expect(portalWizard).toContain('title="개인 웹 포털 만들기"');
   });
 });

@@ -1,6 +1,7 @@
 import {teamQuestionGeneration} from './teamQuestionService';
 import type {TeamQuestionBinding,TeamQuestionNotice} from './teamQuestionProtocol';
 import type {AiTerminalAgent} from './aiTerminalProtocol';
+import {teamExternalAutoEffort} from './teamEffortCatalog';
 import type {TeamExternalRuntime as CoreRuntime,TeamExecutionRef,TeamDelivery,TeamExternalStarted,TeamExternalObserved,TeamExternalSurface} from './teamLaunchPlan';
 import type {TeamExternalJournal,TeamExternalReceipt,TeamExternalRuntime,TeamExternalScope} from './teamExternalRuntime';
 
@@ -12,11 +13,30 @@ export interface TeamRuntimeBridgeOptions {
   binding(teamId:string,memberId:string):TeamRuntimeBinding|null;
   inspectAfterHostRestart?(ref:import('./teamExternalRuntime').TeamExternalRef,input:{cursor?:string;limit?:number}):Promise<import('./teamOrcaRecoveryRead').TeamOrcaRecoveryResult>;
   readAfterHostRestart?(ref:import('./teamExternalRuntime').TeamExternalRef,input:{cursor?:string;limit?:number}):Promise<{text:string;cursor?:string}|null>;
+  /** 「에포트 자동」 for an unpinned member: the level this Mac's mode plans from its task (externalLaunchEffortLevel), or null.
+   *  teamExternalAutoEffort decides whether that start may carry it. */
+  autoEffortLevel?(agent:AiTerminalAgent,requestText:string):import('./workroomEffortPolicy').WorkroomEffortLevel|null;
+  /** Codex with no chosen model: the levels this Mac's Codex config is proven to offer in that folder (codexEffortModel), or
+   *  null. Asked only for such a member's start; a terminal surface takes no model choice, so this is its only way to a level. */
+  codexConfiguredLevels?(cwd:string):readonly import('./workroomEffortPolicy').WorkroomEffortLevel[]|null;
 }
 const delivery=(receipt:TeamExternalReceipt):TeamDelivery=>receipt.instruction.status==='written'?'verified'
   :receipt.instruction.status==='unknown'||receipt.instruction.status==='sending'?'unknown':'not-sent';
-const coreState=(receipt:TeamExternalReceipt):TeamExternalStarted['state']=>
-  ['working','awaiting-connection','awaiting-manual-join','awaiting-ack'].includes(receipt.state)?receipt.state as TeamExternalStarted['state']:'unknown';
+type LiveState=Exclude<TeamExternalStarted['state'],'failed'>;
+const coreState=(receipt:TeamExternalReceipt):LiveState=>
+  ['working','awaiting-connection','awaiting-manual-join','awaiting-ack'].includes(receipt.state)?receipt.state as LiveState:'unknown';
+const SURFACE_NAME:Partial<Record<TeamExternalSurface,string>>={herdr:'Herdr','herdr-app':'Herdr 앱','paseo-app':'Paseo 앱'};
+/** The member's status line for a launch that did not go through: the launcher's own words, else the reason it was not tried. */
+const launchNote=(receipt:TeamExternalReceipt,opened:boolean):string|undefined=>{
+  const name=SURFACE_NAME[receipt.executionRef.surface]??'선택한 실행 위치';
+  if(receipt.note)return receipt.note;
+  if(receipt.state==='failed')return `이 Mac에서 ${name}을(를) 찾지 못해 아무것도 열지 않았습니다. 설치한 뒤 팀을 다시 만드세요.`;
+  if(receipt.reason==='EXTERNAL_OUTCOME_UNKNOWN')return `${name}을(를) 여는 중 오류가 나서 열렸는지 확인하지 못했습니다. 그 화면을 확인하세요. 다시 열지 않습니다.`;
+  if(!opened&&receipt.state==='awaiting-manual-join')return receipt.reason==='EXTERNAL_MANUAL_SETTINGS_REQUIRED'
+    ?'요청한 설정을 이 실행 위치에 자동으로 적용할 수 없어 아무것도 열지 않았습니다. 팀원 작업 폴더에서 직접 시작하세요.'
+    :'이 실행 위치를 자동으로 열 수 없어 아무것도 열지 않았습니다. 팀원 작업 폴더에서 직접 시작하세요.';
+  return undefined;
+};
 const projection=(receipt:TeamExternalReceipt):CoreRef=>({kind:'external',surface:receipt.executionRef.surface,runtime:RUNTIME,
   // This is a durable journal key. Native handles and host/private identity never leave the runtime journal.
   handle:receipt.executionRef.executionId,owned:receipt.executionRef.native?.owned===true,
@@ -38,6 +58,11 @@ export function createTeamRuntimeBridge(options:TeamRuntimeBridgeOptions):CoreRu
   }
   function isCurrent(scope:TeamExternalScope):boolean {return scope.hostInstanceId===options.hostInstanceId&&bindingMatches(scope);}
   const questionBinding=(ref:import('./teamExternalRuntime').TeamExternalRef):TeamQuestionBinding=>({teamId:ref.teamId,memberId:ref.memberId,executionId:ref.executionId,generation:teamQuestionGeneration([ref.hostInstanceId,ref.generation,ref.targetId,ref.agent,ref.surface,ref.native])});
+  /** The launch operation settled `not-sent`: the runtime never called a launcher, or the launcher was sure it opened nothing. */
+  async function neverOpened(executionId:string):Promise<boolean> {
+    const record=await options.journal.read(executionId).catch(()=>null);
+    return !!record&&record.operations.length>0&&record.operations.every(item=>item.kind==='launch'&&item.status==='settled'&&item.outcome==='not-sent');
+  }
   async function receipt(ref:CoreRef):Promise<TeamExternalReceipt> {
     if(ref.runtime!==RUNTIME)throw Error('팀 실행 연결을 확인하지 못했습니다.');
     const record=await options.journal.read(ref.handle);
@@ -49,16 +74,20 @@ export function createTeamRuntimeBridge(options:TeamRuntimeBridgeOptions):CoreRu
     async start(input) {
       const b=options.binding(input.teamId,input.memberId);
       if(!b||!b.active||!input.targetId||b.targetId!==input.targetId||b.cwd!==input.cwd||b.agent!==input.agent||b.surface!==input.plan.surface)throw Error('팀원 실행 대상이 바뀌어 시작하지 않았습니다.');
+      const effort='pinned' in input.effort?input.effort.pinned as import('./workroomEffortPolicy').WorkroomEffortLevel
+        :teamExternalAutoEffort({agent:b.agent,surface:b.surface,...(input.model?{model:input.model}:{}),level:options.autoEffortLevel?.(b.agent,input.effort.requestText)??null,
+          ...(b.agent==='codex'&&!input.model?{codexConfigured:(()=>{try{return options.codexConfiguredLevels?.(b.cwd)??null;}catch{return null;}})()}:{})});
       const result=await options.runtime.launch({executionId:`${input.teamId}:${input.memberId}`,hostInstanceId:options.hostInstanceId,
         teamId:input.teamId,memberId:input.memberId,targetId:b.targetId,cwd:b.cwd,generation:b.generation,agent:b.agent,surface:b.surface,
         operationId:input.requestId,title:input.memberName,prompt:input.prompt,
         requested:{...(input.model?{model:input.model}:{}),...(input.provider?{provider:input.provider}:{}),...(input.accountId?{accountId:input.accountId}:{}),
-          ...(input.bypassPermissions!==undefined?{bypassPermissions:input.bypassPermissions}:{}),...('pinned' in input.effort?{effort:input.effort.pinned as import('./workroomEffortPolicy').WorkroomEffortLevel}:{}),
+          ...(input.bypassPermissions!==undefined?{bypassPermissions:input.bypassPermissions}:{}),...(effort?{effort}:{}),
           ...(input.plan.options?{launchOptions:input.plan.options}:{})}});
       const scope=result.executionRef;
       if(scope.executionId!==`${input.teamId}:${input.memberId}`||scope.teamId!==input.teamId||scope.memberId!==input.memberId
         ||scope.targetId!==b.targetId||scope.cwd!==b.cwd||scope.agent!==b.agent||scope.surface!==b.surface||scope.generation!==b.generation||scope.hostInstanceId!==options.hostInstanceId)throw Error('팀원 실행 영수증의 대상이 일치하지 않습니다. 작업 폴더를 보존했습니다.');
-      return {ref:projection(result),state:coreState(result),delivery:delivery(result)};
+      const note=launchNote(result,!await neverOpened(scope.executionId));
+      return {ref:projection(result),state:result.state==='failed'?'failed':coreState(result),delivery:delivery(result),...(note?{note}:{})};
     },
     async observe(ref):Promise<TeamExternalObserved> {
       const sequence=nextQuestionSequence();
@@ -82,6 +111,7 @@ export function createTeamRuntimeBridge(options:TeamRuntimeBridgeOptions):CoreRu
         :'이 지시는 새로 보내지 않았습니다. 이전 전달 기록과 현재 실행 상태를 확인하세요.';
       return {delivery:'not-sent',note};
     },
+    async neverOpened(ref) {await receipt(ref);return neverOpened(ref.handle);},
     async close(ref) {
       const saved=await receipt(ref),result=await options.runtime.closeOwned(saved.executionRef,`close:${ref.handle}`);
       return {closed:result.state==='closed'&&!result.retainWorktree?'closed':'unknown'};

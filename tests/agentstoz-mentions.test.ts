@@ -39,6 +39,11 @@ test('registration installs only guidance, is idempotent and preserves an existi
   expect(before).toContain('An @ target selects the project/role, not an AI or launch surface');
   expect(before).toContain('Pass the chosen surface explicitly to start/open');
   expect(before).toContain('Hermes open_code_app accepts only an explicit default');
+  for (const adapter of [before, readFileSync(join(root, '.claude/skills/agentstoz-mentions/SKILL.md'), 'utf8')]) {
+    expect(adapter).toContain('Paseo chat uses `surface: "paseo-app"`');
+    expect(adapter).toContain('Orca chat uses `surface: "orca-chat"`');
+    expect(adapter).toContain('only when the user asks for an Orca terminal');
+  }
   installProjectMentionAdapters(root);
   expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toBe(before);
   expect(withAgentsToZMentions(before)).toBe(before);

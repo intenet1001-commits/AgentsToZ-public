@@ -1,5 +1,41 @@
 # 프로젝트 장기기억 · 공통기억 · Hermes 명령
 
+## 프로젝트 가져오기의 등록 기억 확인
+
+- 가져오기 계획은 등록 폴더의 정본 장기기억 ID를 대조한다. 1호에서는 읽을 때 오래 걸리는 설정 파일 하나가 사이드카드의 동기 읽기를 막아 건강 확인까지 멈췄다.
+- `detectProjectMemoryIdentity()`는 소스의 Git 정본을 확인한 뒤 설정과 기기 상태를 비동기로 읽는다. 파일별 대기는 2초이며, 운영체제가 진행 중인 읽기는 같은 경로의 후속 요청과 공유한다.
+- 열 수 없거나 일반 파일이 아닌 설정은 조회 불가로 처리한다. 등록 ID를 확인할 수 없는 경우 추가 계획이 기존 등록과 중복될 수 있으므로 확인을 요구한다. 파일이 없는 초기 폴더에는 기존의 미설정 판정을 적용한다.
+- `project-memory-source-identity.test.ts`는 읽기가 멈춘 파일이 있는 상태에서 다른 폴더의 기억 ID가 반환되는지 확인한다.
+
+## iCloud에서 내려받지 않은 파일은 읽지 않는다 — 사이드카 전체가 멈춘다 (2026-12-14)
+
+- **실측**: ~/Documents(iCloud Drive) 아래 등록 프로젝트의 `.agents/hooks.json`이 「dataless」(이름·크기만 남고 내용은 클라우드, `stat -f %Sf` → `hidden,compressed,dataless`, 블록 0)였다.
+  `detectProjectMemory`의 `safeReadText` → `readFileSync`가 그 파일에서 iCloud 내려받기를 기다렸고, iCloud는 받지 않았다.
+  Bun 이벤트 루프가 통째로 멈춰 `/api/health`·컴퓨터 유즈·`/api/install-app`이 모두 응답하지 않았다(CPU 0%, 로그 정지, `lsof`에 그 파일이 열려 있음).
+  v4416까지는 같은 파일이 아직 내려받아져 있어서 보이지 않았다.
+- **규칙**: 프로젝트 폴더의 파일을 동기로 읽을 때는 `src/cloudPlaceholderGuard.ts`의 `readFileSync`·`openSync`를 쓴다.
+  블록이 0인 비어 있지 않은 파일만 `/usr/bin/stat -f %f`로 `SF_DATALESS`(0x40000000)를 보고, 맞으면 `EDATALESS`로 거절한다.
+  `stat`은 파일을 내려받게 하지 않는다. 블록 검사 덕에 보통 파일은 stat 한 번뿐이다.
+  압축된 작은 파일도 블록이 0이지만 플래그가 없어 그대로 읽힌다.
+- ⚠️ 거절 코드는 일부러 ENOENT가 아니다 — 「없음」으로 보고 새 파일을 써서 클라우드의 사람 사본을 덮지 않게 한다. 내려받기는 사람(또는 Finder)이 정한다.
+- `project-memory-server.ts`는 이미 이 래퍼를 쓴다(`tests/cloud-placeholder-guard.test.ts`가 import를 지킨다).
+  다른 모듈이 등록 프로젝트 파일을 동기로 읽으면 같은 함정이 있다 — 새로 쓰거나 고칠 때 같은 래퍼로 바꾼다.
+- **두 번째 겹(같은 날 v4419에서 확인)**: 폴더 전체가 내려가 있으면 다른 모듈의 동기 읽기(`.git/agentstoz/repository-workflow.json`)가 다음으로 멈춘다 — 모듈별 래퍼로는 다 막을 수 없다.
+  그래서 사이드카 진입점(`api-sidecar-entry.ts`)이 api-server를 불러오기 전에 `src/datalessReadPolicy.ts`로
+  `setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, OFF)`를 건다 — 그 스레드의 placeholder 읽기는 0ms에 EDEADLK로 끝나고 파일은 클라우드에 그대로다.
+  ⚠️ **프로세스 범위(0)로 바꾸지 말 것** — 자식이 물려받아 워크룸 터미널·git·AI CLI가 iCloud 프로젝트의 파일을 못 연다(실측: 프로세스 범위는 자식 `head`가 실패, 스레드 범위는 자식이 평소처럼 내려받기를 기다림).
+  `bun:ffi`는 hardened runtime에서 `allow-jit` 권한이 있어야 동작한다(사이드카는 있다; 없으면 `unavailable`로 경고만 남고 위 래퍼가 남는다).
+  개발용 `bun api-server.ts`는 진입점을 거치지 않아 이 정책이 없다.
+- 증상 확인 순서: health 시간 초과 → `ps`로 CPU 0% → `lsof -p <sidecar>`의 REG 중 프로젝트 폴더 파일 → `stat -f %Sf`.
+
+## 음성 검증용 비동기 canonical snapshot (2026-11-04)
+
+- `readProjectMemorySnapshotAsync()`는 기존 `detectProjectMemoryIdentity()`의 비동기 Git 조회로 기본 워크트리를 결정한 뒤 현재 config·안전한 source 문서를 읽는다. linked copy 승격·기억 캐시·문서 쓰기를 추가하지 않는다.
+- OPS 스트리밍의 `ControlProfileStore.readAsync()`만 이 어댑터를 사용하며 일반 동기 `read()`는 유지한다. 기다리는 동안 바뀐 binding·access를 재확인하고 memoryId·canonical root·문서 크기·후보 파일 검증을 적용한다.
+- 스토어당 진행 중인 조회는 하나다. 동일 root의 동시 요청만 이를 공유하고 완료·실패 뒤 새 요청은 다시 읽는다. 다른 root로 바뀐 동안의 병행 요청은 거절하며 권한·완료 스냅샷 캐시를 두지 않는다.
+- 조회 중 정상 동기화로 갱신된 `sync` 메타데이터만 binding 비교에서 제외하고 현재 값을 반환한다. 나머지 binding 필드·접근 키의 변경 검사는 유지한다. `synchronize(true)`와 겹치는 단위 검사가 이 경계를 확인한다.
+- `control-profile-snapshot.test.ts`는 느린 Git을 별도 자식 프로세스에만 주입해 이벤트 루프가 진행되는지, linked checkout에서도 현재 정본을 읽고 정본 삭제 시 거절하는지 검사한다.
+
 ## 관련 근거 회상 — 명시적 opt-in (2026-11-02)
 
 - `/api/project-memory/recall`의 JSON `includeRelations:true`에서만 `relations`를 추가한다. 기본 응답 키·기존 hits·교정·일지·공통기억 조회는 그대로다.
@@ -12,6 +48,28 @@
 - 예산: 문서2MB·항목512개·항목당 개념/참조16개·개념당 연결16개, 결과8개·본문 미리보기1,200 UTF-8 bytes·관계 JSON8,000 bytes.
   관계의 추가 예산이며 기존 회상 응답 예산과 구분한다. 별도 저장소·타이머·AI 호출·전역 그래프 캐시가 없다.
 - 회귀: `tests/project-memory-relations.test.ts`, `tests/project-memory-api-integration.test.ts`, `tests/control-profile-surface-api.test.ts`.
+
+## 기억 검색의 순위 — 드문 낱말이 먼저 (2026-12-19)
+
+`recallProjectMemoryEntries`(`src/projectMemoryRecall.ts`)는 맞은 낱말을 모두 같은 무게로 세었다. 그래서 영어 질문은 "is, it, to, on, the"로
+순위가 정해졌고, 「실패해」·「워크트리를」은 「실패」·「워크트리」와 만나지 못했으며, 관련이 없어도 늘 한도만큼 채웠다.
+- 지금은 드문 낱말에 더 무게를 주고(BM25 방식), 조사·어미를 떼고, 같은 낱말의 한글·영어 표기(브라우저=browser)를 잇는다. 동의어 사전은 아니다.
+- 가장 잘 맞은 항목의 절반에 못 미치면 싣지 않는다. 20항목 미만의 작은 기억과 **교정 기록 검색(`keepWeak`)** 에는 이 하한이 없다 — 교정은 하나를
+  놓치는 값이 더 크다. 확인 횟수 같은 피드백은 순서만 바꾸고, 무엇이 관련 있는지는 글이 정한다.
+- 미확정 항목과 「원격 변경 원문」 조각은 확정된 항목 뒤에 온다. 문서는 고치지 않는다.
+- ⚠️ `queryTerms`·`correctionRelatedness`·`taskMemoryRelatedness`는 일부러 그대로다 — 사람이 확정한 결과 측정 기준(낱말 2개·1개)이 이 세는 법에 묶여 있다.
+- 실측(질문을 코드를 보지 않고 쓴 묶음, 튜닝에 쓰지 않은 25문항): 상위 5개 적중 16→24, 항목당 실리는 분량 6.3KB→3.6KB.
+- 검증: `tests/project-memory-recall.test.ts`.
+
+## 에포트 안내는 짧은 규칙과 필요할 때 읽는 절차로 나뉜다 (v51, 2026-12-19)
+
+공통 블록 14,921바이트 중 7,788바이트가 에포트 규칙이었고 같은 글이 전역 파일·프로젝트 파일·`project-memory` 스킬에 각각 있었다.
+- 늘 읽는 것은 `MODEL_EFFORT_ADVICE_POLICY`(행동을 정하는 규칙)뿐이다. 조작 절차는 `MODEL_EFFORT_CONTROL_PROCEDURE`로 **스킬에 한 벌**만 있고,
+  스킬이 없는 폴더에서는 `agentstoz_use_desktop_effort`의 도구 설명이 데스크톱 부분을 맡는다.
+- **옮기면 안 되는 것이 있었다.** 처음 줄인 글은 행동 시나리오 채점에서 이전 문구보다 낮았다. 스킬을 열기 전에 이미 필요한 규칙이기 때문이다:
+  경계에 앱 `bundleId`와 대화 이름을 넣기, 로컬 Codex Desktop의 `current-turn-runtime` 읽기, 결과를 기다리지 않고 일하기, 대기 중인 요청을
+  바뀐 것으로 말하지 않기, 확정된 변경의 이전 값·새 값·어긋남 보고. 다섯 개 모두 늘 읽는 글에 되돌렸다. 다시 줄일 때는 글자 검사만 믿지 말고 채점한다.
+- `tests/model-effort-advice-policy.test.ts`가 블록 10,000바이트 상한과, 옮긴 규칙이 하나도 빠지지 않았는지를 지킨다. 상한을 올리지 말고 스킬이나 도구 설명으로 옮긴다.
 
 ## 저장 실패 알림의 진단 동선 (2026-10-29)
 
@@ -28,6 +86,22 @@
 - 알림용 모듈은 `memorySaveNoticeRecovery*`다. 기존 V2 `memorySaveRecovery.ts`의 복구 계약과 섞지 않는다.
   회귀는 `memory-save-notice-recovery.test.ts`, `unsaved-session-memory.test.ts`, capability HTTP 검사와
   Chromium/WebKit `check-memory-save-notice-recovery.ts`에 있다. 실제 제공자 호출은 화면 fixture의 검증 범위가 아니다.
+
+### 실패는 종류와 코드로 남는다 (2026-11-07)
+
+- 계기: Test1111111111의 「세션 기억하기」가 「기억 저장 상태에 확인이 필요합니다. 워크룸에서 원인을 확인하세요」로 끝났다.
+  AI 프로세스 실패 말고는 전부 이 한 문장(`state`)이었고, 서버는 아무것도 기록하지 않아 그 워크룸이 읽을 것이 없었다.
+  원인은 끝내 확정하지 못했다. 그때 이 Mac의 스왑이 23.5GB 중 22.6GB였으니 AI 정리 시간 초과(300초)가 유력하지만, 증거는 없다.
+- 이제 서버가 단계마다 코드를 단다: 시간 초과 `PROJECT_MEMORY_COMMAND_TIMEOUT`(`runWithTimeout`), AI 응답이 문서가 아님
+  `PROJECT_MEMORY_AGENT_OUTPUT_INVALID`, 1MB 초과 `PROJECT_MEMORY_TOO_LARGE`. 수동 session-end의 모든 실패는
+  `[ProjectMemory] manual session-end save failed code=… <종류>: <자기 메시지 240자>` 한 줄을 api-sidecar.log에 남긴다
+  (AI 출력·stderr·대화는 넣지 않는다 — AI 실패의 메시지는 고정 문구다).
+- 도크는 코드를 종류로 바꿔 고정 문구로 말한다(`memorySaveProblem.ts`): timeout·output·transcript·changed·busy·lock·recovery.
+  모르는 코드는 `state`로 남기되 **코드를 보여 준다**(「(코드 X)」) — 메시지는 여전히 보여 주지 않는다. 코드는
+  `^[A-Z][A-Z0-9_]{2,63}$` 모양만 통과한다. V2 저장은 자기 실패 기록의 code를 쓴다.
+- 「확인·해결」 프롬프트는 코드와 로그 줄 위치를 받는다. 복구 경로(`memorySaveNoticeRecoveryRoute.ts`)는 start에만 `code`를
+  받고, 코드 모양이 아니면 입력 오류로 거절한다.
+- 회귀: `tests/memory-save-failure-reasons.test.ts`.
 
 ## 「모두 바뀌어 저장하지 않았습니다」 — 가짜 충돌과 도크 「비교·해결」 (2026-11-01)
 
@@ -100,6 +174,9 @@
   예전 키워드 주제 7개는 그 조회에 같은 교훈이 없을 때만 나온다. 라틴 문자 5-gram을 3-gram으로 되돌리지 말 것 — 실측에서 무관한 영어 항목이 실제
   공유 교훈과 같은 유사도로 섞였다. 후보에 키를 더하지 않는다. 페이지 간 비교는 scope를 분리한 10분·전체 2,048항목의 임시 색인으로 관련 원본을 찾고 현재 본문을 다시 검증한다.
   직접 고른 범위는 확장하지 않는다. 문턱·예산·남은 한계는 `docs/meta-common-memory.md` 「주제 발견」.
+- **서비스 함수는 저장소가 없어도 던지지 않고 거절(reject)한다**(2026-12-19). `scoped`와 `withCommonMemoryDeadline`이 `async`인 이유다. 5분 자동 확인은
+  타이머에서 바로 불려 `.catch`밖에 없는데, 연결 전 Mac에서는 `sb()`가 Promise가 생기기 전에 던져 **사이드카가 통째로 죽었다**(설치본 4651, 새 macOS VM:
+  시작 5분 뒤 종료 → 앱이 다시 띄움 → 진행 중이던 Supabase 로그인이 「중단」, 런타임 supervisor 잠금도 남음). `tests/common-memory-unconnected.test.ts`가 지킨다.
 - `hostCapabilities`는 `list` **결과 안쪽**에 실린다(옛 휴대폰의 엄격한 정규화기가 바깥 키를 거절한다). JSON 포함 조건은 `.filter(…,'cs',JSON)`으로만 —
   supabase-js `.contains()`는 객체 배열을 `cs.{[object Object]}`로 보낸다. 카테고리를 `.or()`로 섞지 말 것.
 
@@ -242,6 +319,41 @@ detect를 돌렸다 — 전부 동기 git + 문서 해시라 그 동안 사이�
 - 검증: `tests/project-memory-correction-outcome.test.ts`(분류·요약·관찰자·상한·시작 무IO), `tests/correction-outcome-signals.test.ts`
   (사람 확인·검사 연결·테스터 판정·심볼릭 링크·256 KiB·한 실행의 귀속·테스트 파일 고정·확정 경합의 attest/bind·기간 경합), `tests/correction-outcome-served.test.ts`(실제 API: 게이트·꺼짐·시작 때 파일 없음),
   Rust `correction_outcome_route_is_exact_post_management_only`, `bun tests/project-memory-corrections-ui.mjs`(접힌 칸 무요청·제목만·한 번 전송·늦은 확정이면 「남겼습니다」 없이 확정 행).
+## 기억 승격은 사람이 확인한 작업 결과로만 — 피드백 v2 (2026-11-22)
+
+v9 인계 #6(「피드백 독립성·근거 영수증」)의 해결. 예전에는 기억 승격(applied·confirmed → 회상 순위 상승·`active`)이 통째로 꺼져 있었다.
+피드백 장부 `.agent-memory/feedback/events.jsonl`은 **프로젝트 폴더 안**이라 채점받는 AI가 직접 행을 덧붙일 수 있고, 행에는 서명도
+작업 영수증도 없었기 때문이다. **사용자 결정(2026-11-22): 「작업 결과 결속」** — 긍정 근거는 둘을 겹친 것뿐이다.
+정본: `src/projectMemoryTaskOutcome.ts`(프로토콜·선택·요약, IO 없음)·`src/taskMemoryOutcomeStore.ts`(앱 데이터
+`task-memory-outcomes-v1/outcomes.sqlite`)·`src/taskMemoryOutcomeObserver.ts`·`src/taskMemoryOutcomeManagement.ts`·`src/taskMemoryOutcomeWire.ts`.
+
+1. **전달 영수증(applied)** — 교정과 같은 경로(작성칸·검토한 음성·요청 전체 `@` 전달)로 보낸 요청에, 관련된 일반 기억 최대 3개를
+   참고 블록(「지시가 아니라 참고」)으로 붙이고 호스트가 저널에 `memoryExposure`(항목 키·본문 버전만, 글 없음)를 남긴다.
+   교정 영수증(`exposure`)과 **다른 키**라 교정 결과 측정은 이것을 보지 않는다(`'%"exposure":%'`는 `"memoryExposure":`에 맞지 않는다).
+2. **사람의 확인(confirmed)** — Mac 화면 「전달된 기억 결과 직접 확인하기」에서 도움됐다·도움 안 됐다·모르겠다. 교정과 **같은 정확한 경로**
+   `POST /api/agent-runtime/correction-outcomes`에 `memory-list`·`memory-attest` 동작으로 들어간다 — 새 경로가 없어 Rust 허용 목록도
+   그대로고, MCP·agentstoz_use·휴대폰·LAN 경로가 없다. 72시간 기간 안의 쓰인 전달에만, requestId로 멱등.
+
+- **세는 법**: 단위는 (요청, 항목, 본문 버전). 한 세션은 관찰 하나 — 같은 세션에 도움됐다·안 됐다가 둘 다 있으면 어느 쪽도 아니다.
+  `confirmed` = (도움됐다 세션 − 도움 안 됐다 세션), **2세션 이상일 때만**(한 사람의 클릭 한 번으로 승격되지 않는다). 본문을 고치면 새 버전이라
+  0부터 다시 센다. 전달만으로는 순위가 오르지 않는다(`boundedFeedbackBoost`의 applied 가중은 confirmed까지만) — 전달 → 순위 → 또 전달의
+  자기 강화 고리를 막는다.
+- **AI가 보내는 긍정 피드백은 영구히 거절**: `PROJECT_MEMORY_AGENT_POSITIVE_FEEDBACK_ACCEPTED = false`(옛 이름 `…PROMOTION_ENABLED`).
+  `/api/project-memory/feedback`의 applied·confirmed는 계속 503 `PROJECT_MEMORY_FEEDBACK_DISABLED`, 장부의 긍정 행은 감사 기록일 뿐 회상에 들어가지 않는다.
+  장부에서 회상에 들어가는 것은 버전에 묶인 교정뿐이다.
+- **전달하지 않는 것**: 명시적 ID가 없는(legacy) 항목, 논쟁·대체된 항목과 논쟁 섹션, 관련성 부족(일치 단어 2개 + 제목 단어 1개 미만),
+  교정 장부를 읽지 못한 경우(철회된 버전이 현재처럼 보일 수 있다), 비밀로 보이는 글이 섞인 블록(자리표시 없이 통째로 빠지고 영수증도 없다).
+  OPS·공유 폴더 대상은 교정과 마찬가지로 아무것도 붙이지 않는다.
+- **보내기를 깨지 않는다**: 기억 블록 때문에 요청이 24,000바이트를 넘으면 기억만 빼고 보낸다(`withoutMemory`). 저널 행이 4096바이트를
+  넘으면 영수증만 빼고 기록한다 — 그 전달은 확인할 수 없을 뿐이다. 보내기 직전 `validate()`는 교정·기억 둘 다 다시 회상해 바뀌었으면 보류한다.
+- **비용·끄기**: 시작 때 아무것도 열지 않는다(첫 회상 조회·60초 틱·관리 요청 때 연다). 저장소는 20,000행·32 MiB에서 새 쓰기를 거절하고
+  지우지 않는다. 확인 행은 INSERT 전용(트리거). `AGENTSTOZ_TASK_MEMORY=off`는 전달도 저장소도 끈다(관리 경로는 409
+  `TASK_MEMORY_OUTCOMES_DISABLED`), 빌드에서는 `TASK_MEMORY_PIPELINE_ENABLED`.
+- ⚠️ **효과 검증이 아니다.** 「도움됐다」는 사람의 판단이고, 기억이 붙은 요청과 안 붙은 요청을 비교한 것이 아니다.
+- 검증: `tests/project-memory-task-outcome.test.ts`(선택·블록·요약·저널 분리·관찰자·관리 엄격성·Mac 전용·승격 2세션·AI 행 무시·
+  서비스 경로의 24,000바이트 대체), `tests/correction-outcome-served.test.ts`(실제 API 게이트·꺼짐·시작 무IO·AI 긍정 피드백 503),
+  `bun tests/project-memory-corrections-ui.mjs`(접힌 칸 무요청·제목만·44px·응답 유실 뒤 같은 requestId).
+
 ## 장기기억 문서 레이아웃 — 색인 + 노트
 
 기억이 24KB를 넘으면 다음 저장에서 **자동으로** `##` 섹션별 노트로 쪼개진다
@@ -262,6 +374,11 @@ detect를 돌렸다 — 전부 동기 git + 문서 해시라 그 동안 사이�
   `readFileSync(memoryPath)`를 직접 쓰면 분해된 프로젝트에서 색인만 읽고, 그걸 push하면
   원격의 기억이 색인으로 덮어써진다.
 - 노트가 하나라도 없으면 `readMemoryDocument`는 **던진다**(`MEMORY_NOTE_MISSING`).
+- `notes/manifest.json`이 **있는데 읽을 수 없으면**(병합 충돌 표식·version 불일치·빈 parts) 본문 읽기와 GitHub 보관 스냅샷은
+  `MEMORY_MANIFEST_INVALID`로 던진다(2026-11-10). 예전에는 「분할 안 됨」으로 읽어 색인만 장기기억 전체로 Push했다.
+  `detectProjectMemory`는 던지지 않고 `contentHash: null`을 준다. 전체 문서 저장(Pull·복원)이 manifest를 다시 써서 복구한다.
+- 교정 결과 확정 대기열은 한 틱에 256행씩 최대 8쪽(2,048행)까지 넘겨 읽는다(2026-11-10 — 선두 256건이 확정 불가면 뒤가 영영 막혔다).
+  확정은 여전히 틱당 32건이다. 영구 미확정 단위가 2,048개를 넘으면 같은 막힘이 다시 생긴다(종결 상태에는 프로토콜 변경이 필요).
   남은 노트만 반환하면 그 손실이 다음 push로 원격에 전파된다.
 - ⚠️ **색인을 손으로 고치지 말 것.** 저장할 때마다 노트에서 다시 생성된다. 스킬·지침도
   같은 말을 한다.
@@ -272,6 +389,20 @@ detect를 돌렸다 — 전부 동기 git + 문서 해시라 그 동안 사이�
 실패**했다(43,290 → 43,799, 예산 42,000). 이제 저장 프롬프트는 `MEMORY_NOTE_BUDGET_BYTES`
 (12KB)를 넘는 **섹션 하나를 이름과 실제 크기와 함께** 지목하고 나머지는 건드리지 말라고
 한다(`selectMemoryNoteToCompact`). 확인 가능한 지시이고, 통합 범위가 항상 한 노트로 제한된다.
+
+### 저장 섹션 선택 — Contested Entries는 목적지가 아니다 (2026-12-11)
+
+앱의 「세션 기억하기」(모델에게 섹션 하나만 돌려받는 경로)는 `selectProjectMemoryUpdateSection`이 고른 섹션 하나에 쓴다.
+예전에는 힌트 목록의 첫 줄이 Contested Entries였고 그 정규식(conflict·충돌·불확실…)을 **대화 기록 전체**에 대어 봤다 —
+개발 대화에는 거의 늘 그 단어가 있어서 이 저장소 DEV 기억의 12월 저장 10번이 모두 Contested Entries로 갔다. 그 노트는 예산을
+넘은 상태(20.6KB/12KB)라 매번 「압축」 지시도 받았는데, 미해결 쟁점을 모두 보존하라는 조건 때문에 줄지 못했고 새 교훈은 무관한
+쟁점 제목 아래 묻혀 제목 회상에 잡히지 않았다.
+- 지금 순서: 템플릿 힌트(Contested 제외) → 섹션 제목·항목 제목과 증거가 공유하는 **드문 단어** 점수(섹션 수로 나눈 가중치 합 ≥ 2)
+  → 예산 초과 섹션(Contested 제외, `selectMemoryNoteToCompact(..., {exclude})`) → Key Decisions → 그 달의 「YYYY-MM 작업 기록」
+  (`projectMemoryMonthSectionTitle`, 없으면 첫 저장 때 문서 끝에 만든다 — `replaceProjectMemorySection`의 `appendIfMissing`은 이 제목에만).
+- Contested Entries는 섹션이 그것 하나뿐일 때만 고른다. 모순은 프롬프트대로 SESSION 줄로 사람에게 간다.
+- 이미 Contested Entries에 들어간 12월 내용은 옮기지 않았다(사람 검토 몫). 프롬프트 문구는 바꾸지 않아 `CURRENT_PROJECT_MEMORY_VERSION`은 그대로.
+- 검증: `tests/project-memory-targeted-update.test.ts`(충돌 단어·예산 초과 Contested·달 섹션 생성).
 
 ### 두 저장 경로는 같은 것을 남겨야 한다
 
@@ -496,3 +627,9 @@ Claude·Codex 어댑터는 프로젝트마다 깔린다(`ensureAdapters`). Herme
   실제로 들어왔다.
 - 문자열 내용을 고치면 `CURRENT_PROJECT_MEMORY_VERSION` 을 올린다. **자리를 옮기기만 한
   것은 올리지 않는다** — 설치되는 내용이 같은데 번호가 오르면 전 프로젝트가 구버전이 된다.
+
+## 브라우저 작업과 기억 위치
+
+- 등록 프로젝트에서 아젠투지 브라우저를 쓸 때 작업 요령과 검증 결과는 담당 프로젝트 기억에 저장한다. 워크룸의 세션 기억 메뉴는 저장 위치와 로컬 저장·백업 결과를 표시한다. 호스트가 요청과 함께 실제로 전달한 프로젝트 기억과, 같은 워크룸 프로세스에서 로컬 MCP로 조회한 기억의 제목·출처를 이 기기의 화면에 표시한다. 조회가 결정에 사용됐는지는 별도로 검증한다.
+- 프로젝트에 지정한 브라우저 프로필은 이 기기의 등록 프로젝트 ID와 현재 브라우저 프로필 ID에 묶는다. 해당 프로필의 스페이스를 열며, AI가 페이지를 사용할 때에는 기존 탭 인계 절차를 따른다. 브라우저에서 작성한 수동 메모는 사용자가 고른 프로젝트의 워크룸 초안으로 전달된다.
+- 장기기억의 프로젝트 검색은 현재 원본, 교정 기록, 과거 작업 기록과 연결된 공통기억을 구분한다. 공통기억 후보는 기존 클라우드 원본의 항목·리비전·해시를 모두 대조하고 기존 검토 화면에서 적용한다. 내 프로필과 CEO 기준은 같은 규칙 키에 적용 범위가 겹치는 차이만 비교한다.

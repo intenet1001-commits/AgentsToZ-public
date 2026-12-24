@@ -1,14 +1,22 @@
 export const WORKTREE_REMOTE_REFRESH_INTERVAL_MS = 60_000;
 
-export type WorktreeRemoteRefreshState = 'fetched' | 'no-origin';
+/**
+ * - fetched: `git fetch --prune origin` ran under the workspace lease.
+ * - no-origin: the repository has no origin to fetch.
+ * - skipped: the lease was busy, so the fetch did not run and the local list was
+ *   returned anyway. `remoteRefreshNote` names the job holding the lease.
+ */
+export type WorktreeRemoteRefreshState = 'fetched' | 'no-origin' | 'skipped';
 
 export interface WorktreeRemoteRefreshResult {
   remoteRefreshError?: string;
   remoteRefreshState?: WorktreeRemoteRefreshState;
+  remoteRefreshNote?: string;
 }
 
 export type WorktreeRemoteRefreshFeedback =
   | { kind: 'error'; message: string; countsAsRefresh: false }
+  | { kind: 'skipped'; message: string; countsAsRefresh: false }
   | { kind: 'no-origin'; message: string; countsAsRefresh: true }
   | { kind: 'fetched'; message: string; countsAsRefresh: true };
 
@@ -25,6 +33,15 @@ export function resolveWorktreeRemoteRefreshFeedback(
     return { kind: 'error', message: `원격 상태 확인 실패: ${error}`, countsAsRefresh: false };
   }
   const state = rows.find(row => row.remoteRefreshState)?.remoteRefreshState;
+  if (state === 'skipped') {
+    // Not a refresh: the next 30-second tick tries the fetch again once the job ends.
+    const note = rows.find(row => row.remoteRefreshNote)?.remoteRefreshNote;
+    return {
+      kind: 'skipped',
+      message: note ? `원격 새로고침을 건너뛰었습니다 — ${note}` : '원격 새로고침을 건너뛰었습니다',
+      countsAsRefresh: false,
+    };
+  }
   if (state === 'no-origin') {
     return {
       kind: 'no-origin',

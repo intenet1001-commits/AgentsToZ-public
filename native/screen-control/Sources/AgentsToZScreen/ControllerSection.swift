@@ -43,8 +43,9 @@ enum ControllerSectionActions {
         // 「이 네트워크도 켜 두기」 follows the network this Mac is on (`ScreenService.presentNetwork`): read again when a menu
         // opens, and every 10 seconds while kept on and listening, since moving to another network tells nothing here.
         // The status window reads it when it comes to the front (ControllerStatusSection).
+        // The other-Mac list catches up the same way, through the stale-OK receiver refresh only (2026-11-09).
         _ = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { ControllerSectionActions.refreshNetwork() }
+            MainActor.assumeIsolated { ControllerSectionActions.refreshNetwork(); ControllerSectionActions.refreshCommunityDesktops() }
         }
         networkTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
             MainActor.assumeIsolated {
@@ -58,6 +59,11 @@ enum ControllerSectionActions {
 
     static func refreshNetwork() {
         Task { await ScreenShared.service.refreshPresentNetwork() }
+    }
+
+    /// 「다른 Mac 열기」 is read when the menu opens: ask for the list again only if the shared refresh is stale.
+    static func refreshCommunityDesktops() {
+        Task { await ScreenShared.service.refreshCommunityDesktopsIfStale() }
     }
 }
 
@@ -75,6 +81,7 @@ struct ControllerMenuSection: View {
             Text(watching.line)
             if let reason = watching.reason { Text(reason) }
             Button("\(watching.disconnect.menuTitle) (\(EndSessionHotKey.label))") { ControllerSectionActions.fromMenu(watching.disconnect, service: service) }
+                .accessibilityIdentifier(ScreenReducingControl.menuMacDisconnect)
         }
         Menu("추가한 Mac (\(model.rows.count))") {
             if model.rows.isEmpty { Text("없음") }
@@ -85,7 +92,7 @@ struct ControllerMenuSection: View {
                     if let status = row.status { Text(status) }
                     Text("등록 \(row.registeredAt.formatted(date: .abbreviated, time: .omitted))")
                     if let last = row.lastConnectedAt { Text("마지막 연결 \(last.formatted(date: .abbreviated, time: .shortened))") }
-                    if !row.expired { Text("\(row.expiresAt.formatted(date: .abbreviated, time: .omitted))까지 연결하지 않으면 만료") }
+                    Text("삭제할 때까지 유지")
                     if let grant = row.grantChoice { item(grant) }
                     item(row.remove)
                 }
@@ -147,6 +154,7 @@ struct ControllerStatusSection: View {
                 if let reason = watching.reason { caption(reason) }
                 HStack {
                     button(watching.disconnect)
+                        .accessibilityIdentifier(ScreenReducingControl.statusMacDisconnect)
                     caption("Mac 키보드에서 \(EndSessionHotKey.label)를 눌러도 바로 끊깁니다.")
                 }
             }
@@ -226,7 +234,7 @@ struct ControllerStatusSection: View {
             }
             caption("등록 \(row.registeredAt.formatted(date: .abbreviated, time: .shortened))"
                     + (row.lastConnectedAt.map { " · 마지막 연결 \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "")
-                    + (row.expired ? "" : " · \(row.expiresAt.formatted(date: .abbreviated, time: .omitted))까지 연결하지 않으면 만료"))
+                    + " · 삭제할 때까지 유지")
         }
         .padding(.vertical, 4)
     }

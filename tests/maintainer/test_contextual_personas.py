@@ -11,7 +11,7 @@ class ContextualPersonas(unittest.TestCase):
     tearDown=fixture.Evolution.tearDown
     def propose(self, role='증권사 직원', checks=None, **changes):
         if not (self.root/'README.md').exists():
-            (self.root/'README.md').write_text('Project stakeholder context')
+            (self.root/'README.md').write_text('Project stakeholder context', encoding="utf-8")
             with (self.root/'.gitignore').open('a') as stream:stream.write('README.md\n')
         data=dict(revision=m.persona_context(self.root)[0]['revision'],role=role,
                   reason='프로젝트 문서에서 직원의 승인 여정을 다룬다',goal='같은 과제를 완료한다',
@@ -43,14 +43,14 @@ class ContextualPersonas(unittest.TestCase):
         self.assertNotEqual(roles[0]['journey'],roles[1]['journey'])
     def test_role_journey_reason_and_sources_survive_review_and_brief(self):
         c,r=self.propose(role='감독기관 검토자',checks=['other']);result=self.accept(c,r,['other'])
-        stored=json.loads((self.root/m.PERSONA_CATALOG).read_text())['personas'][0]
+        stored=json.loads((self.root/m.PERSONA_CATALOG).read_text(encoding="utf-8"))['personas'][0]
         self.assertEqual(stored['journey'],c['profile']['journey']);self.assertEqual(stored['sourcePaths'],['README.md'])
         brief=m.persona_brief(self.root,result['personaId'])['brief'];self.assertIn('감독기관 검토자',brief);self.assertIn(stored['reason'],brief)
         self.assertTrue(self.accept(c,r,['other'])['replayed']);self.assertEqual(len(m.load_personas(self.root)[1]),1)
         state=m.propose_persona(self.root,m.persona_context(self.root)[0]['revision'],**{k:c['profile'][k] for k in ['role','reason','situation','journey']},goal=c['goal'],criteria=c['profile']['successCriteria'],sources=['README.md'],check_ids=['other'])
         self.assertEqual(state['candidates'],[])
     def test_source_outside_git_changes_blocks_review_but_can_be_rejected(self):
-        c,r=self.propose(checks=['voice']);(self.root/'README.md').write_text('new stakeholder context')
+        c,r=self.propose(checks=['voice']);(self.root/'README.md').write_text('new stakeholder context', encoding="utf-8")
         with self.assertRaisesRegex(ValueError,'source context changed'):self.accept(c,r)
         current=m.persona_context(self.root)[0]['revision']
         self.assertFalse(m.review_persona(self.root,c['id'],current,reject=True)['accepted'])
@@ -61,14 +61,19 @@ class ContextualPersonas(unittest.TestCase):
     def test_source_traversal_secrets_symlinks_and_unknown_checks_are_rejected(self):
         for paths in [[],['../outside'],['/tmp/outside'],['C:/outside'],['.env'],['README.md','README.md']]:
             with self.assertRaises((ValueError,OSError)):self.propose(sources=paths)
-        (self.root/'link.md').symlink_to(self.root/'src/voice.ts')
+        try:
+            (self.root/'link.md').symlink_to(self.root/'src/voice.ts')
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            self.skipTest("Windows symlink creation needs Developer Mode or elevation")
         with self.assertRaises(ValueError):self.propose(sources=['link.md'])
         with self.assertRaisesRegex(ValueError,'configured checks'):self.propose(checks=['missing'])
         self.assertFalse((self.root/m.PERSONA_CATALOG).exists());self.assertFalse(self.marker.exists())
     def test_candidate_budget_is_checked_without_losing_earlier_drafts(self):
         c,r=self.propose()
         state=m.persona_evolution(self.root);state['candidates']=[{**c,'id':'role-'+str(i)} for i in range(64)]
-        (self.root/m.PERSONA_EVOLUTION).write_text(json.dumps({'schemaVersion':1,'candidates':state['candidates']}))
+        (self.root/m.PERSONA_EVOLUTION).write_text(json.dumps({'schemaVersion':1,'candidates':state['candidates']}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError,'budget'):self.propose(role='새 역할')
         self.assertEqual(len(m.persona_evolution(self.root)['candidates']),64)
     def discovered(self,count,revision=None):
@@ -78,7 +83,7 @@ class ContextualPersonas(unittest.TestCase):
         c=m.discover_personas(self.root)['candidates'][0]
         self.assertTrue(c['id'].startswith('context-'))
         rows=[{**c,'id':f'context-{i:02d}',**({'contextRevision':revision} if revision else {})} for i in range(count)]
-        (self.root/m.PERSONA_EVOLUTION).write_text(json.dumps({'schemaVersion':1,'candidates':rows}))
+        (self.root/m.PERSONA_EVOLUTION).write_text(json.dumps({'schemaVersion':1,'candidates':rows}), encoding="utf-8")
         return c
     def test_discovered_drafts_cannot_use_up_the_role_budget(self):
         self.discovered(64)

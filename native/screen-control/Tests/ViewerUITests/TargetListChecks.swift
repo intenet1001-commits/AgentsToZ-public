@@ -19,6 +19,9 @@ final class TargetListChecks: XCTestCase {
         HumanActions.shared.refused = { account.inputRefused($0) }
         defer { HumanActions.shared.refused = previous; actual.close() }
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        try XCTUnwrap(descendants(actual.window.contentView!).compactMap { $0 as? PresentationButton }.first { $0.identifier?.rawValue == "community-details-toggle" }).performClick(nil)
+        let advanced = try XCTUnwrap(descendants(actual.window.contentView!).compactMap { $0 as? PresentationButton }.first { $0.title == "고급 · 첫 커뮤니티 만들기" })
+        advanced.performClick(nil)
         let create = try XCTUnwrap(descendants(actual.window.contentView!).compactMap { $0 as? HumanButton }.first { $0.title == "첫 관리 Mac으로 커뮤니티 만들기" })
         XCTAssertFalse(create.accessibilityPerformPress())
         XCTAssertTrue(account.message.contains("not-the-control"))
@@ -30,7 +33,10 @@ final class TargetListChecks: XCTestCase {
         let sheet = ViewerCommunitySheet(account: ViewerCommunityAccount(unifiedStore: ViewerUnifiedStore(backend: EmptyUnifiedStoreBackend())))
         sheet.window.appearance = NSAppearance(named: .aqua)
         defer { sheet.close() }
-        let scroll = try XCTUnwrap(sheet.window.contentView as? NSScrollView)
+        let content = try XCTUnwrap(sheet.window.contentView)
+        func allViews(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(allViews) }
+        content.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(allViews(content).compactMap { $0 as? NSScrollView }.first)
         scroll.drawsBackground = true; scroll.backgroundColor = .windowBackgroundColor
         scroll.layoutSubtreeIfNeeded()
         let document = try XCTUnwrap(scroll.documentView)
@@ -47,8 +53,10 @@ final class TargetListChecks: XCTestCase {
             sheet.window.appearance = NSAppearance(named: appearance)
             var rendered: Data?
             sheet.window.appearance?.performAsCurrentDrawingAppearance {
-                if let bitmap = scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds) {
-                    scroll.cacheDisplay(in: scroll.bounds, to: bitmap)
+                // A cached view bitmap has no NSWindow backing; use that same system color in this fixture.
+                content.wantsLayer = true; content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+                if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                    content.cacheDisplay(in: content.bounds, to: bitmap)
                     rendered = bitmap.representation(using: .png, properties: [:])
                 }
             }
@@ -196,7 +204,7 @@ final class TargetListChecks: XCTestCase {
         XCTAssertEqual(views.compactMap { $0 as? PresentationButton }.filter { $0.title == "Mac 추가…" }.count, 1)
         XCTAssertEqual(views.compactMap { $0 as? PresentationButton }.filter { $0.title == "화면 등록 안내…" }.count, 1)
         XCTAssertEqual(backend.writes, 0)
-        XCTAssertNil(controller.active)
+        XCTAssertTrue(controller.sessions.isEmpty)
         XCTAssertFalse(controller.window.isVisible)
         controller.window.close()
     }

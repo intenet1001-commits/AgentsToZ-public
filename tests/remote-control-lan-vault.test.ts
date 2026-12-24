@@ -6,10 +6,11 @@
  * means writing bearer tokens down, so the rules about what comes back are the whole safety story.
  */
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  REMOTE_CONTROL_LAN_BOUND_RECORD_VERSION,
   REMOTE_CONTROL_LAN_RECORD_VERSION,
   clearRemoteControlLanLocalDisable,
   deleteRemoteControlLanRecord,
@@ -91,6 +92,62 @@ describe('LAN remote-control record', () => {
       deleteRemoteControlLanRecord(dir);
       expect(readRemoteControlLanRecord(dir)).toBeNull();
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('a session bound to this Mac (docs/claude/remote-lan.md)', () => {
+  const binding = (fill = 'a') => ({ handle: fill.repeat(32), secret: 'b'.repeat(64), generation: 3, lineage: 'c'.repeat(64) });
+  const bound = (fill = 'a') => ({ ...record().sessions[0]!, binding: binding(fill) });
+  const other = { ...record().sessions[0]!, sessionToken: token('B') };
+
+  test('is written under a version an app from before bindings does not read, and comes back whole', () => {
+    const dir = scratch();
+    try {
+      // The caller names version 1 (as the app does); the writer goes by what the sessions hold.
+      writeRemoteControlLanRecord(dir, record({ sessions: [bound(), other] }) as never);
+      const stored = JSON.parse(readFileSync(remoteControlLanRecordPath(dir), 'utf8'));
+      expect(stored.schemaVersion).toBe(REMOTE_CONTROL_LAN_BOUND_RECORD_VERSION);
+      expect(REMOTE_CONTROL_LAN_BOUND_RECORD_VERSION).toBeGreaterThan(REMOTE_CONTROL_LAN_RECORD_VERSION);
+      const back = readRemoteControlLanRecord(dir)!;
+      expect(back.sessions).toEqual([bound(), other] as never);
+      expect(statSync(remoteControlLanRecordPath(dir)).mode & 0o777).toBe(0o600);
+      // Once no bound session is left it is the older record again.
+      writeRemoteControlLanRecord(dir, { ...back, sessions: [other] } as never);
+      expect(JSON.parse(readFileSync(remoteControlLanRecordPath(dir), 'utf8')).schemaVersion).toBe(REMOTE_CONTROL_LAN_RECORD_VERSION);
+      expect(readRemoteControlLanRecord(dir)!.sessions).toEqual([other] as never);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('is never read back as a token-only session', () => {
+    const version2 = (sessions: unknown[]) => record({ schemaVersion: REMOTE_CONTROL_LAN_BOUND_RECORD_VERSION, sessions });
+    expect(normalizeRemoteControlLanRecord(version2([bound()]))).not.toBeNull();
+    // A binding under the version an older app accepts: that app would keep the token and drop the binding.
+    expect(normalizeRemoteControlLanRecord(record({ sessions: [bound()] }))).toBeNull();
+    // The newer version without anything that needs it.
+    expect(normalizeRemoteControlLanRecord(version2([other]))).toBeNull();
+    // A binding that does not parse is not ignored: the whole record is refused.
+    const broken: [string, Record<string, unknown>][] = [
+      ['a short secret', { ...binding(), secret: 'b'.repeat(62) }],
+      ['upper-case hex', { ...binding(), lineage: 'C'.repeat(64) }],
+      ['a handle of another size', { ...binding(), handle: 'a'.repeat(30) }],
+      ['a negative generation', { ...binding(), generation: -1 }],
+      ['a fractional generation', { ...binding(), generation: 1.5 }],
+      ['a missing lineage', { handle: 'a'.repeat(32), secret: 'b'.repeat(64), generation: 1 }],
+      ['not an object', 'binding' as never],
+      ['null', null as never],
+    ];
+    for (const [name, value] of broken) {
+      const sessions = [{ ...record().sessions[0]!, binding: value }];
+      expect({ name, v1: normalizeRemoteControlLanRecord(record({ sessions })), v2: normalizeRemoteControlLanRecord(version2(sessions)) }).toEqual({ name, v1: null, v2: null });
+    }
+    // Only the four fields are kept: nothing rides along into the file or back out of it.
+    const extra = normalizeRemoteControlLanRecord(version2([{ ...record().sessions[0]!, binding: { ...binding(), note: 'x' } }]))!;
+    expect(extra.sessions[0]!.binding).toEqual(binding());
+    // Two sessions answering to one handle: a resume could not tell them apart.
+    expect(normalizeRemoteControlLanRecord(version2([bound(), { ...other, binding: binding() }]))).toBeNull();
+    expect(normalizeRemoteControlLanRecord(version2([bound(), { ...other, binding: binding('d') }]))).not.toBeNull();
   });
 });
 

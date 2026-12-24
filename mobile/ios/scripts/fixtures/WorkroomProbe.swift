@@ -76,7 +76,11 @@ import AgentsToZCore
             try report("lan-page-csp")
             var page = URLComponents(string: bootstrap["pairingURL"]!)!
             page.fragment = nil
-            let (_, pageResponse) = try await URLSession(configuration: .ephemeral).data(from: page.url!)
+            let configuration = URLSessionConfiguration.ephemeral
+            // A fresh device install may prompt for Local Network access while this first request starts.
+            configuration.waitsForConnectivity = true
+            configuration.timeoutIntervalForResource = 45
+            let (_, pageResponse) = try await URLSession(configuration: configuration).data(from: page.url!)
             let pageHTTP = pageResponse as? HTTPURLResponse
             try check(pageHTTP?.statusCode == 200 && (pageHTTP?.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("default-src 'none'") ?? false), "lan-page-csp-default-src-none")
             session = LANWorkroomSession(pairing: try LANPairing(scanned: bootstrap["pairingURL"]!))
@@ -203,10 +207,15 @@ import AgentsToZCore
                     try await waitJS("document.querySelector('main.remote-shell')?.dataset.workspaceTab === '" + tab + "'", label: "portal-tab-" + tab)
                     try check(session?.webView === portalWeb, "portal-" + tab + "-same-document")
                 }
-                _ = try await js("document.querySelector('.workspace-theme summary').click(); true")
+                // The theme picker sits in the footer's folded 「설정」 group (2026-11-09): open it first, as a person does.
+                _ = try await js("document.querySelector('[data-testid=remote-settings] > summary').click(); true")
+                try check(try await js("document.querySelector('[data-testid=remote-settings]').open"), "portal-settings-opens")
+                _ = try await js("document.querySelector('[data-testid=remote-settings] .workspace-theme summary').click(); true")
                 try check(try await js("document.querySelector('.workspace-theme').open"), "portal-theme-opens")
                 _ = try await js("const b = document.querySelector('button[data-workspace-tab=bookmarks]'); b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch'})); b.click(); true")
                 try await waitJS("!document.querySelector('.workspace-theme').open && document.querySelector('main.remote-shell').dataset.workspaceTab === 'bookmarks'", label: "portal-outside-closes-and-navigates")
+                // Closed again, so the checks below see the page as they did before the group existed.
+                _ = try await js("document.querySelector('[data-testid=remote-settings]').open = false; true")
                 try check(try await js("!document.querySelector('[data-testid=remote-host-tabs]') && !document.querySelector('[data-testid=remote-portal-scan]')"), "portal-bookmarks-without-device-controls")
                 try check(try await js("document.documentElement.scrollWidth <= innerWidth + 1"), "portal-fits-native-viewport")
                 session?.selectTab("home")
@@ -226,8 +235,11 @@ import AgentsToZCore
                 let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
                 try? image.pngData()?.write(to: documents.appendingPathComponent("failure-screen.png"))
             }
-            // The production failure detail is a fixed label and numeric code, never an URL.
-            try? Data((session?.failureDetail ?? "").utf8).write(to: documents.appendingPathComponent("native-failure.txt"))
+            // The page check can fail before a session exists. Keep only fixed labels and numeric codes.
+            let failure = error as NSError
+            let fallback = failure.domain == NSURLErrorDomain ? "URLSession (\(failure.code))" : "fixture (\(failure.code))"
+            let detail = session?.failureDetail ?? ""
+            try? Data((detail.isEmpty ? fallback : detail).utf8).write(to: documents.appendingPathComponent("native-failure.txt"))
             // Only fixed booleans; no errors, URLs, DOM content or QR values.
             if let web = session?.webView,
                let diagnostic = try? await web.evaluateJavaScript("JSON.stringify({selected:Boolean(document.querySelector('#terminal-session')?.value),hasError:Boolean(document.querySelector('#terminal-error')?.textContent),ready:Boolean(document.querySelector('.xterm-rows')?.textContent.includes('REMOTE_READY')),rows:Boolean(document.querySelector('.xterm-rows')),targetError:Boolean(document.querySelector('#terminal-error')?.textContent.includes('프로젝트')),dialogType:typeof window.__dialogResult,dialogTrue:window.__dialogResult===true,dialogFalse:window.__dialogResult===false,dialogPending:window.__dialogResult==='pending',timeoutError:Boolean(document.querySelector('#terminal-error')?.textContent.includes('시간')),permissionError:Boolean(document.querySelector('#terminal-error')?.textContent.includes('허용')),inFlight:Boolean(window.inFlight)})") as? String {

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Journey step counter calibration</title>
+<!--
+  M6 step-counter calibration (M6-DESIGN §1.3 「엔진 보정」). A known input sequence must give a known step count in
+  WebKit (390×844 touch) and Chromium (1440×900). The sequence lives in scenarios/calibration.mjs. Nothing here loads
+  anything from the network.
+-->
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #111; --line: #888; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111; --fg: #eee; } }
+  body { margin: 0; padding: 12px; font: 16px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  button, input, textarea { font: inherit; display: block; margin: 8px 0; padding: 8px 12px; min-height: 40px; }
+  input, textarea { width: min(320px, 90%); border: 1px solid var(--line); }
+  #spacer { height: 1600px; }
+  #done { position: fixed; top: 8px; right: 8px; padding: 6px 10px; border: 2px solid var(--fg); background: var(--bg); }
+</style>
+</head>
+<body>
+  <div id="done" data-testid="cal-done" hidden>calibrated</div>
+  <button data-testid="cal-tap" type="button">Tap</button>
+  <input data-testid="cal-field" type="text" aria-label="Calibration field" autocomplete="off">
+  <button data-testid="cal-expand" type="button">Open composer</button>
+  <textarea data-testid="cal-composer" aria-label="Calibration composer" hidden></textarea>
+  <input data-testid="cal-send-field" type="text" aria-label="Send field" autocomplete="off">
+  <div id="rerender-slot"><button data-testid="cal-rerender" type="button">Re-render on press</button></div>
+  <button data-testid="cal-confirm" type="button">Confirm</button>
+  <div id="spacer"></div>
+  <button data-testid="cal-far" type="button">Far button</button>
+<script>
+  const done = new Set();
+  const need = ['tap', 'field', 'expand', 'composer', 'send', 'enter-outside', 'meta', 'rerender', 'confirm', 'far'];
+  const mark = name => { done.add(name); if (need.every(n => done.has(n))) document.getElementById('done').hidden = false; };
+  const $ = id => document.querySelector(`[data-testid="${id}"]`);
+  $('cal-tap').addEventListener('click', () => mark('tap'));
+  $('cal-field').addEventListener('input', e => { if (e.target.value.length >= 2) mark('field'); });
+  $('cal-expand').addEventListener('click', () => { $('cal-composer').hidden = false; mark('expand'); });
+  $('cal-composer').addEventListener('input', () => mark('composer'));
+  $('cal-send-field').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (e.target.value) { e.target.value = ''; e.target.blur(); mark('send'); }
+  });
+  document.addEventListener('keydown', e => {
+    if (document.activeElement !== document.body) return;
+    if (e.key === 'Enter') mark('enter-outside');
+    if (e.key === 'k' && e.metaKey) { e.preventDefault(); mark('meta'); }
+  });
+  // Re-render the target while it is being pressed: the gesture must still be one step.
+  let rerendered = false;
+  const rerender = () => {
+    if (rerendered) return;
+    rerendered = true;
+    const next = document.createElement('button');
+    next.type = 'button'; next.dataset.testid = 'cal-rerender'; next.textContent = 'Re-rendered';
+    $('cal-rerender').replaceWith(next);
+    mark('rerender');
+  };
+  $('cal-rerender').addEventListener('pointerdown', rerender);
+  $('cal-rerender').addEventListener('touchstart', rerender, {passive: true});
+  $('cal-confirm').addEventListener('click', () => { if (window.confirm('Calibration dialog')) mark('confirm'); });
+  $('cal-far').addEventListener('click', () => mark('far'));
+</script>
+</body>
+</html>

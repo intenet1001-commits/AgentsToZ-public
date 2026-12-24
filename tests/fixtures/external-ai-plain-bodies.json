@@ -1,0 +1,22 @@
+{
+  "comment": "Plain external AI bodies (POST /api/agent-runtime/external-ai). The Rust proxy (src-tauri/src/lib.rs external_ai_plain_body_allowed) and the sidecar (src/external-ai/management.ts handleExternalAiRequest) both check this list, so neither can pass a body the other refuses.",
+  "allowed": [
+    {},
+    {"service": "tavily", "operation": "view"},
+    {"service": "jev", "operation": "view"},
+    {"service": "tavily", "operation": "off", "source": "card"},
+    {"service": "jev", "operation": "off", "source": "workroom-menu"}
+  ],
+  "refused": [
+    {"operation": "view"},
+    {"operation": "off"},
+    {"operation": "off", "source": "card"},
+    {"service": "openai", "operation": "view"},
+    {"service": 1, "operation": "view"},
+    {"service": "tavily"},
+    {"service": "tavily", "operation": "on"},
+    {"service": "tavily", "operation": "check"},
+    {"service": "tavily", "operation": "OFF", "source": "card"},
+    {"operation": 1}
+  ]
+}

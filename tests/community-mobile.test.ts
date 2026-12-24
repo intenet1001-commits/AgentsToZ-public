@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {AGENT_DIALOGUE_SQL} from '../src/agentDialogueSql';
 import {AgentDialogueHost} from '../src/agentDialogueHost';
 import {communityDeviceRef} from '../src/communityDeviceRef';
-import {remoteCommunityState,remoteCommunityProjects} from '../src/remoteCommunity';
+import {normalizeRemoteCommunityState,remoteCommunityState,remoteCommunityProjects} from '../src/remoteCommunity';
 import {createMobileWorkspaceGateway} from '../src/mobileWorkspaceGateway';
 import {normalizeRemoteTerminalRequest} from '../src/remoteControlTerminalProtocol';
 import type {AgentDialogueTarget} from '../src/agentDialogueContract';
@@ -24,10 +24,10 @@ test('a phone on one Mac reads, speaks in the community and drives another devic
     await db.exec(AGENT_DIALOGUE_SQL);
     const profileId=randomUUID();
     const ops:AgentDialogueTarget={target:'ops'};
-    const makeHost=(deviceId:string)=>{
+    const makeHost=(deviceId:string,platform:'darwin'|'win32'='darwin',displayName=`${deviceId} / 아젠투지(OPS)`)=>{
       const appDataDir=mkdtempSync(join(tmpdir(),'community-mobile-'));temporary.push(appDataDir);
-      return new AgentDialogueHost({appDataDir,identity:()=>({profileId,deviceId}),secret:async()=>deviceId.padEnd(44,'x'),
-        resolveTarget:async()=>({kind:'ops',displayName:`${deviceId} / 아젠투지(OPS)`}),
+      return new AgentDialogueHost({appDataDir,identity:()=>({profileId,deviceId}),secret:async()=>deviceId.padEnd(44,'x'),platform,
+        resolveTarget:async()=>({kind:'ops',displayName}),
         rpc:async(operation,p,d,secret,args)=>{
           const {rows}=await db.query<{value:Record<string,any>}>(
             'select public.portmgr_agent_dialogue_call($1,$2,$3,$4,$5::jsonb) as value',[operation,p,d,secret,JSON.stringify(args)]);
@@ -47,7 +47,9 @@ test('a phone on one Mac reads, speaks in the community and drives another devic
     const ref=communityDeviceRef(threeEndpoint);
     const status=await one.communityMobile('status');
     expect(status.inside).toBe(true);
-    expect(status.devices).toEqual([{ref,name:'mac-three-3 / 아젠투지(OPS)',kind:'ops'}]);
+    expect(status.devices).toEqual([{ref,name:'mac-three-3 / 아젠투지(OPS)',kind:'ops',platform:'darwin'}]);
+    expect(remoteCommunityState(status).devices[0]?.platform).toBeUndefined();
+    expect(remoteCommunityState(status,{devicePlatforms:true}).devices[0]?.platform).toBe('darwin');
 
     // 휴대폰에 나가는 payload에는 endpointId·participantId·deviceId가 없다 — 참조와 사람이 읽을 이름만 있다.
     const wire=JSON.stringify(remoteCommunityState(status));
@@ -60,6 +62,7 @@ test('a phone on one Mac reads, speaks in the community and drives another devic
     const shown=remoteCommunityState(read);
     expect(shown.messages.map(message=>message.text)).toContain('3호에서 보냅니다');
     expect(shown.messages.find(message=>message.text==='3호에서 보냅니다')!.self).toBe(false);
+    expect(shown.messages.find(message=>message.text==='3호에서 보냅니다')).not.toHaveProperty('senderRef');
     // 읽은 만큼 ack 된다 — 읽지 않음이 0으로 떨어진다.
     expect((await one.communityMobile('status')).unread).toBe(0);
 
@@ -97,6 +100,32 @@ test('a phone on one Mac reads, speaks in the community and drives another devic
     await three.uiCommunity(ops,'leave');
     expect((await one.communityMobile('status')).devices).toEqual([]);
     await expect(one.communityForward(ref,{kind:'projects'})).rejects.toThrow('커뮤니티에 없습니다');
+
+    const replacement=makeHost('mac-replacement-3','darwin','mac-three-3 / 아젠투지(OPS)');
+    await replacement.enable(ops,true);await replacement.uiCommunity(ops,'join');
+    const replacementEndpoint=replacement.status().enabled[0]!.endpointId;
+    const replacementRef=communityDeviceRef(replacementEndpoint);
+    await replacement.communityMobile('send',{text:'같은 이름을 쓰는 새 기기의 글'});
+    const optedIn=await one.communityMobile('read',{afterSeq:0,firstReadTail:40,messageDeviceRefs:true});
+    const limits={messages:40,messageDeviceRefs:true} as const;
+    const attributed=remoteCommunityState(optedIn,limits);
+    const getMessage=(text:string)=>attributed.messages.find(message=>message.text===text);
+    expect(getMessage('3호에서 보냅니다')).toMatchObject({senderRef:null});
+    expect(getMessage('같은 이름을 쓰는 새 기기의 글')).toMatchObject({senderRef:replacementRef});
+    expect(getMessage('한 번만')).toMatchObject({self:true,senderRef:null});
+    const attributedWire=JSON.stringify(attributed);
+    expect(attributedWire).not.toContain(replacementEndpoint);
+    expect(attributedWire).not.toContain('senderParticipantId');
+    expect(normalizeRemoteCommunityState(JSON.parse(attributedWire),limits)).toEqual(attributed);
+
+    // Plain membership cannot switch a Windows request onto the legacy mailbox.
+    const two=makeHost('windows-two-2','win32');
+    await two.enable(ops,true);await two.uiCommunity(ops,'join');
+    const windowsRef=communityDeviceRef(two.status().enabled[0]!.endpointId);
+    await expect(one.communityForward(windowsRef,{kind:'projects'},50)).rejects.toMatchObject({
+      code:'AGENT_DIALOGUE_CONTROL_NATIVE_REQUIRED',delivery:'not-sent',
+    });
+    expect(await two.controlPoll(async()=>{throw Error('unauthenticated forwarding');})).toEqual({handled:0});
   }finally{await db.close();}
 },30_000);
 

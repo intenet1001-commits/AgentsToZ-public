@@ -6,7 +6,7 @@ import '../../src/HelpdeskPanel.css';
 
 const service = new URLSearchParams(location.search).get('service') ?? 'google-workspace';
 const intent: AssistIntent = {service: service as AssistService, goal: 'connect', stage: 'setup',
-  origin: 'helpdesk-gws', scope: {kind: 'account-add'}, email: 'fixture@example.test'};
+  origin: 'helpdesk-gws', scope: {kind: 'account-add'}, ...(service==='google-workspace'?{}:{email:'fixture@example.test'})};
 async function request(path: string, body: Record<string, unknown>) {
   const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   const result = await response.json();

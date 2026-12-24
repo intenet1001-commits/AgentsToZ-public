@@ -1,6 +1,26 @@
 import { normalizeLocalOnlyDeletedPortIds } from './portLocalDeletion';
 
 export type RemoteControlProcessAction = 'start' | 'stop' | 'restart';
+
+/** A launch can return before its port opens. Check only that port, with a bounded backoff. */
+export async function waitForRemoteProjectListener(input: {
+  listening: () => Promise<boolean>;
+  sleep: (delayMs: number) => Promise<void>;
+  signal: AbortSignal;
+}): Promise<boolean> {
+  for (const delayMs of [0, 250, 750, 1_500, 2_000]) {
+    if (input.signal.aborted) break;
+    // A failed probe must not turn a launch that already happened into a failed launch receipt.
+    try {
+      if (delayMs) await input.sleep(delayMs);
+      if (input.signal.aborted) break;
+      if (await input.listening() && !input.signal.aborted) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 export type RemoteControlProjectOpenAction =
   | 'folder.open'
   | 'localhost.open'

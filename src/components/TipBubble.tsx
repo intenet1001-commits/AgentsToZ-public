@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Lightbulb, Pin, Wand2, X } from 'lucide-react';
 import type { ResolvedTip } from '../guide/tipResolve';
+import { FRAME_PROBE_STYLE, IDENTITY_FRAME, measureFixedFrame, sameFrame, toFrameRect, type FixedFrame } from './fixedFrame';
 
 /**
  * The one tooltip bubble in the app. Both the always-on hover tooltip and guide
@@ -14,6 +15,34 @@ import type { ResolvedTip } from '../guide/tipResolve';
 const GAP = 8;
 const RICH_W = 288;
 const PLAIN_MAX_W = 340;
+
+type Rect = { top: number; left: number; width: number; height: number; bottom: number };
+
+/**
+ * Where the bubble goes, in its fixed containing block's own CSS px (see `fixedFrame`). `rect` and `viewport` are
+ * viewport px; `size` is the bubble's layout size and `topBoundary` is frame px from the top of the visible window.
+ */
+export function placeTipBubble({ rect, size, viewport, frame = IDENTITY_FRAME, topBoundary = 0 }: {
+  rect: Rect; size: { w: number; h: number }; viewport: { width: number; height: number }; frame?: FixedFrame; topBoundary?: number;
+}) {
+  const a = toFrameRect(rect, frame);
+  const viewTop = -frame.y / frame.scale, viewLeft = -frame.x / frame.scale;
+  const viewBottom = (viewport.height - frame.y) / frame.scale, viewRight = (viewport.width - frame.x) / frame.scale;
+  const minTop = viewTop + topBoundary + 8;
+  let top = a.bottom + GAP;
+  let placement: 'below' | 'above' = 'below';
+  if (top + size.h > viewBottom - 8 && a.top - GAP - size.h > minTop) {
+    top = a.top - GAP - size.h;
+    placement = 'above';
+  }
+  top = Math.max(minTop, Math.min(top, viewBottom - size.h - 8));
+  const left = Math.max(viewLeft + 8, Math.min(a.left + a.width / 2 - size.w / 2, viewRight - size.w - 8));
+  const arrowLeft = Math.max(10, Math.min(a.left + a.width / 2 - left - 5, size.w - 20));
+  const arrowVisible =
+    (placement === 'below' && Math.abs(top - (a.bottom + GAP)) < 1) ||
+    (placement === 'above' && Math.abs(top - (a.top - GAP - size.h)) < 1);
+  return { top, left, placement, arrowLeft, arrowVisible };
+}
 
 export function TipBubble({
   tip,
@@ -33,32 +62,28 @@ export function TipBubble({
   onClose?: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const probe = useRef<HTMLDivElement | null>(null);
   const rich = tip.source !== 'title';
   const [size, setSize] = useState({ w: rich ? RICH_W : PLAIN_MAX_W, h: 44 });
+  const [frame, setFrame] = useState<FixedFrame>(IDENTITY_FRAME);
 
-  useEffect(() => {
+  // Before paint, so no frame is ever drawn in the wrong coordinate space.
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const w = el.offsetWidth, h = el.offsetHeight;
     if (w !== size.w || h !== size.h) setSize({ w, h });
+    const measured = measureFixedFrame(probe.current);
+    if (!sameFrame(measured, frame)) setFrame(measured);
   });
 
-  const vw = window.innerWidth, vh = window.innerHeight;
-  let top = rect.bottom + GAP;
-  let placement: 'below' | 'above' = 'below';
-  if (top + size.h > vh - 8 && rect.top - GAP - size.h > topBoundary + 8) {
-    top = rect.top - GAP - size.h;
-    placement = 'above';
-  }
-  top = Math.max(topBoundary + 8, Math.min(top, vh - size.h - 8));
-  const left = Math.max(8, Math.min(rect.left + rect.width / 2 - size.w / 2, vw - size.w - 8));
-
-  const arrowLeft = Math.max(10, Math.min(rect.left + rect.width / 2 - left - 5, size.w - 20));
-  const arrowVisible =
-    (placement === 'below' && Math.abs(top - (rect.bottom + GAP)) < 1) ||
-    (placement === 'above' && Math.abs(top - (rect.top - GAP - size.h)) < 1);
+  const { top, left, placement, arrowLeft, arrowVisible } = placeTipBubble({
+    rect, size, viewport: { width: window.innerWidth, height: window.innerHeight }, frame, topBoundary,
+  });
 
   return (
+    <>
+    <div ref={probe} aria-hidden="true" style={FRAME_PROBE_STYLE} />
     <div
       ref={ref}
       data-guide-ui="1"
@@ -155,5 +180,6 @@ export function TipBubble({
         />
       )}
     </div>
+    </>
   );
 }

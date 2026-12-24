@@ -3,8 +3,12 @@ import {MemorySaveError,canonicalSaveSource,saveHash,saveInteger,saveToken,type 
 export const AUTOMATIC_MEMORY_CONSENT_VERSION=1;
 export const AUTOMATIC_MEMORY_DAILY_LIMIT=8;
 const DAY=24*60*60*1000,PROJECT_INTERVAL=30*60*1000;
+export interface AutomaticMemoryCompaction {revision:number;enabled:boolean}
 export interface AutomaticMemoryPolicy {
   revision:number;enabled:boolean;enabledAt:number|null;providerBindingDigest:string|null;excludedMemoryIds:string[];scopeMemoryId:string|null;scopeTargetId:string|null;
+  compaction?:AutomaticMemoryCompaction;
+  hermesEnabledAt?:number;
+  agyEnabledAt?:number;
 }
 export interface AutomaticMemoryPolicyInput {enabled:boolean;consentVersion?:number;providerBindingDigest?:string;excludedMemoryIds?:string[];scopeMemoryId?:string|null;scopeTargetId?:string|null}
 interface StoredPolicy extends AutomaticMemoryPolicy {lastClock:number;afterSequence:number}
@@ -25,11 +29,14 @@ function read(db:Database):StoredPolicy {
     ||(p.enabled&&(p.enabledAt===null||p.providerBindingDigest===null))
     ||(p.scopeMemoryId!==null&&!saveToken(p.scopeMemoryId))
     ||(p.scopeTargetId!==null&&(!saveToken(p.scopeTargetId)||p.scopeMemoryId===null))
+    ||(p.hermesEnabledAt!==undefined&&(!p.enabled||!saveInteger(p.hermesEnabledAt)||p.enabledAt===null||p.hermesEnabledAt<p.enabledAt||p.hermesEnabledAt>p.lastClock))
+    ||(p.agyEnabledAt!==undefined&&(!p.enabled||!saveInteger(p.agyEnabledAt)||p.enabledAt===null||p.agyEnabledAt<p.enabledAt||p.agyEnabledAt>p.lastClock))
+    ||(p.compaction!==undefined&&(!p.enabled||!p.compaction||!saveInteger(p.compaction.revision)||typeof p.compaction.enabled!=='boolean'))
     ||!Array.isArray(p.excludedMemoryIds)||p.excludedMemoryIds.length>1024||!p.excludedMemoryIds.every(saveToken))throw new MemorySaveError('STORAGE_UNAVAILABLE');
   return p;
 }
 function write(db:Database,p:StoredPolicy){db.query('UPDATE save_auto_policy SET payload=? WHERE singleton=1').run(JSON.stringify(p));}
-function publicPolicy(p:StoredPolicy):AutomaticMemoryPolicy{return {revision:p.revision,enabled:p.enabled,enabledAt:p.enabledAt,providerBindingDigest:p.providerBindingDigest,excludedMemoryIds:[...p.excludedMemoryIds],scopeMemoryId:p.scopeMemoryId,scopeTargetId:p.scopeTargetId};}
+function publicPolicy(p:StoredPolicy):AutomaticMemoryPolicy{return {revision:p.revision,enabled:p.enabled,enabledAt:p.enabledAt,providerBindingDigest:p.providerBindingDigest,excludedMemoryIds:[...p.excludedMemoryIds],scopeMemoryId:p.scopeMemoryId,scopeTargetId:p.scopeTargetId,...(p.compaction?{compaction:{...p.compaction}}:{}),...(p.hermesEnabledAt!==undefined?{hermesEnabledAt:p.hermesEnabledAt}:{}),...(p.agyEnabledAt!==undefined?{agyEnabledAt:p.agyEnabledAt}:{})};}
 export function readAutomaticMemoryPolicy(db:Database):AutomaticMemoryPolicy{return publicPolicy(read(db));}
 /** Inside the provider-binding transaction only. A binary refresh cannot renew
  * consent, move the observation boundary, reset quota or change project scope. */
@@ -42,11 +49,11 @@ export function refreshAutomaticMemoryProvider(db:Database,expectedRevision:numb
  write(db,next);return publicPolicy(next);
 }
 /** Host-only observation boundary. Never expose sequence as caller authority. */
-export function automaticMemoryObservationBoundary(db:Database,revision:number):{afterSequence:number;enabledAt:number} {
+export function automaticMemoryObservationBoundary(db:Database,revision:number):{afterSequence:number;enabledAt:number;hermesEnabledAt?:number;agyEnabledAt?:number} {
  const p=read(db);
  if(!p.enabled||p.enabledAt===null)throw new MemorySaveError('POLICY_DISABLED');
  if(p.revision!==revision)throw new MemorySaveError('POLICY_CHANGED');
- return {afterSequence:p.afterSequence,enabledAt:p.enabledAt};
+ return {afterSequence:p.afterSequence,enabledAt:p.enabledAt,hermesEnabledAt:p.hermesEnabledAt,agyEnabledAt:p.agyEnabledAt};
 }
 /** Internal host operation only; a future authenticated settings route must obtain
  * explicit consent. No existing checkpoint setting is consumed here. */
@@ -68,9 +75,38 @@ export function changeAutomaticMemoryPolicy(db:Database,expectedRevision:number,
     scopeMemoryId:input.scopeMemoryId===undefined?prior.scopeMemoryId:input.scopeMemoryId,
     scopeTargetId:input.scopeTargetId===undefined?prior.scopeTargetId:input.scopeTargetId,
     excludedMemoryIds:[...new Set(input.excludedMemoryIds??prior.excludedMemoryIds)].sort(),lastClock:Math.max(now,prior.lastClock),
+    ...(input.enabled&&prior.compaction?{compaction:prior.compaction}:{}),
+    ...(input.enabled&&prior.hermesEnabledAt!==undefined?{hermesEnabledAt:prior.hermesEnabledAt}:{}),
+    ...(input.enabled&&prior.agyEnabledAt!==undefined?{agyEnabledAt:prior.agyEnabledAt}:{}),
     afterSequence:input.enabled&&!prior.enabled?((db.query('SELECT sequence FROM save_sources ORDER BY sequence DESC LIMIT 1').get() as {sequence:number}|null)?.sequence??0):prior.afterSequence};
   if(next.scopeMemoryId===null)next.scopeTargetId=null;
   write(db,next);return publicPolicy(next);
+}
+/** A context setting change leaves the running save's consent, input and provider intact. */
+export function changeAutomaticMemoryCompaction(db:Database,expectedPolicyRevision:number,expectedCompactionRevision:number,memoryId:string,enabled:boolean):void {
+  if(!saveInteger(expectedPolicyRevision)||!saveInteger(expectedCompactionRevision)||!saveToken(memoryId)||typeof enabled!=='boolean')
+    throw new MemorySaveError('INVALID_INPUT');
+  const policy=read(db),current=policy.compaction??{revision:0,enabled:false};
+  if(policy.revision!==expectedPolicyRevision||current.revision!==expectedCompactionRevision)throw new MemorySaveError('POLICY_CHANGED');
+  if(!automaticMemoryOwns(policy,memoryId)||(enabled&&policy.excludedMemoryIds.includes(memoryId)))throw new MemorySaveError('POLICY_DISABLED');
+  if(current.enabled===enabled)return;
+  if(!saveInteger(current.revision+1))throw new MemorySaveError('POLICY_CHANGED');
+  write(db,{...policy,compaction:{revision:current.revision+1,enabled}});
+}
+export function changeAutomaticMemoryHookProvider(db:Database,provider:'hermes'|'agy',expectedRevision:number,memoryId:string,enabled:boolean,now:number):void {
+  if(!saveInteger(expectedRevision)||!saveInteger(now)||!saveToken(memoryId)||typeof enabled!=='boolean')throw new MemorySaveError('INVALID_INPUT');
+  const policy=read(db);
+  if(policy.revision!==expectedRevision||!saveInteger(policy.revision+1))throw new MemorySaveError('POLICY_CHANGED');
+  if(!automaticMemoryOwns(policy,memoryId)||(enabled&&policy.excludedMemoryIds.includes(memoryId)))throw new MemorySaveError('POLICY_DISABLED');
+  const key=provider==='hermes'?'hermesEnabledAt':'agyEnabledAt';
+  if(enabled===(policy[key]!==undefined))return;
+  if(enabled&&now<policy.lastClock)throw new MemorySaveError('CLOCK_ROLLBACK');
+  write(db,{...policy,revision:policy.revision+1,lastClock:Math.max(now,policy.lastClock),[key]:enabled?now:undefined});
+}
+export function automaticMemoryAllowsSource(source:{agent:string;completedAt:number}, policy:Pick<AutomaticMemoryPolicy,'hermesEnabledAt'|'agyEnabledAt'>):boolean {
+  if(source.agent==='hermes')return policy.hermesEnabledAt!==undefined&&source.completedAt>policy.hermesEnabledAt;
+  if(source.agent==='agy')return policy.agyEnabledAt!==undefined&&source.completedAt>policy.agyEnabledAt;
+  return true;
 }
 /** Exclusions pause V2; they do not silently restore legacy automatic calls. */
 export function automaticMemoryOwns(p:AutomaticMemoryPolicy,memoryId:string):boolean {
@@ -97,7 +133,7 @@ function checkAdmission(db:Database,job:Pick<MemorySaveJob,'memoryId'|'policyEpo
     :db.query("SELECT 1 FROM save_jobs WHERE phase IN ('summarizing','recovery-required') LIMIT 1").get())throw new MemorySaveError('EXECUTION_BUSY');
   if(!sources.length||sources.length>128||sources.some(row=>{
     const s=canonicalSaveSource(JSON.parse(row.payload));
-    return row.sequence<=p.afterSequence||s.coverageKind!=='complete-turn'||s.memoryId!==job.memoryId||s.policyEpoch!==job.policyEpoch||s.completedAt<=p.enabledAt!||s.completedAt>now;
+    return row.sequence<=p.afterSequence||s.coverageKind!=='complete-turn'||s.memoryId!==job.memoryId||s.policyEpoch!==job.policyEpoch||s.completedAt<=p.enabledAt!||s.completedAt>now||!automaticMemoryAllowsSource(s,p);
   }))throw new MemorySaveError('SOURCES_INELIGIBLE');
   const recent=db.query('SELECT startedAt FROM save_auto_attempts WHERE startedAt>? ORDER BY startedAt LIMIT 8').all(now-DAY);
   const last=db.query('SELECT startedAt FROM save_auto_attempts WHERE memoryId=? ORDER BY startedAt DESC LIMIT 1').get(job.memoryId) as {startedAt:number}|null;

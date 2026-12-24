@@ -63,6 +63,7 @@
     "mobile-workroom": [
       "maintainer-self",
       "essential-contracts",
+      "phone-workroom-grant-contracts",
       "community-threads",
       "community-threads-screen",
       "community-desktop-ux-screen",
@@ -275,6 +276,8 @@
         "./tests/project-use-mentions.test.ts",
         "./tests/agentstoz-use-mcp-stdio.test.ts",
         "./tests/agentstoz-use-mcp-version.test.ts",
+        "./tests/live-paseo-launch.test.ts",
+        "./tests/control-profile-this-device.test.ts",
         "./tests/agent-runtime-client.test.ts",
         "./tests/agent-runtime-http.test.ts",
         "./tests/shadowloop-use-adapter.test.ts",
@@ -288,15 +291,29 @@
         "./tests/buzz-agent-bootstrap-ui.test.ts",
         "./tests/buzz-agent-bootstrap-server.test.ts",
         "./tests/agentstoz-use-control.test.ts",
+        "./tests/agentstoz-mcp-agent-choice.test.ts",
+        "./tests/agentstoz-mcp-launch-flow.test.ts",
+        "./tests/live-paseo-desktop.test.ts",
+        "./tests/orca-project-chat.test.ts",
         "./tests/public-publish-integration.test.ts",
         "./tests/public-publish-safety.test.ts",
         "./tests/agentstoz-mentions.test.ts",
         "./tests/agentstoz-invocation-installer.test.ts",
+        "./tests/agent-instructions-consent.test.tsx",
+        "./tests/agent-instructions-consent-api.test.ts",
         "./tests/project-memory-adapter-upgrade.test.ts",
         "./tests/control-profile-api.test.ts",
         "./tests/app-use.test.ts",
         "./tests/service-use-off.test.ts",
-        "./tests/service-use-off-api.test.ts"
+        "./tests/service-use-off-api.test.ts",
+        "./tests/agentstoz-bots.test.ts",
+        "./tests/agentstoz-bots-mcp.test.ts",
+        "./tests/agentstoz-bot-host.test.ts",
+        "./tests/agentstoz-bot-api.test.ts",
+        "./tests/agentstoz-bot-conversations.test.ts",
+        "./tests/agentstoz-bot-memory.test.ts",
+        "./tests/agentstoz-bot-routines.test.ts",
+        "./tests/agentstoz-bots-window.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -322,12 +339,27 @@
         "tests/public-publish-*.test.ts",
         "src/agentstozMention.ts",
         "src/agentstozInvocationInstaller.ts",
+        "src/agentInstructions*",
+        "src/AgentInstructionsConsentCard.tsx",
+        "src/agentOutputStyle*",
+        "tests/agent-instructions-consent*",
         "project-memory-server.ts",
         "src/appUse*",
         "src/serviceUsePreparation.ts",
-        "src/workroomThreadService.ts"
+        "src/workroomThreadService.ts",
+        "src/agentstozBot*",
+        "tests/agentstoz-bot*",
+        "src/paseo*",
+        "src/livePaseoRemote.ts",
+        "tests/live-paseo-launch.test.ts"
       ],
       "covers": [
+        "An explicit AgentsToZ MCP launch opens Paseo or Orca chat in the registered project and confirms that chat before sending the first message",
+        "MCP app-open preparation lists only executable surfaces and publishes the native chat choices through regenerated agent and project instructions",
+        "A transient Orca chat lookup retries the same session once before sending a first message, without repeating the launch",
+        "A lost Orca folder registration reply is recovered by reading the same local worktree before opening a chat or sending its first message",
+        "Paseo recent chat finds the exact registered checkout and provider even when hundreds of unrelated records exhaust the general inventory",
+        "A known Paseo chat can be reopened after desktop dispatch fails using its exact agent and workspace without sending the first prompt again",
         "A project keeps independent DEV and USE memory identities while legacy Buzz paths resolve one USE authority",
         "Interrupted USE authority cutovers recover the same transition and preserve conflicting content",
         "USE rejects source and shell operations and stale principal library installation or grant bindings",
@@ -336,6 +368,7 @@
         "A role switch invalidates old voice DEV drafts and live USE write authority",
         "Enabled product USE appears beside DEV in @ and # candidates while keeping the registered project ID",
         "Natural product USE requests resolve through external MCP and use exact bounded app calls without a DEV Workroom",
+        "A Codex app draft reports awaiting submission and offers a separate Computer Use status check on the caller's connection",
         "Project USE operating memory stays out of source commits and public snapshots even if force-added",
         "New and upgraded projects install shared @OPS @Project-DEV @Project-USE and read-only # reference guidance for external connected agents",
         "Authenticated MCP references preserve exact OPS DEV and USE memory boundaries without execution or fallback",
@@ -380,7 +413,21 @@
       "argv": [
         "bun",
         "test",
-        "./tests/remote-terminal-grant.test.ts"
+        "./tests/remote-terminal-grant.test.ts",
+        "./tests/screen-workroom-direct-protocol.test.ts",
+        "./tests/screen-workroom-oracle.test.ts",
+        "./tests/screen-direct-agent.test.ts",
+        "./tests/screen-workroom-listener.test.ts",
+        "./tests/screen-workroom-direct-e2e.test.ts",
+        "./tests/screen-workroom-grant-store.test.ts",
+        "./tests/screen-workroom-project-scope.test.ts",
+        "./tests/screen-workroom-scope.test.ts",
+        "./tests/screen-workroom-scope-proof.test.ts",
+        "./tests/screen-workroom-default-scope.test.ts",
+        "./tests/screen-workroom-devices-section.test.ts",
+        "./tests/screen-workroom-banner.test.ts",
+        "./tests/screen-workroom-wiring.test.ts",
+        "./tests/screen-workroom-reducing-ax-ids.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -391,12 +438,34 @@
         "api-server.ts",
         "src/remoteTerminalGrant.ts",
         "src/remoteTerminalGrantStore.ts",
-        "tests/remote-terminal-grant.test.ts"
+        "tests/remote-terminal-grant.test.ts",
+        "src/[Ss]creenWorkroom*",
+        "src/screenDirectRelayTransport.ts",
+        "src/remoteControlInternetAgent.ts",
+        "src/remoteControlCore.ts",
+        "src/workroomApprovalScope.ts",
+        "src/QrRemoteControlDialog.tsx",
+        "src/qrRemoteControlClient.ts",
+        "src/communitySeatProof.ts",
+        "src-tauri/src/screen_workroom*",
+        "src-tauri/native/owner-auth/OwnerAuthBridge.m",
+        "tests/screen-workroom-*.test.ts",
+        "tests/screen-direct-agent.test.ts",
+        "tests/fixtures/screen-workroom-*"
       ],
       "covers": [
         "Editing a current phone grant retains unavailable existing projects while new additions require current registration",
         "Revoked or expired grants and another host or phone cannot supply retained target IDs",
-        "History is separately granted; reconnect and compare-and-swap preserve device consent"
+        "History is separately granted; reconnect and compare-and-swap preserve device consent",
+        "Only the listener approves a Screen-registered phone's session, after AgentsToZ Screen's fresh verdict for that exact device; no MCP surface or other path approves it, and the screen agent keeps no task or conversation gateway",
+        "The listener accepts exactly the shared-vector handshake bytes, and the portal, native bridge, listener and screen agent run claim, status, send, receive and ack under that device's screen: authority",
+        "A refused, paused or read-only Screen verdict ends or holds that device's live sessions; idle ends after 60 minutes and every session after 12 hours",
+        "Each Screen-registered device lists and acts only on the projects in its own grant; a request cannot widen the paired authority, and no project creation or folder roots are offered",
+        "Widening a device's scope needs a Touch ID or Apple Watch proof bound to the exact arguments and the stored revision; narrowing or turning it off never does",
+        "A new device starts with the last SAS approval's default scope as its first grant row, and a row the owner narrowed or turned off is never changed",
+        "Screen's mailbox gets only contract (f) notes: opened on claim, re-authentication, resume and every 10 minutes, closed once on end or when the sidecar stops, one unread note per session",
+        "Opening or continuing a session shows a Mac notice, notices over the per-minute budget are counted instead of dropped, and the Mac dialog lists each connected device with 끊기 and 범위 바꾸기",
+        "AgentsToZ Screen's lowering controls (끄기, 연결 끊기, a phone's 워크룸에도 쓰기 끄기, the session bar's 원격 입력 멈추기, 보기만 and 끊기) carry stable accessibility identifiers an agent presses by identity, and no raising control carries one"
       ]
     },
     {
@@ -431,6 +500,7 @@
         "./tests/workroom-effort-launch.test.ts",
         "./tests/workroom-effort-screen.test.ts",
         "./tests/workroom-effort-setting.test.ts",
+        "./tests/workroom-ai-bypass-setting.test.ts",
         "./tests/workroom-effort-view.test.ts",
         "./tests/workroom-effort-workspace.test.ts",
         "./tests/codex-effort-model.test.ts",
@@ -442,9 +512,44 @@
         "./tests/project-agent-terminal.test.ts",
         "./tests/model-effort-advice-policy.test.ts",
         "./tests/external-cli-effort.test.ts",
+        "./tests/external-cli-launch-effort.test.ts",
+        "./tests/terminal-cli-effort.test.ts",
+        "./tests/claude-effort-2-1-333.test.ts",
+        "./tests/agy-effort.test.ts",
+        "./tests/hermes-terminal-effort.test.ts",
         "./tests/ai-terminal-submit.test.ts",
         "./tests/desktop-session-effort.test.ts",
-        "./tests/workroom-effort-choice.test.ts"
+        "./tests/workroom-effort-choice.test.ts",
+        "./tests/workroom-model-selection.test.ts",
+        "./tests/workroom-model-auto-next.test.ts",
+        "./tests/computer-use-effort.test.ts",
+        "./tests/codex-desktop-turn-evidence.test.ts",
+        "./tests/claude-desktop-turn-evidence.test.ts",
+        "./tests/computer-use-effort-paseo-executor.test.ts",
+        "./tests/computer-use-effort-paseo-native.test.ts",
+        "./tests/computer-use-effort-paseo-receipts.test.ts",
+        "./tests/computer-use-scope-mcp.test.ts",
+        "./tests/computer-use-elements.test.ts",
+        "./tests/computer-use-access-switch.test.ts",
+        "./tests/agentstoz-use-mcp-version.test.ts",
+        "./tests/workspace-tools-groups.test.tsx",
+        "./tests/computer-use-effort-runtime.test.ts",
+        "./tests/computer-use-effort-switch.test.ts",
+        "./tests/computer-use-effort-helper.test.ts", "./tests/computer-use-effort-host-trigger.test.ts",
+        "./tests/desktop-effort-summary.test.ts",
+        "./tests/teams-setup-summary.test.ts",
+        "./tests/browser-hub.test.ts",
+        "./tests/hermes-first-request.test.ts",
+        "./tests/community-effort-execution.test.ts",
+        "./tests/auto-change-scope.test.ts",
+        "./tests/computer-use-effort-scope.test.ts",
+        "./tests/effort-scope-fence.test.ts",
+        "./tests/orca-claude-turn-evidence.test.ts",
+        "./tests/orca-agent-identity.test.ts",
+        "./tests/project-activity-line.test.ts",
+        "./tests/project-target-open.test.ts",
+        "./tests/workroom-quick-branch.test.ts",
+        "./tests/workroom-turn-end-strip.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -452,6 +557,8 @@
       "timeoutSeconds": 120,
       "paths": [
         "src/workroomEffort*",
+        "src/workroomAiBypassSetting.ts",
+        "tests/workroom-ai-bypass-setting.test.ts",
         "src/WorkroomEffortControls.tsx",
         "src/codexEffortModel.ts",
         "src/aiTerminalService.ts",
@@ -472,14 +579,26 @@
         "src/desktopSessionEffort.ts",
         "native/computer-use/*",
         "tests/desktop-session-effort.test.ts",
-        "src/workroomEffortChoice*",
         "src/agentstozUseWorkroomEffort.ts",
-        "tests/workroom-effort-choice.test.ts"
+        "tests/workroom-effort-choice.test.ts",
+        "src/workroomModelSelection*",
+        "src/computerUseMcp.ts",
+        "src/DesktopEffortPanel.tsx",
+        "src/TeamsEffortSetupPanel.tsx",
+        "src/ComputerUsePanel.tsx",
+        "tests/teams-effort-setup-ui.mjs",
+        "src/browserHub.ts"
       ],
       "covers": [
+        "A local Paseo effort write requires standing access and an original receipt; uncertain delivery can be read back without replay or screen input",
+        "A local Paseo Codex conversation preserves its provider and native thread when changing model and effort; the first subsequent Codex request confirms both values",
         "First request chooses supported low medium high effort without changing models",
+        "The originating desktop conversation receives a screen-confirmed model and before/after effort on the existing MCP calls, without another conversation or a pending request becoming a confirmed change",
+        "Agents can select a scoped model and effort pair on Codex, Claude, Hermes or Antigravity without shifting to an unapproved provider or conversation",
+        "An idle Workroom uses its native selection or resumes the exact saved Codex conversation, returning before/after values and next-request timing without sending a prompt",
         "Host-wide auto recommendation and off modes persist and migrate legacy choices",
         "Safe native session-only effort changes precede follow-up submission on Codex Claude and Hermes",
+        "Claude Code model confirmation recognizes the observed lowercase footer and still requires the exact selection and session receipt",
         "Hermes follow-up requests settle outside its native 50ms paste guard and receive exactly one Enter without replay",
         "Unconfirmed native changes preserve the request and never replay a write",
         "Mode mutations are never background read probes",
@@ -498,7 +617,11 @@
         "External desktop Auto requires explicit bound-session consent and verified native effective effort without changing model account defaults or other sessions",
         "Pinned Max and xhigh minimum remain fixed and unsupported adapters only recommend",
         "External desktop Auto keeps the session's effective Max or xhigh read at consent unless lowering is explicitly allowed",
-        "A real client selection changes only the bound other Workroom CLI session, preserves model and account, and uncertain delivery cannot replay."
+        "A real client selection changes only the bound other Workroom CLI session, preserves model and account, and uncertain delivery cannot replay.",
+        "Human-approved desktop phase automation uses the same native Computer Use connection and stops unknown stale manual and retired work without replay",
+        "A desktop handoff asks for approval only for the selected app, refuses the caller's own host, and stops if the scope changes",
+        "Agent screen observations remain distinct from native effective-effort proof",
+        "Hermes first request is typed once into a ready composer and the session stays open"
       ],
       "evidence": "deterministic-policy-fake-pty-and-transport-no-live-provider"
     },
@@ -506,23 +629,47 @@
       "id": "workroom-effort-screen",
       "argv": [
         "node",
-        "tests/workroom-effort-auto.e2e.mjs"
+        "tests/desktop-effort-phase-ui.mjs"
       ],
       "requires": [
         "node_modules"
       ],
-      "timeoutSeconds": 180,
+      "timeoutSeconds": 300,
       "paths": [
         "src/WorkroomEffortControls.tsx",
         "src/AiTerminalPanel.tsx",
         "src/WorkroomSessionFooter.tsx",
-        "tests/workroom-effort-auto.e2e.mjs"
+        "tests/workroom-effort-auto.e2e.mjs",
+        "src/DesktopEffortPanel.tsx",
+        "src/RemoteTeamsPermissions.tsx",
+        "tests/workroom-schedule-effort-ui.mjs",
+        "tests/desktop-effort-phase-ui.mjs",
+        "src/TeamsEffortSetupPanel.tsx",
+        "src/ComputerUsePanel.tsx",
+        "tests/teams-effort-setup-ui.mjs",
+        "src/BrowserHubPanel.tsx",
+        "src/BrowserHubAccess.tsx",
+        "src/BrowserHubPanel.css",
+        "src/BrowserSpaceSwitcher.tsx",
+        "tests/browser-hub-ui.mjs",
+        "src/AutomationsPanel.tsx",
+        "tests/automations-panel.e2e.mjs",
+        "src/WorktreeCleanupReview.tsx",
+        "tests/worktree-cleanup-review.e2e.mjs"
       ],
       "covers": [
         "Mac and phone show host automatic effort setting and session advice",
         "Unsupported hosts hide the option without repeated probes",
         "Phone controls fit 320px and 390px with 44px targets",
-        "Switching Macs drops retired reader responses including StrictMode cleanup"
+        "Switching Macs drops retired reader responses including StrictMode cleanup",
+        "App effort automation requires explicit connection conversation and consent; stopping closing and unsupported states work in Chromium and WebKit at 390px and 1100px",
+        "Teams 프로젝트의 CAS 저장 후 에포트 연결로 이어지고 권한 준비·워크룸 준비 뒤에도 대상 초안을 유지하며 미확정 저장에서 이동을 막는다.",
+        "The sidebar browser opens outside a Workroom and hands a page to an AI only through an explicit handoff",
+        "The browser hub opens the selected Chrome profile and sends the native keychain only the exact HTTPS origin and the chosen action",
+        "The personal browser overview lists Spaces across profiles, switches to a selected Space, and creates a new Space in the chosen profile.",
+        "Profile management keeps the default profile undeletable, restores the list after WebView storage is cleared, offers leftover profile folders to reconnect, and says when the list file cannot be read.",
+        "Each browser profile has its keychain: its page counts and opens its logins, saves default to the current profile, logins are grouped current then shared, and deleting a profile removes its data only when the person opts in.",
+        "「자동화 · 이 Mac」과 「워크트리 정리 검토」 화면이 Chromium·WebKit 1100/390px에서 합성 요청자로 동작하고, 세션 대화창 안에서 연 자동화는 Escape 한 번에 자기만 닫힌다."
       ],
       "evidence": "rendered-chromium-webkit-owned-loopback-server-synthetic-host-no-live-provider"
     },
@@ -536,7 +683,7 @@
         "node_modules"
       ],
       "timeoutSeconds": 240,
-      "evidence": "real-sqlite-fake-pty-and-rendered-chromium-owned-loopback-server-no-live-provider",
+      "evidence": "real-sqlite-pty-fixtures-macos-live-pty-and-rendered-chromium-owned-loopback-no-live-provider",
       "paths": [
         "src/workroomSubmissionProtocol.ts",
         "src/workroomSubmissionClient.ts",
@@ -547,11 +694,25 @@
         "tests/workroom-submission-effort-gate.test.ts",
         "tests/remote-control-mobile-submission-never-ran.test.ts",
         "tests/workroom-submission-refusal.e2e.mjs",
-        "tests/run-workroom-submission-refusal-screen.mjs"
+        "tests/run-workroom-submission-refusal-screen.mjs",
+        "tests/workroom-usability.e2e.mjs",
+        "src/workroomContinuitySetting.ts",
+        "tests/workroom-pty-owner.test.ts",
+        "src/workroomPtyOwner.ts",
+        "src/workroomPtySession.ts",
+        "src/workroomPtyRegistry.ts",
+        "src/cliAccountHostContract.ts",
+        "src/cliAccountManager.ts",
+        "api-sidecar-entry.ts",
+        "vite.config.ts"
       ],
       "covers": [
         "Complete Unicode request is validated before terminal writes",
         "Lost acknowledgement and restart never replay a write_started submission",
+        "The macOS sidecar's private terminal owner keeps one process, an output cursor and write receipts across controller replacement and rollback",
+        "The Mac Workroom settings save and reload the opt-in choice for keeping eligible new sessions running across app replacement",
+        "A replacement Workroom rechecks its registered checkout and CLI account before taking over the same live PTY and rejecting the previous controller",
+        "After a macOS app restart loses two status replies, the next local list refresh rechecks only the interrupted session and restores its original output and receipts exactly once",
         "Grant loss during paste settling prevents Enter",
         "Reviewed voice input reuses one durable submission identity",
         "Version-bound correction context is recorded separately from efficacy",
@@ -651,7 +812,6 @@
         "tests/maintainer/test_contextual_personas.py",
         "tests/personas/**",
         "scripts/agentstoz-click-sweep.mjs",
-        "scripts/agentstoz-maintainer.py",
         "src/testerSetsReader.ts",
         "src/testerClickSweepScope.ts",
         "src/ProjectTesterSets.tsx",
@@ -730,6 +890,7 @@
         "tester setup and preservation",
         "idempotency and cancellation",
         "restart receipts",
+        "opt-in fresh-set validation from project settings",
         "AI handoff",
         "project and worktree selection",
         "mobile tester permissions and reconnect",
@@ -751,7 +912,7 @@
         "tests/maintainer",
         "-v"
       ],
-      "timeoutSeconds": 90,
+      "timeoutSeconds": 180,
       "evidence": "python-behavioral-tests",
       "paths": [
         "scripts/agentstoz-maintainer.py",
@@ -764,6 +925,7 @@
       "covers": [
         "maintainer execution",
         "failure reporting",
+        "fresh-set source isolation, disjoint holdout, and budget",
         "memory recall",
         "project scaffolding"
       ]
@@ -776,24 +938,47 @@
         "--cwd",
         "tests",
         "--max-concurrency=1",
+        "program-profile-sync.test.ts",
+        "managed-external-session-messages.test.ts",
         "remote-control-lan-reconnect.integration.test.ts",
         "remote-control-relay-controller.test.ts",
+        "remote-control-host-poll-cadence.test.ts",
+        "mobile-external-sessions.test.ts",
+        "mobile-external-session-focus.test.ts",
+        "context-session-navigation-api.test.ts",
+        "mac-app-presence.test.ts",
+        "workroom-access-save.test.ts",
         "remote-records-feature-availability.test.tsx",
         "remote-control-relay-session-vault.test.ts",
+        "remote-control-action-receipts.test.ts",
+        "remote-control-action-receipt-e2e.test.ts",
+        "remote-control-action-receipt-phone.test.ts",
+        "remote-control-lan-binding.test.ts",
+        "remote-control-lan-host-identity.test.ts",
+        "remote-control-lan-host-binding.test.ts",
         "remote-project-create-client.test.ts",
         "remote-project-create-result.test.ts",
         "agentstoz-use-code-app-mode.test.ts",
+        "desktop-app-freshness.test.ts",
         "agentstoz-use-control.test.ts",
         "control-profile-store.test.ts",
         "control-profile-restore.test.ts",
         "control-profile-connections.test.ts",
+        "agentstoz-use-call-command.test.ts",
+        "grok-bot-connection.test.ts",
+        "grok-bot-connection-bridge.test.ts",
+        "managed-session-followup.test.ts",
         "workroom-close-evidence.test.ts",
         "codex-auto-remember-coordinator.test.ts",
+        "codex-auto-remember-api-wiring.test.ts",
         "claude-auto-remember.test.ts",
         "workroom-session-directory.test.ts",
         "agentstoz-mcp-agent-choice.test.ts",
         "agentstoz-mcp-launch-flow.test.ts",
         "team-launch-options.test.ts",
+        "herdr-launch.test.ts",
+        "herdr-app-launch.test.ts",
+        "terminal-defaults.test.ts",
         "workroom-team-e2e.test.ts",
         "workroom-team-instruction.test.ts",
         "team-orca-recovery-read.test.ts",
@@ -802,13 +987,23 @@
         "team-external-host.test.ts",
         "team-external-runtime.test.ts",
         "work-mode-screen-helper.test.ts",
+        "work-mode-login-item.test.ts",
         "viewer-community-directory.test.ts",
+        "viewer-registration-name.test.ts",
+        "ios-screen-route.test.ts",
+        "community-unregistered-presentation.test.ts",
+        "local-api-shutdown-signals.test.ts",
+        "worktree-port-discovery.test.ts",
         "screen-community-registry.test.ts",
         "emulator-computer-use-process.test.ts",
         "emulator-screen-controller-lane.test.ts",
         "emulator-screen-viewer-lane.test.ts",
         "emulator-wp13-contracts.test.ts",
         "community-access-registry.test.ts",
+        "community-local-consent.test.ts",
+        "community-local-consent-setup.test.ts",
+        "mobile-workroom-files.test.ts",
+        "community-macos-owner-policy.test.ts",
         "community-access-management.test.ts",
         "community-management-client.test.ts",
         "community-access-notifications-worker.test.ts",
@@ -819,10 +1014,12 @@
         "authenticated-community-transport.test.ts",
         "community-component-golden.test.ts",
         "computer-use-main-link.test.ts",
+        "device-health.test.ts",
         "remote-teams.test.ts",
         "remote-teams-permissions-client.test.ts",
         "community-control-ledger.test.ts",
         "community-build-config.test.ts",
+        "community-trust-anchor.test.ts",
         "community-main-packaging.test.ts",
         "tests/community-mobile-principal.test.ts",
         "tests/community-mobile-native-identity.test.ts",
@@ -843,9 +1040,17 @@
         "community-desktop-trust-worker.test.ts",
         "community-owner-recovery.test.ts",
         "community-owner-recovery-worker.test.ts",
+        "community-enrollment-gate.test.ts",
+        "community-phone-invite-worker.test.ts",
+        "community-enrollment-gate-worker.test.ts",
         "team-question-relay.test.ts",
         "team-question-integration.test.ts",
-        "computer-use-entry-state.test.ts"
+        "computer-use-entry-state.test.ts",
+        "remote-community-device-cache.test.ts",
+        "sustained-flag.test.ts",
+        "remote-control-phone-offline.test.ts",
+        "app-generated-changes.test.ts",
+        "tests/community-mobile-host-diagnostics.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -856,12 +1061,12 @@
         "remote reconnect",
         "input ordering",
         "create project",
-        "MCP open",
+        "The Grok Bot bridge resolves registered sessions and sends once to the exact Workroom or approved Orca chat. Mailboxes remain connection-bound, and Orca returns only the verified reply for that request.",
         "control profile",
         "automatic save",
         "save before close",
-        "human remote input overtakes background reads without starving them",
-        "queued requests cannot cross a host-session replacement",
+        "User input overtakes background reads without starving them. Retired history lists free queue slots before dispatch; already sent requests keep their original result slot.",
+        "Queued requests remain bound to their host session. A stalled Teams peer does not block another. Teams verifies the selected device before dispatch and recovers old receipts from the original receiver.",
         "A natural-language operator chooses the agent, execution location and Hermes default/Claude/Codex configuration before any window or session is launched.",
         "Each fresh team member keeps its own explicit location and Hermes configuration; attached sessions retain their settings, unsupported combinations refuse, and button selection blocks preserve settled choices without repeated questions.",
         "Hermes Workroom presets reach the isolated CLI argv; identical request retries deliver once, changed presets conflict, and reuse never borrows another provider configuration.",
@@ -872,14 +1077,19 @@
         "Computer-use peers verify both native device proofs and key confirmation before runtime admission",
         "동일 모바일 사용 인증으로 OPS·Teams·CLI 에포트·브라우저를 쓰고, 원래 작업 ID·영수증과 철회 경계를 보존한다.",
         "Feature selection preserves existing administrator roles; only explicit bound management BIO approval changes a mobile role",
+        "Local setup receipts bind the selected items; pre-approved phone invites bind App Attest and Face ID to a single membership and require a current safety subscription.",
         "Actual workerd advisory notifications reach five subscribers without follow-up traffic, stay within four concurrent jobs and preserve newer tokens during dead-token cleanup",
         "Expired and unknown registration requests recover exact prior outcomes without automatic mutation replay",
-        "공통 등록만 한 Mac의 화면 안전 준비는 현재 관리 모바일·검증된 실제 수신 poll과 음의권한 명령 경로에 결속하며, 늦은 구독·상태 응답·원본 영수증이 새 상태나 권한을 되돌리지 않는다.",
+        "공통 등록만 한 Mac 두 대는 화면 보기 권한을 가진 일반 회원 iPhone 한 대의 알림 구독을 재사용한다. 구형 Mac은 관리자 감시를 유지하며, 일반 회원은 현재 세션 종료만 요청할 수 있다. 늦은 구독·상태 응답·원본 영수증은 새 상태나 권한을 되돌리지 않는다.",
         "Actual workerd, SQLite and a local APNs service validate original signed stop-result recovery, ordered subscription/state writes and the same public safety/paging vectors as Swift.",
         "명시적 desktop trust는 양쪽 데스크톱의 기존 화면 권한에만 추가되며, 기존8cap·모바일·관리 권한을 바꾸지 않고 키 보존·미확정 승인 갱신·원래 결과 복구를 검증한다.",
         "명시적 대상 위임은 현재 신뢰 Mac의 요청별 BIO와 정확한 보류·연결·challenge에 결속하고, 글로벌 관리자·OS 인증 권한을 늘리지 않으며 7일 원문 영수증과 수락 구간이 닫힌 원본의 부재 증거를 보존한다.",
         "Team questions are separate from instructions and stale observations, unverified answers and unknown submissions never become confirmed user choices.",
-        "Computer Use distinguishes local access, standing allowance, remote reception and enrollment; expired or failed reads cannot claim readiness."
+        "A confirmed mobile team plan starts its members once per revision on the chosen project, excludes the ones this Mac cannot start with a reason, and leaves an older phone's single-member commands and status shape unchanged",
+        "Computer Use distinguishes local access, standing allowance, remote reception and enrollment; expired or failed reads cannot claim readiness.",
+        "새 desktop V2 OS-owner 인증 정책은 명시적 서명 plan과 authorization/digest에 결속하며 V1 BIO 바이트·모바일 V1·기존 키/미확정 요청은 보존하고 BIO 전용 관리·입력 복구 승인을 대리하지 않는다.",
+        "A developer who picks Herdr in the header launches Claude, Codex, agy or Hermes into a Herdr workspace for the project, and a second click focuses the running agent instead of prompting it again",
+        "Herdr carries the launch's first instruction in its own space or tab and says where the agent's reading is confirmed; a macOS first-run confirmation reads as a wait that continues the same request without creating or resending anything"
       ],
       "memoryQueries": [
         "workroom remote session regression",
@@ -888,8 +1098,7 @@
       "paths": [
         "cloud/screen-community/src/screenSafety.ts",
         "src/communityScreenSafetyClient.ts",
-        "tests/community-screen-safety*",
-        "tests/fixtures/community-screen-safety.ts",
+        "tests/*community-screen-safety*",
         "cloud/screen-community/tests/screen-safety-worker.mjs",
         "tests/community-desktop-trust*",
         "cloud/screen-community/tests/desktop-trust-worker.mjs",
@@ -899,7 +1108,26 @@
         "src/teamQuestion*.ts",
         "tests/team-question*.test.ts",
         "src/computerUseEntryState.ts",
-        "tests/computer-use-entry-state.test.ts"
+        "tests/computer-use-entry-state.test.ts",
+        "cloud/screen-community/src/access*.ts",
+        "cloud/screen-community/src/registry.ts",
+        "cloud/screen-community/src/enrollmentGate.ts",
+        "cloud/screen-community/tests/enrollment-gate-worker.mjs",
+        "tests/community-enrollment-gate*",
+        "src/communityComponentIdentity.ts",
+        "**/*[Ll]ocal*[Cc]onsent*",
+        "tests/community-macos-owner-policy.test.ts",
+        "native/screen-control/Tests/Fixtures/community-macos-owner-presence-v2.json",
+        "src/communityTrustAnchor*.ts",
+        "scripts/communityBuildConfig.ts",
+        "tests/*community*anchor*",
+        "native/*TrustAnchor.swift",
+        "src/herdr*.ts",
+        "src/HerdrDialogs.tsx",
+        "src/terminalDefaults.ts",
+        "src/remoteCommunityDeviceCache.ts",
+        "src/sustainedFlag.ts",
+        "src/pageSuspension.ts"
       ]
     },
     {
@@ -912,7 +1140,7 @@
       "requires": [
         "node_modules"
       ],
-      "timeoutSeconds": 1800,
+      "timeoutSeconds": 3000,
       "evidence": "typescript-bun-rust-source-verification",
       "covers": [
         "all repository unit and integration contracts",
@@ -933,7 +1161,7 @@
       "requires": [
         "node_modules"
       ],
-      "timeoutSeconds": 900,
+      "timeoutSeconds": 1500,
       "evidence": "rendered-screen-Chromium-WebKit-production-Workroom-frame-deterministic-native-and-broker-fixtures-no-live-accounts",
       "covers": [
         "terminal touch and keyboard",
@@ -941,8 +1169,31 @@
         "runtime selector",
         "remote grant",
         "context and save status",
+        "Switching the saved-conversation archive and saving a new title proceed while an older list response is pending, in Chromium and WebKit.",
         "In Chromium and WebKit the built-in browser keeps its page top fixed through stages, errors, notices and ownership, gives six tabs a page-first panel, and keeps one primary control in view.",
-        "Keyboard entry takes three Tabs; arrows select tabs, Command-L selects the address and Escape stays local. Pointer/keyboard dividers resize both axes, retain a 200px page and native alignment, and restore saved sizes or automatic height."
+        "Keyboard entry takes three Tabs; arrows select tabs, Command-L selects the address and Escape stays local. Pointer/keyboard dividers resize both axes, retain a 200px page and native alignment, and restore saved sizes or automatic height.",
+        "A saved-login checkbox keeps the first explicit choice from the moment it appears, and a new wait begins unchecked.",
+        "A wide Workroom pop-out keeps its sessions in a left rail grouped by project with state shapes and one 응답 필요 pill; Command-1..9 and Command-J move between sessions; the terminal fills the window with no page scroll; below 880px the strip layout stays.",
+        "A desktop Workroom turn's changed files show over the terminal with no click when it ends, one click opens a file's diff, and the overlay never resizes the terminal, in Chromium and WebKit.",
+        "On a stand-in Tauri bridge in Chromium and WebKit, a Finder drop reaches the Workroom by the app's own path at app zoom 0.9-1.25, and while 「지난 대화 보기」 covers it the drop is refused: one notice, nothing typed or attached, no project added."
+      ],
+      "paths": [
+        "tests/workroom-attachments-tauri.e2e.mjs",
+        "src/workroomDropRouter.ts",
+        "src/workroomDropArbiter.ts",
+        "src/WorkroomAttachBar.tsx",
+        "src/FolderDropZone.tsx",
+        "src/WorkroomSessionDirectory.tsx",
+        "src/workroomFinderMatch.ts",
+        "src/sessionDirectoryLoader.ts",
+        "src/sessionDirectorySnapshotCache.ts",
+        "src/workroomSessionOpenRequest.ts",
+        "src/sessionHoverCardModel.ts",
+        "src/SessionHoverCard.*",
+        "src/sessionHistoryModel.ts",
+        "src/SessionHistoryList.*",
+        "src/WorkroomGitReview.*",
+        "tests/workroom-git-review.e2e.mjs"
       ],
       "memoryQueries": [
         "workroom terminal touch regression",
@@ -989,10 +1240,24 @@
         "tabs",
         "memory panel",
         "project creation idempotency",
+        "The status tab checks the same Mac before refreshing its catalog, and a phone with no linked Mac opens records on synced memories",
         "Phone and iPad remote workroom preserve readable prompt visibility and scrolled-up output",
         "Numeric choice keys and explicit direct input retain distinct behavior with44px controls",
         "Remote request fields keep16px fonts in portrait and landscape without iOS focus zoom",
-        "Full phone/tablet, desktop and recovery/history layout matrix in both engines"
+        "Full phone/tablet, desktop and recovery/history layout matrix in both engines",
+        "The deferred phone panels recover missing CSS only after an explicit reload and route the first mounted session to the current paired device",
+        "The mobile Workroom returns to the reader’s position for the exact project, session, view scope and paired device while an untouched session follows the live tail",
+        "Home's per-Mac briefing reads only while open, says a quiet Mac is not connected and an older Mac needs an update, and keeps 44px controls",
+        "The phone names a device whose status read fails while all activity counts are empty, and clears that notice after an idle result.",
+        "The phone's community shows 전체방 and one room per device; sending in a device room addresses it, a device that joins gets a room and one that left keeps its messages without sending",
+        "A phone checks original receipts beyond the recent list. Reconnect keeps drafts, and resending preserves the first recipient set, each device identity, request ID, text, and mode.",
+        "The bundled remote work tab opens the native Mac picker and returns to existing workroom sessions and threads without submitting a task",
+        "AgentsToZ Live opens the selected Mac's agent roster and task composer, preserving existing permission and input boundaries",
+        "An idle agent is shown as waiting and recent external activity is marked separately from confirmed Workroom activity",
+        "A desktop Codex row opens the confirmed conversation in the native Viewer with one press; an app-only receipt opens neither the Viewer nor the Mac picker",
+        "The paired phone can defer a completion report, read it without audio, or hear the saved result and open the exact Workroom conversation",
+        "A paired phone can read the original authorized voice OPS result once through the same request ID; another phone or binding cannot read it, and legacy capability negotiation stays off the startup path",
+        "A tapped Workroom notice opens exactly that session on the phone, cold or warm, across three Macs, once per envelope, and wins over 「앱을 열면 보던 세션으로」 (Chromium; the WebKit leg runs by hand)"
       ],
       "memoryQueries": [
         "mobile login project fixture",
@@ -1005,9 +1270,32 @@
         "src/remote-control-portal.css",
         "src/Portal*.tsx",
         "tests/remote-phone-layout.e2e.mjs",
-        "tests/remote-workroom-ios-zoom.e2e.mjs",
+        "tests/remote-fleet-*.e2e.mjs",
+        "src/RemoteFleet*.tsx",
+        "src/remoteFleetActivity.ts",
+        "src/RemoteAgent*",
+        "src/remote-control-portal-main.tsx",
+        "src/components/AgentsToZVoiceDock*",
+        "src/MobileWorkroomReports*",
+        "src/mobileAgents*.ts",
+        "tests/remote-agents-list-ui.mjs",
+        "tests/remote-workroom-[ip]*.e2e.mjs",
+        "tests/remote-workroom-restart.e2e.mjs",
         "scripts/check-maintainer-web.ts",
-        "src/useAppLanguage.tsx"
+        "src/useAppLanguage.tsx",
+        "src/RemoteCommunityPanel.tsx",
+        "src/RemoteDeviceRoomComposer.tsx",
+        "src/remoteCommunityRooms.ts",
+        "src/remoteCommunityAsks.ts",
+        "tests/remote-copy-states.e2e.mjs",
+        "src/components/DockVoiceOpsReceipt.tsx",
+        "src/voiceSessionClient.ts",
+        "tests/voice-owned-ops-receipt.e2e.mjs",
+        "tests/fixtures/deferred-phone-workroom.mjs",
+        "tests/remote-host-link.e2e.mjs",
+        "tests/fixtures/remote-phone/*",
+        "src/*[Ww]orkroomPushTap*",
+        "src/remoteLastSessionReturn.ts"
       ]
     },
     {
@@ -1056,10 +1344,12 @@
         "Text consent never enables microphone consent, including a changed next provider",
         "Korean composition confirmation never submits a request",
         "Immediate double submission sends one request and full-screen mode preserves the text draft",
+        "Sending text from the dock closes open settings so the reply appears without another tap",
         "Text replies remain visible with captions off and @ selects the exact project recipient",
         "Microphone refusal during mode conversion preserves the same conversation and working text mode",
         "Phone caller header and composer form one aligned card in Korean, English and German, including landscape",
-        "Phone call controls stay beside the title without overlap and clear bottom navigation, including a project recipient"
+        "Phone call controls stay beside the title without overlap and clear bottom navigation, including a project recipient",
+        "Mobile Live chooses the exact connected device in voice and chat and drops a stale device startup"
       ]
     },
     {
@@ -1075,24 +1365,68 @@
       "timeoutSeconds": 420,
       "evidence": "unit-keychain-chromium-webkit-no-provider-call",
       "paths": [
+        "src/liveHands*",
+        "src/external-ai/jevLiveHandsPreview.ts",
+        "src/external-ai/jevDecisionDeadline.ts",
+        "tests/live-hands*",
         "src/voice*",
         "src/Voice*",
         "src/*Voice*",
         "tests/voice-*",
+        "src/mobileAgentsHost.ts",
+        "src/contextOrcaCommand.ts",
+        "tests/mobile-agents.test.ts",
+        "tests/context-orca-command.test.ts",
         "scripts/check-voice-*",
         "src/gemini*",
-        "tests/gemini*"
+        "tests/gemini*",
+        "src/beeper*",
+        "src/voiceCall*",
+        "src/components/DockBeeperInbox*",
+        "tests/beeper-*",
+        "tests/voice-call-*",
+        "scripts/check-beeper-inbox.ts",
+        "native/delegated-phone/*",
+        "src/delegatedPhone*",
+        "src/components/DockDelegatedPhone*",
+        "tests/delegated-phone*.test.ts",
+        "tests/fixtures/voice/delegated-phone.tsx",
+        "scripts/check-delegated-phone.ts",
+        "tests/fixtures/fake-phone-helper.sh"
       ],
       "covers": [
         "OpenAI and Gemini settings",
         "Keychain exact round-trip",
-        "microphone lifecycle",
-        "VAD and transcripts",
+        "microphone lifecycle, VAD and transcripts",
+        "Hands routes direct text and speech once, validates Jev decisions and cancels pending clicks",
         "OPS panel persistence",
         "project context and memory actions",
         "same-session bounded network recovery",
+        "Live sees Workroom activity and external agent activity within the current Mac project grants",
+        "External project follow-up reads or opens the original conversation and never silently starts a replacement Workroom",
+        "An approved Orca Claude follow-up checks the live composer, source project, grant and original receipt before transmitting",
         "late voice replies cannot mutate a replacement session",
-        "microphone end preserves captured PCM and input ordering"
+        "microphone end preserves captured PCM and input ordering",
+        "Beeper original question and revision binding, durable response CAS and unknown receipt recovery",
+        "Beeper real PTY number selection without realtime voice",
+        "Beeper rendered inbox late-list and lost-receipt recovery",
+        "call control grant and one live call without audio preparation at accept",
+        "Beeper preserves visible command context and refuses hidden shortcuts beyond its display budget",
+        "Internal PCM flow windows preserve ordered synthetic samples at 50-500ms RTT, bound lag and storage, and never treat consumed credit as question approval",
+        "Internal input receiver appends in order, credits only completed consumption and never replays late or ambiguous media after revocation or shutdown",
+        "Beeper list observation survives StrictMode and transport replacement with one in-flight read",
+        "Simulated delegated calls require explicit recipient and purpose review, prevent duplicate attempts, and never use the installed dialer",
+        "Independent receive and injection PCM fixtures require verified routes and AI disclosure; live captions, steering, takeover and honest ending render at 320px",
+        "iPhone pilot with mocked telephony requires recipient consent, preserves the line on takeover or dock loss, and rejects duplicate calls",
+        "Personal voice preparation requires consent and reference audio, reviewed preview, encrypted storage and per-call selection",
+        "Phone route preflight allows retry on the same call without opening Gemini on an unverified route",
+        "Voice cloning access check sends no audio and distinguishes an unavailable API from recording requirements",
+        "KAT Cloud validates before storing a key and displays outbound lookup permission independently of iPhone and key authentication",
+        "Switching among KAT Cloud, USB iPhone and local KakaoTalk preserves the phone draft and clears dial confirmation",
+        "KAT mock outbound discovers the provider schema, confirms dispatch once, and blocks a fresh request after an unknown receipt",
+        "KakaoTalk local recipient review does not dial; the mocked voice call requires current target confirmation and a verified route before Gemini",
+        "Hang-ups, no-answers, dial refusals and every takeover end with a named outcome and never redial; the native helper wrapper is contract-tested with a fake helper",
+        "Pre-dial readiness (Gemini probe, BlackHole 2ch vs 16ch, aggregate default, helper health, Korean voice) refuses before any dial or KakaoTalk click and renders at 320px"
       ],
       "memoryQueries": [
         "voice session regression",
@@ -1138,6 +1472,7 @@
         "restore session",
         "cancel request",
         "Mac screen protocol",
+        "A Mac's single reviewed owner proof binds selected settings and an optional phone invitation; Screen consent keeps the existing input hold.",
         "Mac screen session controls",
         "Mac controller enrollment",
         "Viewer registration guidance starts nearby discovery only on request, ends a search within its deadline, and preserves guarded enrollment while allowing dismissal",
@@ -1145,21 +1480,50 @@
         "Shared management and notice golden bytes match the issuer, and a foreign-authority absence cannot release an unknown prepare fence",
         "Fresh signed mobile roles replace still-valid stale certificates, deferred native reads cannot revive closed reviews, and polling preserves form controls",
         "공통 안전 poll의 만료·실패와 오래된 세션 응답은 정확한 현재 연결만 닫고, 사용 중단·원본 결과 복구·OS 알림 철회가 추가 기기별 생체 인증이나 legacy 등록을 요구하지 않는다.",
-        "첫 유효 영상의 20초 대기는 원래 연결에만 결속하고, 안내·delta·취소된 이전 timer가 새 연결을 연장하거나 닫지 않는다."
+        "첫 유효 영상의 20초 대기는 원래 연결에만 결속하고, 안내·delta·취소된 이전 timer가 새 연결을 연장하거나 닫지 않는다.",
+        "macOS 화면 초기화가 멈추면 제한 시간 안에 대기를 끝내고, 재연결이 초기화 작업을 쌓거나 늦게 끝난 이전 초기화 결과를 사용하지 않는다.",
+        "The production Mac connection hub uses exact enrollment identities, refuses expired/replaced/disabled actions, performs no action on mount or render, and fits eight light/dark offscreen states without opening a window.",
+        "Mac Viewer keeps a local keyboard draft during a receiver hold, scopes recovery to the current peer, and saves an explicitly selected unlocked remote frame as PNG.",
+        "모바일 관리자는 V2 desktop의 OS-owner 인증(암호 허용) 정책을 명시적으로 확인하고, 모바일 자신의 등록·사용 인증은 V1 BIO로 유지한다.",
+        "C0 audio ownership decisions retain an exact lease through pending capture, playback, late callbacks and unknown teardown without calling OS audio or granting call access",
+        "The same question to several Macs mints each Mac's operation id right before its send, re-reads only the original receipt after an unknown outcome, and keeps each Mac's answer card independent",
+        "Another Mac's effort setting is shown read-only in that Mac's own words (에포트 자동 · level) and changes only on that Mac"
       ],
       "memoryQueries": [
         "native transport resume session"
       ],
       "paths": [
         "native/screen-control/Sources/ScreenControlCore/CommunityScreenSafety*",
-        "native/screen-control/Sources/ScreenHost/ScreenCommunitySafetyPoller.swift",
-        "native/screen-control/Sources/ScreenHost/ScreenCommunityBroker.swift",
-        "native/screen-control/Sources/ScreenHost/ScreenService.swift",
+        "native/screen-control/Sources/ScreenHost/*.swift",
         "mobile/ios/App/ScreenUnifiedEnrollment.swift",
         "mobile/ios/App/ScreenCommunityDevices.swift",
         "native/screen-control/Sources/ScreenControlCore/CommunitySafetySubscriptionJournal.swift",
         "native/screen-control/Sources/ScreenControlCore/Viewer.swift",
-        "native/screen-control/Tests/ScreenControlCoreTests/ViewerFirstFrameDeadlineTests.swift"
+        "native/screen-control/Tests/ScreenControlCoreTests/ViewerFirstFrameDeadlineTests.swift",
+        "native/screen-control/Tests/ScreenHostTests/CaptureStartupTests.swift",
+        "native/screen-control/Sources/AgentsToZScreen/ScreenMacConnectionHub.swift",
+        "native/screen-control/Tests/ScreenConnectionHubRender/main.swift",
+        "scripts/check-screen-control.ts",
+        "mobile/ios/AgentsToZCore/Sources/AgentsToZCore/CommunityOwnerPolicyReview.swift",
+        "mobile/ios/AgentsToZCore/Tests/AgentsToZCoreTests/CommunityOwnerPolicyReviewTests.swift",
+        "mobile/ios/AgentsToZCore/Sources/AgentsToZCore/CallAudioOwnership.swift",
+        "mobile/ios/AgentsToZCore/Tests/AgentsToZCoreTests/CallAudioOwnershipTests.swift",
+        "mobile/ios/AgentsToZCore/Tests/AgentsToZCoreTests/RemoteTests.swift",
+        "mobile/ios/AgentsToZCore/Sources/AgentsToZCore/FleetAskLedger.swift",
+        "mobile/ios/AgentsToZCore/Tests/AgentsToZCoreTests/FleetAskLedgerTests.swift",
+        "mobile/ios/AgentsToZCore/Sources/AgentsToZCore/MacEffortLabel.swift",
+        "native/screen-control/*Community*Trust*",
+        "native/screen-control/*ScreenCommunity*Lifecycle*",
+        "native/screen-control/*ScreenViewerLaun*",
+        "native/screen-control/Sources/ScreenControlCore/ScreenCommunityTransport.swift",
+        "native/screen-control/*Anchor*",
+        "native/screen-control/*Store*",
+        "native/screen-control/*AccessGroup*",
+        "native/screen-control/Sources/ScreenHost/ScreenSessionRules.swift",
+        "native/screen-control/Sources/ScreenControlCore/ScreenCommunityBridge.swift",
+        "native/screen-control/Sources/AgentsToZViewer/ViewerApp.swift",
+        "native/screen-control/Sources/AgentsToZViewer/ViewerCommunityAccount.swift",
+        "native/screen-control/Tests/ViewerUITests/*Checks.swift"
       ]
     },
     {
@@ -1179,6 +1543,7 @@
       "covers": [
         "native onboarding controls",
         "Korean input",
+        "forged community phone invite refused before enrollment",
         "LAN warning and cancel"
       ],
       "memoryQueries": [
@@ -1255,6 +1620,7 @@
       "covers": [
         "A+B and B+C independent goals",
         "source and goal changes",
+        "Agreed changes to an existing verbatim shared rule update once without review while conflicting or stale source changes keep the active rule",
         "pinned publication and cloud scope",
         "reported application review",
         "portable SDK preparation",
@@ -1291,6 +1657,8 @@
       ],
       "covers": [
         "first-use and overlapping groups",
+        "A returning curator opens the exact recommendations with no session storage and can review another group beyond page one",
+        "A user restores one long-term memory and its linked GitHub origin, then confirms the same project is already registered",
         "goal-scoped source selection and recommendation pin clearing",
         "bulk clone partial failure exact retry",
         "reload receipt with no original memory body in storage",
@@ -1330,17 +1698,66 @@
       "argv": [
         "bun",
         "test",
+        "./tests/external-provider-apps.test.ts",
+        "./tests/omher-new-terminal.test.ts",
+        "./tests/omher-new-terminal-helper.test.ts",
+        "./tests/hermes-registered-accounts.test.ts",
+        "./tests/hermes-sign-in.test.tsx",
         "./tests/cli-accounts.test.ts",
         "./tests/cli-accounts-api.test.ts",
-        "./tests/cli-account-observers.test.ts"
+        "./tests/cli-account-observers.test.ts",
+        "./tests/cli-account-directory-identity.test.ts",
+        "./tests/cli-account-wording.test.tsx",
+        "./tests/account-sets.test.ts",
+        "./tests/account-vault.test.ts",
+        "./tests/account-vault-host.test.ts",
+        "./tests/account-vault-login-host.test.ts",
+        "./tests/account-vault-cli-login.test.ts",
+        "./tests/account-vault-login-url.test.ts",
+        "./tests/account-vault-native.test.ts",
+        "./tests/browser-keychain-view.test.ts",
+        "./tests/browser-keychain-profiles.test.ts",
+        "./tests/mail-account-store.test.ts",
+        "./tests/external-ai-switch.test.ts",
+        "./tests/external-ai-keyring.test.ts",
+        "./tests/external-ai-owner-proof.test.ts",
+        "./tests/external-ai-management.test.ts"
       ],
       "timeoutSeconds": 120,
       "evidence": "isolated-account-auth-MCP-PTY-and-observation",
       "paths": [
         "src/cliAccount*",
         "src/CliAccountPicker.tsx",
+        "src/HermesSignInPanel.tsx",
+        "src/hermesRegisteredAccounts.ts",
+        "tests/hermes-registered-accounts.test.ts",
+        "tests/hermes-sign-in.test.tsx",
         "src/aiTerminal*",
-        "tests/cli-account*"
+        "tests/cli-account*",
+        "src/AiLoginAccounts.tsx",
+        "src/accountSets*",
+        "tests/account-sets.test.ts",
+        "src/accountVault*",
+        "src/mailAccount*",
+        "tests/mail-account-store.test.ts",
+        "tests/account-vault*.test.ts",
+        "tests/fixtures/account-vault-native.m",
+        "src-tauri/native/browser-keychain/BrowserKeychain.m",
+        "src-tauri/src/browser_keychain.rs",
+        "src/external-ai/*",
+        "tests/external-ai-*",
+        "src-tauri/src/external_ai_owner.rs",
+        "src-tauri/src/computer_use_bridge.rs",
+        "tests/fixtures/external-ai-owner-proof.txt",
+        "src/externalProviderApps*",
+        "src/omherNewTerminal.ts",
+        "tests/omher-new-terminal*",
+        "src-tauri/native/codex-accessibility-helper/*"
+      ],
+      "covers": [
+        "omher ▾ Claude Code/Codex makes a missing terminal by pressing omher's own launcher (press-only), opens only the row omher lists, never twice",
+        "External AI services stay off until a Touch ID proof from the verified Mac app turns them on; restart pauses them",
+        "External AI keys live only in the keychain with no fragment on disk; a locked keychain is read once per episode"
       ]
     },
     {
@@ -1349,13 +1766,20 @@
         "bun",
         "tests/cli-accounts-ui.mjs"
       ],
-      "timeoutSeconds": 120,
+      "timeoutSeconds": 180,
       "evidence": "rendered-Chromium-WebKit-fake-official-login-no-user-credentials",
       "paths": [
         "src/CliAccountPicker.tsx",
         "src/AiTerminalPanel*",
         "tests/cli-accounts-ui.mjs",
-        "tests/fixtures/cli*"
+        "tests/account-vault-ui.mjs",
+        "tests/mail-accounts-ui.mjs",
+        "tests/fixtures/mail-accounts.*",
+        "src/MailAccountsPanel.tsx",
+        "tests/fixtures/vault-card.*",
+        "src/WorkroomVaultCard.tsx",
+        "tests/fixtures/cli*",
+        "src/AiLoginAccounts.tsx"
       ]
     },
     {
@@ -1396,7 +1820,8 @@
         "bun",
         "test",
         "./tests/voice-popout.test.ts",
-        "./tests/tester-agent-host.test.ts"
+        "./tests/tester-agent-host.test.ts",
+        "./tests/project-memory-recall.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -1405,11 +1830,14 @@
       "paths": [
         "src/tester*",
         "src/voicePopout.ts",
-        "tests/voice-popout.test.ts"
+        "tests/voice-popout.test.ts",
+        "src/projectMemoryRecall.ts",
+        "tests/project-memory-recall.test.ts"
       ],
       "evidence": "reviewed-context-persona-contracts",
       "covers": [
-        "페르소나 후보의 오래된 맥락과 중복 승인 거부"
+        "페르소나 후보의 오래된 맥락과 중복 승인 거부",
+        "기억 검색은 드문 낱말을 우선하고 한국어 조사와 영어 표기를 맞추며 약한 결과로 한도를 채우지 않는다"
       ]
     },
     {
@@ -1486,28 +1914,106 @@
         "bun",
         "test",
         "./tests/ops-request.test.ts",
+        "./tests/external-ops-mcp.test.ts",
+        "./tests/external-ops-oauth.test.ts",
+        "./tests/managed-session-control.test.ts",
+        "./tests/managed-external-session-messages.test.ts",
+        "./tests/grok-bot-connection-bridge.test.ts",
+        "./tests/ops-received.test.ts",
         "./tests/ops-request-mcp.test.ts",
-        "./tests/control-profile-api.test.ts"
+        "./tests/control-profile-api.test.ts",
+        "./tests/ops-request-edge.test.ts",
+        "./tests/ops-worker-tool-approval.test.ts",
+        "./tests/project-git-read.test.ts",
+        "./tests/authenticated-community-transport.test.ts",
+        "./tests/wakeable-loop.test.ts",
+        "./tests/ops-request-fanout.test.ts",
+        "./tests/remote-control-screen-text.test.ts",
+        "./tests/tester-shards.test.ts",
+        "./tests/ops-sent-ledger.test.ts",
+        "./tests/ops-sent-finisher.test.ts",
+        "./tests/agentstoz-rooms.test.ts",
+        "./tests/agent-dialogue-sql.test.ts",
+        "./tests/agent-dialogue-contract.test.ts",
+        "./tests/agent-dialogue-database-state.test.ts",
+        "./tests/agent-dialogue-host.test.ts",
+        "./tests/community-message-view.test.ts",
+        "./tests/agentstoz-rooms-timeline.test.ts",
+        "./tests/agentstoz-rooms-chat.test.ts",
+        "./tests/agentstoz-room-router.test.ts",
+        "./tests/remote-room-post.test.ts",
+        "./tests/agentstoz-rooms-window.test.ts",
+        "./tests/remote-community-rooms.test.ts",
+        "./tests/remote-community-asks.test.ts",
+        "./tests/community-screen-lock-refusal.test.ts",
+        "./tests/community-announcement-contract.test.ts",
+        "./tests/community-senior-lease.test.ts",
+        "./tests/community-seats.test.ts",
+        "./tests/phone-workroom-direct-guide.test.ts",
+        "./tests/windows-ops-receiver.test.ts",
+        "./tests/main-link-restart-notice.test.ts",
+        "./tests/remote-portal-home.test.ts",
+        "./tests/remote-control-internet-hosting.test.ts"
       ],
       "requires": [
         "node_modules"
       ],
-      "timeoutSeconds": 90,
+      "timeoutSeconds": 150,
       "evidence": "encrypted-sqlite-and-real-loopback-mcp-no-live-provider",
       "paths": [
-        "src/opsRequest*",
-        "src/OpsRequest*",
+        "src/[Oo]psRequest*",
         "src/agentDialogueControl*",
         "src/agentDialogueHost.ts",
+        "src/agentDialogueSql.ts",
+        "src/[Cc]ommunityAnnouncement*",
+        "tests/fixtures/community-announcements.v1.json",
+        "supabase/migrations/*community_announcements.sql",
+        "tests/agent-dialogue-*.test.ts",
         "agentstoz-use-mcp-server.ts",
-        "api-server.ts"
+        "api-server.ts",
+        "src/opsWorkerToolApproval.ts",
+        "src/projectGitRead.ts",
+        "src/communityControlFailure*",
+        "src/communityComponentIdentity.ts",
+        "src/authenticatedCommunityTransport.ts",
+        "src/wakeableLoop.ts",
+        "tests/wakeable-loop.test.ts",
+        "src/remoteControlScreenText.ts",
+        "src/RemoteCommunityPanel.tsx",
+        "src/testerShard*",
+        "src/opsSentLedger*",
+        "src/agentstozRoom*",
+        "src/remoteRoomPost.ts",
+        "src/AgentsToZRooms*",
+        "src-tauri/src/rooms_window.rs",
+        "src-tauri/capabilities/agentstoz-rooms.json",
+        "src/remoteCommunityRooms.ts",
+        "src/macScreenLock.ts",
+        "src/communitySeniorLease.ts",
+        "src/communitySeatSql.ts",
+        "src/[Ww]indowsOps*",
+        "src/*ainLinkRestart*"
       ],
       "covers": [
+        "an external app sends to a named OPS, the current lead or all devices and reads only its original authorized receipt",
+        "An external MCP client controls an exact existing project session, with scoped discovery and a durable no-replay receipt",
         "Caller AI is independent of the receiving OPS AI",
         "Explicit cross-device task opens the receiver Workroom and returns result and evidence",
         "Receipt loss and restart never replay a started task",
         "Exact community membership and result capability protect each task",
-        "Completed worker lifetime preserves user-continued Workrooms"
+        "The receiving device reads one original OPS receipt through local authorization, with no relay, new Workroom or change to the ledger",
+        "Completed worker lifetime preserves user-continued Workrooms",
+        "A community OPS answers from its own memory and read-only git with cited sources",
+        "A pre-send refusal names the gate and says the request was not sent",
+        "Ask every community OPS and get per-device answers from each device's memory",
+        "A phone shows a paired Mac's community refusal as that Mac's gate and next step",
+        "Split one pushed commit's tester profile across community Macs and get each device's own check verdicts",
+        "Each community device gets its own room from the live device list; a Windows PC reads 「준비 중」 and a device that joins later gets its own room",
+        "A stored announcement includes each joined device once, including offline Windows, and shows its explicit confirmation to the sender",
+        "What this Mac sent to each device is kept in an encrypted ledger and every room action reuses the same request ID",
+        "Another Mac's request that lands here is taken at once instead of at the next poll, exactly once, and its delivery segments are logged without content",
+        "A Windows PC that cannot take OPS work says why and which step to do next, in the Mac rooms window and on that PC, without the reason reaching a phone row or opening any unsigned path",
+        "When the Main link is lost while the Mac is in the community, the rooms window and the voice dock both say to fully quit and reopen the app; nothing relinks by itself"
       ]
     },
     {
@@ -1532,7 +2038,8 @@
         "OPS request composer shows running, result and evidence, then offers a new task",
         "A refused or never-admitted request returns to the composer with a new request ID",
         "A lost answer keeps the same request ID and never submits a second task",
-        "The task limit is counted in bytes before sending"
+        "The task limit is counted in bytes before sending",
+        "Ask every OPS shows each device separately and a resend keeps the same fanoutId"
       ]
     },
     {
@@ -1543,12 +2050,32 @@
         "./tests/workroom-threads.test.ts",
         "./tests/workroom-thread-groups.test.ts",
         "./tests/mobile-workspace.test.ts",
+        "./tests/mobile-bot-chat.test.ts",
         "./tests/community-submission.test.ts",
         "./tests/agent-dialogue-control.test.ts",
         "./tests/workroom-conversation-history.test.ts",
         "./tests/ai-terminal-activity.test.ts",
         "./tests/workroom-composer-keys.test.ts",
-        "./tests/community-device-registration.test.ts"
+        "./tests/community-device-registration.test.ts",
+        "./tests/remote-project-options-cache.test.tsx",
+        "./tests/remote-agents-list-cache.test.ts",
+        "./tests/community-seat-proof.test.ts",
+        "./tests/community-seat-plan.test.ts",
+        "./tests/hall-report.test.ts",
+        "./tests/community-seat-owner-sheet.test.ts",
+        "./tests/usage-limits.test.ts",
+        "./tests/remote-usage-tab.test.tsx",
+        "./tests/automation-list.test.tsx",
+        "./tests/workroom-stats.test.tsx",
+        "./tests/remote-cold-path-budget.test.ts",
+        "./tests/remote-cold-start-marks.test.ts",
+        "./tests/remote-cold-start-order.test.ts",
+        "./tests/desktop-automations.test.ts",
+        "./tests/hall-report-supersede.test.ts",
+        "./tests/ops-task-threads.test.ts",
+        "./tests/perf-journey-steps.test.ts",
+        "./tests/perf-journey-desktop.test.ts",
+        "./tests/perf-journey-phone.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -1560,14 +2087,38 @@
         "src/CommunityWorkspace*",
         "src/CommunityThreadMemory.tsx",
         "src/aiTerminalService.ts",
-        "src/mobileWorkspace*",
+        "src/[Mm]obileWorkspace*",
         "src/workroomConversationService.ts",
         "src/WorkroomTerminalKeys.tsx",
         "src/CommunityDeviceRegistration*",
         "src/useViewerHelper.ts",
-        "tests/community-device-registration.test.ts"
+        "tests/community-device-registration.test.ts",
+        "src/remoteProjectOptionsCache.ts",
+        "tests/remote-project-options-cache.test.tsx",
+        "src/communitySeatP*",
+        "src/CommunitySeatsPane.tsx",
+        "src-tauri/src/community_seat_write.rs",
+        "src/hallReport.ts",
+        "tests/hall-report*.test.ts",
+        "tests/community-seat-owner-sheet.test.ts",
+        "src/usageLimits.ts",
+        "src/RemoteUsageTab.tsx",
+        "src/weeklyAccountUsage*.ts",
+        "src/automationList.ts",
+        "src/RemoteAutomationView.tsx",
+        "src/workroomStats.ts",
+        "src/RemoteStatsView.tsx",
+        "src/remoteColdStart*",
+        "tests/remote-cold-*",
+        "scripts/perf/remote-cold-path.ts",
+        "scripts/perf/journeys/*",
+        "tests/perf-journey-*",
+        "src/agentDialogueControl*",
+        "src/desktopAutomations*"
       ],
       "covers": [
+        "A phone with explicit bot and project consent continues the desktop bot journal and recovers the original request receipt without replay",
+        "기록's project picker offers the last list this phone saw for that Mac at once and follows the Mac's own list when it arrives",
         "A device channel creates one project-bound Workroom per task",
         "Workroom and thread replies share one durable record and never echo execution",
         "Stale revisions, revoked grants and changed checkout identities refuse delivery",
@@ -1582,7 +2133,11 @@
         "Mac-created task journals share replies with approved phones without granting raw Workroom history",
         "Every participant grant is required and internal child IDs cannot bypass shared-task authorization",
         "An earlier MCP result never suppresses a different native final answer; identical text deduplicates only within its request and project",
-        "Desktop community enrollment remains discoverable without published chat targets and never grants authority or starts a Viewer session"
+        "A mobile report needs an opted-in request and a verified final result, stays bound to its pairing and project, and is acknowledged once",
+        "Desktop community enrollment remains discoverable without published chat targets and never grants authority or starts a Viewer session",
+        "A restored phone reopens to its saved list first, then the live 「에이전트」 list, within a bounded number of relay exchanges",
+        "A newer hall report retires an older one still queued in the same scope; a started report, a quote or a report far from its own arrival time is never retired",
+        "Every task this Mac's OPS runs is its own 업무 스레드 under the OPS project: the submitted report is posted once, a follow-up types into the same Workroom (or reopens it), and the mirror never holds a project slot or reaches another device"
       ]
     },
     {
@@ -1639,7 +2194,10 @@
         "src/AgentDialoguePanel.tsx",
         "src/useViewerHelper.ts",
         "tests/community-device-registration-ui.mjs",
-        "tests/fixtures/community-registration-entry/*"
+        "tests/fixtures/community-registration-entry/*",
+        "src/ScreenViewerApp.tsx",
+        "tests/screen-viewer-windows.e2e.mjs",
+        "tests/fixtures/screen-viewer-windows.tsx"
       ],
       "covers": [
         "Mac channels, task list and conversation retain selected task and draft identity",
@@ -1651,7 +2209,9 @@
         "Light and dark desktop layouts, enlarged text and phone widths keep actions visible",
         "Session directory and work threads remain accessible from one mode switch",
         "LAN WebViews without crypto.randomUUID can list work sessions and submit requests",
-        "Desktop registration entry obeys fresh native helper guards, preserves IME drafts, and stays absent in mobile and hidden workspaces"
+        "Mac and Windows devices consent, register their own dialogue endpoint and join the community without Viewer; a failed entry retries without registering again",
+        "Desktop registration entry obeys fresh native helper guards, preserves IME drafts, and stays absent in mobile and hidden workspaces",
+        "Windows Viewer retries a failed state read once and its view-only session allows keyboard focus to leave the canvas"
       ]
     },
     {
@@ -1661,7 +2221,23 @@
         "test",
         "./tests/workroom-history-remote.test.ts",
         "./tests/remote-workroom-history-client.test.ts",
-        "./tests/remote-workroom-history-layout.test.ts"
+        "./tests/remote-workroom-history-layout.test.ts",
+        "./tests/workroom-turn-progress-tracker.test.ts",
+        "./tests/workroom-phone-turns.test.ts",
+        "./tests/workroom-turn-elapsed.test.ts",
+        "./tests/workroom-live-strip.test.ts",
+        "./tests/workroom-answer-send.test.ts",
+        "./tests/workroom-follow-up.test.ts",
+        "./tests/workroom-compact-action.test.ts",
+        "./tests/workroom-history-turns-remote.test.ts",
+        "./tests/workroom-history-turns-restart.test.ts",
+        "./tests/workroom-turn-store.test.ts",
+        "./tests/workroom-turns-local.test.ts",
+        "./tests/session-history-model.test.ts",
+        "./tests/remote-history-groups.test.ts",
+        "./tests/remote-last-session-return.test.ts",
+        "./tests/remote-agents-activity.test.ts",
+        "./tests/remote-fleet-activity.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -1672,13 +2248,41 @@
         "src/*workroomHistory*",
         "src/RemoteWorkroomHistoryPanel.tsx",
         "src/remoteWorkroomHistoryClient.ts",
-        "tests/*workroom-history*"
+        "tests/*workroom-history*",
+        "src/workroomTurnProgress.ts",
+        "src/workroomPhoneTurnsProtocol.ts",
+        "src/useWorkroomLive.ts",
+        "src/WorkroomLiveStrip.tsx",
+        "src/workroomAnswerSend.ts",
+        "src/workroomFollowUp.ts",
+        "src/workroomCompactAction.ts",
+        "src/workroomTurnStore.ts",
+        "src/remoteOlderHostRefusal.ts",
+        "src/WorkroomPastConversationView.tsx",
+        "tests/workroom-turn-store.test.ts",
+        "tests/workroom-turns-local.test.ts",
+        "src/workroomConversationJournal.ts",
+        "src/workroomConversationService.ts",
+        "src/workroomPhoneTurnsRecorder.ts",
+        "src/workroomTurnModel.ts",
+        "src/workroomConversationProtocol.ts",
+        "src/sessionHistoryModel.ts",
+        "src/SessionHistoryList.*",
+        "src/remoteHistoryGroups.ts",
+        "tests/remote-history-groups.test.ts",
+        "src/remoteLastSessionReturn.ts",
+        "tests/remote-last-session-return.test.ts",
+        "src/remote[AF]*Activity.ts",
+        "tests/remote-[af]*-activity.test.ts"
       ],
       "covers": [
         "History read and resume require separate project-scoped grants and revocation is rechecked before launch",
         "Lost responses and unknown outcomes only query the original receipt without executing twice",
         "A restored session is selected only on its original Mac while preserving a new-task draft",
-        "Saved conversations with the same title and minute have distinct visible labels without exposing provider IDs"
+        "Saved conversations with the same title and minute have distinct visible labels without exposing provider IDs",
+        "The phone's past conversations group by day (오늘 · 지난 7일 · 그 전) in the Mac's order and filter only the loaded rows (title, project, agent, Hangul initials) without reading anything, keeping each row's label from the full list",
+        "「앱을 열면 보던 세션으로」 is off by default; when on, a default Home open returns once to the session this phone last had open on the same Mac, never over a push tap, an explicit tab or anything the person pressed",
+        "Home's 활동 중 line counts by the Mac's state with zeros left out, 「안 읽음만」 keeps only rows waiting for the person, and each 연결한 Mac row shows its folded badge and 워크룸 상태 from reads already made"
       ]
     },
     {
@@ -1696,14 +2300,17 @@
         "src/RemoteWorkroomHistoryPanel.tsx",
         "src/remoteWorkroomHistoryClient.ts",
         "tests/remote-workroom-history-confirm.e2e.mjs",
-        "tests/fixtures/remote-workroom-history-confirm.tsx"
+        "tests/fixtures/remote-workroom-history-confirm.tsx",
+        "src/RemoteWorkroomHistoryTurns.tsx"
       ],
       "covers": [
         "A deliberate resume opens the saved conversation once and selects its actual session",
         "Choosing the second of two same-minute conversation labels reviews only that conversation",
         "A lost execute reply is checked without a second execution and then selects the restored session",
+        "After switching projects, receipt lookup and restored session selection still use the original project",
         "Double taps never confirm execution and cancel or refresh clears the decision",
         "Delayed history lists and resume results never replace another Mac's view or select its session",
+        "An open history follows the selected project or the new pairing without applying retired list results; an old review cannot send an execute after the view changes.",
         "Hidden or unavailable Workroom views and disconnected Macs never select a delayed resumed session",
         "Offline and project-less views explain disabled actions without sending reads",
         "Loading and permission recovery show the next action without granting permissions from the phone"
@@ -1743,7 +2350,8 @@
         "Phone and iPad remote workroom preserve readable prompt visibility and scrolled-up output",
         "Numeric choice keys and explicit direct input retain distinct behavior with44px controls",
         "Remote request fields keep16px fonts in portrait and landscape without iOS focus zoom",
-        "Representative390px phone and1180px iPad in both engines; the full matrix is a separate web/full check"
+        "Representative390px phone and1180px iPad in both engines; the full matrix is a separate web/full check",
+        "The phone searches the selected project and shows files and staged changes as inert text; older Mac versions receive update guidance."
       ]
     },
     {
@@ -1784,13 +2392,24 @@
         "./tests/control-profile-surface.test.ts",
         "./tests/control-profile-restore-button.test.tsx",
         "./tests/control-profile-todo.test.ts",
-        "./tests/control-memory-conflict.test.ts"
+        "./tests/control-memory-conflict.test.ts",
+        "./tests/device-transplant-import.test.ts",
+        "./tests/device-transplant-pathmap.test.ts",
+        "./tests/device-transplant-engine.test.ts",
+        "./tests/device-transplant-checklist.test.ts",
+        "./tests/device-transplant-memory-link.test.ts",
+        "./tests/device-transplant-routes.test.ts",
+        "./tests/device-transplant-panel.test.tsx",
+        "./tests/device-return-check.test.ts",
+        "./tests/device-migration-panel.test.tsx",
+        "./tests/device-key-backup.test.ts",
+        "./tests/device-cloud-backup.test.ts"
       ],
       "requires": [
         "node_modules"
       ],
-      "timeoutSeconds": 90,
-      "evidence": "deterministic-isolation-retry-permission-and-original-audio-contracts",
+      "timeoutSeconds": 240,
+      "evidence": "deterministic-isolation-retry-permission-original-audio-and-device-backup-transplant-contracts",
       "paths": [
         "src/deviceOperatingMemory*",
         "src/i18n.ts",
@@ -1808,10 +2427,25 @@
         "src/ControlProfilePanel.tsx",
         "src/ControlMemoryConflictPanel.tsx",
         "src/projectMemoryReviewedIdentity.ts",
-        "src/controlProfileSurface.ts"
+        "src/controlProfileSurface.ts",
+        "src/deviceBackup*",
+        "src/deviceCloud*",
+        "src/deviceTransplant*",
+        "src/deviceGitRunner.ts",
+        "src/Device*Backup*.tsx",
+        "src/DeviceTransplantSection.tsx",
+        "tests/device-*backup*",
+        "tests/device-transplant*",
+        "tests/device-git-runner*",
+        "src/deviceReturn*",
+        "src/DeviceReturnCheckSection.tsx",
+        "src/deviceKeyBackup*",
+        "tests/device-return-check*",
+        "tests/device-migration-panel*"
       ],
       "covers": [
         "device-specific OPS memory is isolated and cloud backup failure preserves local entries",
+        "A user moving to another computer restores an older or newer GitHub snapshot with their encrypted backup file and password, including the stage and working files",
         "legacy migration supersedes only after verified backup",
         "mobile memory permission is explicitly opted in",
         "seven menu languages persist across windows",
@@ -1819,7 +2453,10 @@
         "All language catalogs preserve interpolation fields and localized time and number formatting",
         "An OPS owner sees saved operating-memory titles newest first without bodies and opens one bounded body by its entry ID; a malformed or vanished entry answers with its problem",
         "OPS resolves only the actual bound memory; a linked worktree or duplicate row cannot impersonate it",
-        "A Mac without an OPS folder that found another Mac's OPS is offered the restore from 아젠투지 설정"
+        "A Mac without an OPS folder that found another Mac's OPS is offered the restore from 아젠투지 설정",
+        "A transplant clones only into an absent or empty folder, adds branches to the same repository without touching its current branch or work tree, and keeps uncommitted work as a branch that is never applied",
+        "Each moved project becomes a new folder-only project entry with its provenance in the transplant receipt, its absent memory config is linked for a Pull, and 다시 확인 reads it back without writing",
+        "반납 점검 can reach 반납 준비 완료: a decide key row is answered by one recorded, undoable tick that moves nothing, every local data key the code makes is listed, and the key file names only a seat it has read"
       ]
     },
     {
@@ -1862,7 +2499,14 @@
         "./tests/platform-cli-native-switch.test.ts",
         "./tests/platform-cli-workroom.test.ts",
         "./tests/platform-cli-everywhere.test.ts",
-        "./tests/ui-glossary.test.ts"
+        "./tests/ui-glossary.test.ts",
+        "./tests/agent-dialogue-pairing-rows.test.ts",
+        "./tests/device-backup-scan.test.ts",
+        "./tests/device-backup-run.test.ts",
+        "./tests/device-backup-routes.test.ts",
+        "./tests/device-backup-panel.test.tsx",
+        "./tests/device-git-runner.test.ts",
+        "./tests/github-repository-create.test.ts"
       ],
       "timeoutSeconds": 180,
       "evidence": "isolated-vault-project-binding-MCP-CLI-exact-push-and-retry-contracts",
@@ -1880,7 +2524,13 @@
         "src/PlatformCliPreparation.tsx",
         "src/SupabaseSetupAccountPicker.tsx",
         "src/platformCliAccountOptions.ts",
-        "src/aiTerminalService.ts"
+        "src/aiTerminalService.ts",
+        "src/agentDialoguePairingRows.ts",
+        "src/deviceBackup*.ts",
+        "src/deviceGitRunner.ts",
+        "src/DeviceBackup*.tsx",
+        "tests/device-backup-*",
+        "tests/helpers/deviceBackupRepos.ts"
       ],
       "covers": [
         "multiple provider accounts stay isolated across projects and agent hosts",
@@ -1904,8 +2554,10 @@
         "The Mac-wide switch changes gh, Supabase and Vercel's own login and repeats safely with the same request",
         "A Workroom uses the project's own CLI account at each command and the real CLI untouched otherwise, never showing its token",
         "git push asks the project account first, falls back to this Mac's helpers, and stops when the bound account is gone",
+        "A denied project folder stops the CLI and Git credential lookup and explains how to review access",
         "Adding another account through the browser never changes which account this Mac uses",
-        "A project account applies in every new terminal and in git outside Workrooms, and off restores the startup files and git config"
+        "A project account applies in every new terminal and in git outside Workrooms, and off restores the startup files and git config",
+        "기기 백업·이식은 숨은 ref에만 올리고 작업 폴더·index·HEAD를 바꾸지 않으며, GitHub 원격은 설계 0단계 실측 전까지 계획·실행 모두에서 건너뛰고, 설치 앱 다리의 「보내지 못함」·「결과 모름」을 화면에 그대로 보인다."
       ]
     },
     {
@@ -1914,7 +2566,7 @@
         "bun",
         "tests/platform-cli-screens.mjs"
       ],
-      "timeoutSeconds": 420,
+      "timeoutSeconds": 600,
       "evidence": "real-settings-and-push-dialog-Chromium-WebKit-fake-provider-credentials",
       "paths": [
         "src/PlatformCliSettings.tsx",
@@ -1928,7 +2580,15 @@
         "src/PlatformAccountSwitcher.tsx",
         "tests/platform-account-switcher-ui.mjs",
         "tests/platform-cli-screens.mjs",
-        "tests/fixtures/platform-account-switcher*"
+        "tests/program-profile-ui.mjs",
+        "src/ProgramProfiles.tsx",
+        "src/ProgramProfileGoogleAccounts.tsx",
+        "src/programProfileBrowser.ts",
+        "tests/fixtures/platform-account-switcher*",
+        "src/AccountSets.tsx",
+        "src/accountSets*",
+        "tests/account-sets-ui.mjs",
+        "tests/fixtures/account-sets-ui.tsx"
       ],
       "covers": [
         "existing GitHub logins are selected without a credential copy or global account switch",
@@ -1948,7 +2608,8 @@
         "A project picks an account already signed in on this Mac at once, without signing in again or changing this Mac",
         "A new account is added from the same picker through the official browser sign-in and applied to the project",
         "A project being created chooses GitHub, Supabase and Vercel accounts that fit a phone-width screen",
-        "This Mac's section shows where project accounts apply and switches between everywhere and Workrooms only"
+        "This Mac's section shows where project accounts apply and switches between everywhere and Workrooms only",
+        "a named account set switches this whole Mac in one step and back, and a project in one step without touching this Mac"
       ]
     },
     {
@@ -2014,12 +2675,14 @@
       "covers": [
         "novice program selection",
         "same request after reload",
+        "the reopened Helpdesk shows the original preparation batch and counts only processed tools",
         "cancel pending installation",
         "retry remaining tools only",
         "separate app data storage"
       ],
       "paths": [
         "src/MacSetupPanel.tsx",
+        "src/macSetupHost.ts",
         "src/OnboardingAppDataSection.tsx",
         "tests/mac-setup-ui.mjs",
         "tests/fixtures/mac-setup/**"
@@ -2030,6 +2693,8 @@
       "argv": [
         "bun",
         "test",
+        "./tests/build-macos-script.test.ts",
+        "./tests/release-source-guard.test.ts",
         "./tests/macos-base-app.test.ts",
         "./tests/macos-direct-distribution.test.ts",
         "./tests/macos-notary-preflight.test.ts",
@@ -2039,7 +2704,10 @@
         "./tests/public-publish-append.test.ts",
         "./tests/macos-browser-upgrade.test.ts",
         "./tests/macos-developer-id-build.test.ts",
-        "./tests/screen-push-config.test.ts"
+        "./tests/screen-push-config.test.ts",
+        "./tests/macos-community-upgrade.test.ts",
+        "./tests/computer-use-control-bundle.test.ts",
+        "./tests/windows-authenticode-build.test.ts"
       ],
       "timeoutSeconds": 120,
       "evidence": "artifact-signing-public-orphan-and-failure-contracts-no-Apple-upload",
@@ -2051,7 +2719,10 @@
         "tests/public-publish-append.test.ts",
         "scripts/verify-mac-fresh-profile.py",
         "src/macosBrowserUpgrade.ts",
+        "src/macosBuildProvenance.ts",
         "build-macos.ts",
+        "tests/build-macos-script.test.ts",
+        "tests/release-source-guard.test.ts",
         "api-server.ts",
         "tests/macos-browser-upgrade.test.ts",
         "stageScreenControlBundle.ts",
@@ -2059,16 +2730,31 @@
         "scripts/build-screen-app.ts",
         "src/macOSDeveloperIdBuild.ts",
         "src-tauri/src/screen_helper.rs",
-        "tests/macos-developer-id-build.test.ts"
+        "tests/macos-developer-id-build.test.ts",
+        "src/macosCommunityUpgrade.ts",
+        "tests/macos-community-upgrade.test.ts",
+        "scripts/mainCommunityBuildConfig.ts",
+        "stageViewerControlBundle.ts",
+        "stageComputerUseControlBundle.ts",
+        "scripts/build-viewer-app.ts",
+        "scripts/build-computer-use-control-app.ts",
+        "scripts/computerUseControlBundle.ts",
+        "scripts/computerUseSigningProfile.ts",
+        "tests/computer-use-control-bundle.test.ts",
+        "scripts/windowsAuthenticode.ts",
+        "build-win.ts"
       ],
       "covers": [
         "A clean public orphan preserves the source build number without private ancestry",
         "Opt-in public history continuation lets an existing clone fast-forward without private source ancestry or a changed-parent lease",
         "The full desktop package includes tester and signed KakaoTalk helper resources",
         "Signing and notarization stages cannot claim installation or publication",
+        "Mac verification builds carry an unpublished source marker and cannot replace the installed app",
         "Fresh-profile artifact testing is explicit and isolated from the real Mac profile",
         "Normal updates preserve an installed Workroom Chromium runtime or fail before replacing the app",
-        "Mac packages include a separately signed Screen companion and preserve its keychain identity instead of applying the GUI signature"
+        "Mac packages include a separately signed Screen companion and preserve its keychain identity instead of applying the GUI signature",
+        "A public --runtime-community build carries the runtime marker and the shared keychain group only in that mode, sealed outputs stay byte-identical, and app install never swaps a sealed or connected community kind",
+        "A community-configured Windows build without an installer pin warns without failing, and the signing design note matches what the verifier checks"
       ]
     },
     {
@@ -2227,13 +2913,37 @@
       "evidence": "Chromium-WebKit-real-settings-component-isolated-API-native-AX-requires-separate-Mac-proof",
       "paths": [
         "src/AppearanceSettings.tsx",
+        "src/DeviceSyncHub.tsx",
+        "src/DeviceSyncStart.tsx",
+        "src/deviceSyncHubState.ts",
+        "src/OnboardingCloudPanel.tsx",
+        "src/ControlProfilePanel.tsx",
+        "src/ExternalOpsMcpSettings.tsx",
+        "src/workspaceDesign.css",
+        "src/desktopAppearance.css",
+        "src/main.tsx",
+        "index.html",
+        "src/i18n.ts",
         "tests/appearance-settings-ui.mjs",
-        "scripts/check-maintainer-web.ts"
+        "src/AiLoginAccounts.tsx",
+        "src/GrokBotConnectionRow.tsx",
+        "src/grokBotConnection.ts",
+        "src/controlProfileClient.ts",
+        "src/WorkroomDefaultAgentSetting.tsx",
+        "src/WorkroomBrowserPlacementSetting.tsx",
+        "src/PlatformCliSettings.tsx",
+        "scripts/check-maintainer-web.ts",
+        "src/AccountSets.tsx"
       ],
       "covers": [
         "Settings uses a document-level modal boundary to preserve Mac sibling-body accessibility on return",
         "Repeated close and Escape retain the same unsent draft and restore body keyboard interaction",
-        "Settings keeps keyboard focus inside the modal and never contacts a live account"
+        "Settings keeps keyboard focus inside the modal and never contacts a live account",
+        "Light and dark desktop settings render matching swatches, distinct window surfaces and readable small-text contrast",
+        "Settings reveals only the selected category and loads account details when the operator opens them",
+        "Grok Bot account settings explain where to sign in, read connection status and recover read failures, and only verify explicit connection after a new call receipt",
+        "Grok Bot shows separate installed support for project lookup, Workroom and external app follow-up, and remote routes without implying Control authorization",
+        "The Vooy shortcut in Accounts hands focus to the same external MCP settings with one status read and no credential change"
       ]
     },
     {
@@ -2241,7 +2951,14 @@
       "argv": [
         "bun",
         "test",
-        "./tests/port-auto-upload-status.test.ts"
+        "./tests/port-auto-upload-status.test.ts",
+        "./tests/portal-device-last-push.test.ts",
+        "./tests/portal-mac-supabase-project.test.ts",
+        "./tests/device-name-key.test.ts",
+        "./tests/device-name.test.ts",
+        "./tests/portal-device-inventory.test.ts",
+        "./tests/remote-community-panel-states.test.tsx",
+        "./tests/community-device-liveness.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -2250,11 +2967,36 @@
       "evidence": "contracts",
       "paths": [
         "src/portAutoUploadStatus.ts",
-        "tests/port-auto-upload-status.test.ts"
+        "tests/port-auto-upload-status.test.ts",
+        "src/portalDeviceLastPush.ts",
+        "src/deviceDisplay.ts",
+        "tests/portal-device-last-push.test.ts",
+        "src/portalMacSupabaseProject.ts",
+        "tests/portal-mac-supabase-project.test.ts",
+        "src/deviceNameKey.ts",
+        "tests/device-name-key.test.ts",
+        "src/readingFreshness.ts",
+        "src/deviceName.ts",
+        "src/components/DeviceNameEditor.tsx",
+        "tests/device-name.test.ts",
+        "src/portalDeviceInventory.ts",
+        "tests/portal-device-inventory.test.ts",
+        "src/RemoteCommunityPanel.tsx",
+        "src/remoteCommunityTwins.ts",
+        "tests/remote-community-panel-states.test.tsx",
+        "src/communityDeviceLiveness.ts",
+        "src/communityDeviceTwins.ts",
+        "tests/community-device-liveness.test.ts",
+        "src/RemoteCheckedTime.tsx"
       ],
       "covers": [
         "Native string and sidecar Error file-lock timeouts identify local storage contention and the next safe action",
-        "Upload stops distinguish local locks, cloud connectivity, schema, authorization and uncertain committed writes without exposing raw errors"
+        "Upload stops distinguish local locks, cloud connectivity, schema, authorization and uncertain committed writes without exposing raw errors",
+        "Every successful port upload, automatic or manual, dates the device snapshot the phone shows, and the phone says plainly when that snapshot is more than a day old",
+        "A dev bookmarks page never moves this Mac to its build's Supabase project; a project the person typed is still saved",
+        "Device names are compared by one key (NFKC, no spaces, lower case) on every screen; stored names stay as written, and naming this device like another known device asks first without blocking or renaming anything",
+        "Two different devices under one name stay two entries, each warned and told apart; reinstalled IDs of one device fold by alias only, never by name",
+        "A reading of another device older than five minutes is shown by its age, and listed community devices say how long ago their last signal was, with no extra read or timer"
       ]
     },
     {
@@ -2273,7 +3015,10 @@
         "./tests/what-i-said-remote-policy.test.ts",
         "./tests/what-i-said-panel.test.ts",
         "./tests/what-i-said-remote-mutation-lock.test.ts",
-        "./tests/what-i-said-remote-throttle.test.ts"
+        "./tests/what-i-said-remote-throttle.test.ts",
+        "./tests/what-i-said-host-envelope.test.ts",
+        "./tests/what-i-said-hosted-feed.test.ts",
+        "./tests/what-i-said-redaction.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -2284,6 +3029,10 @@
         "src/whatISaidCodexDelivery.ts",
         "src/whatISaidPromptOriginRegistry.ts",
         "src/whatISaidTranscriptCollector.ts",
+        "src/whatISaidHostEnvelope.ts",
+        "supabase/functions/_shared/whatISaidOpsBrief.ts",
+        "supabase/functions/what-i-said-feed/index.ts",
+        "src/whatISaidMobilePage.ts",
         "api-server.ts",
         "tests/what-i-said-codex-delivery.test.ts",
         "tests/what-i-said-prompt-origin.test.ts",
@@ -2291,10 +3040,13 @@
         "tests/prompt-guide-suggestions.test.ts",
         "src/whatISaidExplicitBackfill.ts",
         "src/WhatISaidPanel.tsx",
-        "tests/what-i-said-*"
+        "tests/what-i-said-*",
+        "src/whatISaidRedaction.ts"
       ],
       "covers": [
         "Scheduled Codex delivery uses exact producer metadata, turn, full-text and time binding; quoted XML remains a user message",
+        "Host-injected envelopes (task notifications, reminders, command output) are neither collected nor listed as the person's words, while a sentence that only mentions such a tag stays",
+        "External app feed clients can page past previously uploaded OPS instructions without receiving private capabilities",
         "Missing or mismatched provenance stays unknown and scheduled instructions do not enter guide suggestions",
         "Incremental scan restart preserves bounded evidence, originals and deduplication without reclassifying existing rows",
         "An explicit past-conversation import finishes across requests even when Codex first-line headers exceed half the scan budget, never moves the ordinary cursor or imports pre-consent rows",
@@ -2333,33 +3085,60 @@
         "test",
         "./tests/voc-client.test.ts",
         "./tests/developer-error-report.test.ts",
+        "./tests/automatic-error-report.test.ts",
+        "./tests/diagnostic-logs.test.ts",
         "./tests/voc-remote.test.ts",
-        "./tests/voc-desktop-attachments.test.ts"
+        "./tests/voc-desktop-attachments.test.ts",
+        "./tests/external-ai-usage.test.ts",
+        "./tests/external-ai-audit.test.ts",
+        "./tests/external-ai-egress.test.ts",
+        "./tests/external-ai-egress-tls.test.ts",
+        "./tests/external-ai-jev-effort.test.ts",
+        "./tests/external-ai-static.test.ts"
       ],
       "timeoutSeconds": 120,
       "evidence": "isolated-delivery-and-public-draft-contracts-no-live-report",
       "paths": [
         "src/voc/**",
+        "src/automaticErrorReport*.ts",
+        "src/portalAutomaticErrorReport.ts",
+        "src/diagnosticLogBundle.ts",
         "src/WorkroomPopoutApp.tsx",
         "tests/developer-error-report*",
-        "tests/voc-client.test.ts"
+        "tests/automatic-error-report.test.ts",
+        "tests/voc-client.test.ts",
+        "src/external-ai/*",
+        "tests/external-ai-*",
+        "src/diagnosticLogRedaction.ts"
       ],
       "covers": [
         "Missing receiver is distinct from successful developer delivery",
         "Public issue draft excludes local paths and token-shaped strings",
-        "Existing local save and direct opt-in delivery remain separate"
+        "Existing local save and direct opt-in delivery remain separate",
+        "Automatic desktop and mobile reports require versioned local opt-in, carry only bounded technical fields, deduplicate across restarts and stop on opt-out",
+        "External AI egress refuses proxies, TLS overrides and leaked keys, and limits hold per service and per tag"
       ]
     },
     {
       "id": "developer-report-screen",
       "argv": [
         "bun",
-        "tests/developer-error-report-ui.mjs"
+        "scripts/check-maintainer-web.ts",
+        "developer-report"
+      ],
+      "requires": [
+        "node_modules"
       ],
       "timeoutSeconds": 180,
       "evidence": "rendered-Chromium-WebKit-real-VOC-fake-clipboard-and-browser-opener-no-external-submit",
       "paths": [
         "src/voc/**",
+        "src/components/DeveloperLogDialog.tsx",
+        "src/RemoteDeveloperLog.tsx",
+        "src/portalAutomaticErrorReport.ts",
+        "scripts/check-maintainer-web.ts",
+        "tests/remote-voc-hub.e2e.mjs",
+        "tests/fixtures/remote-voc-hub.tsx",
         "tests/developer-error-report-ui.mjs",
         "tests/fixtures/developer-error-report/**"
       ],
@@ -2367,7 +3146,10 @@
         "A Mac user reviews and edits a public report before copying",
         "A failed browser open preserves the draft and retry opens once",
         "Losing receiver configuration clears direct send while preserving local save",
-        "Copy and open never submit a report or expose its content in the URL"
+        "Copy and open never submit a report or expose its content in the URL",
+        "The desktop log dialog shows the scope and requires an explicit click to persist or revoke automatic reporting",
+        "The phone VOC screen keeps automatic reporting off until opted in, sends only the bounded error projection and preserves consent and deduplication across reloads",
+        "An opted-in phone portal can send a distinct Live activity stage after the delivery reserved by a sibling page completes"
       ]
     },
     {
@@ -2458,13 +3240,17 @@
         "./tests/helpdesk.test.ts",
         "./tests/onboarding-cloud.test.ts",
         "./tests/onboarding-cloud-effects.test.ts",
+        "./tests/onboarding-cloud-join.test.ts",
+        "./tests/device-sync-hub.test.tsx",
         "./tests/platform-cli-login.test.ts",
         "./tests/onboarding-cloud-configuration.test.ts",
         "./tests/supabase-proxy-local-web-integration.test.ts",
         "./tests/mobile-google-setup.test.ts",
         "./tests/google-workspace-steps.test.ts",
         "./tests/helpdesk-assist.test.ts",
-        "./tests/helpdesk-assist-control-races.test.ts"
+        "./tests/helpdesk-assist-control-races.test.ts",
+        "./tests/helpdesk-tool-setup.test.ts",
+        "./tests/helpdesk-devices.test.ts"
       ],
       "timeoutSeconds": 120,
       "kind": "contract",
@@ -2476,6 +3262,10 @@
         "tests/helpdesk.test.ts",
         "src/NativeVoiceLauncher.tsx",
         "src/onboardingCloud*",
+        "src/OnboardingCloudPanel.tsx",
+        "src/DeviceSync*",
+        "src/deviceSyncHubState.ts",
+        "tests/device-sync-hub.test.tsx",
         "src/platformCliLogin*",
         "src/platformCliIdentity.ts",
         "src/platformCliStore.ts",
@@ -2493,14 +3283,19 @@
         "src/GoogleWorkspaceSetupWizard.tsx",
         "src/googleWorkspaceSetupSteps.ts",
         "tests/mobile-google-setup.test.ts",
-        "tests/google-workspace-steps.test.ts"
+        "tests/google-workspace-steps.test.ts",
+        "src/HelpdeskDevicesSetup.tsx",
+        "tests/helpdesk-devices.test.ts",
+        "tests/fixtures/community-announcements.v1.json"
       ],
       "covers": [
         "AI-free guidance and selected batch preparation preserve existing installations",
+        "A project-folder permission error leads to local macOS access guidance even before AI login",
         "Official authentication precedes one tool-free answer",
         "Durable IDs, revision, cancellation and restart never replay an unknown question",
         "Required GitHub and Supabase browser authentication discovers verified email without typing it in the app; Vercel remains optional",
         "One selected free-organization project is created once; interruption and unknown outcomes reconcile the same exact account/project",
+        "A second computer signing in with the same account is joined to the storage it already has; a project that could not be read is named, never reported as no storage",
         "Canonical full schema executes in Postgres, protects occupied targets and verifies RLS and real write/read before connection persistence",
         "New publishable/secret project keys are revealed only to the server and sent as API keys; renderer bearer placeholders never cross the admin proxy",
         "Mobile help distinguishes CLI, configured storage, email/Auth membership, optional Google Web OAuth and real iPhone QR results; partial status failures are unknown",
@@ -2508,7 +3303,8 @@
         "A lost Google setup response survives restart and can only be read back without replaying PATCH",
         "Ten Console API links reuse the selected project; Desktop JSON and Web OAuth clients stay distinct",
         "Assisted help acts only on reviewed addresses and observed elements, never reads sign-in or secret pages, and a late or cancelled step never resumes a run",
-        "Assist verification keeps client, sign-in and real CLI checks separate per service and scope; AI CLIs prove sign-in status only"
+        "Assist verification keeps client, sign-in and real CLI checks separate per service and scope; AI CLIs prove sign-in status only",
+        "Helpdesk and external MCP open the same Gemini key input; the external mailbox request opens local guided setup, retries a failed check with the saved key, and returns a count only after both mailboxes connect"
       ]
     },
     {
@@ -2523,6 +3319,8 @@
         "src/HelpdeskPanel.tsx",
         "src/MacSetupPanel.tsx",
         "src/helpdesk*",
+        "src/AgentInstructionsConsentCard.tsx",
+        "src/agentInstructions*",
         "tests/helpdesk-ui.mjs",
         "tests/fixtures/helpdesk/*",
         "src/HelpdeskPanel.css",
@@ -2535,7 +3333,12 @@
         "src/HelpdeskMobileSetup.tsx",
         "src/GoogleWorkspaceSetupHelp.tsx",
         "src/googleWorkspaceOnboardingGuide.ts",
-        "src/PlatformGoogleClientSetup.tsx"
+        "src/PlatformGoogleClientSetup.tsx",
+        "src/HelpdeskDevicesSetup.tsx",
+        "src/HelpdeskScreenSetup.tsx",
+        "src/HelpdeskTailscaleSetup.tsx",
+        "src/CommunityAnnouncements.tsx",
+        "src/communityAnnouncementContract.ts"
       ],
       "evidence": "real-receipt-host-components-synthetic-installers-auth-AI",
       "covers": [
@@ -2544,14 +3347,16 @@
         "Rendered answer, lost acknowledgement, cancellation and reopening preserve one explicit request",
         "Beginner sees plain-language choices including mobile help and a visible chat composer before authentication",
         "Korean composition and Shift+Enter do not send; returning user reads existing answers without replay",
-        "One-click required CLI installation shows per-program progress; optional Vercel is explicitly selected",
-        "Signup alone cannot complete authentication; required accounts and verified cloud readiness gate the next step",
+        "Preparing only Codex installs no unselected tools, preserves existing installs, and adds Vercel when the user asks to prepare it",
+        "A beginner reaches AI setup before signup; signup alone does not complete authentication or configure an app database",
         "A newcomer creates the dedicated cloud schema with fixed runtime actions, no pasted SQL or keys",
         "Local first-project navigation needs no service account, installation or AI call",
+        "Service account shortcuts open Google Workspace and Cloudflare setup and return to the same service choices",
         "Mobile help distinguishes CLI, configured storage, email/Auth membership, optional Google Web OAuth and real iPhone QR results; partial status failures are unknown",
         "Google Workspace newcomer uses explicit-email login rather than unsupported automatic email discovery",
         "헬프데스크 도움받기 starts only after the person confirms browser, AI and scope; pause, take, cancel and return keep the original screen",
-        "Assisted Google setup prepares the reviewed Console steps, hands sign-in and client JSON to the person, and completes only on a real connection check"
+        "Assisted Google setup prepares the reviewed Console steps, hands sign-in and client JSON to the person, and completes only on a real connection check",
+        "A visible onboarding session resumes deferred browser steps, measures cancellation and handoff latency, and points to the current human action"
       ]
     },
     {
@@ -2567,17 +3372,24 @@
         "./tests/what-i-said-collection-receipt.test.ts",
         "./tests/unfinished-work-skill.test.ts",
         "./tests/control-profile-api.test.ts",
+        "./tests/dot-local-connection.test.ts",
         "./tests/user-memory-outcomes-api.test.ts",
         "./tests/project-memory-activity.test.ts",
         "./tests/user-profile-store.test.ts",
+        "./tests/ceo-profile-community.test.ts",
         "./tests/user-profile-api.test.ts",
         "./tests/user-profile-mcp.test.ts",
         "./tests/user-profile-explanation.test.ts",
-        "./tests/project-memory-relations.test.ts"
+        "./tests/project-memory-relations.test.ts",
+        "./tests/user-profile-conversation.test.ts",
+        "./tests/agent-output-style.test.ts"
       ],
       "timeoutSeconds": 120,
       "kind": "contract",
       "paths": [
+        "src/dotLocal*.ts",
+        "src/agentstozUseCallCommand.ts",
+        "tests/dot-local-connection.test.ts",
         "src/userMemory*",
         "src/unfinishedWorkSkill.ts",
         "src/agentstozUseControl.ts",
@@ -2586,15 +3398,22 @@
         "project-memory-server.ts",
         "tests/user-memory*",
         "src/userProfile*",
-        "tests/user-profile*"
+        "tests/user-profile*",
+        "src/userProfileCommunitySql.ts",
+        "src/agentOutputStyle.ts",
+        "src/userProfileAdvicePolicy.ts"
       ],
       "covers": [
+        "Dot reads aggregate status locally. Disconnect invalidates prior setup commands and in-flight results without disabling ordinary MCP.",
         "Authenticated project-local recall preserves provenance and bounds history without capture or policy changes",
         "Result windows preserve all instructions and report unavailable or partial reads honestly",
         "Dated request bodies reconstruct losslessly across bounded pages and finalized collection receipts survive restart without importing history during reads",
         "Locally encrypted user-confirmed preferences stay separate from historical instructions and OPS memory",
+        "A person using several community Macs can approve one CEO profile, have both rooms use it, and revoke or resolve a stale edit without leaking a private profile",
         "Inactive and other-project preferences are withheld from bounded authenticated recall; stale writes and key loss preserve existing data",
-        "Opt-in selection explanations preserve active scope and byte limits; same-title overlaps never resolve automatically; one-hop memory relations exclude withdrawn versions"
+        "Opt-in selection explanations preserve active scope and byte limits; same-title overlaps never resolve automatically; one-hop memory relations exclude withdrawn versions",
+        "Conversational confirmation updates the same scoped rule, preserves one-session exceptions, expires old rules and never replays uncertain saves",
+        "Startup pagination loads every relevant personal rule; project overrides and concurrent revisions preserve defaults"
       ]
     },
     {
@@ -2604,7 +3423,7 @@
         "scripts/check-maintainer-web.ts",
         "user-memory"
       ],
-      "timeoutSeconds": 180,
+      "timeoutSeconds": 300,
       "kind": "screen",
       "paths": [
         "src/WhatISaidPanel.tsx",
@@ -2612,9 +3431,28 @@
         "tests/user-memory-ui.mjs",
         "src/UserProfilePanel.tsx",
         "src/userProfileClient.ts",
-        "tests/user-profile-panel.e2e.mjs"
+        "tests/user-profile-panel.e2e.mjs",
+        "src/AgentsToZBotsPanel.tsx",
+        "tests/control-profile-layout-ui.mjs",
+        "src/DotLocalConnectionRow.tsx",
+        "src/controlProfileClient.ts",
+        "src/AgentsToZBotChatApp.tsx",
+        "src/AgentsToZBotChatApp.css",
+        "src/AgentsToZBotRoutinesPanel.tsx",
+        "tests/bot-chat-window-ui.mjs",
+        "src/workroomBotRoute.ts",
+        "tests/workroom-bot-mention-ui.mjs",
+        "src/workroomDefaultAgent.ts",
+        "src/WorkroomDefaultAgentSetting.tsx",
+        "tests/workroom-default-agent-ui.mjs",
+        "tests/workroom-default-agent.test.ts",
+        "src/agentstozThreadsWindow.ts",
+        "src/AgentsToZThreadsApp.tsx",
+        "src-tauri/src/threads_window.rs",
+        "tests/agentstoz-threads-window-ui.mjs"
       ],
       "covers": [
+        "A Dot owner can copy the per-device instructions, verify the first query, cancel disconnect or expire the link.",
         "A first-time user distinguishes personal instructions, operating memory and project results",
         "Reopening, same-memory refresh, partial or failed reads and delayed results retain correct instructions and counts",
         "A person reviews, scopes, edits, disables and restores confirmed preferences without importing history or automatically applying model, account or permission settings",
@@ -2641,7 +3479,9 @@
         "scripts/check-maintainer-web.ts",
         "tests/project-memory-journey-ui.mjs",
         "src/RecoveryCheckpointSettings.tsx",
-        "tests/recovery-checkpoint-ui.mjs"
+        "tests/recovery-checkpoint-ui.mjs",
+        "src/MemoryAutomaticSettings.tsx",
+        "tests/workroom-usability.e2e.mjs"
       ],
       "covers": [
         "An initialized memory file is not presented as a completed AI task",
@@ -2652,7 +3492,8 @@
         "An actual local save receipt distinguishes cloud confirmation from failed backup",
         "A confirmed conflict blocks repeated session saving before explicit comparison",
         "Core memory save and sync targets are at least 44px on a narrow screen",
-        "Encrypted recovery requires separate consent, never reads raw text on navigation, and hides late fragments after a project switch"
+        "Encrypted recovery requires separate consent, never reads raw text on navigation, and hides late fragments after a project switch",
+        "Changing post-save compaction leaves the selected automatic memory policy and Workroom sessions in place"
       ]
     },
     {
@@ -2670,21 +3511,57 @@
       "evidence": "production-App-build-Chromium-isolated-API-no-live-write",
       "paths": [
         "src/OnboardingFirstProject.tsx",
+        "src/portLogPolling.ts",
         "src/SetupWizard.tsx",
         "src/App.tsx",
+        "src/AppearanceSettings.tsx",
+        "src/AccountSets.tsx",
+        "src/AiLoginAccounts.tsx",
         "tests/onboarding-first-project-app-ui.mjs",
+        "tests/projects-tab-ui.e2e.mjs",
+        "src/CommonMemoryProjectsPanel.tsx",
         "scripts/check-maintainer-web.ts",
         "tests/voice-dock-viewport.e2e.mjs",
         "src/cornerFloatClearance.ts",
         "src/components/WorkspaceTools.tsx",
         "src/components/AgentsToZVoiceDock*",
-        "src/uiZoom.ts"
+        "src/uiZoom.ts",
+        "tests/agentstoz-rooms.e2e.mjs",
+        "src/AgentsToZRooms*",
+        "src/RoomPendingQuestions.tsx",
+        "src/agentstozRooms*",
+        "tests/project-workroom-start.e2e.mjs",
+        "src/ProjectQuickWorktreeStart.*",
+        "src/workroomQuickBranch.ts",
+        "src/ProjectActivityLine.*",
+        "src/projectActivityModel.ts",
+        "src/ProjectLaunchActions.tsx",
+        "src/projectTargetOpen.ts",
+        "src/MainUsageChip*",
+        "src/keyboardShortcuts.ts",
+        "src/KeyboardShortcutsSheet.tsx",
+        "src/*ommandPalette*",
+        "src/HermesVariantSplit.tsx"
       ],
       "covers": [
         "A newcomer registers an existing folder and finds the same project after reloading",
+        "The server log viewer shows zero entries before the first output, then counts and copies only actual server output",
+        "A returning user finds a linked memory by its GitHub address, restores the repository and memory, and can see the already-registered state without cloning again",
         "First-project creation keeps optional Git memory and execution effects off",
         "Optional OPS preparation preserves existing identity and explicit review",
-        "Project role navigation never initializes OPS as generic project memory"
+        "Mac and Windows desktop sidebars expose Conversations and Bots above Find, route each shortcut to its own window, and leave OPS registration untouched",
+        "Project role navigation never initializes OPS as generic project memory",
+        "Tool groups and app settings lead to the existing data setup and return to the same project search on wide and narrow windows",
+        "Accounts settings opens and focuses the exact local project's AI account controls on wide and narrow windows, and rejects stale targets or canceled navigation without making account changes",
+        "The 「아젠투지 대화」 window shows 전체방 and one room per device, resends only under the same ID and keeps a refused draft",
+        "All Room displays the requesting device’s pending questions, distinguishes unavailable devices and opens the exact remote Workroom",
+        "A new worktree and Workroom session take two operations from a sidebar row with nothing selected; an unanswered create keeps its branch name and never makes a second worktree",
+        "A project's waiting sessions show where it is listed, and one press, ⌘J or 「응답 필요 N」 opens one in the already open Workroom window",
+        "⌘K or 「찾기」 finds a project by its Hangul initials and selects it in one Enter, runs an action through the same button the mouse presses, gives way to any other dialog and returns focus on Escape",
+        "The usage chip at the right end of the top bar shows the weekly allowance left from the status read only while the window is visible, never starts the Claude CLI, and opens the AI 사용량 panel on a press",
+        "A worktree row's 「외부 터미널」 Hermes caret, clicked: picking Hermes · Claude opens it right away in that worktree with hermesVariant=claude and is remembered for the button; the off Antigravity item launches nothing; 「기본」 opens plain Hermes.",
+        "The Hermes Desktop dialog shows the selected worktree and its CLI menu opens that worktree with the explicitly chosen model preset.",
+        "The omher project dialog displays the complete folder and prepares an OMH launch command for the chosen profile without requiring registration."
       ]
     },
     {
@@ -2696,12 +3573,23 @@
         "./tests/cs-duty-agent.test.ts",
         "./tests/ai-terminal-resume.test.ts",
         "./tests/agent-runtime-capability-isolation.test.ts",
-        "./tests/install-remote-mac.test.ts"
+        "./tests/install-remote-mac.test.ts",
+        "./tests/workspace-lease-message.test.ts",
+        "./tests/workspace-lease-holders.test.ts",
+        "./tests/workspace-lease-wiring.test.ts",
+        "./tests/worktree-remote-refresh.test.ts",
+        "./tests/git-branch-hygiene-headline.test.ts",
+        "./tests/git-branch-hygiene.test.ts",
+        "./tests/project-memory-thread-api.test.ts",
+        "./tests/worktree-cleanup-review.test.ts",
+        "./tests/orca-worktree-removal-safety.test.ts",
+        "./tests/worktree-api-isolation.test.ts",
+        "./tests/ai-terminal-started-by.test.ts"
       ],
       "requires": [
         "node_modules"
       ],
-      "timeoutSeconds": 180,
+      "timeoutSeconds": 240,
       "evidence": "explicit-platform-contracts-isolated-API-and-platform-gated-Mac-scratch-install",
       "paths": [
         "src/projectCreationLeftover.ts",
@@ -2713,7 +3601,28 @@
         "tests/cs-duty-agent.test.ts",
         "tests/ai-terminal-resume.test.ts",
         "tests/agent-runtime-capability-isolation.test.ts",
-        "tests/install-remote-mac.test.ts"
+        "tests/install-remote-mac.test.ts",
+        "scripts/install-remote-mac.ts",
+        "src/deviceHealth.ts",
+        "src/workspaceLeaseMessage.ts",
+        "src/workspaceLeaseHolders.ts",
+        "src/worktreeRemoteRefresh.ts",
+        "src/gitBranchHygiene.ts",
+        "tests/workspace-lease-message.test.ts",
+        "tests/workspace-lease-holders.test.ts",
+        "tests/workspace-lease-wiring.test.ts",
+        "tests/worktree-remote-refresh.test.ts",
+        "tests/git-branch-hygiene-headline.test.ts",
+        "tests/git-branch-hygiene.test.ts",
+        "tests/project-memory-thread-api.test.ts",
+        "src/worktreeCleanupRules.ts",
+        "src/worktreeCleanupReviewServer.ts",
+        "src/worktreeCleanupReviewClient.ts",
+        "src/projectGitRead.ts",
+        "tests/orca-worktree-removal-safety.test.ts",
+        "tests/worktree-api-isolation.test.ts",
+        "src/aiTerminalService.ts",
+        "tests/ai-terminal-started-by.test.ts"
       ],
       "covers": [
         "Recovery never moves a registered project or a folder owned by another creation record",
@@ -2721,7 +3630,14 @@
         "Unreadable or unsearchable worktrees remain an incomplete inventory",
         "A rounded filesystem timestamp does not reactivate a stopped duty room",
         "Missing Linux lsof cannot prove a conversation to resume",
-        "Mac installation preserves the old app and rolls back a failed health check in scratch folders"
+        "Mac installation preserves the old app and rolls back a failed health check in scratch folders",
+        "A remote Mac install says ready=yes only after two equal device-health answers, exits 60 with a fixed reason otherwise, and never prints the SSH host or an address",
+        "A busy workspace lease skips only the worktree panel's git fetch and names the job holding it; a lock left by a dead process stays a recovery error",
+        "Branch cleanup counts every branch against origin/<default> and says when an older Git capped the look to the newest 200 per scope",
+        "A tag or local branch shadowing a short name never makes the default a delete candidate, and a dangling origin/HEAD is no reliable default",
+        "The branch-cleanup prompt stays under the Workroom submit limit and says how many candidates it left out",
+        "A branch listing that fails reads as unknown, never 0 branches or 양호, and offers no branch as safe to delete",
+        "Revoking a Screen-registered device closes exactly the Workroom terminals that device started and still run, and the record of who started a terminal never reaches a summary"
       ]
     },
     {
@@ -2730,12 +3646,20 @@
         "bun",
         "test",
         "./tests/automatic-checkpoint-compaction.test.ts",
+        "./tests/memory-save-automatic-host.test.ts",
+        "./tests/hermes-memory-evidence.test.ts",
+        "./tests/external-hermes-compaction.test.ts",
+        "./tests/external-agy-compaction.test.ts",
+        "./tests/context-session-command.test.ts",
         "./tests/precompaction-recovery.test.ts",
         "./tests/precompaction-hook-execution.test.ts",
         "./tests/project-memory-conflict.test.ts",
         "./tests/memory-observation-coordinator.test.ts",
         "./tests/automatic-save-notices.test.ts",
-        "./tests/workroom-session-status.test.ts"
+        "./tests/workroom-session-status.test.ts",
+        "./tests/port-metadata-resolution.test.ts",
+        "./tests/conflict-ai-launch.test.ts",
+        "./tests/port-upload-conflict.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -2745,6 +3669,15 @@
       "evidence": "four-provider-source-adapters-encrypted-staging-metadata-hooks-and-isolated-capability-API",
       "paths": [
         "src/preCompaction*",
+        "src/hermesMemory*.ts",
+        "tests/hermes-memory-evidence.test.ts",
+        "src/externalHermesCompaction.ts",
+        "src/externalAgyCompaction.ts",
+        "src/externalTurnCompaction.ts",
+        "tests/external-hermes-compaction.test.ts",
+        "tests/external-agy-compaction.test.ts",
+        "src/automaticSavedCompaction.ts",
+        "src/memorySaveAutomaticHost.ts",
         "src/projectMemoryRecoveryHook.ts",
         "src/codexAutoRemember*",
         "src/autoRememberAttemptStore.ts",
@@ -2760,17 +3693,25 @@
         "src/workroomSessionStatus.ts",
         "src/WorkroomSessionFooter.tsx",
         "src/workroomConversationService.ts",
-        "tests/automatic-save-notices.test.ts"
+        "tests/automatic-save-notices.test.ts",
+        "src/portMetadataResolution.ts",
+        "src/portUploadConflict.ts",
+        "src/ProjectTerminalLauncher.tsx"
       ],
       "covers": [
+        "Hermes supplies exact completed-turn evidence only after its own opt-in, and archives never replace that source with a summary",
         "A running 70 percent crossing survives context compaction and a host restart without duplicate AI calls",
         "Codex Claude Hermes and Antigravity share separately opted-in encrypted recovery fragments with exact source ownership",
         "Provider hooks send metadata only and recovery never claims project-memory or cloud-backup completion",
         "Hermes first periodic capture waits for its own persisted assistant and explicit successful non-interrupted completion; turnless auxiliary calls never guess a session",
+        "External Hermes compression requires a fresh idle native status for the saved conversation and stops for stale status, low usage, or human input",
+        "External Antigravity submits native Compact only with high pressure for the saved transcript and an unchanged idle composer",
         "Conflicting duplicate memory entry IDs stop merge and preserve the original remote document",
         "Claude hook logs and compact commands cannot replace the latest real conversation in a 32KB recovery fragment",
         "Completion notices distinguish a real 70 percent memory receipt from a seven-day encrypted fragment and never infer a save from usage",
-        "A Workroom notice requires its verified exact provider conversation and project, not a neighbouring session"
+        "A Workroom notice requires its verified exact provider conversation and project, not a neighbouring session",
+        "Project info differences resolve per item: remote choices change this Mac only, a kept local value uploads once at the reviewed generation",
+        "Conflict and failure reviews offer every installed AI and pass the chosen Hermes variant"
       ]
     },
     {
@@ -2828,7 +3769,8 @@
         "./tests/project-memory-adapter-upgrade.test.ts",
         "./tests/project-memory-entry-identity.test.ts",
         "./tests/bulk-upgrade.test.ts",
-        "./tests/control-profile-surface-api.test.ts"
+        "./tests/control-profile-surface-api.test.ts",
+        "./tests/project-memory-generated-files.test.ts"
       ],
       "timeoutSeconds": 120,
       "kind": "contract",
@@ -2836,7 +3778,8 @@
         "project-memory-server.ts",
         "api-server.ts",
         "src/ProjectMemoryPanel.tsx",
-        "tests/project-memory-adapter-upgrade.test.ts"
+        "tests/project-memory-adapter-upgrade.test.ts",
+        "src/appGeneratedChanges.ts"
       ],
       "covers": [
         "Individual and batch updates preserve original memory bytes, IDs, configuration, journal and remembered baseline",
@@ -2850,15 +3793,39 @@
         "test",
         "./tests/ios-shell-contract.test.ts",
         "./tests/phone-connect-link.test.ts",
-        "./tests/internet-approval-preset.test.ts"
+        "./tests/internet-approval-preset.test.ts",
+        "./tests/ios-fleet-ask-wiring.test.ts",
+        "./tests/ios-screen-viewer-handoff-wiring.test.ts",
+        "./tests/ios-community-actions-layout.test.ts",
+        "./tests/ios-community-pending-registration.test.ts",
+        "./tests/ios-portal-build-environment.test.ts",
+        "./tests/workroom-push-tap.test.ts",
+        "./tests/workroom-push-tap-controller.test.ts",
+        "./tests/workroom-push-identity.test.ts",
+        "./tests/workroom-push-identity-remote.test.ts",
+        "./tests/workroom-push-mac-fingerprint.test.ts",
+        "./tests/ios-workroom-push-route.test.ts",
+        "./tests/remote-control-screen-direct.test.ts",
+        "./tests/screen-workroom-ios-connector.test.ts",
+        "./tests/screen-workroom-mailbox.test.ts",
+        "./tests/screen-workroom-screen-app.test.ts"
       ],
-      "timeoutSeconds": 90,
-      "evidence": "source-contracts-only",
+      "timeoutSeconds": 150,
+      "evidence": "source-contracts-and-unit",
       "covers": [
+        "The 「Mac 화면」 list opens the Mac a session window was brought forward on only through its one matching row, waiting for the list and the community use session instead of giving up, and the person's own choice comes first",
         "Web and bundled workspace switches preserve separate existing sign-ins and Mac approvals",
         "Legacy web recovery is offered only for the same portal with an existing store outside pending deletion",
         "Switching does not copy credentials, issue QR or expand Mac grants",
-        "Mac approval of a new phone pre-selects the last approved permissions only, says so, and still needs the 6-digit code"
+        "Mac approval of a new phone pre-selects the last approved permissions only, says so, and still needs the 6-digit code",
+        "The same question to several Macs connects to each Mac, mints its id, writes the journal and only then sends; an unknown card reads only its original receipt; the home shortcuts open existing approval and stop screens",
+        "The native remote work picker is a presentation-only bridge and routes actions through the selected signed Mac enrollment",
+        "A phone reads the team plan before anything starts, starts only the plan it read, and keeps each member's state, delivery and stop evidence apart",
+        "The iPhone app's bundled portal inherits no builder VITE_* setting and a build that still holds one is refused",
+        "A tapped Workroom notice opens exactly that session only on the page whose Mac the notice names; another Mac, an ended session or an older Mac gets a notice, and a tap is handed to the page once",
+        "A Screen-registered Mac row's 「워크룸」 opens only in the bundled portal: the connector checks the Mac's signed challenge before Face ID (biometrics only) and keeps the resume token in memory",
+        "The portal reaches a Screen-registered Workroom only through its own direct transport and vault, never Supabase or the relay's sessions, and each failure has its own Screen wording",
+        "AgentsToZ Screen answers the Workroom verdict and host-statement flags read-only, declares the direct capability, and counts a holder from contract (f) notes for the idle limit plus a margin after its newest note"
       ],
       "paths": [
         "mobile/ios/App/LANWorkroomView.swift",
@@ -2873,7 +3840,26 @@
         "native/screen-control/Sources/ScreenControlCore/Registration.swift",
         "tests/internet-approval-preset.test.ts",
         "src/internetApprovalPreset.ts",
-        "src/InternetQrRemoteControlDialog.tsx"
+        "src/InternetQrRemoteControlDialog.tsx",
+        "tests/ios-fleet-ask-wiring.test.ts",
+        "tests/ios-screen-viewer-handoff-wiring.test.ts",
+        "mobile/ios/AgentsToZCore/Sources/AgentsToZCore/ScreenViewerHandoff.swift",
+        "mobile/ios/App/CommunityActions.swift",
+        "mobile/ios/App/CommunityActionsView.swift",
+        "src/workroomPushTap.ts",
+        "src/workroomPushTapController.ts",
+        "src/workroomPushIdentity.ts",
+        "src/useWorkroomPushTaps.ts",
+        "mobile/ios/AgentsToZCore/Sources/AgentsToZCore/WorkroomPush.swift",
+        "mobile/ios/App/ScreenPushRegistration.swift",
+        "src/remoteControlScreenDirect*",
+        "src/screenWorkroomDirect*",
+        "src/remote-control-portal-main.tsx",
+        "mobile/ios/*ScreenWorkroom*",
+        "mobile/ios/App/ScreenRemoteStopMenu.swift",
+        "native/screen-control/*ScreenWorkroom*",
+        "native/screen-control/Sources/ScreenHost/ScreenPush.swift",
+        "native/screen-control/Sources/AgentsToZScreen/main.swift"
       ]
     },
     {
@@ -2888,6 +3874,7 @@
         "src/nativePortalOAuth.ts",
         "src/portal-main.tsx",
         "src/remote-control-portal-main.tsx",
+        "src/AiTerminalPanel.tsx",
         "tests/bundled-portal-linked.e2e.mjs",
         "tests/bundled-native-google-screen.mjs"
       ],
@@ -2895,7 +3882,8 @@
       "covers": [
         "A linked data-only iPhone workspace can use native Google PKCE without a paired QR or any email OTP request",
         "A disabled Google provider stays on the recoverable login page and never opens native auth",
-        "Only a matching native state exchanges one code; data login does not create remote control authority"
+        "Only a matching native state exchanges one code; data login does not create remote control authority",
+        "When the current Mac requires Face ID, Workroom settings offer explicit reauthentication and bind it to the same Mac, session and controller key"
       ]
     },
     {
@@ -2914,6 +3902,8 @@
         "src-tauri/src/work_mode*",
         "src-tauri/src/work_mode/**",
         "src/workModeScreenHelper.ts",
+        "src/workModeLoginItem.ts",
+        "src-tauri/native/login-item/**",
         "src-tauri/src/screen_helper.rs",
         "src/useViewerHelper.ts",
         "src/App.tsx",
@@ -2930,6 +3920,7 @@
         "Stop, failed replacement and other-window native status stay truthful",
         "Work mode and helpdesk fit the 280px voice window without hiding the composer",
         "Always-on (연중무휴) holds the mode with no end time until stopped and takes no duration",
+        "Starting 연중무휴 opens the app at login; the person's own switch, 퇴근 and timed sessions leave it, and a pending approval opens System Settings without registering again",
         "Closed-lid work (Mac) stays behind a cancellable one-time grant, is requested only when chosen, never on stop, and reports waiting for power",
         "The panel shows where AgentsToZ Screen is (missing, stopped, off, on with devices, viewed, permission needed) and opens it with a failed or unconfirmed open said plainly",
         "While AgentsToZ Screen is on but off an approved network the panel says it is not accepting connections, never a count of devices that can connect",
@@ -3140,7 +4131,7 @@
         "A known pre-dispatch bind refusal retains the same approval and simultaneous binds consume it only once",
         "Host-issued connection codes match AI status app selection and native approval without client-chosen hash aliases",
         "Scheduled Workroom runs require consent, durable per-conversation leases, empty input and unchanged model and account; same-host restore also verifies exact conversation and completed transcript",
-        "Unknown scheduled delivery blocks later runs across owner restart until human review and separate re-enable; sleep coalesces due work without replay",
+        "An edit stops a proven unwritten attempt so only the revised schedule fires after restart. Uncertain native input blocks later runs until human review and re-enable; sleep coalesces work without replay.",
         "External desktop effort management cannot register a fake native adapter; native view and policy CAS witnesses are independently required",
         "Owned Chromium and WebKit fixtures verify schedule consent, pause, unknown-result review, narrow layout, session effort consent and honest unsupported states"
       ]
@@ -3168,12 +4159,15 @@
         "src/LaunchEffortControls.tsx",
         "src/components/WorkspaceRootRow.tsx",
         "src/WorkspaceThemePicker.tsx",
-        "tests/language-workspace-tools-ui.mjs"
+        "tests/language-workspace-tools-ui.mjs",
+        "tests/workspace-tools-ui.mjs",
+        "tests/fixtures/workspace-tools.tsx"
       ],
       "covers": [
         "All seven selected languages update actual desktop navigation, project roles, search results and accessibility labels",
         "Switching languages in settings preserves the project search workflow",
-        "All seven languages update launch effort, workspace root actions and theme settings at desktop and phone widths without changing user preferences or host settings"
+        "All seven languages update launch effort, workspace root actions and theme settings at desktop and phone widths without changing user preferences or host settings",
+        "AI 대화·도구 leads with 아젠투지 호출·아젠투지 대화 and shows the community approval count on its header at desktop and phone widths"
       ]
     },
     {
@@ -3208,9 +4202,11 @@
         "bun",
         "test",
         "./tests/dock-notices-sessions.test.ts",
+        "./tests/keyboard-shortcuts.test.ts",
         "./tests/claude-md-size.test.ts",
         "./tests/automatic-save-notices.test.ts",
         "./tests/voice-dock.test.ts",
+        "./tests/voice-orchestration.test.ts",
         "./tests/context-session-cleanup.test.ts",
         "./tests/context-session-command.test.ts",
         "./tests/context-session-command-availability.test.ts",
@@ -3221,15 +4217,32 @@
         "./tests/unsaved-session-memory.test.ts",
         "./tests/weekly-usage.test.ts",
         "./tests/weekly-usage-remote.test.tsx",
+        "./tests/claude-account-weekly-usage.test.ts",
+        "./tests/session-transcript-path-index.test.ts",
+        "./tests/weekly-usage-refresh-outcome.test.tsx",
+        "./tests/remote-fleet-card.test.tsx",
+        "./tests/weekly-usage-reset-buckets.test.tsx",
         "./tests/weekly-usage-alerts.test.ts",
         "./tests/voice-remote-benchmark.test.ts",
         "./tests/weekly-usage-push-host.test.ts",
+        "./tests/live-delivery.test.ts",
+        "./tests/live-claude-desktop.test.ts",
         "./tests/screen-push-weekly-usage.test.ts",
         "./tests/screen-push-protocol.test.ts",
         "./tests/screen-push-sql.test.ts",
         "./tests/context-command-outcome.test.ts",
         "./tests/context-command-evidence.test.ts",
-        "./tests/corner-float-clearance.test.ts"
+        "./tests/corner-float-clearance.test.ts",
+        "./tests/weekly-work-stop.test.ts",
+        "./tests/weekly-stop-merge.test.ts",
+        "./tests/command-palette-model.test.ts",
+        "./tests/main-usage-chip.test.ts",
+        "./tests/lazy-panel-loading.test.ts",
+        "./tests/app-integration-wiring.test.tsx",
+        "./tests/command-palette-sessions.test.ts",
+        "./tests/session-hover-card-model.test.ts",
+        "./tests/session-directory-seams.test.ts",
+        "./tests/workroom-session-open-request.test.ts"
       ],
       "requires": [
         "node_modules"
@@ -3240,23 +4253,21 @@
         "src/automaticSaveNotices.ts",
         "src/components/AgentsToZVoiceDock*",
         "src/components/DockSessionsPanel.tsx",
-        "src/VoicePopoutApp.tsx",
-        "src/NativeVoiceLauncher.tsx",
+        "src/*Voice*.tsx",
         "CLAUDE.md",
         "docs/claude/*",
         "src/context*",
-        "src/orcaProfileState.ts",
-        "src/orcaSessionLookup.ts",
+        "src/orca*.ts",
         "src/aiTerminalService.ts",
         "tests/context-*.test.ts",
         "tests/orca-profile-state.test.ts",
         "src/weeklyUsage*",
-        "src/components/DockWeeklyUsage.tsx",
         "src/RemoteWeeklyUsageCard.tsx",
-        "tests/weekly-usage*.test.ts*",
-        "src/voiceRemoteBenchmark.ts",
+        "src/voice*.ts",
         "benchmark-voice-remote.ts",
         "tests/voice-remote-benchmark.test.ts",
+        "src/live*.ts",
+        "tests/live-*.test.ts",
         "supabase/functions/screen-push/*",
         "supabase/migrations/20261025010000_screen_push.sql",
         "src/screenPushSql.ts",
@@ -3266,23 +4277,34 @@
         "src/components/WorkspaceTools.tsx",
         "src/VoiceSessionPanel.css",
         "src/workspaceDesign.css",
-        "tests/corner-float-clearance.test.ts"
+        "tests/corner-float-clearance.test.ts",
+        "src/weeklyWorkStop.ts",
+        "tests/weekly-*.test.ts*",
+        "src/components/*Weekly*.tsx"
       ],
       "evidence": "source-contracts-and-unit",
       "covers": [
+        "Voice selection confirms the exact Workroom and visible question, and never redirects a stale key to a different session",
         "자동 저장 알림은 페이지 배너가 아니라 「아젠투지 호출」 도크 위에 뜬다",
         "열린 AI 세션 목록은 펼쳤을 때만 지연 로딩·조회한다",
+        "A new turn written before Send in an external desktop conversation leaves the draft unsubmitted and cannot settle the Live request, even if its text matches",
         "CLAUDE.md가 Claude Code 크기 상한 아래에 있고 상세 노트 색인이 실제 파일과 맞는다",
         "Internal review sessions are excluded by source; display cleanup preserves active work and fresh activity reappears.",
         "Native Claude /compact and /clear require the exact saved input revision, synced memory and an empty idle composer; unknown outcomes are never replayed.",
         "An exactly bound Orca Claude terminal gets /compact or /clear only with saved+synced memory and an idle empty composer; unknown sends stay fenced until acknowledged; Orca 1.4's profile DB keeps live terminals visible.",
         "Weekly allowance uses explicit provider windows and transparent opt-in statusline capture, preserving native output and unknown/stale states without transcripts or credentials.",
         "Phone Home reads the Mac's weekly allowance read-only (`usage.weekly`) from a cached snapshot, hides on an older Mac and says offline; alerts say each 10-point boundary and 소진 once per window, never a reset or stale figure.",
+        "Each manual weekly-allowance refresh on the phone says whether the Mac sent anything new or why the value is the same, and a long wait says it is still waiting",
         "Precommitted paired trials retain omitted and failed attempts",
         "Independent semantic evidence precedes paired latency statistics",
         "CLI proxy never proves native product superiority",
         "Hourly metadata is not correction efficacy",
-        "Bounded file reports contain no transcript or credential fields"
+        "Bounded file reports contain no transcript or credential fields",
+        "Live report push binds to the signing phone's active project grant and opens the same saved report without executing input",
+        "Approved Codex desktop typing checks the original composer, releases the app scope promptly and confirms submission using the bound rollout",
+        "Per-provider weekly used-percent policies persist with revision checks; exact default-account Workrooms refuse new work at the threshold or unknown usage and request one non-replayed cancellation per active turn when enabled.",
+        "Weekly stop policies exclude Grok while Grok display and phone alert handling remain available.",
+        "App 통합(2026-12-06): 「찾기」 세션 탭은 대화 세션 미러와 이 Mac만 읽고 기기 ID 없이 열기를 디렉터리에 맡기며, 자동화·워크트리 정리 검토·기기 백업은 지연 패널이고 세션 대화창 안의 자동화는 Escape 한 번에 한 겹만 닫는다."
       ]
     },
     {
@@ -3305,7 +4327,9 @@
         "src/weeklyUsage.ts",
         "src/weeklyUsagePush*.ts",
         "src/contextCommandOutcome.ts",
-        "src/contextUsageReading.ts"
+        "src/contextUsageReading.ts",
+        "src/components/WeeklyStopSettings.tsx",
+        "src/weeklyWorkStop.ts"
       ],
       "evidence": "chromium-webkit-synthetic-local-api",
       "covers": [
@@ -3314,7 +4338,8 @@
         "열린 프로젝트·AI 세션마다 컨텍스트 %와 로컬·백업 시각을 보고 지금 저장·동기화를 한 번씩 한다",
         "접혀 있는 동안 세션 목록을 조회하지 않는다",
         "Three weekly allowance tiles preserve missing data and offer explicit CLI statusline connection at desktop and narrow dock sizes.",
-        "An Orca Claude row names its memory until saved, survives bulk cleanup while live, and an unknown send is released only by an explicit acknowledgement."
+        "An Orca Claude row names its memory until saved, survives bulk cleanup while live, and an unknown send is released only by an explicit acknowledgement.",
+        "A person enables, changes and disables weekly stop thresholds, chooses interrupt or finish, retains a conflicting draft and sees host/account scope in narrow and desktop docks."
       ]
     },
     {
@@ -3350,6 +4375,13 @@
       "timeoutSeconds": 300,
       "paths": [
         "src/workroomBrowser*",
+        "src/browserDevice*",
+        "src/browserHubSpaces.ts",
+        "src/browserHubProfile*",
+        "src/remoteControlRelayContract.ts",
+        "src/remoteControlRelayCrypto.ts",
+        "src/remoteControlRelaySas.ts",
+        "tests/browser-device-*.test.ts",
         "src/workroomCdpTransport.ts",
         "src/WorkroomBrowserFrame*",
         "src/OwnedWorkroomBrowser.tsx",
@@ -3362,6 +4394,8 @@
         "agentstoz-use-mcp-server.ts"
       ],
       "covers": [
+        "Two live browser installs preserve both sets of profiles and Spaces, deduplicate shared IDs, and locally apply a result each person approved.",
+        "A replay, corrupted packet, conflicting choice or intervening local change cannot overwrite a browser layout; a new transfer reconciles partial success.",
         "Chrome profile choice alone grants no control; human takeover fences queued actions; unknown outcomes stop writes until explicit human review; detached browsers and original tabs are preserved.",
         "A returning operator restores durable completed or unknown receipts after a cold host restart; an unknown result cannot be replayed or bypassed by reconnecting, and a completed request stays deduplicated.",
         "The official macOS bundle preserves release provenance, stages five sandboxed CEF helpers with unique identities, and rejects a missing SDK or unsupported minimum OS before staging.",
@@ -3371,11 +4405,15 @@
         "Built-in page start keeps profile, navigation admission, target, document loading and broker connect separate; a slow document stays loading and is never an error.",
         "A lost target reply is reported only after the bounded probes; a retry finishes only the connect, and a late result in an ended generation is detached before any newer connect.",
         "A navigation accepted just as its request was collapsed is still finished by reopening without a second navigation; a close, a changed choice or a newer request withdraws it.",
+        "Closed browser tabs are bounded to ten per Workroom, recover their original order regardless of restore order, and cannot be restored through another profile or from an AI tab.",
         "Agent observations include same- and cross-origin frames by frame reference and open shadow roots, report closed shadow roots as not observable, and refuse a changed frame before any receipt; select, scroll, wait and screenshot stay bounded.",
+        "A stale action preserves the last observation scope when possible, and rejected actions or passive phone reads leave upload approvals bound to the original observation.",
+        "An element's horizontal and vertical scrolls reach the matching panes, and a distance continues past an exhausted pane unless the site contains scrolling on that axis.",
         "A Workroom's own tab set (at most 6) is the only set an agent can list or switch; a person adds, shows or releases tabs without closing them; input in any set tab revokes and only the active tab's navigation ends the lease.",
         "Each built-in tab keeps its own pending connect, keyed by Workroom and tab, and forgetting a Workroom forgets all its tabs; a tab not yet in the set connects to join it, and a late join releases only that page, never the sibling tabs.",
         "A person reads browser refusals and load failures in their app language with a next step; exceptions, raw states, request IDs and access tokens do not reach the visible screen.",
-        "Browser copy covers seven languages with matching placeholders; omnibox, shortcuts, ownership presentation and theme tokens follow tested contracts. IME composition cannot submit prematurely and address submission uses the current input value."
+        "Browser copy covers seven languages with matching placeholders; omnibox, shortcuts, ownership presentation and theme tokens follow tested contracts. IME composition cannot submit prematurely and address submission uses the current input value.",
+        "The browser profile list lives in an app-data file: a cleared cache refills from it, a missing file migrates once, an unreadable file is never replaced, the default profile stays, and leftover profile folders are listed read-only."
       ],
       "evidence": "bounded-host-contracts-and-on-macOS-original-native-Rust-control-contracts-no-personal-account"
     },
@@ -3398,6 +4436,7 @@
         "tests/workroom-browser*"
       ],
       "covers": [
+        "Restoring after an opening refusal and after a lost accepted response uses each tab's original attempt, despite switching tabs.",
         "Existing Chrome account user explicitly confirms profile and target, stages a bounded agent grant, takes over and disconnects without losing the original account or tab.",
         "Production Workroom in Chromium and WebKit preserves xterm and unsent drafts across browser views; trusted human input revokes agent control; stale DOM identity cannot target replacement elements.",
         "Switching sessions restores the matching browser source; the bounded eight-entry view cache drops old display snapshots without deleting task recovery records.",
@@ -3409,6 +4448,7 @@
         "On real Chrome an agent lists and switches only within its Workroom's own tabs, never the person's or another Workroom's tab; input in a background tab revokes; in Chromium and WebKit a person adds, shows and releases a tab.",
         "A second built-in tab collapsed mid-connect leaves only its own page and finishes only its own connect when expanded; the page on screen follows the AI's tab; choosing or closing a tab goes through the Workroom's own set.",
         "My Chrome has three steps, profile/tab selection, one confirmation and shared controls. Built-in Enter/button submissions search English/Korean once after composition and connect the committed document.",
+        "The built-in browser's native frame stays within the visible scroll area, hides offscreen, and restores the same page without navigating.",
         "The actual standalone WorkroomPopoutApp and DeviceSwitch wrapper stack keeps the whole composer and native browser slot visible at 1120x780, grows at 3440x1440, and supports vertical pointer resize and reset before returning to a smaller window."
       ],
       "evidence": "real-Chrome-disposable-profile-plus-rendered-production-Workroom-Chromium-WebKit-no-live-auth"
@@ -3419,7 +4459,7 @@
         "bun",
         "tests/workroom-browser-native.mjs"
       ],
-      "timeoutSeconds": 150,
+      "timeoutSeconds": 240,
       "platforms": [
         "darwin"
       ],
@@ -3429,18 +4469,31 @@
       "paths": [
         "native/workroom-browser/**",
         "src-tauri/src/workroom_browser.rs",
+        "src-tauri/src/helpdesk_tool_setup.rs",
+        "src/HelpdeskToolSetupWindow.tsx",
+        "src/helpdeskToolSetupHost.ts",
+        "tests/fixtures/helpdesk/tool-setup-native.tsx",
         "src/OwnedWorkroomBrowser.tsx",
         "src/WorkroomBrowserFrame*",
         "src/workroomBrowser*",
+        "src/BrowserHubAccess.tsx",
+        "src/BrowserHubPanel.tsx",
+        "src/BrowserSpaceSwitcher.tsx",
+        "src/browserProfile.ts",
         "tests/fixtures/workroom-browser-native*",
-        "tests/workroom-browser-native.mjs"
+        "tests/workroom-browser-native.mjs",
+        "tests/fixtures/workroom-browser-bench-sites.mjs"
       ],
       "covers": [
+        "Real native Command-Shift-T and the menu reopen a closed human tab in its original profile and position with one navigation. Reopening adjacent tabs oldest first preserves both positions.",
         "A real isolated PTY and production Workroom share a native Tauri window with visible CEF; a scheme-less human address retains the exact local origin and distinct Workroom profiles isolate same-origin cookies and storage.",
         "Native input locking, bounded agent fill, human takeover, hidden-document retention and clean CEF shutdown preserve the terminal and draft.",
         "Human login popups retain opener messaging and profile cookies, block AI takeover while open, and close without closing the trusted Workroom.",
         "Disposable upload and download bytes pass through CEF callbacks; all popup and file requests are blocked during AI ownership; a new Workroom view reopens the saved profile without copying cookies.",
         "After all native views close and a fresh app process starts, the original saved profile restores cookies and localStorage from disk without a seeding page.",
+        "Selecting the same fixture Chrome profile after restart restores the linked CEF profile with its disposable cookie and storage; opening a bookmark preserves existing tabs.",
+        "The overview captures native previews of personal Spaces across profiles. Switching Spaces preserves existing tabs, profiles isolate cookies and storage, and closing the last tab returns focus to the address.",
+        "Helpdesk and external MCP stdio each open the same content-protected macOS Gemini key window and return a saved receipt after submitting a fixture key.",
         "A lost target discovery reply recovers the exact native page without navigation replay; after its real PTY ends and the host reaps the workspace, a human closes CEF without retaining stale UI errors.",
         "A fresh app restoring a saved profile requests and connects its first document exactly once; a slow document is shown as loading, never as an error, with the native view fully inside the window.",
         "During a slow first load another dialog, a Workroom switch, a collapse, or a close and reopen never re-navigate; a late document connects only to its own Workroom once shown again.",
@@ -3449,7 +4502,11 @@
         "Real CEF observes a cross-origin frame and an open shadow root, a bounded fill reaches the frame's own renderer and the visible page is captured as a bounded screenshot.",
         "In real CEF a second native tab joins only its Workroom's set; the AI lists exactly that Workroom's tabs, never another Workroom's page; its switch-tab moves the visible view, and closing the tab leaves the set and closes only that page.",
         "Real CEF back, forward, reload and stop preserve fixture history and never resubmit a form; native title/progress reflect the loaded page, and the production refused-address card names the host and cause and offers enabled retry/edit actions.",
-        "After a production UI handoff, blocked native input explains AI ownership and offers takeover; a login popup is centred over its Workroom and the production handler focuses and selects the address after Command-L from the page."
+        "After a production UI handoff, blocked native input explains AI ownership and offers takeover; a login popup is centred over its Workroom and the production handler focuses and selects the address after Command-L from the page.",
+        "F13 real CEF uses a scripted agent for login handoff, search and Enter, SPA navigation and back, checkout with one approval, and editing two lines.",
+        "Real CEF refuses a click before pointer events when a reused control changes its name, link destination or list item. An unrelated page update still permits one click.",
+        "Real CEF observes checked, mixed and pressed settings. A change of state blocks the old click before pointer events, then the fresh observation allows a new click once.",
+        "The CEF benchmark also covers table extraction, infinite scroll, cross-origin frames, alerts, hover menus, downloads, upload handoff and a new-tab link. Each task must keep its recorded outcome."
       ],
       "evidence": "source-fingerprint-verified-rendered-screen-real-macOS-Tauri-CEF-production-Workroom-real-PTY-fake-CLI-no-AI-provider-or-personal-account"
     },
@@ -3520,6 +4577,7 @@
     "Performance measures the isolated mobile initial page, not signed-in project workload or AI latency.",
     "The simulator's optional personal HTTPS test can be skipped when no personal origin is supplied; inspect native UI evidence.",
     "AgentsToZ Screen's Swift core and status-file checks (`bun run test:screen-control`) run inside the ios-core check, since the iOS app links that package; the Mac app's capture, lock notifications and Face ID need a real Mac and iPhone (mobile/ios/DEVICE-CHECKLIST.md).",
-    "AgentsToZ Control's Swift core checks (`bun scripts/check-computer-use-control.ts`) run inside native-workflow-foundations; the signed Control app, both XPC peer requirements, its LaunchAgent registration, the Accessibility permission and Secure Enclave approval need a signed build on a real Mac (native/computer-use/CONTRACT.md section 12)."
+    "AgentsToZ Control's Swift core checks (`bun scripts/check-computer-use-control.ts`) run inside native-workflow-foundations; the signed Control app, both XPC peer requirements, its LaunchAgent registration, the Accessibility permission and Secure Enclave approval need a signed build on a real Mac (native/computer-use/CONTRACT.md section 12).",
+    "Journey ④'s tap screen check (`tests/remote-workroom-push-tap.e2e.mjs`) runs in web-mobile in Chromium on the relay portal build (2026-12-07). Its WebKit leg needs a WebCrypto master key in the login keychain, so it runs by hand and counts only on 2호/3호/CI, and no fixture covers a real iPhone notification tap (cold or warm)."
   ]
 }

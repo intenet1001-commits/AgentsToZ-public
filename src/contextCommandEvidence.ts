@@ -14,6 +14,10 @@
  *   capture — the same Workroom ID, or the same Orca worktree + pane — appears under the new ID (`nextClaudeConversations`).
  */
 export interface ClaudeCompaction {at:string;trigger:'manual'|'auto'|null;preTokens:number|null;postTokens:number|null}
+export type AutomaticCompactionOutcome=
+  |{state:'waiting';sentAt:number}
+  |{state:'unconfirmed';sentAt:number}
+  |{state:'completed';sentAt:number;record:ClaudeCompaction;nextTurnUsage?:{beforePercent:number;afterPercent:number}};
 export interface NextClaudeConversation {sessionId:string;capturedAt:string;usedPercent:number|null;usedTokens:number|null}
 
 /** Unescaped, so it never matches inside a JSON string value (a message that merely mentions it). */
@@ -26,16 +30,38 @@ const object=(value:unknown):Record<string,unknown>|null=>value&&typeof value===
 const count=(value:unknown):number|null=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
 const newer=(a:ClaudeCompaction|null,b:ClaudeCompaction|null)=>!a?b:!b?a:Date.parse(b.at)>=Date.parse(a.at)?b:a;
 
-export function claudeCompactionFromRow(line:string):ClaudeCompaction|null{
+export function claudeCompactionFromRow(line:string,sessionId?:string):ClaudeCompaction|null{
   if(line.length>MAX_ROW_BYTES||!line.includes(CLAUDE_COMPACTION_MARKER))return null;
   let row:Record<string,unknown>|null;
   try{row=object(JSON.parse(line));}catch{return null;}
-  if(!row||row.type!=='system'||row.subtype!=='compact_boundary'||row.isSidechain===true||typeof row.timestamp!=='string')return null;
+  if(!row||row.type!=='system'||row.subtype!=='compact_boundary'||row.isSidechain===true||typeof row.timestamp!=='string'
+    ||(sessionId!==undefined&&row.sessionId!==sessionId))return null;
   const at=Date.parse(row.timestamp);
   if(!Number.isFinite(at))return null;
   const meta=object(row.compactMetadata)??{};
   return {at:new Date(at).toISOString(),trigger:meta.trigger==='manual'||meta.trigger==='auto'?meta.trigger:null,
     preTokens:count(meta.preTokens),postTokens:count(meta.postTokens)};
+}
+
+/** Codex's terminal rollout reports a typed completion item and a separate end for that same turn. */
+export function codexCompactionResult(text:string,threadId:string,sentAt:number,now:number):ClaudeCompaction|null{
+  let completedTurn:string|undefined;
+  for(const line of text.split('\n')){
+    if(line.length>16*1024||!line.includes('"type":"event_msg"')
+      ||!line.includes('"type":"item_completed"')&&!line.includes('"type":"task_complete"'))continue;
+    try{
+      const row=object(JSON.parse(line)),payload=object(row?.payload);
+      if(row?.type!=='event_msg'||typeof row.timestamp!=='string'||typeof payload?.turn_id!=='string')continue;
+      const at=Date.parse(row.timestamp);
+      if(!(at>=sentAt&&at<=now&&at-sentAt<=5*60_000))continue;
+      if(payload.type==='item_completed'&&payload.thread_id===threadId&&object(payload.item)?.type==='ContextCompaction'){
+        completedTurn=payload.turn_id;
+      }else if(payload.type==='task_complete'&&payload.turn_id===completedTurn){
+        return {at:row.timestamp,trigger:null,preTokens:null,postTokens:null};
+      }
+    }catch{/* A bounded read may start inside a record. */}
+  }
+  return null;
 }
 
 /** The newest compaction row in a chunk of transcript text. A bounded tail may begin or end mid-row; those rows are skipped. */

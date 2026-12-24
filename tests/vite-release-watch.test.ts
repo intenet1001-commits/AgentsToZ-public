@@ -68,6 +68,9 @@ test('the actual Vite watcher excludes existing/new release symlinks while sourc
     expect(excluded()).toEqual([]);
     expect(server.httpServer).toBeNull();
     expect(server.watcher.options.followSymlinks).not.toBe(false);
+    if (process.platform === 'darwin') {
+      expect(server.watcher.options.usePolling).toBe(Boolean(process.versions.bun));
+    }
 
     writeFileSync(join(stage, 'manifest.txt'), 'Changed synthetic release metadata.\n');
     writeFileSync(join(appResources, 'index.html'), '<p>Changed synthetic application.</p>\n');

@@ -75,15 +75,22 @@ export class MetaCommonMemoryStore {
   }
   has(id: string): boolean { return this.db(false, false, db => !!db.query('SELECT 1 FROM groups WHERE id=?').get(id)); }
   read(id: string): MetaCommonMemory { return this.db(false, null as MetaCommonMemory | null, db => this.readGroup(db, id)) ?? (() => { throw new MetaMemoryError('META_MEMORY_NOT_FOUND', '공통 기억을 찾지 못했습니다.', 404); })(); }
+  private groupExclusions(db: Database, groupId: 'id' | 'g.id', options: { unfencedOnly?: boolean; excludeIds?: ReadonlySet<string> }) {
+    const fenced = options.unfencedOnly && db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cloud_handoffs'").get()
+      ? ` AND ${groupId} NOT IN (SELECT group_id FROM cloud_handoffs)` : '';
+    const excluded = options.excludeIds?.size
+      ? ` AND ${groupId} NOT IN (SELECT value FROM json_each(?))` : '';
+    return { sql: fenced + excluded, args: excluded ? [JSON.stringify([...options.excludeIds!])] : [] };
+  }
   /** unfencedOnly: leave out groups with a cloud handoff receipt (their cloud copy is the authority), with exact paging. */
-  list(query = '', offset = 0, options: { unfencedOnly?: boolean } = {}): { memories: MetaMemorySummary[]; nextOffset: number | null; total: number; storage: 'local'; automaticRemoteSync: false } {
+  list(query = '', offset = 0, options: { unfencedOnly?: boolean; excludeIds?: ReadonlySet<string> } = {}): { memories: MetaMemorySummary[]; nextOffset: number | null; total: number; storage: 'local'; automaticRemoteSync: false } {
     const empty = { memories: [] as MetaMemorySummary[], nextOffset: null as number | null, total: 0, storage: 'local' as const, automaticRemoteSync: false as const };
     return this.db(false, empty, db => {
       const term = query.normalize('NFC').toLowerCase();
-      const fenceFilter = options.unfencedOnly && db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cloud_handoffs'").get() ? ' AND id NOT IN (SELECT group_id FROM cloud_handoffs)' : '';
-      const where = "WHERE instr(lower(name || ' ' || description || ' ' || tags),?)>0" + fenceFilter;
-      const total = (db.query(`SELECT count(*) AS n FROM groups ${where}`).get(term) as { n: number }).n;
-      const rows = db.query(`SELECT id,revision,name,description,tags,categories,archived,entry_count,candidate_count,member_count,created_at,updated_at FROM groups ${where} ORDER BY archived,updated_at DESC,id LIMIT ? OFFSET ?`).all(term, LIMIT.page + 1, offset) as any[];
+      const excluded = this.groupExclusions(db, 'id', options);
+      const where = "WHERE instr(lower(name || ' ' || description || ' ' || tags),?)>0" + excluded.sql;
+      const total = (db.query(`SELECT count(*) AS n FROM groups ${where}`).get(term, ...excluded.args) as { n: number }).n;
+      const rows = db.query(`SELECT id,revision,name,description,tags,categories,archived,entry_count,candidate_count,member_count,created_at,updated_at FROM groups ${where} ORDER BY archived,updated_at DESC,id LIMIT ? OFFSET ?`).all(term, ...excluded.args, LIMIT.page + 1, offset) as any[];
       return { ...empty, total, nextOffset: rows.length > LIMIT.page ? offset + LIMIT.page : null, memories: rows.slice(0, LIMIT.page).map(r => ({ id: r.id, revision: r.revision, name: r.name, description: r.description, tags: JSON.parse(r.tags), categories: JSON.parse(r.categories), archived: !!r.archived, entryCount: r.entry_count, candidateCount: r.candidate_count, memberCount: r.member_count, createdAt: r.created_at, updatedAt: r.updated_at })) };
     });
   }

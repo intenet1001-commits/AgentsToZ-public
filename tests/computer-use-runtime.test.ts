@@ -11,11 +11,12 @@ import {COMPUTER_USE_INSTANCE_HEADER} from '../src/computerUseConnectionProtocol
 import {COMPUTER_USE_MCP_TOOL,computerUseMcpRequest,computerUseMcpResult} from '../src/computerUseMcp';
 
 const target={bundleId:'com.example.document',teamId:'A1B2C3D4E5',codeHash:'a'.repeat(40),pid:1234,processStart:'123456789',windowId:12};
+const liveTarget={...target,bundleId:'com.openai.codex',teamId:'2DC432GLL2'};
 const one='1'.repeat(64),two='2'.repeat(64);
 /** Reply samples shared with the Swift checks (native/computer-use/Tests/ControlContract/requests.json). */
 const replies=JSON.parse(readFileSync(join(import.meta.dir,'..','native','computer-use','Tests','ControlContract','requests.json'),'utf8')).replies;
 /** `legacyControl`: a separately installed Control built before capture/click, which lists no `operations`. */
-function fixture(options:{refuseApprovals?:number;legacyControl?:boolean}={}){
+function fixture(options:{refuseApprovals?:number;legacyControl?:boolean;liveHands?:boolean}={}){
   let now=1_800_000_000_000,approved=false;
   const operations=options.legacyControl?{}:{operations:replies.status.operations};
   let nativeStatus:Record<string,unknown>={success:true,halted:false,protocolVersion:1,workerProtocol:2,backgroundOnly:true,accessibility:true,secureInput:false,...operations};
@@ -35,6 +36,11 @@ function fixture(options:{refuseApprovals?:number;legacyControl?:boolean}={}){
     const gate=gates.get(String(body.operation));if(gate){gates.delete(String(body.operation));gate.entered();await gate.wait;}
     switch(body.operation){
       case 'status':return nativeStatus;
+      case 'live-hands-target':return {success:true,target:liveTarget};
+      case 'live-hands-point':expect(body.caller).toEqual(nativeGrants.get(String(body.grant)).caller);return {success:true,pointed:true};
+      case 'live-hands-stop':
+        for(const [id,p] of requests)if(p.caller.sessionId===(body.caller as any).sessionId&&p.caller.generation===(body.caller as any).generation)requests.delete(id);
+        return {success:true};
       case 'request-approval':if(refuseApprovals-->0)throw Object.assign(Error('busy'),{notDispatched:true});requests.set(String(body.approvalId),body);return {success:true,state:'pending'};
       case 'approval-status':{
         const r=requests.get(String(body.approvalId));if(!r)return {success:true,state:'unknown'};
@@ -48,7 +54,15 @@ function fixture(options:{refuseApprovals?:number;legacyControl?:boolean}={}){
         requests.delete(String(body.approvalId));const grant=(++nativeId).toString(16).padStart(32,'0');nativeGrants.set(grant,{caller:body.caller,expiresAt:now+600000});
         return {success:true,bound:true,grant,protocolVersion:2,expiresAt:now+600000,...operations};
       }
-      case 'observe':if(!nativeGrants.has(String(body.grant)))return {success:false,halted:true,code:'grant-unknown'};expect(body.caller).toEqual(nativeGrants.get(String(body.grant)).caller);return {success:true,halted:false,snapshotId:'snapshot1',truncated:false,elements:[{id:'field1',role:'AXTextField',label:'own fixture',value:'',enabled:true,settable:true}]};
+      case 'observe': {
+        const grant=nativeGrants.get(String(body.grant));
+        if(!grant)return {success:false,halted:true,code:'grant-unknown'};
+        expect(body.caller).toEqual(grant.caller);
+        const element=grant.caller.lane==='live-hands'
+          ?{id:'sidebarButton1',role:'AXButton',label:'Show Sidebar',value:'',enabled:true,settable:false}
+          :{id:'field1',role:'AXTextField',label:'own fixture',value:'',enabled:true,settable:true};
+        return {success:true,halted:false,snapshotId:'snapshot1',truncated:false,elements:[element]};
+      }
       case 'capture':return captureReply;
       case 'click':case 'press':case 'set-value':{
         expect(body.caller).toEqual(nativeGrants.get(String(body.grant)).caller);inputCalls++;
@@ -60,12 +74,71 @@ function fixture(options:{refuseApprovals?:number;legacyControl?:boolean}={}){
       default:throw Error('unexpected '+body.operation);
     }
   }};
-  const recovery=new ComputerUseRecovery(':memory:',{now:()=>now}),runtime=new ComputerUseRuntime(channel,recovery,{now:()=>now});
+  const recovery=new ComputerUseRecovery(':memory:',{now:()=>now}),runtime=new ComputerUseRuntime(channel,recovery,{now:()=>now,...(options.liveHands?{callerHost:async()=>({state:'known',bundleIds:['com.openai.codex']})}: {})});
   const register=async(instance=one)=>(await runtime.agent(instance,'codex',{operation:'status'}) as any).connection.id;
   const request=async(connectionId:string)=>runtime.manage({operation:'request-approval',connectionId,target,label:'fixture edit'});
   const grant=async(instance=one)=>{const id=await register(instance);await request(id);approved=true;return ((await runtime.agent(instance,'codex',{operation:'status'})) as any).grants[0];};
   return {runtime,recovery,channel,calls,register,request,grant,blockNext,setNativeStatus:(status:Record<string,unknown>)=>{nativeStatus=status;},setCapture:(reply:Record<string,unknown>)=>{captureReply=reply;},rejectNextBind:()=>{rejectBind=true;},helperRestart:()=>nativeGrants.clear(),helperPrune:()=>{for(const[id,g]of nativeGrants)if(g.expiresAt<=now)nativeGrants.delete(id);},approve:()=>{approved=true;},advance:(ms:number)=>{now+=ms;},drop:()=>{dropInput=true;},inputCalls:()=>inputCalls,close:()=>{runtime.dispose();recovery.close();}};
 }
+
+describe('Live Hands in its own ChatGPT app',()=>{
+  test('requires an independent approval and does not lend it to the normal tool or another connection',async()=>{
+    const f=fixture({liveHands:true});
+    const call=(request:Record<string,unknown>,instance=one)=>f.runtime.agent(instance,'codex',{operation:'live-hands',request});
+    try {
+      const {sessionId}=await call({operation:'start'});
+      const status=()=>call({operation:'status',sessionId});
+      expect(await status()).toMatchObject({state:'approval-pending'});
+      await expect(call({operation:'observe',sessionId})).rejects.toThrow();
+      await expect(call({operation:'status',sessionId},two)).rejects.toThrow();
+      const {connection}=await f.runtime.agent(one,'codex',{operation:'status'});
+      await expect(f.runtime.manage({operation:'request-approval',connectionId:connection.id,target:liveTarget,label:'generic'})).rejects.toThrow();
+      f.approve();
+      expect(await status()).toMatchObject({state:'ready'});
+      expect((await f.runtime.agent(one,'codex',{operation:'status'})).grants).toEqual([]);
+      const first=await call({operation:'observe',sessionId});
+      await expect(call({operation:'point',sessionId,observationId:first.observationId,element:'field1'})).rejects.toThrow();
+      expect(await call({operation:'point',sessionId,observationId:first.observationId,element:'sidebarButton1'})).toMatchObject({pointed:true});
+      const next=await call({operation:'observe',sessionId});
+      const press={operation:'press',sessionId,observationId:next.observationId,element:'sidebarButton1',requestId:'live_hands_press_1'};
+      await expect(call({...press,observationId:first.observationId})).rejects.toThrow();
+      expect(await call(press)).toMatchObject({receipt:{state:'confirmed'}});
+      expect(await call(press)).toMatchObject({receipt:{state:'confirmed'}});
+      expect(f.inputCalls()).toBe(1);
+      expect(await call({operation:'stop',sessionId})).toMatchObject({state:'stopped'});
+      await expect(call(press)).rejects.toThrow();
+      expect(await call({operation:'receipt',sessionId,requestId:press.requestId})).toMatchObject({receipt:{state:'confirmed'}});
+      await f.runtime.agent(one,'codex',{operation:'disconnect'});
+      await expect(call({operation:'status',sessionId})).rejects.toThrow();
+    } finally {f.close();}
+  });
+  test('stopping during native binding drops the grant without sending input',async()=>{
+    const f=fixture({liveHands:true});
+    const call=(request:Record<string,unknown>)=>f.runtime.agent(one,'codex',{operation:'live-hands',request});
+    try {
+      const {sessionId}=await call({operation:'start'});
+      f.approve();
+      const binding=f.blockNext('open-grant');
+      const status=call({operation:'status',sessionId}).catch(()=>({state:'approval-ended'}));
+      await binding.ready;
+      try {
+        expect(await call({operation:'stop',sessionId})).toMatchObject({state:'stopped'});
+      } finally {binding.release();}
+      await status;
+      expect(await call({operation:'status',sessionId})).toMatchObject({state:'stopped'});
+      await expect(call({operation:'observe',sessionId})).rejects.toThrow();
+      expect(f.inputCalls()).toBe(0);
+    } finally {f.close();}
+  });
+  test('unverified origin and extra targeting fields cannot start native approval',async()=>{
+    const f=fixture();
+    try {
+      await expect(f.runtime.agent(one,'codex',{operation:'live-hands',request:{operation:'start'}})).rejects.toThrow();
+      expect(f.calls).toEqual([]);
+      expect(()=>computerUseMcpRequest({operation:'live-hands',request:{operation:'start',windowId:12}})).toThrow();
+    } finally {f.close();}
+  });
+});
 
 describe('native computer-use product runtime',()=>{
   test('capture binds a coordinate click to the observed image and preserves receipt identity',async()=>{

@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {writePrivateFileAtomically} from './remoteControlHostVault';
 import {serviceRoleKeyPath} from '../server-supabase-service';
-import type {CloudJob} from './onboardingCloudHost';
+import type {CloudSetupJob} from './onboardingCloudHost';
 import {supabaseApiKeyHeaders} from './supabaseApiKeyHeaders';
 export interface CloudConfigurationValue {ref:string;publicKey:string;serviceKey:string;email:string}
 export interface CloudConfigurationDependencies {
@@ -9,8 +9,11 @@ export interface CloudConfigurationDependencies {
   read():Record<string,any>;serviceKey():string|null;guard(next:Record<string,any>,current:Record<string,any>):Record<string,any>;
   write(next:Record<string,any>,current:Record<string,any>):void;assertAccount():void;fetch?:typeof fetch;
 }
-/** Register the same installation on retry; preserve existing connections and secret ownership. */
-export async function saveOnboardingCloudConfiguration(deps:CloudConfigurationDependencies,value:CloudConfigurationValue,job:CloudJob,signal:AbortSignal){
+/** Register the same installation on retry; preserve existing connections and secret ownership.
+ * A create and a join save identically: a join to the project this computer already points at (for example one connected
+ * by invite code with only the public key) keeps its device id and name and adds the administrator key; any other saved
+ * project address or administrator key is preserved and the save is refused before anything is registered or written. */
+export async function saveOnboardingCloudConfiguration(deps:CloudConfigurationDependencies,value:CloudConfigurationValue,job:CloudSetupJob,signal:AbortSignal){
   if(!/^[a-z0-9]{20}$/.test(value.ref)||value.ref!==job.ref)throw Error('원래 전용 저장소를 확인하세요.');
   return deps.withLock(async()=>{
     signal.throwIfAborted();deps.assertAccount();const current=deps.read(),url=`https://${value.ref}.supabase.co`;

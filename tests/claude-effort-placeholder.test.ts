@@ -142,8 +142,10 @@ test('a slider that never confirms `s` is cancelled back to the level it had; a 
   });
   expect(await changeWorkroomEffort(control)).toBe('unchanged');expect(writes).toEqual(['/effort\r','\x1b[D','\x1b[D','s','\x1b']);
   screen.write(atRest('xhigh'),4);
+  // A slider that ignores Esc too: Esc again only while it is positively on screen, three times at most, then the
+  // refusal says the picker is still open (journey ⑥ back-out, 2026-12-07). Never Enter, `s` or an arrow after the first Esc.
   const stuck=claudeControl(screen,data=>{if(data==='/effort\r')screen.write(slider(footer),5);});
-  await expect(changeWorkroomEffort(stuck.control)).rejects.toThrow('확인하지 못했습니다');expect(stuck.writes).toEqual(['/effort\r','\x1b[D','\x1b[D','s','\x1b']);
+  await expect(changeWorkroomEffort(stuck.control)).rejects.toThrow('에포트 선택 화면을 닫지 못했습니다');expect(stuck.writes).toEqual(['/effort\r','\x1b[D','\x1b[D','s','\x1b','\x1b','\x1b']);
  }finally{screen.dispose();}
 });
 test('Codex says its shortcuts wait for startup: nothing moved, the request may go on, and the refusal is not remembered',async()=>{
@@ -273,5 +275,42 @@ test('a Codex refusal is remembered whatever case the footer writes the model in
   const result=await changeWorkroomEffort({agent:'codex',level:'medium',current:'high',timeoutMs:10,claudeSessionPicker:false,codexDefaultKeys:true,
    read:()=>screen.plainRows(),active:()=>true,idle:()=>true,sleep:async()=>{},refusal:{model:'gpt-6.1-sol'},write:data=>{writes.push(data);}});
   expect(result).toBe('unsupported');expect(writes).toEqual([]);
+ }finally{screen.dispose();}
+});
+
+// Observed Claude Code 2.1.330 (live, isolated tmux in Testforcsagents1, 2026-11-23): the footer now reads 「s to use this
+// session only」, the track carries 「Ultracode  off」 and the level row 「Tab to toggle」. After `s` it writes
+// 「⎿ Set effort level to high (this session only): …」 and 「● high · /effort」 above an empty composer; settings.json kept
+// its hash.
+test('Claude 2.1.330: its reworded 「s to use this session only」 footer still proves a session-only change',async()=>{
+ const screen=new AiTerminalScreen(110,12),writes:string[]=[];let level='xhigh';render(screen);
+ try{
+  const result=await changeWorkroomEffort({agent:'claude',level:'high',current:level,timeoutMs:10,read:()=>screen.plainRows(),active:()=>true,idle:()=>true,claudeSessionPicker:true,codexDefaultKeys:false,sleep:async()=>{},write:data=>{
+   writes.push(data);
+   if(data==='/effort\r')screen.write('\x1b[H\x1b[2J'+'  Effort\r\n                        Faster                             Smarter\r\n                        ──────────────────────────────▲───────────      Ultracode  off\r\n                        low     medium     high     xhigh      max      Tab to toggle\r\n                               ~2.5x the estimated cost of medium (the default)\r\n  ←/→ to adjust · s to use this session only · Enter to save · Esc to cancel',2);
+   else if(data==='\x1b[D')level='high';
+   else if(data==='s')screen.write(`\x1b[H\x1b[2J❯ /effort\r\n  ⎿  Set effort level to ${level} (this session only): Comprehensive implementation\r\n${' '.repeat(80)}● ${level} · /effort\r\n${rule}\r\n❯ \x1b[2m${hint}\x1b[0m\r\n${rule}\r\n  ⏸ manual mode on\x1b[5;3H`,3);
+  }});
+  expect(result).toBe('applied');expect(writes).toEqual(['/effort\r','\x1b[D','s']);
+ }finally{screen.dispose();}
+});
+
+test('Claude uses palette 102 or its measured gray RGB for the whole Try hint, never a plain draft at Home',async()=>{
+ const screen=new AiTerminalScreen(80,8);
+ const gray='\x1b[38;5;102m', normal='\x1b[39m';
+ try{
+  for(const [value,empty] of [
+    [gray+'Try\x1b[7G"edit\x1b[13G<filepath>\x1b[24Gto…"',true],
+    ['\x1b[38;2;110;113;113mTry\x1b[7G"fix\x1b[12Gtypecheck\x1b[22Gerrors"',true],
+    ['\x1b[38;2;110;113;112m'+hint,false],
+    [gray+hint,true],[hint,false],[gray+'Try '+normal+'"my draft"',false],
+    [gray+'my own text',false],['\x1b[38;5;103m'+hint,false],
+  ] as const) {
+   render(screen,{dim:false,text:value});
+   const frame=await screen.plainRows();
+   expect(effortComposerEmpty(frame,'claude')).toBe(empty);
+   expect(effortComposerEmpty(frame,'codex')).toBe(false);
+   if(frame)expect(effortComposerEmpty({...frame,cursorHidden:true},'claude')).toBe(false);
+  }
  }finally{screen.dispose();}
 });

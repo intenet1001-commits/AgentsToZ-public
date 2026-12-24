@@ -162,16 +162,21 @@ public final class InputReceiver: Sendable {
     private let physicalInput: PhysicalInputProbe?
     private let compound: (@Sendable (String, PhysicalInputProbe) -> ScreenTextReturnResult)?
     private let desktopTrust:CommunityDesktopTrustLease?
+    /// Whether this Mac's login session says it is locked now (`ScreenLock`). While it is, the lock screen itself holds
+    /// Secure Event Input; that alone does not stop input, so the person can type the Mac's password there (D-3).
+    private let lockScreen: (@Sendable () -> Bool)?
     public var observesPhysicalInput: Bool { physicalInput != nil }
 
     public init(localPriority: LocalPriority.Policy = .init(), physicalInput: PhysicalInputProbe? = nil,
                 release: (@Sendable (InputEvent) -> Void)? = nil,
-                compound: (@Sendable (String, PhysicalInputProbe) -> ScreenTextReturnResult)? = nil,desktopTrust:CommunityDesktopTrustLease?=nil, inject: @escaping @Sendable (InputEvent) -> Void) {
+                compound: (@Sendable (String, PhysicalInputProbe) -> ScreenTextReturnResult)? = nil,desktopTrust:CommunityDesktopTrustLease?=nil,
+                lockScreen: (@Sendable () -> Bool)? = nil, inject: @escaping @Sendable (InputEvent) -> Void) {
         self.localPriority = localPriority
         state = OSAllocatedUnfairLock(initialState: State(priority: LocalPriority(policy: localPriority)))
         self.inject = inject
         self.physicalInput = physicalInput
         self.compound = compound;self.desktopTrust=desktopTrust
+        self.lockScreen = lockScreen
         self.releaseInput = release ?? inject
     }
 
@@ -182,6 +187,14 @@ public final class InputReceiver: Sendable {
     public var isPaused: Bool { state.withLock { $0.priority.isPaused } }
     /// Whether the latest physical snapshot includes the Mac's explicit session-bar hold.
     public var heldAtMac: Bool { state.withLock { $0.priority.heldAtMac } }
+
+    /// Whether files may come in or go out in this session now (ScreenFileReceiver, ScreenFilePullHost): not held at this
+    /// Mac (「직접 하기」 or 「원격 입력 멈추기」), not lowered to 「보기만」 or without input protection (both read as
+    /// `.monitorUnavailable`), and not finished. A person merely using this Mac's mouse or keyboard pauses input for a few
+    /// seconds, not files. Before 2026-11-22 the file paths read only `heldAtMac`, so 「보기만」 stopped neither.
+    public var allowsFiles: Bool {
+        state.withLock { !$0.finished && !$0.priority.heldAtMac && $0.priority.availability != .monitorUnavailable }
+    }
 
     /// A bounded keyboard/Spaces operation uses the same authorization lifetime, limiter and local-input priority
     /// as ordinary input. Holding the lock through the operation prevents a revoked session injecting afterwards.
@@ -207,26 +220,42 @@ public final class InputReceiver: Sendable {
     public func receive(_ payload: Data, version: UInt16 = ScreenControlProtocol.version,
                         at now: ContinuousClock.Instant = .now) throws -> (UInt32, ScreenTextReturnResult)? {
         let event = try InputCodec.decode(payload, version: version)
-        return state.withLock { [inject, releaseInput, physicalInput, compound] state in
+        return receive(event, direct: false, at: now).reply
+    }
+
+    /// Only ordinary input may travel here. The reliable path retains the special locked-screen text admission.
+    func receiveDirect(_ payload: Data, at now: ContinuousClock.Instant) -> Bool {
+        guard let event = try? InputCodec.decode(payload), event.permitsDirectInput else { return false }
+        return receive(event, direct: true, at: now).settled
+    }
+
+    private func receive(_ event: InputEvent, direct: Bool, at now: ContinuousClock.Instant)
+        -> (reply: (UInt32, ScreenTextReturnResult)?, settled: Bool) {
+        return state.withLock { [inject, releaseInput, physicalInput, compound, lockScreen] state in
             if let physicalInput, let change = state.priority.updatePhysical(physicalInput(), at: now) {
                 state.pendingPriorityChange = change
                 if change == .paused { state.release(releaseInput, at: now) }
             }
+            // Paused only because the lock screen holds Secure Event Input: the lock screen takes this input (D-3).
+            let paused = state.priority.isPaused
+                && !LockScreenEntry.opens(state.priority, locked: { lockScreen?() == true })
+            if direct, state.priority.isPaused || lockScreen?() == true { return (nil, false) }
             if case let .textAndReturn(id, text) = event {
                 // IDs are per-session and monotonic, including denied attempts; never replay an uncertain request.
-                guard id > state.lastTextReturnID else { return (id, .unknown) }
+                guard id > state.lastTextReturnID else { return ((id, .unknown), false) }
                 state.lastTextReturnID = id
-                guard !state.finished, !state.priority.isPaused, let physicalInput, let compound,
-                      state.gate.admit(event, at: now) else { return (id, .blocked) }
+                guard !state.finished, !paused, let physicalInput, let compound,
+                      state.gate.admit(event, at: now) else { return ((id, .blocked), false) }
                 var result=ScreenTextReturnResult.blocked
                 _ = performAuthorized {
                     state.release(releaseInput, at: now);result=compound(text, physicalInput);state.priority.noteInjected(.key, at: now)
                 }
-                return (id, result)
+                return ((id, result), true)
             }
-            guard !state.finished, !state.priority.isPaused, state.gate.admit(event, at: now) else { return nil }
-            _ = performAuthorized { inject(event);state.priority.noteInjected(event.localKind, at: now) }
-            return nil
+            guard !state.finished, !paused else { return (nil, false) }
+            // A rate-limited event is discarded exactly once and does not require a transport fallback.
+            guard state.gate.admit(event, at: now) else { return (nil, true) }
+            return (nil, performAuthorized { inject(event);state.priority.noteInjected(event.localKind, at: now) })
         }
     }
 
@@ -323,5 +352,14 @@ struct HeldInputTracker: Sendable {
         keys.removeAll()
         buttons.removeAll()
         return events
+    }
+}
+
+/// The one exception to 「someone at the Mac pauses remote input」: this Mac's session says it is locked, and Secure
+/// Event Input — which the lock screen holds itself — is the only reason for the pause. Someone holding input at the
+/// Mac, a missing monitor or local activity still pause it. `locked` is asked only when the rest already matches.
+public enum LockScreenEntry {
+    public static func opens(_ priority: LocalPriority, locked: () -> Bool) -> Bool {
+        priority.availability == .secureInput && !priority.heldAtMac && locked()
     }
 }

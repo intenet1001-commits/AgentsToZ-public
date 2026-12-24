@@ -27,6 +27,17 @@ private final class SafetyTestClock:Sendable {
 /// Software lifetime checks of the exact production poller/renewal scope. No Screen singleton, Keychain, TCC,
 /// actual listener, displays, capture or injection is created here.
 final class ScreenCommunitySafetyPollerTests:XCTestCase {
+    /// 2026-11-08 (1호·3호 refused every Mac): a round with no watching administrator phone names the phone step.
+    @MainActor func testNoWatcherNamesThePhoneStepAndOtherFailuresKeepTheGeneralNotice() {
+        let notice=ScreenCommunitySafetyPoller.notice(for:ScreenCommunityError.service("SAFETY_NO_WATCHER"))
+        // 2026-11-08: the step is registering a phone at this Mac by QR, which then watches it (no management role).
+        XCTAssertTrue(notice.contains("이 Mac의 안전 알림을 받는 휴대폰이 없습니다") && notice.contains(CommunityApprovalGuide.watcherSteps))
+        XCTAssertFalse(notice.contains(CommunityManagementChoice.grant.title))
+        XCTAssertTrue(notice.hasPrefix("다른 기기의 연결을 받지 않습니다"))
+        for other:Error in [ScreenCommunityError.expired,TransportError.closed,URLError(.notConnectedToInternet)] {
+            XCTAssertEqual(ScreenCommunitySafetyPoller.notice(for:other),"등록 유지 · 공통 수신 안전 연결을 확인하지 못했습니다. 네트워크·관리 모바일의 알림 상태를 확인하세요.")
+        }
+    }
     private func fixture() throws -> (CommunitySafetyRound,Date) {
         let url=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path:"Fixtures/community-screen-safety-paging-v1.json")
         let f=try JSONSerialization.jsonObject(with:Data(contentsOf:url)) as! [String:Any],a=f["authority"] as! [String:String],b=f["roundBody"] as! [String:Any]

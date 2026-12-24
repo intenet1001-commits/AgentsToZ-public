@@ -21,3 +21,14 @@ test('portal state is retained after its first on-demand mount', () => {
   expect(app).toContain("activeTab === 'portal' || openPortalSettings");
   expect(app).toContain('portalHasMounted || activeTab === \'portal\' || openPortalSettings');
 });
+
+test('the 「찾기」 palette is lazy and pulls in no lazily loaded panel; the usage chip stays small', () => {
+  expect(app).toContain("const commandPaletteModule = preloadableModule(() => import('./CommandPalette').then(({ CommandPalette }) => ({ default: CommandPalette })));");
+  expect(app).toContain('const CommandPalette = lazy(commandPaletteModule.factory);');
+  expect(app).not.toMatch(/^import\s+(?!type\b)[^;]*from\s+['"]\.\/CommandPalette['"]/m);
+  const valueImports = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
+    .split('\n').filter(line => /^import\s+(?!type\b)/.test(line)).join('\n');
+  for (const file of ['CommandPalette.tsx', 'commandPaletteModel.ts', 'MainUsageChip.tsx', 'weeklyUsageChipModel.ts', 'weeklyUsageStatusClient.ts']) {
+    for (const panel of ['AiUsagePanel', 'ProjectMemoryPanel', 'PortalManager']) expect(valueImports(file)).not.toContain(panel);
+  }
+});

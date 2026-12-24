@@ -60,5 +60,12 @@ final class WeeklyUsageOutboxTests: XCTestCase {
     func testAMissingFolderIsNothingToSend() {
         XCTAssertEqual(WeeklyUsageOutbox.take(from: folder.appending(path: "absent")), [])
     }
+
+    func testLiveReportRetriesNetworkFailuresAndStopsOnRelayReplay() {
+        XCTAssertTrue(ScreenPush.canRetryLiveReport(URLError(.timedOut)))
+        XCTAssertTrue(ScreenPush.canRetryLiveReport(PushClientError.rejected(status: 503, code: "unavailable")))
+        XCTAssertFalse(ScreenPush.canRetryLiveReport(PushClientError.rejected(status: 409, code: "replayed")))
+        XCTAssertFalse(ScreenPush.canRetryLiveReport(PushClientError.rejected(status: 401, code: "bad_signature")))
+    }
 }
 #endif

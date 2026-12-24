@@ -53,7 +53,7 @@ test('actual community host exports existing member responses, clears on leave, 
     }});
   await host.enable({target:'ops'},true);await host.uiCommunity({target:'ops'},'join');
   await host.controlDevices();
-  expect(snapshots.at(-1)).toEqual({inside:true,devices:[device]});
+  expect(snapshots.at(-1)).toEqual({inside:true,devices:[{...device,platform:null}]});
   const count=calls;await host.controlDevices();expect(calls).toBe(count);
   await host.uiCommunity({target:'ops'},'leave');expect(snapshots.at(-1)).toEqual({inside:false,devices:[]});
   await host.uiCommunity({target:'ops'},'join');

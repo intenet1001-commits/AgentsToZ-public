@@ -1,19 +1,31 @@
 import {expect,test} from 'bun:test';
-import {mkdtempSync,rmSync,writeFileSync,readFileSync,existsSync,mkdirSync,chmodSync,readdirSync,readlinkSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readFileSync,existsSync,mkdirSync,chmodSync,readdirSync,readlinkSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {isCodexLoginUrl,parseCodexLoginReceipt} from '../src/onboardingCodexLogin';
 import {CodexLoginHost,type CodexLoginEffects,type CodexLoginProbe} from '../src/onboardingCodexLoginHost';
 import {CodexLoginStore} from '../src/onboardingCodexLoginStore';
-import {codexLoginOutputSink,codexAuthFileProtected,customCodexLoginContext} from '../src/onboardingCodexLoginRuntime';
+import {codexLoginOutputSink,codexAuthFileProtected,customCodexLoginContext,codexLoginDigest,codexLoginEnv} from '../src/onboardingCodexLoginRuntime';
 import {handleGithubSetup} from '../src/onboardingGithubHttp';
 import {ONBOARDING_EXECUTION_HEADER} from '../src/onboardingGithub';
 const url=new URL('https://auth.openai.com/oauth/authorize');
 for(const [k,v] of Object.entries({response_type:'code',client_id:'app_EMoamEEZ73f0CkXaXp7hrann',redirect_uri:'http://localhost:1455/auth/callback',scope:'openid profile email offline_access api.connectors.read api.connectors.invoke',code_challenge:'a'.repeat(43),code_challenge_method:'S256',state:'s'.repeat(43)}))url.searchParams.set(k,v);
 const synthetic=url.href;
-test('browser URL is exact-origin, callback, public client, scope and PKCE constrained',()=>{
+const literalCallback=new URL(synthetic);
+literalCallback.searchParams.set('redirect_uri','http://127.0.0.1:1455/auth/callback');
+test('browser URL accepts the two exact CLI callbacks and constrains origin, client, scope and PKCE',()=>{
  expect(isCodexLoginUrl(synthetic)).toBe(true);
- for(const [k,v] of [['redirect_uri','http://evil.test/callback'],['client_id','other'],['scope','admin'],['state','short'],['code_challenge_method','plain'],['extra','1']]){
+ expect(isCodexLoginUrl(literalCallback.href)).toBe(true);
+ for(const callback of [
+  'http://evil.test/callback','http://127.0.0.1.evil.test:1455/auth/callback',
+  'http://127.0.0.2:1455/auth/callback','http://127.0.0.1:1456/auth/callback',
+  'http://127.0.0.1:1455/auth/other','http://127.0.0.1:1455/auth/callback?state=test',
+  'https://127.0.0.1:1455/auth/callback','http://127.1:1455/auth/callback',
+ ]){
+  const u=new URL(synthetic);u.searchParams.set('redirect_uri',callback);
+  expect(isCodexLoginUrl(u.href)).toBe(false);
+ }
+ for(const [k,v] of [['client_id','other'],['scope','admin'],['state','short'],['code_challenge_method','plain'],['extra','1']]){
   const u=new URL(synthetic);u.searchParams.set(k!,v!);expect(isCodexLoginUrl(u.href)).toBe(false);
  }
  for(const value of [synthetic.replace('auth.openai.com','auth.openai.com.evil.test'),synthetic+'&state='+ 's'.repeat(43),synthetic+'#secret',synthetic.replace('https:','http:')])expect(isCodexLoginUrl(value)).toBe(false);
@@ -32,7 +44,7 @@ test('cached or indeterminate account is preserved and cannot start a second log
 });
 test('readback is required, URL is ephemeral, reload never launches and cancellation rejects late success',async()=>{
  const f=fixture();try{
-  await f.act('review');await f.act('login');f.emit();
+  await f.act('review');await f.act('login');f.emit(literalCallback.href);
   expect(f.host.status().browserReady).toBe(true);
   expect(JSON.stringify(f.host.status())).not.toContain('https:');
   expect(JSON.stringify(f.store.receipt())).not.toContain('state=');
@@ -72,21 +84,63 @@ test('login endpoint is native-capability-only and never accepts a URL, install 
  expect((await handleGithubSetup(req({operation:'login',expectedRevision:'0'}),cap,host,'codex-login')).status).toBe(200);expect(calls).toBe(1);
 });
 function running(pid:number){const ps=Bun.spawnSync(['/bin/ps','-p',String(pid),'-o','stat=']);return ps.exitCode===0&&!ps.stdout.toString().trim().startsWith('Z');}
-for(const mode of ['parent-death','success','cancel-before-claim'])test.skipIf(process.platform!=='darwin')(`guard ${mode}: sanitizes output/env and reaps owned provider`,async()=>{
- const root=mkdtempSync(join(tmpdir(),'codex-auth-guard-')),exe=join(root,'codex');
- writeFileSync(exe,`#!/bin/sh\ncase "$*" in\n  --version) echo 'codex-cli 0.154.0'; exit 0;;\n  *'login status') echo 'Not logged in' >&2; exit 1;;\nesac\necho $$ > '${root}/provider.pid'\n[ -n "$OPENAI_API_KEY" ] && echo leaked > '${root}/leaked'\necho private-account-credential\nprintf '\\033[34m'; printf '%s' '${synthetic}'; /bin/sleep 0.05; printf '\\033[0m\\n'\n${mode==='success'?'/bin/sleep 30 &\necho $! > '+"'"+root+"/descendant.pid'\nexit 0":'while :; do /bin/sleep 1; done'}\n`,{mode:0o700});
- const parent=Bun.spawn([process.execPath,join(import.meta.dir,'fixtures/onboarding-codex-login/parent.ts'),exe,root,mode],{cwd:'/',stdin:'pipe',stdout:'pipe',stderr:'ignore'});
- let output='',guard=0;const pump=(async()=>{for await(const b of parent.stdout)output+=new TextDecoder().decode(b);})();
+async function prepareSyntheticExecutable(executable:string,root:string,deadline:number){
+ // New temporary scripts can await normal macOS execution assessment before dyld starts.
+ // This one setup-only version invocation is separate from the guard's unchanged 3s probes.
+ const canonical=realpathSync(executable);
+ expect(canonical).toBe(join(realpathSync(root),'codex'));
+ const digest=await codexLoginDigest(canonical);
+ const child=Bun.spawn([canonical,'--version'],{cwd:'/',env:codexLoginEnv(root),stdin:'ignore',stdout:'pipe',stderr:'pipe'});
+ let expired=false;
+ const timer=setTimeout(()=>{expired=true;child.kill('SIGKILL');},Math.max(1,deadline-performance.now()));
  try{
-  if(mode==='cancel-before-claim'){await parent.exited;expect(existsSync(join(root,'provider.pid'))).toBe(false);return;}
-  for(let i=0;i<300&&!output.includes('URL ');i++)await Bun.sleep(10);
+  const [code,out,err]=await Promise.all([child.exited,new Response(child.stdout).text(),new Response(child.stderr).text()]);
+  expect(expired).toBe(false);expect(code).toBe(0);
+  expect(out.trim()).toBe('codex-cli 0.154.0');expect(err).toBe('');
+  expect(realpathSync(executable)).toBe(canonical);expect(await codexLoginDigest(canonical)).toBe(digest);
+  expect(existsSync(join(root,'provider.pid'))).toBe(false);
+  expect(readFileSync(join(root,'version-calls'),'utf8').trim().split('\n')).toEqual(['version']);
+ }finally{clearTimeout(timer);if(child.exitCode===null)child.kill('SIGKILL');await child.exited;}
+}
+function isOwnedSyntheticGuard(pid:number,root:string){
+ if(!Number.isSafeInteger(pid)||pid<=1)return false;
+ const ps=Bun.spawnSync(['/bin/ps','-p',String(pid),'-o','pgid=,args=']);
+ const row=ps.stdout.toString().trim();
+ return ps.exitCode===0&&Number(row.split(/\s+/,1)[0])===pid&&row.includes('agentstoz-onboarding-codex-auth-v1')&&row.includes(root);
+}
+for(const mode of ['parent-death','success','cancel-before-claim','probe-timeout'])test.skipIf(process.platform!=='darwin')(`guard ${mode}: sanitizes output/env and reaps owned provider`,async()=>{
+ const deadline=performance.now()+15_000;
+ const root=mkdtempSync(join(tmpdir(),'codex-auth-guard-')),exe=join(root,'codex');
+ writeFileSync(exe,`#!/bin/sh\ncase "$*" in\n  --version) echo version >> '${root}/version-calls'; if [ -f '${root}/slow-probe' ]; then echo $$ > '${root}/probe.pid'; exec /bin/sleep 30; fi; echo 'codex-cli 0.154.0'; exit 0;;\n  *'login status') echo 'Not logged in' >&2; exit 1;;\nesac\necho $$ > '${root}/provider.pid'\n[ -n "$OPENAI_API_KEY" ] && echo leaked > '${root}/leaked'\necho private-account-credential\nprintf '\\033[34m'; printf '%s' '${synthetic}'; /bin/sleep 0.05; printf '\\033[0m\\n'\n${mode==='success'?'/bin/sleep 30 &\necho $! > '+"'"+root+"/descendant.pid'\nexit 0":'while :; do /bin/sleep 1; done'}\n`,{mode:0o700});
+ try{if(mode!=='cancel-before-claim')await prepareSyntheticExecutable(exe,root,deadline);}
+ catch(error){rmSync(root,{recursive:true,force:true});throw error;}
+ if(mode==='probe-timeout')writeFileSync(join(root,'slow-probe'),'');
+ const guardStarted=performance.now();
+ const parent=Bun.spawn([process.execPath,join(import.meta.dir,'fixtures/onboarding-codex-login/parent.ts'),exe,root,mode],{cwd:'/',stdin:'pipe',stdout:'pipe',stderr:'ignore'});
+ let output='',guard=0;const pump=(async()=>{for await(const b of parent.stdout){output+=new TextDecoder().decode(b);const match=output.match(/^GUARD (\d+)$/m);if(match)guard=Number(match[1]);}})();
+ try{
+  if(mode==='cancel-before-claim'){await parent.exited;expect(existsSync(join(root,'provider.pid'))).toBe(false);expect(existsSync(join(root,'version-calls'))).toBe(false);return;}
+  if(mode==='probe-timeout'){
+   await parent.exited;await pump;
+   expect(guard).toBeGreaterThan(1);expect(existsSync(join(root,'probe.pid'))).toBe(true);
+   expect(readFileSync(join(root,'version-calls'),'utf8').trim().split('\n')).toEqual(['version','version']);
+   expect(performance.now()-guardStarted).toBeGreaterThanOrEqual(3000);
+   expect(output).not.toContain('URL ');expect(output).not.toContain('RESULT OK');expect(output).not.toContain('private-account');
+   expect(existsSync(join(root,'provider.pid'))).toBe(false);expect(existsSync(join(root,'leaked'))).toBe(false);
+   const probe=Number(readFileSync(join(root,'probe.pid'),'utf8'));
+   for(let i=0;i<100&&running(probe);i++)await Bun.sleep(20);
+   expect(running(probe)).toBe(false);expect(running(guard)).toBe(false);return;
+  }
+  // Guard bootstrap and its two bounded probes precede the first sanitized URL.
+  while(performance.now()<deadline&&!output.includes('URL '))await Bun.sleep(10);
   expect(output).toContain('URL '+synthetic);expect(output).not.toContain('private-account');expect(existsSync(join(root,'leaked'))).toBe(false);
+  expect(readFileSync(join(root,'version-calls'),'utf8').trim().split('\n')).toEqual(['version','version']);
   guard=Number(output.match(/GUARD (\d+)/)?.[1]);const provider=Number(readFileSync(join(root,'provider.pid'),'utf8'));
   if(mode==='parent-death')parent.kill('SIGKILL');await parent.exited;
   for(let i=0;i<100&&running(provider);i++)await Bun.sleep(20);expect(running(provider)).toBe(false);
   if(mode==='success'){expect(output).toContain('RESULT OK');const descendant=Number(readFileSync(join(root,'descendant.pid'),'utf8'));expect(running(descendant)).toBe(false);}
   expect(readdirSync(join(root,'onboarding/codex-login-output'))).toEqual(['codex-login.log']);
- }finally{try{parent.kill('SIGKILL');}catch{}if(guard>1)try{process.kill(-guard,'SIGKILL');}catch{}await parent.exited;await pump;rmSync(root,{recursive:true,force:true});}
+ }finally{try{parent.kill('SIGKILL');}catch{}if(isOwnedSyntheticGuard(guard,root))try{process.kill(-guard,'SIGKILL');}catch{}await parent.exited;await pump;rmSync(root,{recursive:true,force:true});}
 },15000);
 
 test('successful provider completion becomes configured only after readback; second host cannot resume a live login',async()=>{

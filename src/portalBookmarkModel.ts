@@ -121,3 +121,27 @@ export function buildPortalCloudDeleteQueue({
     ? normalized
     : undefined;
 }
+
+/**
+ * 「북마크에 추가」 from the built-in browser writes `portal.json` while this page may hold an older copy
+ * (src-tauri/src/portal_bookmark.rs). Items in `from` whose ids this page has never seen are appended to `items`;
+ * an id it has seen and no longer holds was removed here on purpose and is not brought back. Returns `items` itself
+ * when nothing is new, so a caller can skip a render.
+ */
+export function appendUnseenPortalItems<T extends {id: string}>(
+  items: readonly T[],
+  from: readonly unknown[] | undefined,
+  known: ReadonlySet<string>,
+): readonly T[] {
+  if (!from?.length) return items;
+  const present = new Set(items.map(item => item.id));
+  const added: T[] = [];
+  for (const candidate of from) {
+    if (!candidate || typeof candidate !== 'object') continue;
+    const id = (candidate as {id?: unknown}).id;
+    if (typeof id !== 'string' || !id || known.has(id) || present.has(id)) continue;
+    present.add(id);
+    added.push(candidate as T);
+  }
+  return added.length ? [...items, ...added] : items;
+}

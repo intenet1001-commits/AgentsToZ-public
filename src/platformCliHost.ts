@@ -1,13 +1,17 @@
-import {PlatformCliError} from './platformCliProtocol';
+import {projectReadFailure,verifyGoogleWorkspaceService} from './googleWorkspaceProjectRead';
+import {isGoogleWorkspaceCheckService,type GoogleWorkspaceCheckService} from './googleWorkspaceSetupSteps';
+import {PlatformCliError,PlatformCliProjectFolderAccessError} from './platformCliProtocol';
 import {execFile,spawn} from 'node:child_process';
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,opendirSync,rmSync,writeFileSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {PlatformCliStore,platformCliHash} from './platformCliStore';
 import {readPrivateFileStrict} from './remoteControlHostVault';
 import {withOwnedPortalFileLock} from './portalFileLock';
 import {platformCliJson,type PlatformCliJson} from './platformCliIdentity';
-import {PLATFORM_CLI_DEFAULT_ACCOUNT,PLATFORM_CLI_PROVIDERS,PLATFORM_CLI_LABELS,platformCliBinding,platformCliManagedId,platformCliNativeGithubId,platformCliNativeGithubLogin,platformCliRequestId,platformCliProvider,type PlatformCliAccount,type PlatformCliProvider} from './platformCliProtocol';
+import {PLATFORM_CLI_DEFAULT_ACCOUNT,PLATFORM_CLI_PROVIDERS,PLATFORM_CLI_LABELS,platformCliBinding,platformCliEmail,platformCliManagedId,platformCliNativeGithubId,platformCliNativeGithubLogin,platformCliRequestId,platformCliProvider,type PlatformCliAccount,type PlatformCliProvider} from './platformCliProtocol';
+
+const GOOGLE_DRIVE_IDENTITY_ARGS = ['drive','about','get','--params','{"fields":"user(emailAddress)"}'];
 
 export interface PlatformCliProcess {code:number;stdout:string;stderr:string}
 /** `input` goes to stdin and is closed; it is how a credential reaches a CLI without argv. */
@@ -200,9 +204,9 @@ export class PlatformCliHost {
       }}finally{if(temporary)rmSync(temporary,{recursive:true,force:true});}
     }
   }
-  async check(accountId:string,requestId:string=randomUUID()) {
+  async check(accountId:string,requestId:string=randomUUID(),expectedGoogleEmail?:string) {
     const account=this.store.account(accountId),project={id:'account-check',cwd:this.store.root,label:'계정 확인'};
-    const args:Record<PlatformCliProvider,string[]>={github:['api','user'],vercel:['whoami'],supabase:['projects','list','--output','json'],'google-workspace':['drive','about','get','--params','{"fields":"user(emailAddress)"}']};
+    const args:Record<PlatformCliProvider,string[]>={github:['api','user'],vercel:['whoami'],supabase:['projects','list','--output','json'],'google-workspace':GOOGLE_DRIVE_IDENTITY_ARGS};
     const checked=await this.using(account,project,args[account.provider],async execution=>{
       execution.timeoutMs=15_000;
       const r=await(this.deps.run??runPlatformCliProcess)(execution);
@@ -214,18 +218,52 @@ export class PlatformCliHost {
         if(account.provider==='supabase'&&!Array.isArray(JSON.parse(r.stdout)))throw new PlatformCliError();
         if(account.provider==='google-workspace'){const v=JSON.parse(r.stdout);if(typeof v.user?.emailAddress!=='string'||v.user.emailAddress.length>120)throw new PlatformCliError();identity=v.user.emailAddress;}
       }catch{throw new PlatformCliError('CLI의 계정 확인 응답을 해석하지 못했습니다. 계정은 변경하지 않았습니다.');}
+      if(account.provider==='google-workspace'&&expectedGoogleEmail!==undefined&&platformCliEmail(identity)!==expectedGoogleEmail)
+        throw new PlatformCliError('저장된 인증의 Google 계정이 일치하지 않습니다.');
       return this.store.checked(account,identity,requestId);
     });
     return this.store.account(checked.id);
   }
+  /** Use the saved project binding and read the vault once for the whole check. */
+  async checkGoogleProject(targetId:string,accountId:string,service:GoogleWorkspaceCheckService='Drive'):Promise<void> {
+    if(!isGoogleWorkspaceCheckService(service))throw new PlatformCliError('확인할 Google 서비스를 선택하세요.');
+    const provider='google-workspace';
+    const binding=this.store.binding(targetId,provider);
+    if(!platformCliManagedId(accountId)||binding?.accountId!==accountId)
+      throw new PlatformCliError('먼저 이 프로젝트에 검사할 Google 계정을 연결하세요. / Connect the Google account to this project first.');
+    const account=await this.account(accountId,provider);
+    const expected=platformCliEmail(account.verifiedEmail??account.identity);
+    const project=await this.deps.resolveProject(targetId).catch(()=>{throw new PlatformCliProjectFolderAccessError();});
+    try { opendirSync(project.cwd).closeSync(); } catch { throw new PlatformCliProjectFolderAccessError(); }
+    const assertBinding=()=>{
+      if(JSON.stringify(this.store.binding(targetId,provider))!==JSON.stringify(binding)||this.store.account(accountId).revision!==account.revision)
+        throw new PlatformCliError('프로젝트의 계정 연결이 변경됐습니다. 다시 확인하세요. / The project connection changed. Check it again.');
+    };
+    assertBinding();
+    await this.using(account,project,[],async execution=>{
+      if(binding.resourceId)execution.env.GOOGLE_WORKSPACE_PROJECT_ID=binding.resourceId;
+      await verifyGoogleWorkspaceService(service,expected,async(method,params)=>{
+        assertBinding();
+        const result=await(this.deps.run??runPlatformCliProcess)({...execution,args:[...method,'--params',JSON.stringify(params)],timeoutMs:15_000});
+        assertBinding();
+        const api=method[0]==='drive'?'Drive':service;
+        if(result.code!==0)throw projectReadFailure(api,result.stdout.trim().startsWith('{')?result.stdout:result.stderr);
+        let value;
+        try { value=JSON.parse(result.stdout); } catch { throw projectReadFailure(api); }
+        if(!value||typeof value!=='object'||Array.isArray(value)||value.error)throw projectReadFailure(api,result.stdout);
+        return value;
+      });
+    });
+    assertBinding();
+  }
   /** For a connected local SDK/CLI host. Caller owns authorization for the supplied command. */
-  async run(targetId:string,provider:PlatformCliProvider,args:string[]):Promise<PlatformCliProcess> {
+  async run(targetId:string,provider:PlatformCliProvider,args:string[],profileAccountId?:string):Promise<PlatformCliProcess> {
     if(!platformCliProvider(provider)||!Array.isArray(args)||!args.length||args.length>128||args.some(a=>typeof a!=='string'||a.length>8192||/[\x00\r\n]/.test(a)))throw new PlatformCliError('CLI 명령 인수를 확인하세요.');
     // Per-command credentials or config overrides must not replace the selected account or target.
     const forbidden=/^(?:--(?:token|global-config|scope|team|profile|project|project-ref|repo|cwd|workdir|access-token|config-dir|account|impersonate|credentials)(?:=|$)|-[tQSTAR](?:$|.))/;
     if(args.some(a=>forbidden.test(a)||/^--(?:hostname|host|header)(?:=|$)/.test(a)||provider==='github'&&(/^-H/.test(a)||/^https?:\/\//.test(a)))||['auth','login','logout','config'].includes(args[0]!))throw new PlatformCliError('계정·대상 변경은 프로젝트의 CLI 연결 설정에서 실행하세요.');
     const project=await this.deps.resolveProject(targetId),binding=this.store.binding(targetId,provider);
-    const account=await this.account(binding?.accountId??PLATFORM_CLI_DEFAULT_ACCOUNT,provider);
+    const account=await this.account(profileAccountId??binding?.accountId??PLATFORM_CLI_DEFAULT_ACCOUNT,provider);
     const command=[...args];
     if(provider==='vercel'){
       if(binding?.scope)command.push('--scope',binding.scope);

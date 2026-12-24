@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "kind": "agentstoz-journey-competitors",
+  "baseline": "M2 BASELINE.md (2026-12-05, 소스·문서 기준, 실기 측정 아님). 실기 측정이 들어오면 confidence를 M으로, steps를 측정값으로, timeMs.max3를 3회 최대로 바꾼다.",
+  "products": {
+    "orca": "Orca 1.4.287 (v1.4.287 @ 2b532cbb7)",
+    "paseo": "Paseo 0.16.2 (v0.16.2 @ 2ee30f416)"
+  },
+  "variants": {
+    "①-cold": {
+      "orca": {"supported": true, "steps": {"min": 2, "max": 2}, "timeMs": {"max3": null}, "confidence": "S", "startState": "마지막 세션 D, A 작업 중", "source": "BASELINE ① — Feed 「Active」 행 → Chat UI 「Working for …」", "note": "Chat UI 기준(Q6). 터미널 보기면 경과 시간 대신 스크롤백"},
+      "paseo": {"supported": true, "steps": {"min": 3, "max": 4}, "timeMs": {"max3": null}, "confidence": "S", "startState": "마지막 세션 D, A 작업 중", "source": "BASELINE ① — 다른 세션: 사이드바 → 작업 공간 → 탭", "note": "A가 마지막 세션이면 1(Q2)"}
+    },
+    "①-warm": {
+      "orca": {"supported": true, "steps": {"min": 2, "max": 2}, "timeMs": {"max3": null}, "confidence": "S", "startState": "마지막 세션 D, A 작업 중", "source": "BASELINE ①"},
+      "paseo": {"supported": true, "steps": {"min": 3, "max": 4}, "timeMs": {"max3": null}, "confidence": "S", "startState": "마지막 세션 D, A 작업 중", "source": "BASELINE ①"}
+    },
+    "②-icon": {
+      "orca": {"supported": true, "steps": {"min": 3, "max": 3}, "timeMs": {"max3": null}, "confidence": "S", "startState": "B 번호 메뉴 질문, 냉시작", "source": "BASELINE ② — 아이콘 → Needs you 행 → 선택지"},
+      "paseo": {"supported": true, "steps": {"min": 3, "max": 5}, "timeMs": {"max3": null}, "confidence": "I", "startState": "B 번호 메뉴 질문, 냉시작", "source": "BASELINE ② · M6 §4.4 — 아이콘 → 사이드바 → Needs input 행 → 답(질문은 선택 → Submit)", "note": "범위가 시작 상태로 나뉘지 않아 아래쪽 끝"}
+    },
+    "②-notif": {
+      "orca": {"supported": true, "steps": {"min": 2, "max": 2}, "timeMs": {"max3": null}, "confidence": "S", "startState": "B 번호 메뉴 질문, 잠김, Mac 무조작 4분 이상", "source": "BASELINE ② — 알림 → 카드 선택지"},
+      "paseo": {"supported": true, "steps": {"min": 3, "max": 3}, "timeMs": {"max3": null}, "confidence": "S", "startState": "B 번호 메뉴 질문, 잠김, Mac 무조작 4분 이상", "source": "BASELINE ② — 질문: 알림 → 선택 → Submit", "note": "승인(Accept)이면 2지만 이 시작 상태는 질문이다"}
+    },
+    "③-follow": {
+      "orca": {"supported": true, "steps": {"min": 2, "max": 2}, "timeMs": {"max3": null}, "confidence": "S", "startState": "C 세션 화면, 턴 끝남", "source": "BASELINE ③"},
+      "paseo": {"supported": true, "steps": {"min": 2, "max": 2}, "timeMs": {"max3": null}, "confidence": "S", "startState": "C 세션 화면, 턴 끝남", "source": "BASELINE ③"}
+    },
+    "③-compact": {
+      "orca": {"supported": true, "steps": {"min": 2, "max": 3}, "timeMs": {"max3": null}, "confidence": "I", "startState": "C, 컨텍스트 76%", "source": "BASELINE ③ — 모델 알약 → Compact 또는 /compact → 보내기"},
+      "paseo": {"supported": true, "steps": {"min": 2, "max": 3}, "timeMs": {"max3": null}, "confidence": "S", "startState": "C, 컨텍스트 76%", "source": "BASELINE ③ — /compact → 보내기(자동완성 선택이 끼면 3, I)"}
+    },
+    "③-compact-low": {
+      "orca": {"supported": true, "steps": {"min": 2, "max": 3}, "timeMs": {"max3": null}, "confidence": "I", "startState": "C, 컨텍스트 40%", "source": "BASELINE ③"},
+      "paseo": {"supported": true, "steps": {"min": 2, "max": 3}, "timeMs": {"max3": null}, "confidence": "S", "startState": "C, 컨텍스트 40%", "source": "BASELINE ③"}
+    },
+    "④-cold": {
+      "orca": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "S", "startState": "앱 닫힘, 잠김, Mac 무조작 4분 이상", "source": "BASELINE ④ — 알림 탭(+암호 1은 passcode_steps로 따로)"},
+      "paseo": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "S", "startState": "앱 닫힘, 잠김, Mac 무조작 4분 이상", "source": "BASELINE ④"}
+    },
+    "④-warm": {
+      "orca": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "S", "startState": "D 화면 열림, 잠김", "source": "BASELINE ④"},
+      "paseo": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "S", "startState": "D 화면 열림, 잠김", "source": "BASELINE ④"}
+    },
+    "⑤a-1440": {
+      "orca": {"supported": true, "steps": {"min": 3, "max": 4}, "timeMs": {"max3": null}, "confidence": "I", "startState": "새 워크트리 + 기본이 아닌 AI(Codex)", "source": "BASELINE ⑤ — 기본 AI면 2, 다른 AI 3–4(D, 클릭 수 I)"},
+      "paseo": {"supported": true, "steps": {"min": 7, "max": 8}, "timeMs": {"max3": null}, "confidence": "I", "startState": "새 워크트리 + 기본이 아닌 AI(Codex)", "source": "BASELINE ⑤ — 워크트리·AI를 직접 고르면 7–8", "note": "기억된 기본값이 Codex면 3 — 실기 시작 상태를 맞출 것"}
+    },
+    "⑤a-1024": {
+      "orca": {"supported": true, "steps": {"min": 3, "max": 4}, "timeMs": {"max3": null}, "confidence": "I", "startState": "새 워크트리 + 기본이 아닌 AI(Codex)", "source": "BASELINE ⑤", "note": "실기는 1440만 잰다. 1024 폭은 AZ만(§4.4)"},
+      "paseo": {"supported": true, "steps": {"min": 7, "max": 8}, "timeMs": {"max3": null}, "confidence": "I", "startState": "새 워크트리 + 기본이 아닌 AI(Codex)", "source": "BASELINE ⑤", "note": "실기는 1440만 잰다"}
+    },
+    "⑤b-1440": {
+      "orca": {"supported": true, "steps": {"min": 3, "max": 3}, "timeMs": {"max3": null}, "confidence": "I", "startState": "기존 워크트리 + Claude", "source": "BASELINE ⑤ — 워크트리 → 새 탭 → 에이전트 콤보"},
+      "paseo": {"supported": true, "steps": {"min": 3, "max": 3}, "timeMs": {"max3": null}, "confidence": "I", "startState": "기존 워크트리 + Claude", "source": "BASELINE ⑤ — 기억된 기본값 3", "note": "BASELINE에 기존 작업 공간 → 새 에이전트 경로의 수가 따로 없다. 실기에서 잰다"}
+    },
+    "⑤b-1024": {
+      "orca": {"supported": true, "steps": {"min": 3, "max": 3}, "timeMs": {"max3": null}, "confidence": "I", "startState": "기존 워크트리 + Claude", "source": "BASELINE ⑤"},
+      "paseo": {"supported": true, "steps": {"min": 3, "max": 3}, "timeMs": {"max3": null}, "confidence": "I", "startState": "기존 워크트리 + Claude", "source": "BASELINE ⑤"}
+    },
+    "⑥a": {
+      "orca": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "S", "startState": "A 턴 막 끝남(파일 3개), Chat UI", "source": "BASELINE ⑥ — 「N changed files」 카드가 기본으로 보임 → 파일 펼치기 1", "note": "터미널 보기는 턴 단위 미지원(Q6)"},
+      "paseo": {"supported": true, "steps": {"min": 4, "max": 4}, "timeMs": {"max3": null}, "confidence": "I", "startState": "A 턴 막 끝남(파일 3개)", "source": "BASELINE ⑥ — 2 + (N−1), N=3"}
+    },
+    "⑥b": {
+      "orca": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "I", "startState": "⑥a 뒤 앱 재시작", "source": "BASELINE ⑥ — 대화 기록에서 다시 만들어져 재시작 뒤에도 남음(I)"},
+      "paseo": {"supported": true, "steps": {"min": 4, "max": 4}, "timeMs": {"max3": null}, "confidence": "I", "startState": "⑥a 뒤 앱 재시작", "source": "BASELINE ⑥"}
+    },
+    "⑦b-popout": {
+      "orca": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "D", "startState": "A–D, B 질문, 제품 창이 앞", "source": "BASELINE ⑦ — 사이드바 노란 「?」"},
+      "paseo": {"supported": true, "steps": {"min": 1, "max": 2}, "timeMs": {"max3": null}, "confidence": "S", "startState": "A–D, B 질문, 제품 창이 앞", "source": "BASELINE ⑦ — 「상태별 묶기」 Needs input 첫 행(탭이 다르면 +1)"}
+    },
+    "⑦b-main": {
+      "orca": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "D", "startState": "A–D, B 질문, 제품 창이 앞", "source": "BASELINE ⑦"},
+      "paseo": {"supported": true, "steps": {"min": 1, "max": 2}, "timeMs": {"max3": null}, "confidence": "S", "startState": "A–D, B 질문, 제품 창이 앞", "source": "BASELINE ⑦"}
+    },
+    "⑦a": {
+      "orca": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "D", "startState": "A–D, B 질문, 다른 앱이 앞", "source": "BASELINE ⑦ — 시스템 알림 클릭"},
+      "paseo": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "S", "startState": "A–D, B 질문, 다른 앱이 앞", "source": "BASELINE ⑦ — 알림 클릭"}
+    },
+    "⑧a": {
+      "orca": {"supported": true, "steps": {"min": 1, "max": 1}, "timeMs": {"max3": null}, "confidence": "D", "startState": "어제 끝낸 E, 앱 재시작", "source": "BASELINE ⑧ — 복원된 작업 공간 클릭(스크롤백)"},
+      "paseo": {"supported": true, "steps": {"min": 2, "max": 3}, "timeMs": {"max3": null}, "confidence": "S", "startState": "어제 끝낸 E, 앱 재시작", "source": "BASELINE ⑧ — History → [검색] → 행"},
+      "ownerQuestion": "M5 Q1 / M6 Q16 (데스크톱 ⑧ 채점 방식)"
+    },
+    "⑧b": {
+      "orca": {"supported": true, "steps": {"min": 2, "max": 2}, "timeMs": {"max3": null}, "confidence": "I", "startState": "어제 끝낸 E, Mac 재부팅 뒤 앱 실행", "source": "BASELINE ⑧ — 앱 실행 1 + 복원 클릭 1"},
+      "paseo": {"supported": true, "steps": {"min": 3, "max": 4}, "timeMs": {"max3": null}, "confidence": "I", "startState": "어제 끝낸 E, Mac 재부팅 뒤 앱 실행", "source": "BASELINE ⑧ — 앱을 열어야 데몬이 뜸 1 + History → [검색] → 행"},
+      "ownerQuestion": "M5 Q1 / M6 Q16 (데스크톱 ⑧ 채점 방식)"
+    },
+    "⑧c": {
+      "orca": {"supported": true, "steps": {"min": 3, "max": 4}, "timeMs": {"max3": null}, "confidence": "I", "startState": "Mac 재시작 뒤 휴대폰", "source": "BASELINE ⑧ — ⋯ → Agent history → 행"},
+      "paseo": {"supported": true, "steps": {"min": 3, "max": 4}, "timeMs": {"max3": null}, "confidence": "S", "startState": "Mac 재시작 뒤 휴대폰", "source": "BASELINE ⑧ — 사이드바 → History → [검색] → 행"}
+    }
+  }
+}

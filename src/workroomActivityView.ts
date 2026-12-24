@@ -5,7 +5,7 @@
  * and a running session whose state is unknown (another Mac, an older sidecar, before the first page) or still starting
  * sits under 「실행 중」 — never 「대기」.
  */
-import type {WorkroomActivityView} from './workroomActivityProtocol';
+import type {WorkroomActivityReasonView, WorkroomActivityView} from './workroomActivityProtocol';
 
 export type WorkroomActivityGroup = 'needs-answer' | 'working' | 'finished' | 'stopped' | 'waiting' | 'running' | 'ended';
 export const WORKROOM_ACTIVITY_GROUPS: readonly {id: WorkroomActivityGroup; title: string}[] = [
@@ -19,6 +19,30 @@ export const WORKROOM_ACTIVITY_GROUPS: readonly {id: WorkroomActivityGroup; titl
 ];
 export interface WorkroomActivityPresentation {group: WorkroomActivityGroup; label: string; tone: 'needs-answer' | 'working' | 'finished' | 'stopped' | 'waiting' | 'starting' | 'unknown' | 'ended'}
 
+const pad = (value: number) => String(value).padStart(2, '0');
+/**
+ * When a limit lifts, on this Mac's clock: 「HH:MM」 the same day as `now`, else 「M/D HH:MM」. The host's local time zone
+ * is the person's (the Mac they work on); a phone push carries only the kind, never this text.
+ */
+export function workroomResetClock(resetsAt: number, now: number): string {
+  const at = new Date(resetsAt), today = new Date(now);
+  const clock = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  const sameDay = at.getFullYear() === today.getFullYear() && at.getMonth() === today.getMonth() && at.getDate() === today.getDate();
+  return sameDay ? clock : `${at.getMonth() + 1}/${at.getDate()} ${clock}`;
+}
+/**
+ * A turn that ended on the CLI's error line (S06): a short label for the row, in the same words as the notification
+ * (src/workroomNotifyPolicy.ts `workroomReasonText`, kept browser-safe here). `now` decides whether the reset is today.
+ */
+export function workroomReasonLabel(reason: Pick<WorkroomActivityReasonView, 'kind' | 'resetsAt'>, now = Date.now()): string {
+  switch (reason.kind) {
+    case 'limit': return typeof reason.resetsAt === 'number' && reason.resetsAt > now ? `사용량 한도 · ${workroomResetClock(reason.resetsAt, now)} 재개` : '사용량 한도';
+    case 'auth': return '로그인 필요';
+    case 'transient': return '일시 오류';
+    default: return '오류로 멈춤';
+  }
+}
+
 /** `activity` is absent for another Mac's sessions and on an older sidecar: the state is then only running/ended. */
 export function workroomActivityPresentation(summaryState: 'running' | 'exited', activity?: WorkroomActivityView | null): WorkroomActivityPresentation {
   if (summaryState === 'exited' || activity?.state === 'exited') {
@@ -29,7 +53,10 @@ export function workroomActivityPresentation(summaryState: 'running' | 'exited',
     case 'needs-answer': return {group: 'needs-answer', label: '응답 필요', tone: 'needs-answer'};
     case 'working': return {group: 'working', label: '작업 중', tone: 'working'};
     case 'starting': return {group: 'running', label: '시작 중', tone: 'starting'};
-    case 'turn-finished': return activity.exact ? {group: 'finished', label: '완료', tone: 'finished'} : {group: 'stopped', label: '응답 멈춤', tone: 'stopped'};
+    case 'turn-finished':
+      // An error end stopped the work: it sits with the stopped sessions and says why (never 「완료」).
+      if (activity.reason) return {group: 'stopped', label: workroomReasonLabel(activity.reason), tone: 'stopped'};
+      return activity.exact ? {group: 'finished', label: '완료', tone: 'finished'} : {group: 'stopped', label: '응답 멈춤', tone: 'stopped'};
     case 'idle': return {group: 'waiting', label: '대기', tone: 'waiting'};
     default: return {group: 'running', label: '실행 중', tone: 'unknown'};
   }
@@ -39,7 +66,7 @@ export function workroomActivityPresentation(summaryState: 'running' | 'exited',
 export function workroomActivityTitlePrefix(activity?: WorkroomActivityView | null): string {
   switch (activity?.state) {
     case 'needs-answer': return '● 응답 필요 · ';
-    case 'turn-finished': return activity.exact ? '✓ 완료 · ' : '◦ 응답 멈춤 · ';
+    case 'turn-finished': return activity.reason ? `◦ ${workroomReasonLabel(activity.reason)} · ` : activity.exact ? '✓ 완료 · ' : '◦ 응답 멈춤 · ';
     case 'working': return '작업 중 · ';
     case 'exited': return '종료 · ';
     default: return '';

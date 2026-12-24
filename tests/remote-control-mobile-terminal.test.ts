@@ -515,7 +515,7 @@ test('LAN Workroom defaults bypass on and preserves an explicit off choice acros
   expect(f.requests('start')[0].bypassPermissions).toBe(true);
   f.node('terminal-bypass').checked=false;f.node('terminal-bypass').onchange();
   const next=fixture(['start'],{storage:f.storage});
-  expect(next.node('terminal-launch-summary').textContent).toContain('OFF');
+  expect(next.node('terminal-launch-summary').textContent).toContain('승인 없이 실행 꺼짐');
   void next.node('terminal-start').onclick();await next.settle();
   expect(next.requests('start')[0].bypassPermissions).toBe(false);
   expect(f.requests('start')[0].bypassPermissions).toBe(true);

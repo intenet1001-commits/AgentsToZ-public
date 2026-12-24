@@ -47,6 +47,8 @@ public struct ControllerSectionState: Equatable, Sendable {
     public var keepOn: KeepOnSetting?
     public var keepOnOffered: Bool
     public var keepOnNotice: String?
+    /// The person allowed trusted community receiving to stay on (Revision 5): 「켜 둔 채 끝내기」 is offered for it too.
+    public var keepsTrustedReceiving: Bool
     /// The network this Mac is on now, as last read (`ScreenService.presentNetwork`), to tell whether keeping on saved it
     /// already. Nil when it could not be told apart: that is never taken for a saved one.
     public var network: NetworkIdentity?
@@ -56,12 +58,13 @@ public struct ControllerSectionState: Equatable, Sendable {
                 phoneWatching: Bool = false, watching: Watching? = nil, history: [ControllerLogEntry] = [],
                 historyUnsaved: Bool = false, historyUnread: Bool = false, pushLive: Bool = false, controlOffered: Bool = false,
                 keepOn: KeepOnSetting? = nil, keepOnOffered: Bool = false, keepOnNotice: String? = nil,
-                network: NetworkIdentity? = nil, now: Date = Date()) {
+                network: NetworkIdentity? = nil, now: Date = Date(), keepsTrustedReceiving: Bool = false) {
         self.listening = listening; self.allowMacControllers = allowMacControllers; self.controllers = controllers
         self.phoneWatching = phoneWatching; self.watching = watching; self.history = history
         self.historyUnsaved = historyUnsaved; self.historyUnread = historyUnread; self.pushLive = pushLive
         self.controlOffered = controlOffered; self.keepOn = keepOn; self.keepOnOffered = keepOnOffered
         self.keepOnNotice = keepOnNotice; self.network = network; self.now = now
+        self.keepsTrustedReceiving = keepsTrustedReceiving
     }
 }
 
@@ -117,6 +120,8 @@ public struct ControllerSectionModel: Equatable, Sendable {
     static let inStatusWindow = "… (상태 창에서)"
     /// What 「켜 둔 채 끝내기」 adds: `ScreenService.keepOnQuitNotice`, which a check keeps equal (that one is main-actor bound).
     static let keepOnQuitNotice = "다음 로그인 때 이 네트워크에서 다시 켜집니다."
+    /// What 「켜 둔 채 끝내기」 adds while trusted community receiving is kept on (Revision 5).
+    public static let trustedReceiveQuitNotice = "다음 로그인 때 커뮤니티 원격 허용이 다시 켜집니다."
 
     /// One thing the person may press.
     public struct Choice: Equatable, Sendable {
@@ -161,10 +166,9 @@ public struct ControllerSectionModel: Equatable, Sendable {
         /// That it is the Mac watching, or why it cannot connect now; nil when nothing stands in the way.
         public let status: String?
         public let watching: Bool
-        public let expired: Bool
+        /// Kept until 「삭제」 (D11): a row has no expiry date to show.
         public let registeredAt: Date
         public let lastConnectedAt: Date?
-        public let expiresAt: Date
         /// Raise to control (only where this build offers it) or lower to view; nil when there is nothing to change.
         public let grantChoice: Choice?
         public let remove: Choice
@@ -238,9 +242,11 @@ public struct ControllerSectionModel: Equatable, Sendable {
             : Push(live: false, line: "알림·원격 차단: 확인 전",
                    detail: "폰에 알림과 원격 차단이 닿는 것을 확인하기 전에는 조작 권한, 켜 두기, 정품 확인이 안 된 Mac의 연결을 열지 않습니다.")
         keepOn = Self.keepOn(state)
-        quit = state.keepOn == nil
-            ? Quit(primaryTitle: "AgentsToZ Screen 종료", keepingOnTitle: nil)
-            : Quit(primaryTitle: "끄고 끝내기", keepingOnTitle: "켜 둔 채 끝내기 · \(Self.keepOnQuitNotice)")
+        quit = state.keepOn != nil
+            ? Quit(primaryTitle: "끄고 끝내기", keepingOnTitle: "켜 둔 채 끝내기 · \(Self.keepOnQuitNotice)")
+            : state.keepsTrustedReceiving
+            ? Quit(primaryTitle: "끄고 끝내기", keepingOnTitle: "켜 둔 채 끝내기 · \(Self.trustedReceiveQuitNotice)")
+            : Quit(primaryTitle: "AgentsToZ Screen 종료", keepingOnTitle: nil)
         history = Self.history(state)
     }
 
@@ -265,11 +271,8 @@ public struct ControllerSectionModel: Equatable, Sendable {
 
     private static func row(_ controller: RegisteredController, _ state: ControllerSectionState) -> Row {
         let watching = state.watching?.id == controller.id
-        let expired = controller.isExpired(at: state.now)
         let status: String? = if watching {
             "지금 보는 중"
-        } else if expired {
-            "90일 동안 쓰지 않아 만료되었습니다. 다시 추가하세요."
         } else if !state.allowMacControllers {
             "다른 Mac 연결 허용이 꺼져 있어 연결할 수 없습니다"
         } else if !ReleaseGate.admitsController(bindsGenuineViewer: controller.bindsGenuineViewer, pushLive: state.pushLive) {
@@ -301,8 +304,7 @@ public struct ControllerSectionModel: Equatable, Sendable {
         return Row(id: controller.id, name: controller.displayName, enrolledName: showsEnrolledName ? controller.name : nil,
                    model: controller.showableModel, fingerprint: "키 지문 \(controller.keyFingerprint)", genuine: genuine,
                    genuineConfirmed: controller.bindsGenuineViewer, grant: grant, status: status, watching: watching,
-                   expired: expired, registeredAt: controller.registeredAt, lastConnectedAt: controller.lastConnectedAt,
-                   expiresAt: controller.expiresAt, grantChoice: grantChoice,
+                   registeredAt: controller.registeredAt, lastConnectedAt: controller.lastConnectedAt, grantChoice: grantChoice,
                    remove: Choice(.remove(id: controller.id), watching ? "삭제하고 끊기" : "삭제"))
     }
 
@@ -429,7 +431,7 @@ extension ScreenService {
             phoneWatching: session?.peerClass == .phone, watching: watching, history: controllerHistory,
             historyUnsaved: controllerHistoryUnsaved, historyUnread: controllerHistoryUnread, pushLive: pushLive,
             controlOffered: controlChoiceOffered, keepOn: keepOn, keepOnOffered: keepOnOffered, keepOnNotice: keepOnNotice,
-            network: presentNetwork, now: now)
+            network: presentNetwork, now: now, keepsTrustedReceiving: keepsTrustedReceiving)
     }
 }
 #endif

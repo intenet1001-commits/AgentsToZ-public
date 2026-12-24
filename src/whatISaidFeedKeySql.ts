@@ -223,7 +223,7 @@ begin
   end if;
   if p_memory_ids is null or cardinality(p_memory_ids) < 1 or cardinality(p_memory_ids) > 2048
      or octet_length(v_query) > 1024
-     or (p_agent is not null and p_agent not in ('claude', 'codex'))
+     or (p_agent is not null and p_agent not in ('claude', 'codex', 'antigravity'))
      or (p_prompt_origin is not null and p_prompt_origin not in ('human', 'agentstoz', 'unknown'))
      or exists (
        select 1 from unnest(p_memory_ids) as value

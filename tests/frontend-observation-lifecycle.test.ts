@@ -1,19 +1,19 @@
 import {expect,test} from 'bun:test';
-import {startPortLogPolling,PORT_LOG_LINE_LIMIT,PORT_LOG_RETAINED_BYTES,type PortLogRead} from '../src/portLogPolling';
+import {startPortLogPolling,PORT_LOG_LINE_LIMIT,PORT_LOG_RETAINED_BYTES,type PortLogRead,type PortLogSnapshot} from '../src/portLogPolling';
 import {retainAgentRuntimeProjection,pruneAgentRuntimeProjections,AGENT_RUNTIME_PROJECTION_CACHE_LIMIT,AGENT_RUNTIME_PROJECTION_CACHE_BYTES,estimatedAgentRuntimeProjectionBytes} from '../src/agentRuntimeProjectionCache';
 import {emptyAgentTaskProjection,type AgentTaskProjection} from '../src/agentRuntimeState';
 
 const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
 function logs(){
-  const reads:{id:string;offset:number;signal:AbortSignal;resolve:(data:PortLogRead)=>void}[]=[];
-  const timers=new Set<()=>void>();const frames:string[][]=[];
+  const reads:{id:string;offset:number;signal:AbortSignal;resolve:(data:PortLogRead)=>void;reject:(reason:Error)=>void}[]=[];
+  const timers=new Set<()=>void>();const frames:string[][]=[];const snapshots:PortLogSnapshot[]=[];
   const start=(id:string)=>startPortLogPolling({portId:id,
-    read:(id,offset,signal)=>new Promise(resolve=>reads.push({id,offset,signal,resolve})),
-    onLines:lines=>frames.push(lines),onLoading:()=>{},
+    read:(id,offset,signal)=>new Promise((resolve,reject)=>reads.push({id,offset,signal,resolve,reject})),
+    onSnapshot:snapshot=>{snapshots.push(snapshot);frames.push(snapshot.lines);},onLoading:()=>{},
     schedule:callback=>{timers.add(callback);return()=>{timers.delete(callback);};},
   });
   const tick=()=>{const callback=timers.values().next().value;if(callback){timers.delete(callback);callback();}};
-  return {reads,timers,frames,start,tick};
+  return {reads,timers,frames,snapshots,start,tick};
 }
 const data=(content:string,size=content.length):PortLogRead=>({exists:true,content,size});
 
@@ -48,6 +48,31 @@ test('log rotation and newline-only deltas advance isolated cursors and retain a
   fixture.reads[2]!.resolve(data('rotated',7));await flush();expect(fixture.reads[3]!.offset).toBe(0);
   fixture.reads[3]!.resolve(data('fresh',5));await flush();expect(fixture.frames.at(-1)).toEqual(['fresh']);stop();
 });
+test('missing and empty logs contain zero records and first output replaces the notice',async()=>{
+  const fixture=logs();const stop=fixture.start('A');
+  fixture.reads[0]!.resolve({exists:false,content:'',size:0});await flush();
+  expect(fixture.snapshots.at(-1)).toEqual({lines:[],state:'missing'});
+  fixture.tick();fixture.reads[1]!.resolve(data(''));await flush();
+  expect(fixture.snapshots.at(-1)).toEqual({lines:[],state:'empty'});
+  fixture.tick();fixture.reads[2]!.resolve(data('server ready'));await flush();
+  expect(fixture.snapshots.at(-1)).toEqual({lines:['server ready'],state:'ready'});
+  fixture.tick();fixture.reads[3]!.resolve({exists:false,content:'',size:0});await flush();
+  expect(fixture.snapshots.at(-1)).toEqual({lines:[],state:'missing'});
+  fixture.tick();expect(fixture.reads[4]!.offset).toBe(0);
+  fixture.reads[4]!.resolve(data('new file'));await flush();
+  expect(fixture.snapshots.at(-1)).toEqual({lines:['new file'],state:'ready'});
+  stop();
+});
+
+test('an initial read failure retries automatically without counting the error as server output',async()=>{
+  const fixture=logs();const stop=fixture.start('A');
+  fixture.reads[0]!.reject(Error('fixture unavailable'));await flush();
+  expect(fixture.snapshots.at(-1)).toEqual({lines:[],state:'unavailable'});
+  fixture.tick();fixture.reads[1]!.resolve(data('recovered'));await flush();
+  expect(fixture.snapshots.at(-1)).toEqual({lines:['recovered'],state:'ready'});
+  stop();
+});
+
 test('projection retention stays bounded, protects the active task, and treats revisits as recent',()=>{
   let cache:ReadonlyMap<string,AgentTaskProjection>=new Map();
   for(let i=0;i<30;i++)cache=retainAgentRuntimeProjection(cache,String(i),{...emptyAgentTaskProjection(),taskId:String(i),lastSeq:i},'0');

@@ -2,7 +2,7 @@
  * (C) 1호 → 2호/3호 원격 명령 왕복 — 커뮤니티 제어 우편함(control-send/inbox/respond/result).
  *
  * 실제 `AgentDialogueHost` 두 개를 PGlite 한 DB에 붙인다(tests/agent-dialogue-host.test.ts와 같은 구성).
- * 받는 쪽은 api-server의 `scheduleCommunityControlPoll`과 **같은 규칙**(communityControlPollDelay:
+ * 받는 쪽은 api-server의 `communityControlLoop`(도착이 없을 때의 주기)과 **같은 규칙**(communityControlPollDelay:
  * 최근 90초 안에 처리했으면 0.6초, 아니면 3초)으로 우편함을 읽는다. 요청을 보내는 순간이 받는 쪽 폴의
  * 어디에 떨어지느냐가 지연을 정하므로, 그 위상을 주기 안에서 **고르게(결정적으로)** 나눠 표본을 만든다 —
  * 무작위 위상이면 표본 5개의 중앙값이 실행마다 크게 흔들린다.

@@ -100,3 +100,31 @@ test('starting the API opens no outcome store; it is created only when the pipel
  if(CORRECTION_OUTCOME_PIPELINE_ENABLED)expect(quality.body.correctionOutcomes).toMatchObject({exposuresObserved:0,efficacyVerified:false});
  else expect(quality.body.correctionOutcomes).toBeNull();
 },30_000);
+
+test('delivered-memory attestation rides the same gate, opens nothing at startup and agent positive feedback stays refused',async()=>{
+ const f=await servedFixture(),path='/api/agent-runtime/correction-outcomes',storeDir=join(f.appData,'task-memory-outcomes-v1');
+ const list={operation:'memory-list',folderPath:f.project,requestId:crypto.randomUUID()};
+ expect((await f.request('/api/project-memory/quality',{folderPath:f.project})).status).toBe(200);
+ expect(existsSync(storeDir)).toBe(false);
+ for(const headers of [{},{Origin:TAURI_ORIGIN},{Origin:'https://example.invalid','X-AgentsToZ-Agent-Runtime-Capability':CAPABILITY}] as Record<string,string>[]){
+  expect((await f.request(path,list,headers)).status).toBe(403);
+ }
+ expect(existsSync(storeDir)).toBe(false);
+ expect((await f.request(path,{...list,extra:true})).body.code).toBe('TASK_MEMORY_OUTCOME_REQUEST_INVALID');
+ const listed=await f.request(path,list);
+ expect(listed.status).toBe(200);expect(listed.body).toMatchObject({ok:true,operation:'memory-list',units:[],truncated:false});
+ const unknown=await f.request(path,{operation:'memory-attest',unitId:'a'.repeat(64),verdict:'helped',requestId:crypto.randomUUID()});
+ expect(unknown.status).toBe(404);expect(unknown.body.code).toBe('TASK_MEMORY_OUTCOME_UNIT_NOT_FOUND');
+ const entryKey='e'.repeat(24),contentVersionHash='a'.repeat(64);
+ for(const kind of ['applied','confirmed']){
+  const refused=await f.request('/api/project-memory/feedback',{folderPath:f.project,entryKey,contentVersionHash,kind},{Origin:TAURI_ORIGIN});
+  expect(refused.status).toBe(503);expect(refused.body.code).toBe('PROJECT_MEMORY_FEEDBACK_DISABLED');
+ }
+},30_000);
+
+test('switched off, delivered-memory attestation answers disabled and never creates its store',async()=>{
+ const f=await servedFixture({AGENTSTOZ_TASK_MEMORY:'off'});
+ const off=await f.request('/api/agent-runtime/correction-outcomes',{operation:'memory-list',folderPath:f.project,requestId:crypto.randomUUID()});
+ expect(off.status).toBe(409);expect(off.body.code).toBe('TASK_MEMORY_OUTCOMES_DISABLED');
+ expect(existsSync(join(f.appData,'task-memory-outcomes-v1'))).toBe(false);
+},30_000);

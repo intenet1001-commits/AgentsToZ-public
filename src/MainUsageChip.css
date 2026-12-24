@@ -1,0 +1,40 @@
+/* The main window's weekly usage chip (src/MainUsageChip.tsx), at the right end of the top bar beside 자주 쓰는 프롬프트.
+   Tokens only (src/appearanceTokens.css); the levels are the Workroom footer's weekly chip levels (data-level ok/warn/danger). */
+.main-top-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.main-top-bar__guide { flex: 1 1 auto; min-width: 0; }
+.main-usage-chip {
+  display: inline-flex; flex: 0 1 auto; align-items: center; gap: 7px; min-width: 0; max-width: 60%; min-height: 28px; padding: 3px 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-2);
+  font: inherit; font-size: 11.5px; font-weight: 600; line-height: 1.3; text-align: left; cursor: pointer;
+}
+.main-usage-chip:hover { border-color: var(--line-2); color: var(--ink); }
+.main-usage-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.main-usage-chip__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.main-usage-chip__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
+.main-usage-chip[data-level="ok"] .main-usage-chip__dot { background: var(--ok); }
+.main-usage-chip[data-level="warn"] .main-usage-chip__dot { background: var(--warn); }
+.main-usage-chip[data-level="warn"] { color: var(--warn); }
+.main-usage-chip[data-level="danger"] .main-usage-chip__dot { background: var(--danger); }
+.main-usage-chip[data-level="danger"] { color: var(--danger); border-color: rgb(var(--danger-rgb) / .35); }
+.main-usage-chip:is([data-state="loading"], [data-state="error"]) { color: var(--ink-3); font-weight: 500; }
+@media (max-width: 640px), (pointer: coarse) {
+  .main-usage-chip { min-height: 44px; }
+}
+
+/* Sidebar actions need styles before the lazily loaded palette is opened. */
+.workspace-navigation-actions { display: grid; gap: 6px; margin-top: 6px; }
+.workspace-chat-shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+:is(.workspace-palette-open, .workspace-chat-open) {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 31px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink-2);
+  font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left;
+}
+:is(.workspace-palette-open, .workspace-chat-open) svg { width: 15px; height: 15px; flex: none; color: var(--ink-3); }
+.workspace-palette-open > kbd { margin-left: auto; color: var(--ink-3); font: 500 10.5px var(--font-mono); }
+:is(.workspace-palette-open, .workspace-chat-open):hover { border-color: var(--line-2); color: var(--ink); }
+:is(.workspace-palette-open, .workspace-chat-open):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.workspace-chat-open { min-width: 0; line-height: 1.2; padding: 4px 8px; }
+.workspace-chat-open > span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px), (pointer: coarse) {
+  :is(.workspace-palette-open, .workspace-chat-open) { min-height: 44px; }
+}

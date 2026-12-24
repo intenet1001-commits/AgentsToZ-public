@@ -1,6 +1,7 @@
-.tester-sets{margin-top:12px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-size:12px;color:var(--ink);overflow-wrap:anywhere}
-.tester-sets-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.tester-sets button,.tester-sets summary{cursor:pointer;min-height:36px;color:var(--ink);font:inherit}
+/* The detail view's sets are a folded row (src/DetailFold.tsx); the row draws the card and the summary line. */
+.tester-sets{margin-top:12px;font-size:12px;color:var(--ink);overflow-wrap:anywhere}
+.tester-sets-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.tester-sets button,.tester-sets details>summary{cursor:pointer;min-height:36px;color:var(--ink);font:inherit}
 .tester-sets button{border:1px solid var(--line);border-radius:7px;background:var(--surface);padding:6px 10px}
 .tester-sets button:disabled{opacity:.5;cursor:default}
 .tester-sets-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0}
@@ -15,9 +16,52 @@
 .tester-set-composition ol{padding-left:20px}
 .tester-set-scopes{display:flex;gap:10px;flex-wrap:wrap}
 .tester-sets-compact{font-size:10px;color:var(--ink-2);min-width:0}
+.tester-sets-compact:empty{display:none}
 .tester-sets-compact button{font:inherit;color:inherit;background:transparent;border:none;padding:3px 0;cursor:pointer;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(max-width:600px){.tester-sets-grid{grid-template-columns:1fr}.tester-sets button,.tester-sets summary{min-height:44px}.tester-sets-heading{align-items:flex-start}.tester-sets-compact button{min-height:44px}.tester-set-composition{max-height:460px}}
+@media(max-width:600px){.tester-sets-grid{grid-template-columns:1fr}.tester-sets button,.tester-sets details>summary{min-height:44px}.tester-sets-compact button{min-height:44px}.tester-set-composition{max-height:460px}}
 
 .tester-sweep-surfaces{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .tester-sweep-surfaces li{display:grid;gap:4px;border-top:1px solid var(--line);padding-top:8px;overflow-wrap:anywhere}
 .tester-sweep-surfaces span{display:block}
+
+.tester-fresh-set {
+  display: grid;
+  gap: 10px;
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.tester-fresh-set header, .tester-fresh-set-progress > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.tester-fresh-set header > strong { font-size: var(--fs-body); }
+.tester-fresh-set p, .tester-fresh-set ol { margin: 0; color: var(--ink-2); }
+.tester-fresh-set ol { padding-inline-start: 20px; list-style: decimal; }
+.tester-fresh-set ol li + li { margin-top: 4px; }
+.tester-fresh-set-state { color: var(--ink-3); font-weight: 650; }
+.tester-fresh-set-state:is([data-state="running"], [data-state="canceling"]) { color: var(--accent); }
+.tester-fresh-set-state[data-state="passed"] { color: var(--ok); }
+.tester-fresh-set-state[data-state="failed"] { color: var(--danger); }
+.tester-fresh-set-state:is([data-state="invalid"], [data-state="blocked"], [data-state="interrupted"], [data-state="recovery-required"], [data-state="unavailable"]),
+.tester-fresh-set p.tester-fresh-set-status { color: var(--warn); }
+.tester-fresh-set-progress {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--sunken);
+}
+.tester-fresh-set-progress span { color: var(--ink-2); }
+.tester-fresh-set progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 99px; overflow: hidden; background: var(--line-2); color: var(--accent); }
+.tester-fresh-set progress[data-passed="true"] { color: var(--ok); }
+.tester-fresh-set progress::-webkit-progress-bar { background: var(--line-2); }
+.tester-fresh-set progress::-webkit-progress-value { background: currentColor; }
+.tester-fresh-set progress::-moz-progress-bar { background: currentColor; }
+.tester-fresh-set-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.tester-fresh-set .tester-fresh-set-start { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 650; }
+.tester-fresh-set :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -64,7 +64,31 @@ public struct ScreenCapsLockPress: Sendable {
 }
 
 /// Route choice happens before native authentication. A failed authentication never falls back to another route.
-public enum ScreenConnectionRoute: String, Sendable, CaseIterable { case automatic, nearby, internet, privateNetwork }
+public enum ScreenConnectionRoute: String, Codable, Sendable, CaseIterable {
+    case automatic, nearby, internet, privateNetwork
+
+    public func isAvailable(hasRelay: Bool, hasPrivateNetwork: Bool) -> Bool {
+        switch self {
+        case .automatic, .nearby: return true
+        case .internet: return hasRelay
+        case .privateNetwork: return hasPrivateNetwork
+        }
+    }
+}
+
+extension ScreenConnectionRoute {
+    /// The route actually tried for one Mac. The phone keeps one choice for every Mac, but a private-network or self-hosted
+    /// relay path is saved per Mac: a Mac without the chosen path connects automatically instead of being refused before
+    /// anything was tried (2026-11-07, 1호's iPad: «사설망 · Cloudflare» stayed selected and a Mac on the same Wi‑Fi never
+    /// connected until the person found the picker). A path the Mac does have is still used exactly as chosen, and
+    /// automatic never reaches the private network.
+    public func resolved(hasPrivateNetwork: Bool, hasRelay: Bool) -> ScreenConnectionRoute {
+        switch self {
+        case .privateNetwork where !hasPrivateNetwork, .internet where !hasRelay: return .automatic
+        default: return self
+        }
+    }
+}
 
 public struct ScreenRelayRetry: Sendable {
     private var failures = 0

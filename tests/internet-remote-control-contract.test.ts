@@ -71,6 +71,7 @@ describe('external internet QR management contract', () => {
       '/api/remote-control/internet/sessions/approve',
       '/api/remote-control/internet/sessions/scopes',
       '/api/remote-control/internet/sessions/revoke',
+      '/api/remote-control/internet/workroom-peer-approval',
       '/api/remote-control/internet/disable',
     ]);
     expect(Object.values(INTERNET_REMOTE_CONTROL_PATHS).every(path => path.startsWith('/api/remote-control/internet/'))).toBe(true);

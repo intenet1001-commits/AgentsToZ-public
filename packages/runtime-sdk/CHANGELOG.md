@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 — 2026-11-19
+
+- Added an optional mobile Viewer lookup for a recent successful external-session focus. The host and device still verify their existing remote and Screen permissions.
+- Older hosts and unrecognized Screen registrations continue through the Mac picker.
+
+## 0.5.0 — 2026-11-19
+
+- Add public entry points for Control management, Workroom Browser, the mobile relay controller, native Screen/Viewer, and Work Mode.
+- Reuse the installed host’s approval and identity checks, and retain the existing runtime and UI entry points.
+- Build each public entry and record its source in the export manifest.
+
 ## 0.4.0 — 2026-10-18
 
 - Share project-bound platform CLI accounts across connected agents and local SDK/CLI hosts.

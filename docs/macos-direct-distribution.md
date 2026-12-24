@@ -103,6 +103,14 @@ bun run build:macos-direct-distribution --profile YOUR_PROFILE
 bun run build:macos-direct-distribution --profile YOUR_PROFILE --keychain /absolute/path/release.keychain-db
 ```
 
+모바일 알림과 외부 Screen 연결이 들어가는 배포본을 만들 때는 배포 담당자가 운영용 중계의 공개 HTTPS 주소를 지정합니다.
+
+```bash
+bun run build:macos-direct-distribution --profile YOUR_PROFILE --screen-push-url https://relay.example/functions/v1/screen-push
+```
+
+이 주소는 DMG에 동봉한 Screen에 설정됩니다. iPhone 배포본도 같은 중계와 APNs 권한을 사용하도록 빌드합니다. 설치 사용자는 중계 주소나 APNs 키를 입력할 필요가 없습니다. 배포 영수증의 `screenPushConfigured: true`로 동봉 여부를 확인하고, 새 Mac과 iPhone에서 기기 등록, 셀룰러 연결, 실제 푸시와 워크룸 열기를 확인하세요. 옵션을 생략하면 중계 없는 빌드를 만들고 영수증에 `screenPushConfigured: false`를 기록합니다.
+
 이 명령은 다음 순서만 수행한다.
 
 1. `developer-id-base`의 공개 소스·Developer ID canary·inside-out 앱 서명 검증
@@ -137,6 +145,8 @@ python3 scripts/verify-mac-fresh-profile.py \
 두 번째 검사는 선택한 앱의 실제 컴파일된 사이드카를 빈 임시 HOME·앱 데이터와
 임시 loopback 포트로 실행한다. 외부 네트워크를 차단한 상태에서 최초 진단, 관리 권한,
 기존 계정 미승계, 첫 프로젝트 저장, 실제 명령 실행·중지, 재기동 후 보존을 확인한다.
+오프라인 Claude 대역으로 명시적 동의 전 상태, 선택한 AI의 스킬과 로컬 MCP 설정 저장,
+동봉 MCP 실행 파일을 통한 격리된 운영 프로필 조회, 재시작 후 설치 상태도 확인한다.
 실제 서명본·DMG 내부 앱에도 같은 검사를 실행한다. OS 계정·개발자 도구·전역 앱은
 그대로이므로 **새 macOS 사용자나 별도 Mac에서의 GUI 첫 설치 결과가 아니다**.
 계정 인증·음성·원격 연결·업데이트는 설치본에서 별도로 검증한다.

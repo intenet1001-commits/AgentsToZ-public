@@ -1,4 +1,4 @@
-import {AI_TERMINAL_AGENTS,type AiTerminalAgent} from './aiTerminalProtocol';
+import {AI_TERMINAL_AGENTS,aiTerminalCoreAgent,type AiTerminalAgent} from './aiTerminalProtocol';
 
 /**
  * The AI the OPS workroom opens with when nothing is running there.
@@ -15,5 +15,5 @@ import {AI_TERMINAL_AGENTS,type AiTerminalAgent} from './aiTerminalProtocol';
  */
 export function opsWorkroomAgentFrom(preference:{agent?:unknown}|null|undefined):AiTerminalAgent{
   const agent=preference?.agent;
-  return AI_TERMINAL_AGENTS.includes(agent as AiTerminalAgent)?agent as AiTerminalAgent:'codex';
+  return aiTerminalCoreAgent(agent)?agent:'codex';
 }

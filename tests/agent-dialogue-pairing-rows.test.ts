@@ -45,3 +45,12 @@ test('the MCP list says waiting-me when only the peer accepted, and leaves every
   expect(rows[0]!.state).toBe('waiting-peer');
   expect(withAgentDialoguePairingStates(null)).toBeNull();
 });
+
+test('this Mac’s own targets are never a 상대 waiting to accept (2026-11-28)',()=>{
+  const self='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
+  const rows=agentDialoguePairingRows({selfDeviceId:self,
+    peers:[{endpointId:'a',displayName:'아젠투지 1호 / Agentsforequity',kind:'project',deviceId:self},{endpointId:'b',displayName:'아젠투지3호-회사 / OPS',kind:'ops',deviceId:other}],
+    pairings:[{peerEndpointId:'a',state:'pending'} as any]});
+  expect(rows.map(row=>row.displayName)).toEqual(['아젠투지3호-회사 / OPS']);
+  expect(agentDialoguePairingRows({peers:[{endpointId:'a',displayName:'x',kind:'project',deviceId:self}],pairings:[]})).toHaveLength(1);
+});

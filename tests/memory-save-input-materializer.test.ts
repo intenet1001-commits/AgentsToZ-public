@@ -35,7 +35,9 @@ function fixture(agent:'codex'|'claude'='codex',text='전체 한글 대화 🙂'
 }
 function request(sources:MemoryInputSource[]){const sorted=[...sources].sort((a,b)=>memorySaveSourceKey(a.source).localeCompare(memorySaveSourceKey(b.source)));return {sources,expectedCoverageDigest:saveDigest(sorted.map(i=>[memorySaveSourceKey(i.source),i.source.sourceDigest])),validateRegistrationAndLease:async()=>true};}
 function refreshObservation(f:ReturnType<typeof fixture>){
- const reader=new CompletedMemoryTurnReader({...f.item.binding,agent:f.item.binding.agent==='voice'?(()=>{throw Error('CLI fixture expected');})():f.item.binding.agent});let offset=0;
+ const {agent}=f.item.binding;
+ if(agent!=='codex'&&agent!=='claude')throw Error('CLI fixture expected');
+ const reader=new CompletedMemoryTurnReader({...f.item.binding,agent});let offset=0;
  for(const row of f.rows){const bytes=line(row);reader.record(bytes,offset);offset+=bytes.length;}
  expect(reader.invalid).toBe(false);expect(reader.sources).toHaveLength(1);f.item.source=reader.sources[0]!;f.write();
 }
@@ -51,15 +53,40 @@ test('conversation projection keeps exact Claude text while verified CLI listing
  expect(result.bytesRead).toBeGreaterThan(100_000);expect(result.plaintext.length).toBeLessThan(20000);
  expect(result.plaintext.toString()).not.toContain('HOST_SKILL_CONTEXT');result.plaintext.fill(0);
 });
+
+test('Claude records the final text after a thinking block carrying the same end_turn',async()=>{
+ const f=fixture('claude');
+ const final=f.rows[2];
+ f.rows[1].attachment={type:'credential_org',content:'PRIVATE_ORG_METADATA'};
+ f.rows.splice(2,0,
+  {type:'api-request-blob',sessionId:f.item.binding.sessionId,message:{role:'user',content:'PRIVATE_WIRE_COPY'}},
+  {...final,uuid:'thinking',apiBlockIndex:0,message:{...final.message,id:'message-1',content:[{type:'thinking',thinking:'PRIVATE_THINKING'}]}});
+ final.parentUuid='thinking';
+ final.apiBlockIndex=1;
+ Object.assign(final.message,{id:'message-1',input_transformations:null});
+ refreshObservation(f);
+ expect(f.item.source.endByte).toBe(readFileSync(f.path).length);
+ const result=await materializeMemorySaveInput({...request([f.item]),projection:'conversation-v1'});
+ const projected=JSON.parse(result.plaintext.toString());
+ expect(projected.turns[0].messages).toEqual([{role:'user',content:['전체 한글 대화 🙂']},{role:'assistant',content:['Verified answer']}]);
+ expect(result.plaintext.toString()).not.toContain('PRIVATE_');
+ result.plaintext.fill(0);
+});
 test('Codex projection uses completed conversation events and documents excluded context copies',async()=>{
  const f=fixture('codex','<command-name>ordinary human text is retained</command-name>');
  Object.assign(f.rows[3].payload,{thread_id:f.item.source.sessionId,turn_id:'turn-codex',started_at_ms:1,completed_at_ms:2});
+ f.rows[3].payload.item.client_id='native-user-input';
  f.rows[3].payload.item.content[0].text_elements=[];
+ f.rows.at(-1).payload.root_turn_id='turn-codex';
  f.rows.splice(3,0,{type:'response_item',payload:{type:'message',role:'developer',content:[{type:'input_text',text:'PLUGIN_CONTEXT'.repeat(6000)}]}},
-  {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'CONTEXT_COPY'}]}});refreshObservation(f);
+  {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'CONTEXT_COPY'}]}},
+  {type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:'RESPONSE_COPY',annotations:[]}]}},
+  {type:'event_msg',payload:{type:'thread_settings_applied',thread_id:f.item.source.sessionId,thread_settings:{model:'fixture-model',cwd:f.cwd}}});refreshObservation(f);
  const result=await materializeMemorySaveInput({...request([f.item]),projection:'conversation-v1'});const body=JSON.parse(result.plaintext.toString());
  expect(body.turns[0].messages.map((m:any)=>m.content.join(''))).toEqual(['<command-name>ordinary human text is retained</command-name>','Verified answer']);
  expect(body.turns[0].omitted['codex.response.message.developer']).toBe(1);expect(body.turns[0].omitted['codex.response.message.user']).toBe(1);
+ expect(body.turns[0].omitted['codex.response.message.assistant']).toBe(1);
+ expect(body.turns[0].omitted['codex.event.thread_settings_applied']).toBe(1);
  expect(result.plaintext.toString()).not.toContain('PLUGIN_CONTEXT');expect(result.plaintext.toString()).not.toContain('CONTEXT_COPY');result.plaintext.fill(0);
 });
 test('projection cannot reuse coverage when only omitted raw metadata changed',async()=>{

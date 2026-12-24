@@ -4,18 +4,21 @@ import ScreenControlCore
 
 /// Pure native storage lifecycle. A failed/uncertain write retains the original candidate in RAM;
 /// the next attempt can only adopt the matching stored bytes or persist the same candidate.
-/// No network request, signature, LA context, replacement of an existing key or grant is performed here.
+/// The injected creation step may ask the OS to prepare a new key. It never signs, grants or replaces one.
 @MainActor
 final class ViewerCommunityBiometricPreparation {
     typealias Account = ViewerCommunityAccount.Account
     private struct Pending { let account: Account; let original: Data?; let encoded: Data }
     private var pending: Pending?
-    private let make: () throws -> CommunityBiometricKeyCandidate.Material
+    private let make: @MainActor () async throws -> CommunityBiometricKeyCandidate.Material
     private let reopen: (Data) throws -> Data
+    private let makeOwner: @MainActor () async throws -> CommunityBiometricKeyCandidate.Material
+    private var preparing = false
     var hasPendingCandidate: Bool { pending != nil }
-    init(make: @escaping () throws -> CommunityBiometricKeyCandidate.Material = { try CommunityBiometricKeyCandidate.make() },
-         reopen: @escaping (Data) throws -> Data = { try CommunityBiometricKeyCandidate.publicKey(ofStoredBlob: $0) }) {
-        self.make = make; self.reopen = reopen
+    init(make: @escaping @MainActor () async throws -> CommunityBiometricKeyCandidate.Material = { try await CommunityBiometricKeyCandidate.make() },
+         reopen: @escaping (Data) throws -> Data = { try CommunityBiometricKeyCandidate.publicKey(ofStoredBlob: $0) },
+         makeOwner: @escaping @MainActor () async throws -> CommunityBiometricKeyCandidate.Material = { try await CommunityBiometricKeyCandidate.make(policy: .macOSOwnerPresence) }) {
+        self.make = make; self.reopen = reopen; self.makeOwner = makeOwner
     }
     private func read(_ backend: any ViewerTargetsBackend) throws -> Data? {
         do { return try backend.read() }
@@ -23,6 +26,7 @@ final class ViewerCommunityBiometricPreparation {
     }
     private func check(_ account: Account, context: CommunityBiometricKeyCandidate.Context, boundViewerKey: Data?) throws -> Account {
         guard let binding = account.biometricCandidate else { throw CommunityBiometricPreparationError.invalid(.publicBindingValidate) }
+        guard account.authenticationPolicy == binding.authenticationPolicy else { throw CommunityBiometricPreparationError.invalid(.publicBindingValidate) }
         _ = try binding.checkedPublicKey(blob: account.keyBlob, context: context, boundViewerKey: boundViewerKey)
         return account
     }
@@ -40,13 +44,25 @@ final class ViewerCommunityBiometricPreparation {
         return value.account
     }
     func prepare(backend: any ViewerTargetsBackend, context: CommunityBiometricKeyCandidate.Context,
-                 boundViewerKey: Data?, name: String, create: Bool) throws -> Account? {
-        if let pending { return try commit(pending, backend: backend, context: context, boundViewerKey: boundViewerKey) }
+                 boundViewerKey: Data?, name: String, create: Bool, policy: CommunityOwnerVerificationPolicy? = nil,
+                 makeFreshBiometric: (@MainActor (CommunityBiometricKeyCandidate.Context) async throws -> CommunityBiometricKeyCandidate.Material)? = nil) async throws -> Account? {
+        try Task.checkCancellation()
+        guard !preparing else { throw ScreenCommunityError.service("BUSY") }
+        preparing = true
+        defer { preparing = false }
+        if let pending {
+            guard policy == nil || pending.account.biometricCandidate?.ownerVerificationPolicy == policy else { throw ScreenCommunityError.service("EXISTING_KEY_POLICY_PRESERVED") }
+            return try commit(pending, backend: backend, context: context, boundViewerKey: boundViewerKey)
+        }
         let original = try read(backend)
         var account: Account
         if let original {
             account = try JSONDecoder().decode(Account.self, from: original)
-            if account.biometricCandidate != nil { return try check(account, context: context, boundViewerKey: boundViewerKey) }
+            if let binding = account.biometricCandidate {
+                guard policy == nil || binding.ownerVerificationPolicy == policy else { throw ScreenCommunityError.service("EXISTING_KEY_POLICY_PRESERVED") }
+                return try check(account, context: context, boundViewerKey: boundViewerKey)
+            }
+            guard account.authenticationPolicy == nil, policy == nil || policy == .biometric else { throw ScreenCommunityError.service("EXISTING_KEY_POLICY_PRESERVED") }
             // One legacy reopen for a public cache backfill, never a new key or a BIO signature.
             let material = try CommunityBiometricKeyCandidate.Material(wrappedBlob: account.keyBlob, publicKey: reopen(account.keyBlob))
             account.biometricCandidate = try material.binding(to: context)
@@ -54,13 +70,19 @@ final class ViewerCommunityBiometricPreparation {
             guard create else { return nil }
             // A ready Screen binding with no Viewer account is key loss, not a fresh installation.
             guard boundViewerKey == nil else { throw CommunityBiometricPreparationError.invalid(.publicBindingValidate) }
-            let material = try make()
+            let chosen = policy ?? .biometric
+            let material: CommunityBiometricKeyCandidate.Material
+            if chosen == .macOSOwnerPresence { material = try await makeOwner() }
+            else if let makeFreshBiometric { material = try await makeFreshBiometric(context) }
+            else { material = try await make() }
+            guard material.policy == chosen else { throw CommunityBiometricPreparationError.invalid(.publicBindingValidate) }
             account = Account(keyBlob: material.wrappedBlob, displayName: name, enrollment: nil,
-                              biometricCandidate: try material.binding(to: context))
+                              biometricCandidate: try material.binding(to: context), authenticationPolicy: material.policy == .biometric ? nil : material.policy.rawValue)
         }
         _ = try check(account, context: context, boundViewerKey: boundViewerKey)
         let value = Pending(account: account, original: original, encoded: try JSONEncoder().encode(account))
         pending = value // Before attempting any storage write; unknown writes never generate another candidate.
+        try Task.checkCancellation() // Keep complete material in RAM if cancellation raced key creation.
         return try commit(value, backend: backend, context: context, boundViewerKey: boundViewerKey)
     }
 }

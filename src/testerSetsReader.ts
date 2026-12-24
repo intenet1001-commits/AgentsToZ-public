@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import type {TesterClickSweepSet,TesterSets} from './testerAgentContract';
 import {desktopSweepCompletionIsConsistent} from './testerClickSweepScope';
+import {readFreshSetValidation} from './testerFreshSet';
 
 const name=/^[a-z0-9][a-z0-9-]{0,63}$/;
 const commonScenarios=['conflict-markers','json-valid','python-syntax'];
@@ -21,7 +22,7 @@ export async function readProjectTesterSets(root:string,clean:(value:unknown,lim
       try{if((await lstat(path)).isSymbolicLink())throw Error('설정 경로의 심볼릭 링크를 확인하세요.');}
       catch(e:any){if(e.code==='ENOENT'){fingerprints.push(relative+':absent');return null;}throw e;}
     }
-    const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+    const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
     try{
       const st=await file.stat();
       if(!st.isFile()||st.size>max||st.size>budget)throw Error('설정 파일 크기 또는 형식을 확인하세요.');
@@ -152,6 +153,11 @@ export async function readProjectTesterSets(root:string,clean:(value:unknown,lim
   }
   result.agents=[{id:'codex',label:'Codex',instructionsProvided:!!provided['AGENTS.md']},{id:'claude',label:'Claude',instructionsProvided:!!provided['CLAUDE.md']},{id:'hermes',label:'Hermes',instructionsProvided:!!provided['AGENTS.md']},{id:'agy',label:'Antigravity',instructionsProvided:!!provided['GEMINI.md']}];
   if(metaProblem){result.general.state=result.personas.state='invalid';result.general.problem=result.personas.problem=metaProblem;}
+  result.freshSetValidation=await readFreshSetValidation(read,id=>{
+    const profile=result.general.profiles.find(profile=>profile.id===id);
+    return result.general.state==='configured'&&!!profile
+      &&profile.checks.every(checkId=>result.general.checks.some(check=>check.id===checkId&&check.configured));
+  });
   result.revision=sha(fingerprints.join('\n'));
   return result;
 }

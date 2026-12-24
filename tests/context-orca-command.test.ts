@@ -1,9 +1,10 @@
 import {afterEach,expect,test} from 'bun:test';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {appendFileSync,mkdtempSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {WorkroomConversationJournal} from '../src/workroomConversationJournal';
-import {claudeOrcaComposerEmpty,performContextOrcaCommand,type ContextOrcaHost} from '../src/contextOrcaCommand';
+import {OrcaSavedCompactions,answerContextOrcaQuestion,claudeOrcaComposerEmpty,observeContextOrcaQuestion,performContextOrcaCommand,performContextOrcaFollowup,readContextOrcaQuestion,type ContextOrcaHost} from '../src/contextOrcaCommand';
+import {orcaSavedCompactionBindings,prepareSavedCompaction} from '../src/automaticSavedCompaction';
 import {normalizeContextCommandRequest} from '../src/contextSessionCommand';
 import {acknowledgeContextCommand,checkContextCommand,contextCommandAttempts,syncAndRunOrcaContextCommand} from '../src/contextSessionCommandClient';
 
@@ -21,6 +22,7 @@ function fixture(){
   const f={
     runtime:'rt-1',incarnation:'inc-1',screen:IDLE as string[],draft:undefined as string|undefined,idle:true,memory:[] as boolean[],
     showRuntime:undefined as string|undefined,showHandle:undefined as string|undefined,reshow:{incarnation:undefined as string|undefined},
+    detachedIncarnation:undefined as string|undefined,
     send:'accepted' as 'accepted'|'not-accepted'|'throw'|'other-runtime'|'other-incarnation',
     calls,sends,journal,
   };
@@ -30,15 +32,22 @@ function fixture(){
     snapshot:id=>[S1,S2].includes(id)?{sessionId:id,cwd:'/Users/fixture/project',launchContext:{orcaPaneKey:`${tab(id)}:${leaf(id)}`,orcaWorktreeId:worktreeId,termProgram:'Orca'}}:null,
     sessionState:()=>({kind:'ok',state:{workspaceSession:{sleepingAgentSessionsByPaneKey:Object.fromEntries([S1,S2].map(id=>[`${tab(id)}:${leaf(id)}`,
       {paneKey:`${tab(id)}:${leaf(id)}`,tabId:tab(id),worktreeId,agent:'claude',providerSession:{id}}]))}}}),
+    currentClaudeSession:binding=>{
+      const sessionId=[S1,S2].find(id=>binding.paneKey===`${tab(id)}:${leaf(id)}`);
+      return sessionId?{sessionId,pid:23,processStart:'start',idle:f.idle}:null;
+    },
     cli:()=>'/fake/orca',
     run:async(_cli,args)=>{
       calls.push(args);
       const handle=args[args.indexOf('--terminal')+1]!;
       if(args[0]==='status')return env({app:{running:true},runtime:{reachable:true,runtimeId:f.runtime,capabilities:['terminal.prompt-delivery.v1']}});
-      if(args[1]==='list')return env({terminals:[S1,S2].map(id=>({handle:handleOf(id),tabId:tab(id),leafId:leaf(id),worktreeId,connected:true,orphaned:false,agentIdentity:'claude'}))});
+      if(args[1]==='list')return env({terminals:[S1,S2].map(id=>({handle:handleOf(id),tabId:f.detachedIncarnation?'headless':tab(id),
+        leafId:f.detachedIncarnation?'headless':leaf(id),recordedPaneKey:`${tab(id)}:${leaf(id)}`,incarnationId:f.detachedIncarnation,
+        worktreeId,connected:true,orphaned:!!f.detachedIncarnation,agentIdentity:'claude'}))});
       if(args[1]==='show'){
         const s=[S1,S2].find(id=>handleOf(id)===handle)!,again=shows++>0;
         return env({terminal:{handle:f.showHandle??handle,tabId:tab(s),leafId:leaf(s),worktreeId,incarnationId:again?f.reshow.incarnation??f.incarnation:f.incarnation,
+          recordedPaneKey:`${tab(s)}:${leaf(s)}`,orphaned:!!f.detachedIncarnation,
           agentIdentity:'claude',connected:true,writable:true,executionHostId:'local'}},f.showRuntime??f.runtime);
       }
       if(args[1]==='wait')return f.idle?env({wait:{handle,condition:'tui-idle',satisfied:true,status:'running'}}):{ok:false,error:{code:'timeout',message:'timeout'},_meta:{runtimeId:f.runtime}};
@@ -80,6 +89,151 @@ function dockClient(host:ContextOrcaHost){
   return net;
 }
 const synced=async()=>({ok:true});
+
+test('a saved Orca Claude turn uses its original pane and native completion once',async()=>{
+  const {f,host}=fixture();
+  const cwd=realpathSync(mkdtempSync(join(tmpdir(),'context-orca-saved-')));
+  cleanup.push(()=>rmSync(cwd,{recursive:true,force:true}));
+  const path=join(cwd,S1+'.jsonl');
+  const owner={sessionId:S1,cwd,isSidechain:false};
+  const line=(row:object)=>JSON.stringify(row)+'\n';
+  const initial=line({...owner,type:'assistant',uuid:'final-answer',message:{stop_reason:'end_turn'}});
+  const hook={...owner,session_id:S2,type:'attachment',parentUuid:'final-answer',uuid:'stop-hook',attachment:{type:'hook_success',hookEvent:'Stop'}};
+  const idleTail=line(hook)+line({type:'last-prompt',sessionId:S1,leafUuid:'stop-hook'});
+  writeFileSync(path,initial+idleTail);
+  const now=Date.now();
+  const original=host.snapshot;
+  const reading={cwd,capturedAt:new Date(now).toISOString(),contextWindow:{used_percentage:79},
+    launchContext:{orcaPaneKey:`${tab(S1)}:${leaf(S1)}`,orcaWorktreeId:worktreeId}};
+  host.snapshot=id=>id===S1?reading:original(id);
+  const binding={agent:'claude' as const,instanceId:'fixture',sessionId:S1,cwd,memoryId:'memory-orca',policyEpoch:1};
+  const sources=[{binding,path,transcriptRoot:cwd,source:{...binding,turnId:'final-turn',startByte:0,
+    endByte:Buffer.byteLength(initial),sourceDigest:'f'.repeat(64),completedAt:now,coverageKind:'complete-turn' as const}}];
+  const readSnapshot=(id:string)=>host.snapshot(id);
+  const bindings=orcaSavedCompactionBindings(sources,'target',cwd,readSnapshot);
+  const prepare=()=>prepareSavedCompaction({sources,bindings,targetId:'target',cwd,enabled:()=>true,snapshot:readSnapshot,now:()=>now});
+  expect(bindings).toHaveLength(1);
+  expect(prepare()).toBeNull();
+  reading.contextWindow.used_percentage=80;
+  for(const extra of [
+    line({...hook,sessionId:S2}),
+    line({...hook,attachment:{type:'hook_success',hookEvent:'UserPromptSubmit'}}),
+    line({...owner,type:'user',uuid:'next-user',parentUuid:'stop-hook'}),
+    line({type:'last-prompt',sessionId:S1,leafUuid:'unseen-prompt'}),
+    '{"incomplete":',
+  ]){
+    writeFileSync(path,initial+idleTail+extra);
+    expect(prepare()).toBeNull();
+  }
+  writeFileSync(path,initial+idleTail);
+  const proof=prepare()!;
+  const automatic=new OrcaSavedCompactions(host,()=>now);
+  const pane=reading.launchContext.orcaPaneKey;
+  reading.launchContext.orcaPaneKey='changed-pane';
+  expect(await automatic.compact(proof)).toBe('rejected');
+  reading.launchContext.orcaPaneKey=pane;
+  expect(await automatic.compact(proof)).toBe('written');
+  expect(await automatic.compact(proof)).toBe('written');
+  expect(f.sends).toHaveLength(1);
+  expect(f.sends[0]?.slice(0,7)).toEqual(['terminal','send','--terminal',handleOf(S1),'--text','/compact','--enter']);
+  expect(f.calls).not.toContainEqual(['verifyMemory']);
+  expect(automatic.outcome(S1)?.state).toBe('waiting');
+  const end=(sessionId:string)=>JSON.stringify({type:'system',subtype:'compact_boundary',sessionId,timestamp:new Date(now).toISOString(),compactMetadata:{trigger:'manual'}});
+  appendFileSync(path,end(S2)+'\n'+end(S1));
+  expect(automatic.outcome(S1)?.state).toBe('waiting');
+  appendFileSync(path,'\n');
+  expect(automatic.outcome(S1)?.state).toBe('completed');
+  expect(automatic.outcome(S2)).toBeUndefined();
+});
+
+test('an ordinary Orca follow-up uses the exact live composer and retains one receipt',async()=>{
+  const {f,host}=fixture(),request={providerSessionId:S2,requestId:'voice_session_send_51004dc725acb11126ea'};
+  const send=(text:string,allowed=()=>true)=>performContextOrcaFollowup(host,request,text,allowed);
+  expect(await send('/clear')).toMatchObject({state:'rejected'});
+  expect(await send('테스트 이어줘',()=>false)).toMatchObject({state:'rejected'});
+  expect(await send('테스트 이어줘')).toEqual({state:'written'});
+  expect(await send('테스트 이어줘')).toEqual({state:'written'});
+  expect(await send('변경한 지시')).toMatchObject({state:'rejected'});
+  expect(f.sends).toHaveLength(1);
+  expect(f.sends[0]?.slice(0,-1)).toEqual(['terminal','send','--terminal',handleOf(S2),'--text','테스트 이어줘','--enter','--wait-submit','2','--retry-request']);
+  expect(f.sends[0]?.at(-1)).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  expect(f.calls).not.toContainEqual(['verifyMemory']);
+});
+
+test('Orca accepts a proven live Claude session with no parked metadata and refuses a clear during delivery',async()=>{
+  const {f,host}=fixture(),current=host.currentClaudeSession;
+  host.sessionState=()=>({kind:'unavailable'});
+  const request={providerSessionId:S1,requestId:'voice_live_proof_send_first'};
+  expect(await performContextOrcaFollowup(host,request,'first message',()=>true)).toEqual({state:'written'});
+  let proofs=0;
+  host.currentClaudeSession=(binding,cwd)=>{
+    const proof=current(binding,cwd)!;
+    return ++proofs===1?proof:{...proof,sessionId:S2};
+  };
+  expect(await performContextOrcaFollowup(host,{...request,requestId:'voice_live_proof_send_second'},'stale message',()=>true))
+    .toMatchObject({state:'rejected'});
+  expect(f.sends).toHaveLength(1);
+});
+
+test('Orca records a changed readback source before dispatch as a definite refusal',async()=>{
+  const {f,host}=fixture(),request={providerSessionId:S1,requestId:'voice_live_changed_readback'};
+  const first=await performContextOrcaFollowup(host,request,'첫 요청',()=>true,()=>{
+    throw Error('대화 기록이 변경되었습니다.');
+  });
+  expect(first).toEqual({state:'rejected',error:'대화 기록이 변경되었습니다.'});
+  expect(await performContextOrcaFollowup(host,request,'첫 요청',()=>true)).toMatchObject({state:'rejected'});
+  expect(f.sends).toHaveLength(0);
+});
+
+test('an unattached Orca terminal requires matching recorded pane and process incarnation',async()=>{
+  const {f,host}=fixture(),request={providerSessionId:S1,requestId:'voice_detached_orca_mismatch'};
+  f.detachedIncarnation='old-incarnation';
+  expect(await performContextOrcaFollowup(host,request,'wrong process',()=>true)).toMatchObject({state:'rejected'});
+  expect(f.sends).toHaveLength(0);
+  f.detachedIncarnation=f.incarnation;
+  expect(await performContextOrcaFollowup(host,{...request,requestId:'voice_detached_orca_matches'},'right process',()=>true))
+    .toEqual({state:'written'});
+  expect(f.sends).toHaveLength(1);
+});
+
+test('Orca sends one key for the exact Claude tool question and verifies the typed answer',async()=>{
+  const {f,host}=fixture(),root=realpathSync(mkdtempSync(join(tmpdir(),'orca-claude-question-')));
+  cleanup.push(()=>rmSync(root,{recursive:true,force:true}));
+  const path=join(root,'transcript.jsonl'),cwd='/Users/fixture/project',toolId='toolu_sample',question='Which layout?';
+  const tool={type:'tool_use',id:toolId,name:'AskUserQuestion',input:{questions:[{question,multiSelect:false,options:[{label:'List'},{label:'Table'}]}]}};
+  const assistant={sessionId:S1,cwd,type:'assistant',message:{role:'assistant',content:[tool]}};
+  const line=(value:object)=>JSON.stringify(value)+'\n';
+  host.questionTranscript=()=>path;
+  f.screen=[question,'❯ 1. List','  2. Table','  3. Type something.','─────','  4. Chat about this','Enter to select · ↑/↓ to navigate · Esc to cancel'];
+  writeFileSync(path,line({...assistant,sessionId:S2}));
+  expect(readContextOrcaQuestion(host,S1,f.screen)).toBeNull();
+  writeFileSync(path,line(assistant));
+  const run=host.run;
+  host.run=async(...args)=>{
+    const result=await run(...args);
+    if(args[1][1]==='read')writeFileSync(path,line({...assistant,message:{role:'assistant',content:[{...tool,id:'replacement'}]}}));
+    return result;
+  };
+  expect(await observeContextOrcaQuestion(host,S1,()=>true)).toBeNull();
+  host.run=run;
+  writeFileSync(path,line(assistant));
+  const shown=readContextOrcaQuestion(host,S1,f.screen)!;
+  expect(shown.options).toEqual(['List','Table']);
+  f.screen[2]='  2. Chart';
+  expect(await answerContextOrcaQuestion(host,S1,shown,2,()=>true)).toMatchObject({state:'rejected'});
+  expect(f.sends).toHaveLength(0);
+  f.screen[2]='  2. Table';
+  host.run=async(...args)=>{
+    const result=await run(...args);
+    if(args[1][1]==='send')appendFileSync(path,line({sessionId:S1,cwd,type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:toolId}]},
+      toolUseResult:{answers:{[question]:'Table'}}}));
+    return result;
+  };
+  expect(await answerContextOrcaQuestion(host,S1,shown,2,()=>true)).toEqual({state:'written'});
+  expect(await answerContextOrcaQuestion(host,S1,shown,2,()=>true)).toEqual({state:'written'});
+  expect(await answerContextOrcaQuestion(host,S1,shown,1,()=>true)).toMatchObject({state:'rejected'});
+  expect(f.sends).toEqual([['terminal','send','--terminal',handleOf(S1),'--text','2']]);
+});
 
 test('a saved, synced, idle Orca Claude receives the fixed command once, bound to its runtime, handle and incarnation',async()=>{
   const {f,call}=fixture(),id=crypto.randomUUID();

@@ -7,10 +7,11 @@
  * reusing each engine's last connected page. Normal profile counts stay fixed.
  */
 import assert from 'node:assert/strict';
+import {realpathSync} from 'node:fs';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';
 import {createServer as createHttpServer} from 'node:http';
 import {tmpdir} from 'node:os';
-import {join,resolve,sep} from 'node:path';
+import {dirname,join,resolve,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 import {chromium,webkit} from 'playwright';
@@ -20,8 +21,12 @@ const owners=['human','observing','agent','taking','disconnected'];
 const themes=['dark','gray'];
 
 export async function runBrowserCraftScreens(){
- const root=fileURLToPath(new URL('..',import.meta.url));
+ const root=realpathSync(fileURLToPath(new URL('..',import.meta.url)));
  const scratch=await mkdtemp(join(tmpdir(),'atz-browser-craft-'));
+ // A linked worktree may resolve these fonts to the primary checkout. Limit
+ // asset reads to the packages that supply the production fonts.
+ const fontRoots=['@fontsource-variable/manrope','@fontsource-variable/jetbrains-mono']
+  .map(name=>realpathSync(dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`)))));
  const shots=process.env.CRAFT_SHOTS?resolve(process.env.CRAFT_SHOTS):null;
  const extendedLanguage=process.env.CRAFT_EXTENDED_LANG==='1';
  if(shots){assert(shots!==root&&!shots.startsWith(root+sep),'CRAFT_SHOTS must be outside the repository');await mkdir(shots,{recursive:true});}
@@ -30,7 +35,7 @@ export async function runBrowserCraftScreens(){
  const capture=async(page,name)=>{if(shots){await page.screenshot({path:join(shots,name),animations:'disabled'});screenshotsWritten++;}};
  try{
   vite=await createServer({root,envDir:scratch,mode:'maintainer-test',cacheDir:join(scratch,'node_modules/.vite'),
-   server:{middlewareMode:true,hmr:{server:http}},configFile:join(root,'vite.config.ts'),logLevel:'warn',
+   server:{middlewareMode:true,hmr:{server:http},fs:{strict:true,allow:[root,realpathSync(scratch),...fontRoots]}},configFile:join(root,'vite.config.ts'),logLevel:'warn',
    plugins:[{name:'craft-deny-live-api',configureServer(server){server.middlewares.use((req,res,next)=>{
     if(!req.url?.startsWith('/api/'))return next();res.statusCode=503;res.end('Unmocked fixture API rejected');
    });}}]});
@@ -64,7 +69,7 @@ const f=window.craft={workspace:null,requests:[],nativeOps:[],handoffs:[],drafts
 const indexOfTab=tab=>tab==='main'?0:Number(tab.slice(1));
 const tabPages=()=>pages.map((page,i)=>({tab:i?'t'+i:'main',targetId:page.id,title:page.title,url:page.url,loading:f.native.loading,closed:false,closing:false,profileKey:sessionId,popupCount:i?0:f.native.popupCount}));
 const status=tab=>{const page=pages[indexOfTab(tab)];return {available:true,sessionId,closed:!f.opened,preparing:false,tab,tabs:f.opened?tabPages():[],profileKey:sessionId,
- url:page.url,title:page.title,targetId:page.id,port:9333,canGoBack:true,canGoForward:true,consoleErrors:0,...f.native,
+ url:page.url,title:page.title,targetId:page.id,canGoBack:true,canGoForward:true,consoleErrors:0,...f.native,
  popupCount:tab==='main'?f.native.popupCount:0,
  readiness:{targetProbes:1,targetResults:1,navigations:1}};};
 window.isTauri=true;window.__TAURI_INTERNALS__={transformCallback:()=>0,invoke:async(command,args)=>{
@@ -75,7 +80,7 @@ window.isTauri=true;window.__TAURI_INTERNALS__={transformCallback:()=>0,invoke:a
  if(!['availability','tabs','open','navigate','status','retarget','frame','hide','lock','unlock','close-popups','close','back','forward','reload','stop'].includes(op))throw Error('Unknown native browser operation');
  if(op==='availability')return {available:f.available};
  if(!f.available)throw Error('This app was built without embedded Chromium.');
- if(op==='tabs')return {available:true,sessionId,port:9333,tabs:f.opened?tabPages():[]};
+ if(op==='tabs')return {available:true,sessionId,tabs:f.opened?tabPages():[]};
  if(op==='open')f.opened=true;
  if(!f.opened)throw Error('Open the embedded browser first');
  if(op==='lock'){if(f.native.popupCount)throw Error('Close the login popup before handing control to AI.');f.native.human=false;}
@@ -94,7 +99,7 @@ const broker=async request=>{
  if(request.operation==='recoveries'){if(request.sessionId!==sessionId||request.targetId!==targetId)throw Error('Foreign recovery binding');return {success:true,recoveries:[]};}
  if(request.operation==='connect-owned'){
   const page=pages.find(page=>page.id===request.pageId);
-  if(request.sessionId!==sessionId||request.targetId!==targetId||request.port!==9333||request.profileKey!==sessionId||!page)throw Error('Foreign owned browser target binding');
+  if(request.sessionId!==sessionId||request.targetId!==targetId||'port' in request||request.profileKey!==sessionId||!page)throw Error('Foreign owned browser target binding');
   f.workspace={id:'craft_workspace',sessionId,targetId,profileId:'owned:'+sessionId,profileName:'이 작업용 브라우저',source:'owned',page:copy(page),tabs:copy(pages),owner:'human',epoch:(f.workspace?.epoch??0)+1,observation:null,connection:'connected',profileVerification:'user-confirmed'};
  }else if(!f.workspace||request.workspaceId!==f.workspace.id)throw Error('Foreign broker workspace binding');
  else if(request.operation==='take'){
@@ -139,12 +144,12 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
    const selected=[...document.querySelectorAll('.workroom-browser-tabs button')].find(e=>e.getAttribute('aria-pressed')==='true'),other=[...document.querySelectorAll('.workroom-browser-tabs button')].find(e=>e.getAttribute('aria-pressed')==='false');
    const paint=e=>{const s=getComputedStyle(e);return [s.backgroundColor,s.borderTopColor,s.color].join('|');};
    const probe=document.createElement('span');probe.style.color='var(--violet)';document.body.append(probe);const violet=getComputedStyle(probe).color;probe.remove();
-   const bar=get('workroom-browser-bar'),toolbarParts=['.wb-nav','[data-testid=workroom-browser-omnibox]','[data-testid=workroom-browser-owner-pill]','[data-testid=workroom-browser-menu]']
+   const bar=get('workroom-browser-bar'),toolbarParts=['.wb-nav','[data-testid=workroom-browser-omnibox]','[data-testid=workroom-browser-menu]']
     .map(selector=>({selector,element:bar.querySelector(selector)})).filter(item=>visible(item.element)).map(item=>({selector:item.selector,...box(item.element)}));
    return {slot:box(slot),panel:box(panel),stage:box(stage),viewport:[innerWidth,innerHeight],wide:document.documentElement.scrollWidth-innerWidth,
     panelScroll:panel.scrollHeight-panel.clientHeight,primary:primary.map(e=>({id:e.dataset.testid,hit:hit(e),disabled:e.disabled})),
     selectedPaint:paint(selected),otherPaint:paint(other),outline:getComputedStyle(stage).outlineColor,violet,
-    tabs:panel.querySelectorAll('[data-testid=owned-browser-tab]').length,text:panel.innerText,shown:visible(panel),bar:box(bar),toolbarParts,last:window.craft.lastView()};
+    tabs:panel.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(panel.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0),text:panel.innerText,shown:visible(panel),bar:box(bar),toolbarParts,last:window.craft.lastView()};
   });
   const settled=async page=>{await page.waitForFunction(()=>{
    const r=document.querySelector('[data-testid=owned-browser-slot]')?.getBoundingClientRect(),last=window.craft.lastView();
@@ -170,7 +175,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
      const expected=await page.evaluate(owner=>window.craft.ui.owner[owner==='human'?'handToAi':'takeOver'],owner);
      await page.waitForFunction(({id,expected})=>document.querySelector('[data-testid="'+id+'"]')?.textContent?.includes(expected),{id,expected});
      const m=await settled(page),caseLabel=`${label} ${lang} ${owner}`;pageBounds(m,caseLabel,viewport);
-     assert.equal(m.tabs,6,`${caseLabel}: all six Workroom tabs remain in the strip`);
+     assert.equal(m.tabs,6,`${caseLabel}: all six Workroom tabs stay reachable (on the strip or in its ›N menu)`);
      assert.equal(m.primary.length,1,`${caseLabel}: one translated primary verb`);
      assert(m.primary[0].hit&&!m.primary[0].disabled,`${caseLabel}: the translated primary is enabled and uncovered`);
      top??=m.slot.y;assert(Math.abs(m.slot.y-top)<=1,`${caseLabel}: language and ownership never move the page top`);
@@ -212,7 +217,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
       await page.getByTestId(view==='split'?'workroom-browser-toggle':'workroom-browser-only').click();
       for(const owner of owners){
        await change(page,{owner,receipt:null,activity:[],waiting:null});const m=await settled(page);
-       assert.equal(m.tabs,6,`${label} ${view} ${owner}: all six Workroom tabs remain in the strip`);
+       assert.equal(m.tabs,6,`${label} ${view} ${owner}: all six Workroom tabs stay reachable (on the strip or in its ›N menu)`);
        pageBounds(m,`${label} ${view} ${owner}`,viewport);
        assert.equal(m.primary.length,1,`${label} ${view} ${owner}: exactly one filled primary verb`);
        assert(m.primary[0].hit,`${label} ${view} ${owner}: the primary verb is uncovered and inside the viewport`);

@@ -1,0 +1,242 @@
+{
+  "about": "Shared vectors for the Screen-registered Workroom direct channel (docs/claude/screen-workroom.md). Generated once with an independent node:crypto implementation on 2026-12-07; ECDSA signatures are random, so never regenerate to make a check pass — both sides verify these exact bytes.",
+  "version": 1,
+  "labels": {
+    "host": "AgentsToZ Workroom direct host v1",
+    "authority": "AgentsToZ Workroom direct authority v1",
+    "channel": "AgentsToZ Workroom direct channel v1",
+    "transcript": "AgentsToZ Workroom direct transcript v1",
+    "hostId": "AgentsToZ Workroom direct host id v1",
+    "peerEnroll": "AgentsToZ Workroom direct peer enroll v1",
+    "peerAuthority": "AgentsToZ Workroom direct peer authority v1",
+    "peerOpenId": "AgentsToZ Workroom direct peer open id v1"
+  },
+  "keys": {
+    "macPrivateScalar": "0101010101010101010101010101010101010101010101010101010101010101",
+    "macPublicX963": "046ff03b949241ce1dadd43519e6960e0a85b41a69a05c328103aa2bce1594ca163c4f753a55bf01dc53f6c0b0c7eee78b40c6ff7d25a96e2282b989cef71c144a",
+    "macFingerprint": "256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0",
+    "devicePrivateScalar": "0202020202020202020202020202020202020202020202020202020202020202",
+    "devicePublicX963": "04550f471003f3df97c3df506ac797f6721fb1a1fb7b8f6f83d224498a65c88e24136093d7012e509a73715cbd0b00a3cc0ff4b5c01b3ffa196ab1fb327036b8e6",
+    "deviceFingerprint": "fe00ab0f341901f863a49160cf554588d6928282d531b799addc4123f45ce85a",
+    "hostKeyPrivateScalar": "0303030303030303030303030303030303030303030303030303030303030303",
+    "hostKeyX963": "04591ab771ebbcfd6d9cb9094d106528add1a69d44c2c1f627f089ec58b9c61adf9f4e6abf0d045c0c693a3c68ad7c97ca72be64def4a26fecd263dd98a92780f0",
+    "hostKeyHash": "d02c9e7062d4d70c142007e115a13cf40ebe70a48eb7134ddae48d1d8a9deccf",
+    "controllerKeyPrivateScalar": "0404040404040404040404040404040404040404040404040404040404040404",
+    "controllerKeyX963": "0473103ec30b3ccf57daae08e93534aef144a35940cf6bbba12a0cf7cbd5d65a64d82c8c99e9d3c45f9245ba9b27982c9aea8ec1db94b19c44795942c0eb22aa32",
+    "controllerKeyHash": "e6f39369127579d20d5eacd45990055fcb9d88698929399eb01824fd178d2c97",
+    "clientEphPrivate": "1111111111111111111111111111111111111111111111111111111111111111",
+    "clientEphPublic": "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13",
+    "hostEphPrivate": "2222222222222222222222222222222222222222222222222222222222222222",
+    "hostEphPublic": "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20"
+  },
+  "lengthPrefixed": [
+    {
+      "fields": [],
+      "encoded": ""
+    },
+    {
+      "fields": [
+        "",
+        "a"
+      ],
+      "encoded": "000000000000000161"
+    },
+    {
+      "fields": [
+        "ab",
+        "c"
+      ],
+      "encoded": "0000000261620000000163"
+    },
+    {
+      "fields": [
+        "a",
+        "bc"
+      ],
+      "encoded": "0000000161000000026263"
+    }
+  ],
+  "hostId": {
+    "macFingerprint": "256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0",
+    "hostId": "96c68617-8a77-891b-9ab6-1cfb08f44106"
+  },
+  "handshake": {
+    "nonce": "3333333333333333333333333333333333333333333333333333333333333333",
+    "origin": "ws://192.168.1.20:52811",
+    "issuedAt": 1796601600000,
+    "expiresAt": 1796601660000,
+    "hostStatementBytes": "000000214167656e7473546f5a20576f726b726f6f6d2064697265637420686f7374207631000000207b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13000000203333333333333333333333333333333333333333333333333333333333333333000000200faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f200000002439366336383631372d386137372d383931622d396162362d31636662303866343431303600000020d02c9e7062d4d70c142007e115a13cf40ebe70a48eb7134ddae48d1d8a9deccf0000001777733a2f2f3139322e3136382e312e32303a353238313100000008000001a24dccd80000000008000001a24dcdc260",
+    "hostSig": "4dfOQFNWy-W4kbeouQCClOv70JJicuwBEnk3k7r9xzo8Oxa8mXnt2oIyYCEXfajt5Bi-oDF3khE-UUz4ja5yiw",
+    "transcriptInput": "000000274167656e7473546f5a20576f726b726f6f6d20646972656374207472616e73637269707420763100000020256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0000000207b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13000000203333333333333333333333333333333333333333333333333333333333333333000000200faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f200000002439366336383631372d386137372d383931622d396162362d3163666230386634343130360000004104591ab771ebbcfd6d9cb9094d106528add1a69d44c2c1f627f089ec58b9c61adf9f4e6abf0d045c0c693a3c68ad7c97ca72be64def4a26fecd263dd98a92780f00000001777733a2f2f3139322e3136382e312e32303a353238313100000008000001a24dccd80000000008000001a24dcdc26000000040e1d7ce405356cbe5b891b7a8b9008294ebfbd0926272ec0112793793bafdc73a3c3b16bc9979edda82326021177da8ede418bea0317792113e514cf88dae728b",
+    "transcriptHash": "5f1b585c230d99cb3dc08d33f8b8c74f57a857f114ae7323691f60da486f98bd",
+    "sharedSecret": "9e004098efc091d4ec2663b4e9f5cfd4d7064571690b4bea97ab146ab9f35056",
+    "hkdfInfo": "000000244167656e7473546f5a20576f726b726f6f6d20646972656374206368616e6e656c207631000000205f1b585c230d99cb3dc08d33f8b8c74f57a857f114ae7323691f60da486f98bd",
+    "phoneToMacKey": "aae0d29a6521615a87813746f90e76f97ecade7aa2f7512a0d04508f49ad2405",
+    "macToPhoneKey": "8c79b6bdc2d80ae9da9edbabd590e48c3a7f9e6a1c2f345982533593f087f39c"
+  },
+  "authority": [
+    {
+      "mode": "new",
+      "sessionId": null,
+      "bytes": "000000264167656e7473546f5a20576f726b726f6f6d2064697265637420617574686f7269747920763100000020256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0000000205f1b585c230d99cb3dc08d33f8b8c74f57a857f114ae7323691f60da486f98bd0000002439366336383631372d386137372d383931622d396162362d31636662303866343431303600000020d02c9e7062d4d70c142007e115a13cf40ebe70a48eb7134ddae48d1d8a9deccf00000020e6f39369127579d20d5eacd45990055fcb9d88698929399eb01824fd178d2c97000000036e657700000000",
+      "sig": "m_nAT3dSExEMT4PUADcsjiKISlGgpw8srQAm0hUfB1vGqSWgrMmoGvKKnq5LRNwPebp6VIst39v7A_yDpp0bRg"
+    },
+    {
+      "mode": "rebind",
+      "sessionId": "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "bytes": "000000264167656e7473546f5a20576f726b726f6f6d2064697265637420617574686f7269747920763100000020256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0000000205f1b585c230d99cb3dc08d33f8b8c74f57a857f114ae7323691f60da486f98bd0000002439366336383631372d386137372d383931622d396162362d31636662303866343431303600000020d02c9e7062d4d70c142007e115a13cf40ebe70a48eb7134ddae48d1d8a9deccf00000020e6f39369127579d20d5eacd45990055fcb9d88698929399eb01824fd178d2c9700000006726562696e640000002430313933613162322d633364342d376535662d386139622d306331643265336634613562",
+      "sig": "h37QAidEfedzKPvkPqEC3Dq410tpFAkvVtfIqqNyIYuw7bzln9SC-mgUCYviODmAHo7F7YCiFnG-FOwFgUHzbA"
+    }
+  ],
+  "frames": {
+    "phoneToMac": [
+      {
+        "counter": 0,
+        "plaintext": "{\"type\":\"screen-workroom.precheck\",\"deviceFp\":\"fe00ab0f341901f863a49160cf554588d6928282d531b799addc4123f45ce85a\"}",
+        "frame": "0000000000000000f2cb5356c82c03384cccef6a26fb7a73b78ef225fa92fbeac7817ad8cf514974d5fe51900317f026e44f93a42f0753e5984f0cbbdbf3606c1215922197a03080571c7f51fb0e67bf48980dad9aefda51f267c1d207f528c492c7273477e8bfab261eca511f25cf83d0dd50f04c0ea5323f1aeae49f18691552f526b016fdb0ba1e"
+      },
+      {
+        "counter": 1,
+        "plaintext": "{\"type\":\"screen-workroom.authorize\",\"deviceKey\":\"BFUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kE2CT1wEuUJpzcVy9CwCjzA_0tcAbP_oZarH7MnA2uOY\",\"controllerKey\":\"BHMQPsMLPM9X2q4I6TU0rvFEo1lAz2u7oSoM98vV1lpk2CyMmenTxF-SRbqbJ5gsmuqOwduUsZxEeVlCwOsiqjI\",\"mode\":\"new\",\"sessionId\":null,\"sig\":\"m_nAT3dSExEMT4PUADcsjiKISlGgpw8srQAm0hUfB1vGqSWgrMmoGvKKnq5LRNwPebp6VIst39v7A_yDpp0bRg\"}",
+        "frame": "0000000000000001eb93efaed49959842d88d1f43ae02b285e3e118ec5e476ecfbf9cb218950238eaada663583fb18803ad73e60432aca05e0e552cbe29179fdb8ab8c227bdad347b8e67c64523279cd0fa1582051a31c128b205aafc792b01282ff3914b78e00518d33f12ef3ba11d5808e7831a97c6194d1851f912bb1dffbae91ca1c626c381bafb214fec5f654ec9e0d5510d10b2c53176beed1054af0db037ba452c68983e2967b84f6d9b01498d4891116e3ce4e7b66a6b4667bad7127f279e7bae2e6d9ac7a41b007ba2031c59f7a84d8345d3c320bea1e06b206b91cb230280569ebaae1898f3042b501c52bbd3f5b699651dfd1a9924baa8eece312cc54ac83b72ed1b2c9b4a9513031b83e0f15cab7b61fbf009b72ec74b3059edaa258755053d2b16dfc82b46c43ed0b4a7d41829f90eb73d40e9ddce4fdcea95c1cc2743d58b6dfb666d2ba364cf706386693da11e1be326c3ce7e0921729068e7b5373df3decdc98e475c994172de9a077885d6cb1896a5b0f392c86f6ce919413646d26a9f3c6322b"
+      }
+    ],
+    "macToPhone": [
+      {
+        "counter": 0,
+        "plaintext": "{\"type\":\"screen-workroom.precheck.result\",\"ok\":true,\"reason\":null}",
+        "frame": "00000000000000005f2f80d429498f8f84f442d109d549e73b12c3028747f6a73bab0360dd23be1096f0d058a80f933a9221799da2d3cf95a9d13cf80784d322b731780dd8b5b09ab6edb9668723f79dae344ccea173e64bf23e"
+      },
+      {
+        "counter": 1,
+        "plaintext": "{\"type\":\"screen-workroom.authorized\",\"mode\":\"new\",\"pairing\":{\"hostId\":\"96c68617-8a77-891b-9ab6-1cfb08f44106\",\"pairingId\":\"4f1d2c3b-5a69-4788-9a1b-2c3d4e5f6071\",\"pairingSecret\":\"REREREREREREREREREREREREREREREREREREREREREQ\",\"hostPublicKey\":\"BFkat3HrvP1tnLkJTRBlKK3Rpp1EwsH2J_CJ7Fi5xhrfn05qvw0EXAxpOjxorXyXynK-ZN70om_s0mPdmKkngPA\",\"expiresAt\":\"2026-12-07T00:02:00.000Z\"},\"sessionId\":null,\"resumeToken\":\"VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU\",\"policy\":{\"readOnly\":false,\"idleMs\":3600000,\"absoluteMs\":43200000}}",
+        "frame": "0000000000000001bda17d5c9535947459b3c9926b6d9f83d492fa983a7a679b93a6f1c70386fb1da9080adcc2a4043a9097ec208a0aab361208709df31b7b5089e0ca3cce28ab231ad38a5a9c42e37e1dc7b4bdf6e3a232f563e46d922001a7cc872b7ab0a427d49f22d9254dc841799ae66b6d863b80efe85b0598bae4d39e34271c142c2c26e1069bbce9dd2f60e2edaf0f9736ef305a1263f65af42e20ffac9fb7363dbf5756b3438ce0f85f68b3ce3b2ee26312d2f700ca5c4c72db07216db5eef98c6dcae13d907a9917aa995b796d6d833b4ef2dbc0dd51030575a912c6ac003e30dfb05d6b4282567e029b4a685806199bbf8b1dc47f4070c24dbf100204e6fc3e89708d7f59f89f36a9ca93a4427f79d9938da955bb5c6bc42498ac56957f92b3bbfd142cbc27dc58d451442abbb2cea0de41e254fb52d8a0f7115f47d97d2b3e527bdc7b05921e10f2f4a6c60e375a7590eb5f53d6c52142602be2b1a8cbe78facb696f0986e49bb7a9b45990528655bbb855f8b5f88766423faa83e90c10163fca8ca7e9a25dc157bdded92701b1a895eb7f2854067142daa73c2a1ff8fa09d9e332ffbbdc9b1e36d1cc499bee6244bc75f2166a765b3f72d97ffc7d8c9c68ff47fcb1e56abc32b82e5d1dbf418a0f02a24cbf7b1869e0f45f7097cc604342d4c28ea936785ada0ea832d7b05640f4a45b3d08f67b0bdbf3b5ff5956bb44eb2eefe022d5b1aaf725ae5ca08d2dfa7f4cefdd7"
+      }
+    ]
+  },
+  "messages": {
+    "hello": "{\"type\":\"screen-workroom.hello\",\"v\":1,\"screenFp\":\"256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0\",\"clientEph\":\"e06Qm75__kTEZaIgA31gjuNYl9Me-XLwf3SJLLD3PxM\",\"nonce\":\"MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM\"}",
+    "challenge": "{\"type\":\"screen-workroom.challenge\",\"v\":1,\"hostEph\":\"D6poTtKIZ7l_Smot7l34zpdOdrcBjj8iocTPJnhXDyA\",\"hostId\":\"96c68617-8a77-891b-9ab6-1cfb08f44106\",\"hostKey\":\"BFkat3HrvP1tnLkJTRBlKK3Rpp1EwsH2J_CJ7Fi5xhrfn05qvw0EXAxpOjxorXyXynK-ZN70om_s0mPdmKkngPA\",\"origin\":\"ws://192.168.1.20:52811\",\"issuedAt\":1796601600000,\"expiresAt\":1796601660000,\"sig\":\"4dfOQFNWy-W4kbeouQCClOv70JJicuwBEnk3k7r9xzo8Oxa8mXnt2oIyYCEXfajt5Bi-oDF3khE-UUz4ja5yiw\"}",
+    "precheck": "{\"type\":\"screen-workroom.precheck\",\"deviceFp\":\"fe00ab0f341901f863a49160cf554588d6928282d531b799addc4123f45ce85a\"}",
+    "authorize": "{\"type\":\"screen-workroom.authorize\",\"deviceKey\":\"BFUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kE2CT1wEuUJpzcVy9CwCjzA_0tcAbP_oZarH7MnA2uOY\",\"controllerKey\":\"BHMQPsMLPM9X2q4I6TU0rvFEo1lAz2u7oSoM98vV1lpk2CyMmenTxF-SRbqbJ5gsmuqOwduUsZxEeVlCwOsiqjI\",\"mode\":\"new\",\"sessionId\":null,\"sig\":\"m_nAT3dSExEMT4PUADcsjiKISlGgpw8srQAm0hUfB1vGqSWgrMmoGvKKnq5LRNwPebp6VIst39v7A_yDpp0bRg\"}",
+    "precheckResult": "{\"type\":\"screen-workroom.precheck.result\",\"ok\":true,\"reason\":null}",
+    "authorized": "{\"type\":\"screen-workroom.authorized\",\"mode\":\"new\",\"pairing\":{\"hostId\":\"96c68617-8a77-891b-9ab6-1cfb08f44106\",\"pairingId\":\"4f1d2c3b-5a69-4788-9a1b-2c3d4e5f6071\",\"pairingSecret\":\"REREREREREREREREREREREREREREREREREREREREREQ\",\"hostPublicKey\":\"BFkat3HrvP1tnLkJTRBlKK3Rpp1EwsH2J_CJ7Fi5xhrfn05qvw0EXAxpOjxorXyXynK-ZN70om_s0mPdmKkngPA\",\"expiresAt\":\"2026-12-07T00:02:00.000Z\"},\"sessionId\":null,\"resumeToken\":\"VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU\",\"policy\":{\"readOnly\":false,\"idleMs\":3600000,\"absoluteMs\":43200000}}"
+  },
+  "fingerprints": {
+    "valid": [
+      {
+        "x963": "046ff03b949241ce1dadd43519e6960e0a85b41a69a05c328103aa2bce1594ca163c4f753a55bf01dc53f6c0b0c7eee78b40c6ff7d25a96e2282b989cef71c144a",
+        "fingerprint": "256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0"
+      },
+      {
+        "x963": "04550f471003f3df97c3df506ac797f6721fb1a1fb7b8f6f83d224498a65c88e24136093d7012e509a73715cbd0b00a3cc0ff4b5c01b3ffa196ab1fb327036b8e6",
+        "fingerprint": "fe00ab0f341901f863a49160cf554588d6928282d531b799addc4123f45ce85a"
+      },
+      {
+        "x963": "04591ab771ebbcfd6d9cb9094d106528add1a69d44c2c1f627f089ec58b9c61adf9f4e6abf0d045c0c693a3c68ad7c97ca72be64def4a26fecd263dd98a92780f0",
+        "fingerprint": "d02c9e7062d4d70c142007e115a13cf40ebe70a48eb7134ddae48d1d8a9deccf"
+      },
+      {
+        "x963": "0473103ec30b3ccf57daae08e93534aef144a35940cf6bbba12a0cf7cbd5d65a64d82c8c99e9d3c45f9245ba9b27982c9aea8ec1db94b19c44795942c0eb22aa32",
+        "fingerprint": "e6f39369127579d20d5eacd45990055fcb9d88698929399eb01824fd178d2c97"
+      }
+    ],
+    "invalidX963": [
+      "0400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "026ff03b949241ce1dadd43519e6960e0a85b41a69a05c328103aa2bce1594ca160000000000000000000000000000000000000000000000000000000000000000",
+      "046ff03b949241ce1dadd43519e6960e0a85b41a69a05c328103aa2bce1594ca163c4f753a55bf01dc53f6c0b0c7eee78b40c6ff7d25a96e2282b989cef71c14",
+      "046ff03b949241ce1dadd43519e6960e0a85b41a69a05c328103aa2bce1594ca163c4f753a55bf01dc53f6c0b0c7eee78b40c6ff7d25a96e2282b989cef71c144a00",
+      "046ff03b949241ce1dadd43519e6960e0a85b41a69a05c328103aa2bce1594ca163c4f753a55bf01dc53f6c0b0c7eee78b40c6ff7d25a96e2282b989cef71c144b"
+    ]
+  },
+  "smallOrderX25519": [
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000000"
+  ],
+  "cli": {
+    "verdictRequest": "{\"v\":1}",
+    "verdictOutput": "{\"v\":1,\"macFp\":\"256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0\",\"epoch\":7,\"screenRunning\":true,\"power\":\"on\",\"pushReady\":true,\"held\":false,\"canControl\":true,\"devices\":[{\"fp\":\"fe00ab0f341901f863a49160cf554588d6928282d531b799addc4123f45ce85a\",\"workroom\":true,\"name\":\"아이폰 13 Pro Max\"},{\"fp\":\"e6f39369127579d20d5eacd45990055fcb9d88698929399eb01824fd178d2c97\",\"workroom\":false,\"name\":\"아이패드 mini\"}]}",
+    "hostStatementInput": "{\"v\":1,\"clientEph\":\"e06Qm75__kTEZaIgA31gjuNYl9Me-XLwf3SJLLD3PxM\",\"nonce\":\"MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM\",\"hostEph\":\"D6poTtKIZ7l_Smot7l34zpdOdrcBjj8iocTPJnhXDyA\",\"hostId\":\"96c68617-8a77-891b-9ab6-1cfb08f44106\",\"hostKeyHash\":\"0CyecGLU1wwUIAfhFaE89A6-cKSOtxNN2uSNHYqd7M8\",\"origin\":\"ws://192.168.1.20:52811\",\"issuedAt\":1796601600000,\"expiresAt\":1796601660000}",
+    "hostStatementOutput": "{\"v\":1,\"macFp\":\"256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0\",\"sig\":\"4dfOQFNWy-W4kbeouQCClOv70JJicuwBEnk3k7r9xzo8Oxa8mXnt2oIyYCEXfajt5Bi-oDF3khE-UUz4ja5yiw\"}",
+    "hostStatementRefusal": "{\"v\":1,\"refused\":\"no-enabled-phone\"}"
+  },
+  "bonjour": {
+    "serviceType": "_atzworkroom._tcp",
+    "instance": "az-wr-256b1be32745",
+    "txt": {
+      "v": "1",
+      "a": "192.168.1.20,10.0.0.5",
+      "p": "52811"
+    }
+  },
+  "close": {
+    "about": "Close codes and what a phone does with its session after each (no sealed ended). Plain integers, added by hand on 2026-12-17 with the restart-kept code; no crypto bytes changed.",
+    "codes": {
+      "normal": 1000,
+      "goingAway": 1001,
+      "ended": 1008,
+      "restart": 1012,
+      "restartKept": 4012
+    },
+    "meaning": {
+      "1000": "keep",
+      "1001": "keep",
+      "1006": "keep",
+      "1008": "end",
+      "1012": "restart",
+      "4012": "keep"
+    }
+  },
+  "peer": {
+    "about": "Cross-device approval (2026-12-17). Generated once with an independent node:crypto implementation; signatures are random, never regenerate to make a check pass. Uses the keys, hostId and handshake.transcriptHash above.",
+    "possessionKeyPrivateScalar": "0505050505050505050505050505050505050505050505050505050505050505",
+    "possessionKeyX963": "0407810ea974cea5773e63b897f37e3be9a09e7a5fe9b971a44d1065ac2a3a9311637e47a4f99464a0fdce44a88ec7d703a9183c1d06552d9e2d6b76069481c577",
+    "possessionKeyHash": "16ae88b8403de2b42369857421e7ad43491657651fc1af301c8cc9a5b74a27d6",
+    "runId": "00000000-0000-4000-8000-0000000000aa",
+    "enroll": {
+      "bytes": "000000284167656e7473546f5a20576f726b726f6f6d20646972656374207065657220656e726f6c6c20763100000020256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0000000205f1b585c230d99cb3dc08d33f8b8c74f57a857f114ae7323691f60da486f98bd0000002439366336383631372d386137372d383931622d396162362d31636662303866343431303600000020d02c9e7062d4d70c142007e115a13cf40ebe70a48eb7134ddae48d1d8a9deccf00000020fe00ab0f341901f863a49160cf554588d6928282d531b799addc4123f45ce85a0000002016ae88b8403de2b42369857421e7ad43491657651fc1af301c8cc9a5b74a27d6",
+      "sig": "dsEau8n4AOWMDwUAnAZPgisSwEWqY0qdBJH4cpVI80wkHKiHSASJrH5NWyRAbFZgl2ZwoSSndyfFTGoNLqmkNg"
+    },
+    "authority": [
+      {
+        "mode": "new",
+        "sessionId": null,
+        "bytes": "0000002b4167656e7473546f5a20576f726b726f6f6d20646972656374207065657220617574686f7269747920763100000020256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0000000205f1b585c230d99cb3dc08d33f8b8c74f57a857f114ae7323691f60da486f98bd0000002439366336383631372d386137372d383931622d396162362d31636662303866343431303600000020d02c9e7062d4d70c142007e115a13cf40ebe70a48eb7134ddae48d1d8a9deccf00000020fe00ab0f341901f863a49160cf554588d6928282d531b799addc4123f45ce85a0000002016ae88b8403de2b42369857421e7ad43491657651fc1af301c8cc9a5b74a27d600000020e6f39369127579d20d5eacd45990055fcb9d88698929399eb01824fd178d2c97000000036e657700000000",
+        "sig": "7Sn7nOOYZnFvM7fjWrpa-D4MqnXI5OD4Go3AwIN5tP0PKaClmJoxIZEdBFfEqUhf6KrgbJClz_my36GAfBOHdA"
+      },
+      {
+        "mode": "rebind",
+        "sessionId": "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+        "bytes": "0000002b4167656e7473546f5a20576f726b726f6f6d20646972656374207065657220617574686f7269747920763100000020256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0000000205f1b585c230d99cb3dc08d33f8b8c74f57a857f114ae7323691f60da486f98bd0000002439366336383631372d386137372d383931622d396162362d31636662303866343431303600000020d02c9e7062d4d70c142007e115a13cf40ebe70a48eb7134ddae48d1d8a9deccf00000020fe00ab0f341901f863a49160cf554588d6928282d531b799addc4123f45ce85a0000002016ae88b8403de2b42369857421e7ad43491657651fc1af301c8cc9a5b74a27d600000020e6f39369127579d20d5eacd45990055fcb9d88698929399eb01824fd178d2c9700000006726562696e640000002430313933613162322d633364342d376535662d386139622d306331643265336634613562",
+        "sig": "Rge2wcQP-tk--cCupKBvjkYFQ6kaVAi_MnMVUCCHO80tX4UBNIPBwn6tBSJUFkGM6DJv8A6SPn5UEVwGVjCLmw"
+      }
+    ],
+    "openId": [
+      {
+        "mode": "new",
+        "sessionId": null,
+        "openId": "f68aecf7-331d-80fd-89cc-be1bf1ea26bd"
+      },
+      {
+        "mode": "rebind",
+        "sessionId": "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+        "openId": "722cdfe1-3750-8423-9ad2-18ec0730747d"
+      }
+    ]
+  },
+  "workspace": {
+    "about": "The app workspace from a registered Mac (2026-12-17). Plain JSON inside the sealed channel, no signature of its own (the channel is bound to the Mac's Screen signature). Canonical key order; both sides serialize and parse these exactly.",
+    "query": "{\"type\":\"screen-workroom.workspace.query\"}",
+    "info": "{\"type\":\"screen-workroom.workspace.info\",\"workspace\":{\"portalOrigin\":\"https://workspace-portal.example.test\",\"supabaseUrl\":\"https://workspace-data.example.test\",\"anonKey\":\"sb_publishable_0123456789abcdefABCDEF\"}}",
+    "none": "{\"type\":\"screen-workroom.workspace.info\",\"workspace\":null}",
+    "statementAbout": "Off the Mac's Wi-Fi: the same values signed by the Mac's Screen identity (keys.macPrivateScalar) through the Screen CLI --workspace-statement, carried by an untrusted page. Signed bytes = LP(statementLabel, macFp, nonce, utf8(portalOrigin), utf8(supabaseUrl), utf8(anonKey), u64be(issuedAt), u64be(expiresAt)). The phone checks it at statementNow with its own nonce and its pinned Mac key.",
+    "statementLabel": "AgentsToZ Workroom app workspace statement v1",
+    "statementBytes": "0000002d4167656e7473546f5a20576f726b726f6f6d2061707020776f726b73706163652073746174656d656e7420763100000020256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae00000002044444444444444444444444444444444444444444444444444444444444444440000002568747470733a2f2f776f726b73706163652d706f7274616c2e6578616d706c652e746573740000002368747470733a2f2f776f726b73706163652d646174612e6578616d706c652e746573740000002573625f7075626c69736861626c655f3031323334353637383961626364656641424344454600000008000001a24dccd80000000008000001a24dd16be0",
+    "statement": "{\"v\":1,\"macFp\":\"256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0\",\"nonce\":\"REREREREREREREREREREREREREREREREREREREREREQ\",\"portalOrigin\":\"https://workspace-portal.example.test\",\"supabaseUrl\":\"https://workspace-data.example.test\",\"anonKey\":\"sb_publishable_0123456789abcdefABCDEF\",\"issuedAt\":1796601600000,\"expiresAt\":1796601900000,\"sig\":\"iPRhAzrUeohhN0w7Z5-kiTCpa2s4M0vPZfxnFLN6hvvlW_mGO-P2B_yT5xVTStEGkSwn6OjUTE4wXscHCwZxmg\"}",
+    "statementNow": 1796601700000,
+    "statementCliInput": "{\"v\":1,\"nonce\":\"REREREREREREREREREREREREREREREREREREREREREQ\",\"portalOrigin\":\"https://workspace-portal.example.test\",\"supabaseUrl\":\"https://workspace-data.example.test\",\"anonKey\":\"sb_publishable_0123456789abcdefABCDEF\",\"issuedAt\":1796601600000,\"expiresAt\":1796601900000}",
+    "statementCliOutput": "{\"v\":1,\"macFp\":\"256b1be32745d1d1c9d49121cc87bc451c4f2dfa756d89b4c910afaeb6258ae0\",\"sig\":\"iPRhAzrUeohhN0w7Z5-kiTCpa2s4M0vPZfxnFLN6hvvlW_mGO-P2B_yT5xVTStEGkSwn6OjUTE4wXscHCwZxmg\"}",
+    "statementCliRefusal": "{\"v\":1,\"refused\":\"no-enabled-phone\"}",
+    "statementUnavailable": "{\"v\":1,\"unavailable\":\"screen-outdated\"}"
+  }
+}

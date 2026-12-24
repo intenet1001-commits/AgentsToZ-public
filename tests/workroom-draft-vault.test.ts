@@ -324,6 +324,8 @@ test('the composer\'s raw-input send says it was not kept when the vault is on',
    setTerminalDraft:(value:string)=>cleared.push(value),setTerminalCursor:()=>{},setReferenceChips:()=>{},setImages:()=>{},
    draftVault:{vault:enabled?{}:null},setError:(notice:string)=>notices.push(notice),DRAFT_RAW_SEND_NOTICE,
    requestAnimationFrame:()=>0,terminalComposer:{current:null},
+   // ux-b: the local request preview (src/workroomRequestPreview.ts) — no session here, so it is not written.
+   activeSession:null,noteWorkroomRequest:()=>{},
   };
   new Function(...Object.keys(env),new Bun.Transpiler({loader:'ts'}).transformSync(raw))(...Object.values(env));
   expect(sent).toEqual([['Raw person draft\r',['reference-1']]]);

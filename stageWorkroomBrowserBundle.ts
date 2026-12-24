@@ -2,7 +2,7 @@ import {cpSync,existsSync,mkdirSync,readFileSync,realpathSync,renameSync,rmSync,
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 
-export const WORKROOM_CEF_VERSION='156.0.7';
+export const WORKROOM_CEF_VERSION='156.0.31';
 const FRAMEWORK='Chromium Embedded Framework.framework';
 const helpers=['Helper','Helper (GPU)','Helper (Renderer)','Helper (Plugin)','Helper (Alerts)'];
 /** Stage only Chromium code in an already-built official app. Its Info.plist,
@@ -11,7 +11,7 @@ export function stageWorkroomBrowserBundle(o:{appBundlePath:string;cefPath:strin
  if(!/^\d+\.\d+\.\d+$/.test(o.version))throw Error('Invalid browser helper version.');
  const sdk=join(o.cefPath,WORKROOM_CEF_VERSION,'cef_macos_aarch64'),framework=join(sdk,FRAMEWORK);
  for(const required of [join(o.appBundlePath,'Contents/MacOS/app'),join(framework,'Chromium Embedded Framework'),join(framework,'Resources/Info.plist'),join(sdk,'CREDITS.html'),o.helperPath])if(!existsSync(required))throw Error(`Required browser bundle input is missing: ${required}`);
- const vendor=readFileSync(join(framework,'Resources/Info.plist'),'utf8');if(!vendor.includes('<string>156.0.7.0</string>'))throw Error('Chromium SDK version does not match the compiled browser.');
+ const vendor=readFileSync(join(framework,'Resources/Info.plist'),'utf8');if(!vendor.includes(`<string>${WORKROOM_CEF_VERSION}.0</string>`))throw Error('Chromium SDK version does not match the compiled browser.');
  const appInfo=readFileSync(join(o.appBundlePath,'Contents/Info.plist'),'utf8');if(!appInfo.includes('<string>com.intenet.agentstozbycs</string>')||!appInfo.includes('<string>13.0</string>'))throw Error('Embedded Chromium requires the official app identity and macOS 13 minimum.');
  const dest=join(o.appBundlePath,'Contents/Frameworks');mkdirSync(dest,{recursive:true});const staging=join(dest,`.workroom-browser-stage-${randomUUID()}`);mkdirSync(staging);
  try{

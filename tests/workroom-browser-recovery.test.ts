@@ -49,6 +49,46 @@ test('recovery cannot be rebound to a different project or profile',async()=>{
  const store=new WorkroomBrowserRecovery(':memory:'),s=await attach(store);const task=store.list('project_saved')[0]!;s.host.dispose();try{await expect(attach(store,task.id,'other_project')).rejects.toThrow('project and profile');}finally{store.close();}
 });
 test('recovery, popup and file instructions cover every supported language',()=>{for(const lang of APP_LANGUAGES){const copy=workroomBrowserStageCopy(lang.id);expect(Object.values(copy).every(s=>typeof s==='string'&&s.length>0)).toBe(true);}});
+test('archiving never removes uncertain work, frees full active batches, and preserves exact terminal results',async()=>{
+ const store=new WorkroomBrowserRecovery(':memory:'),s=await attach(store);
+ try{
+  const task=store.list('project_saved')[0]!;
+  for(let i=0;i<127;i++)store.record(task.id,{id:'settled_'+i,fingerprint:'f'+i,state:'rejected'});
+  expect(store.archiveSettledBatch(task.id)).toBe(false);
+  store.record(task.id,{id:'unknown',fingerprint:'pending',state:'unknown'},'page_saved');
+  expect(store.archiveSettledBatch(task.id)).toBe(false);
+  expect(store.unresolved(profile.id,'page_saved')?.id).toBe(task.id);
+  store.record(task.id,{id:'unknown',fingerprint:'pending',state:'reviewed'});
+  expect(store.archiveSettledBatch(task.id)).toBe(true);
+  expect(store.receipts(task.id)).toHaveLength(0);
+  expect(store.receipt(task.id,'settled_0')?.state).toBe('rejected');
+  expect(store.receipt(task.id,'unknown')?.state).toBe('reviewed');
+  const local=await s.host.perform({operation:'status',workspaceId:s.id});
+  if(!local.success||!local.workspace)throw Error('fixture workspace');
+  store.save({...local.workspace,id:'another_task',targetId:'another_project'});
+  expect(store.receipt('another_task','settled_0')).toBeUndefined();
+  store.record('another_task',{id:'settled_0',fingerprint:'different',state:'completed'});
+  expect(store.receipt(task.id,'settled_0')?.state).toBe('rejected');
+  expect(()=>store.record(task.id,{id:'settled_0',fingerprint:'f0',state:'completed'})).toThrow('Archived');
+  expect(()=>store.record(task.id,{id:'unknown',fingerprint:'different',state:'unknown'})).toThrow('different input');
+ }finally{s.host.dispose();store.close();}
+});
+
+test('the durable receipt budget remains bounded across archived batches',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'browser-receipt-budget-')),path=join(dir,'history.sqlite');
+ const store=new WorkroomBrowserRecovery(path),s=await attach(store);
+ try{
+  const task=store.list('project_saved')[0]!,db=new Database(path);
+  try{
+   db.query(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<16384)
+    INSERT INTO browser_receipts(taskId,id,fingerprint,state,archived) SELECT ?, 'id_'||i, 'hash_'||i, 'completed',1 FROM n`).run(task.id);
+  }finally{db.close();}
+  expect(()=>store.record(task.id,{id:'next',fingerprint:'new',state:'unknown'})).toThrow('Durable browser action history is full');
+  expect(store.receipt(task.id,'id_1')?.state).toBe('completed');
+  expect(store.receipt(task.id,'next')).toBeUndefined();
+ }finally{s.host.dispose();store.close();rmSync(dir,{recursive:true,force:true});}
+});
+
 test('an older recovery file gains receipt tabs; its receipts still count for the tab their task worked in, and no later record hides them',()=>{
  const root=mkdtempSync(join(tmpdir(),'atz-browser-recovery-old-')),path=join(root,'recovery.sqlite');
  const old=new Database(path);old.exec(`CREATE TABLE browser_tasks(id TEXT PRIMARY KEY,targetId TEXT NOT NULL,sessionId TEXT NOT NULL,profileId TEXT NOT NULL,profileName TEXT NOT NULL,source TEXT NOT NULL,pageId TEXT,updatedAt INTEGER NOT NULL);

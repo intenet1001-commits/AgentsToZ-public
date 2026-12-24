@@ -19,6 +19,7 @@ private final class FakeAX: ExactAXDriver {
     var reads: [(Int, String)] = []
     var writes: [(Int, String)] = []
     var presses: [Int] = []
+    var labelAfterPress: String?
     var afterRead: ((Int, String) -> Void)?
     var accepted = true
     var windowFailure = false
@@ -52,10 +53,66 @@ private final class FakeAX: ExactAXDriver {
     func setValue(_ value: String, of element: Int) -> Bool {
         writes.append((element, value)); if accepted { nodes[element]?.value = value }; return accepted
     }
-    func press(_ element: Int) -> Bool { presses.append(element); nodes[element]?.value = "pressed"; return accepted }
+    func press(_ element: Int) -> Bool {
+        presses.append(element)
+        nodes[element]?.value = "pressed"
+        if let labelAfterPress { nodes[element]?.label = labelAfterPress }
+        return accepted
+    }
 }
 
 final class ExactAXTreeTests: XCTestCase {
+    @MainActor func testLiveHandsOnlyReadsAndPressesOneNativeToolbarButton() throws {
+        let driver = FakeAX()
+        driver.nodes[0]?.children = [1, 3, 4]
+        driver.nodes[1] = .init(role: "AXToolbar", children: [2, 5])
+        driver.nodes[2] = .init(role: "AXButton", label: "Show Sidebar", settable: false)
+        driver.nodes[3] = .init(role: "AXButton", label: "Show Sidebar", settable: false)
+        driver.nodes[4] = .init(role: "AXTextArea", label: "composer", value: "private draft")
+        driver.nodes[5] = .init(role: "AXButton", label: "Send", settable: false)
+        let tree = ExactAXTree(driver: driver, liveHands: true)
+        let result = try tree.observe()
+        XCTAssertEqual(result.elements.compactMap { $0["label"] as? String }, ["Show Sidebar"])
+        XCTAssertFalse(driver.reads.contains { $0.0 == 4 && $0.1 == "AXValue" })
+        let id = try XCTUnwrap(result.elements.first?["id"] as? String)
+        let element = try tree.liveHandsElement(id)
+        XCTAssertEqual(element, 2)
+        driver.labelAfterPress = "Hide Sidebar"
+        let resultAfterPress = try tree.perform("press", element: id, value: nil, beforeDispatch: {})
+        XCTAssertEqual(resultAfterPress["state"], "confirmed_change")
+        XCTAssertEqual(driver.presses, [2])
+    }
+
+    @MainActor func testLiveHandsDoesNotConfirmAnUnrelatedToolbarChange() throws {
+        let driver = FakeAX()
+        driver.nodes[1] = .init(role: "AXToolbar", children: [2])
+        driver.nodes[2] = .init(role: "AXButton", label: "Show Sidebar", settable: false)
+        let tree = ExactAXTree(driver: driver, liveHands: true)
+        let observation = try tree.observe()
+        let id = try XCTUnwrap(observation.elements.first?["id"] as? String)
+        driver.labelAfterPress = "Toggle Sidebar"
+        let result = try tree.perform("press", element: id, value: nil, beforeDispatch: {})
+        XCTAssertEqual(result["state"], "dispatched_unverified")
+        XCTAssertEqual(driver.presses, [2])
+    }
+
+    @MainActor func testLiveHandsRefusesAmbiguousOrReparentedButtons() throws {
+        let driver = FakeAX()
+        driver.nodes[1] = .init(role: "AXToolbar", children: [2, 3])
+        driver.nodes[2] = .init(role: "AXButton", label: "Show Sidebar", settable: false)
+        driver.nodes[3] = driver.nodes[2]
+        let tree = ExactAXTree(driver: driver, liveHands: true)
+        let ambiguous = try tree.observe()
+        XCTAssertTrue(ambiguous.elements.isEmpty)
+        driver.nodes[1]?.children = [2]
+        let unique = try tree.observe()
+        let id = try XCTUnwrap(unique.elements.first?["id"] as? String)
+        XCTAssertThrowsError(try tree.perform("press", element: id, value: nil) {
+            driver.nodes[1]?.children = [3]
+        })
+        XCTAssertTrue(driver.presses.isEmpty)
+    }
+
     @MainActor func testCoordinatePressRequiresTheSameObservedObjectUntilDispatch() throws {
         let driver = FakeAX(); driver.nodes[1]?.role = "AXButton"
         let tree = ExactAXTree(driver: driver)

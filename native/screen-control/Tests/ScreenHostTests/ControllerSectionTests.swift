@@ -139,7 +139,7 @@ final class ControllerSectionTests: XCTestCase {
         XCTAssertEqual(first.grant, "권한: 보기")
         XCTAssertNil(first.status)
         XCTAssertEqual(first.registeredAt, now)
-        XCTAssertEqual(first.expiresAt, bound.expiresAt)
+        XCTAssertEqual(first.lastConnectedAt, bound.lastConnectedAt)
         XCTAssertEqual(first.remove.title, "삭제")
         XCTAssertEqual(first.remove.action, .remove(id: bound.id))
         XCTAssertFalse(first.remove.action.raises)
@@ -154,7 +154,7 @@ final class ControllerSectionTests: XCTestCase {
 
     func testRowSaysWhatStandsInTheWay() throws {
         let bound = try controller(), unbound = try controller(bound: false, alias: "2호")
-        let old = try controller(at: now.addingTimeInterval(-RegistrationLifetime.unused - 60))
+        let old = try controller(at: now.addingTimeInterval(-10 * 365 * 24 * 3600))
         func status(_ row: RegisteredController, _ change: (inout ControllerSectionState) -> Void = { _ in }) -> String? {
             section { $0.controllers = [row]; change(&$0) }.rows.first?.status
         }
@@ -162,8 +162,8 @@ final class ControllerSectionTests: XCTestCase {
         XCTAssertEqual(status(unbound), "알림 연결 확인 전이라 받지 않음", "9절: an unbound registration waits for the push gate")
         XCTAssertNil(status(unbound) { $0.pushLive = true })
         XCTAssertEqual(status(bound) { $0.allowMacControllers = false }, "다른 Mac 연결 허용이 꺼져 있어 연결할 수 없습니다")
-        XCTAssertEqual(status(old), "90일 동안 쓰지 않아 만료되었습니다. 다시 추가하세요.")
-        XCTAssertTrue(try XCTUnwrap(section { $0.controllers = [old] }.rows.first).expired)
+        XCTAssertNil(status(old), "D11: a registration unused for years still connects; only 「삭제」 ends it")
+        XCTAssertEqual(try XCTUnwrap(section { $0.controllers = [old] }.rows.first).remove.action, .remove(id: old.id))
 
         let watched = section { $0.controllers = [bound]; $0.watching = .init(id: bound.id, name: bound.displayName, canControl: false) }.rows[0]
         XCTAssertEqual(watched.status, "지금 보는 중")
@@ -670,6 +670,28 @@ final class ControllerSectionTests: XCTestCase {
         XCTAssertTrue(section.contains("if choice.action.raises {"), "a raising choice is a hardware-click button")
         // The menu cannot judge its click: a raising item only opens the status window.
         XCTAssertTrue(section.contains("guard !choice.action.raises else { return PanelWindows.showStatus() }\n        run(choice.action, by: .unchecked, service: service)"))
+    }
+
+    /// 2026-11-09: read-only polls reuse a receiver refresh under a minute old, so the menu's 「다른 Mac 열기」 list could be
+    /// 75-90 s old, or blank near the authorization's end. Opening the menu or the window lets it catch up through the same
+    /// stale-OK gate: never the forced issuer refresh, so the idle budget (2026-11-08 churn fix) holds.
+    func testOpeningTheMenuOrTheWindowLetsTheOtherMacListCatchUpWithoutAForcedRefresh() throws {
+        let section = try source("Sources/AgentsToZScreen/ControllerSection.swift")
+        let app = try source("Sources/AgentsToZScreen/ScreenApp.swift")
+        let service = try source("Sources/ScreenHost/ScreenService.swift")
+        XCTAssertTrue(section.contains("MainActor.assumeIsolated { ControllerSectionActions.refreshNetwork(); ControllerSectionActions.refreshCommunityDesktops() }"))
+        XCTAssertTrue(section.contains("static func refreshCommunityDesktops() {\n        Task { await ScreenShared.service.refreshCommunityDesktopsIfStale() }"))
+        XCTAssertTrue(app.contains("service.publishStatus()\n            // The Mac list below catches up when the window comes to the front, stale-OK only (2026-11-09).\n            Task { await service.refreshCommunityDesktopsIfStale() }"))
+        let start = try XCTUnwrap(service.range(of: "public func refreshCommunityDesktopsIfStale() async {"))
+        let end = try XCTUnwrap(service.range(of: "public func prepareCommunityDesktopList()", range: start.upperBound..<service.endIndex))
+        let body = service[start.upperBound..<end.lowerBound]
+        XCTAssertTrue(body.contains("try? await broker.refreshAccessIfStale()"))
+        XCTAssertFalse(body.contains("refreshAccess()"), "never the forced issuer refresh")
+        XCTAssertTrue(body.contains("guard unifiedReceivingRegistered, let broker = communityBroker else { return }"),
+                      "a Mac that does not receive keeps the list its Viewer gave it")
+        // Only these two places ask; nothing on a timer.
+        XCTAssertEqual(service.components(separatedBy: "refreshCommunityDesktopsIfStale()").count, 2)
+        XCTAssertEqual((section + app).components(separatedBy: "refreshCommunityDesktopsIfStale()").count, 3)
     }
 
     func testTheAppWiresTheWindowToTheServiceAndQuitsAsTheModelSays() throws {

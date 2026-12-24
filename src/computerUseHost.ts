@@ -1,5 +1,5 @@
 import {createHash, randomBytes, randomUUID} from 'node:crypto';
-import {COMPUTER_USE_LIMITS as L, COMPUTER_USE_WORKER_PROTOCOL, COMPUTER_REFUSAL_REASONS, parseComputerAgentRequest, parseComputerTarget, sameComputerCaller,
+import {COMPUTER_USE_LIMITS as L, COMPUTER_USE_WORKER_PROTOCOL, COMPUTER_REFUSAL_REASONS, LIVE_HANDS_LANE, parseComputerAgentRequest, parseComputerTarget, sameComputerCaller,
   type ComputerActionState, type ComputerCaller, type ComputerTarget, type ComputerObservation, type ComputerReceipt, type ComputerRefusalReason} from './computerUseProtocol';
 import {isAuthenticatedComputerCaller, computerCallerGeneration, isLiveComputerCallerGeneration, type AuthenticatedComputerCaller} from './computerUseCaller';
 import type {ComputerApprovalVerifier} from './computerUseApproval';
@@ -108,7 +108,7 @@ export class ComputerUseHost {
     this.reap();
     if (!isAuthenticatedComputerCaller(caller)) throw Error('인증된 작업 세션이 필요합니다.');
     if (this.disposed || this.grants.size + this.preparing.size >= L.grants) throw Error('제어 허용 한도입니다.');
-    const t = parseComputerTarget(target);
+    const t = parseComputerTarget(target, caller.lane);
     if (this.unresolved(t)) throw Error(REVIEW_FIRST);
     return this.deps.approvals.request(caller, t, label);
   }
@@ -164,6 +164,31 @@ export class ComputerUseHost {
     this.deps.approvals.cancelSession(sessionId);
     return {success:true};
   }
+  async pointLiveHands(caller: AuthenticatedComputerCaller, grant: string, observationId: string, element: string) {
+    const generation = computerCallerGeneration(caller);
+    this.reap();
+    const g = [...this.grants.values()].find(item => item.secret === grant && item.generation === generation);
+    if (!g || caller.lane !== LIVE_HANDS_LANE || !sameComputerCaller(g.caller, caller)) throw Error(DENIED);
+    const person = await this.remotePerson();
+    this.active(g);
+    const obs = g.observation;
+    const key = this.key(g.target);
+    if (person || g.busy || this.windows.has(key) || !obs || obs.id !== observationId
+      || obs.expires <= this.now() || !obs.elements.has(element)) throw Error('승인된 창과 요소를 새로 관찰하세요.');
+    g.busy = true;
+    this.windows.add(key);
+    try {
+      const answer = await g.worker.request({operation: 'live-hands-point', snapshotId: obs.snapshotId, element});
+      this.sync(g, answer);
+      this.active(g);
+      if (answer.success !== true || answer.pointed !== true) throw Error('승인된 버튼을 표시하지 못했습니다.');
+      return {success: true, pointed: true};
+    } finally {
+      g.busy = false;
+      this.windows.delete(key);
+    }
+  }
+
   /** `caller` comes from the authenticated transport, never from `value`. */
   async agent(caller: AuthenticatedComputerCaller, value: unknown): Promise<Record<string, any>> {
     const generation = computerCallerGeneration(caller);
@@ -173,6 +198,8 @@ export class ComputerUseHost {
     const g = [...this.grants.values()].find(g => hash(g.secret) === hash(r.grant));
     // Another session, lane or credential holding a leaked secret learns nothing and changes nothing.
     if(!g||g.generation!==generation||!sameComputerCaller(g.caller,caller))throw Error(DENIED);
+    if (g.caller.lane === LIVE_HANDS_LANE && !['observe', 'press', 'receipt', 'request-human'].includes(r.operation))
+      throw Error('Live Hands에서는 승인된 버튼만 누를 수 있습니다.');
     if(r.operation==='receipt') {
       const record=g.receipts.get(r.requestId);
       if(!record)throw Error('이 요청의 실행 영수증이 없습니다.');

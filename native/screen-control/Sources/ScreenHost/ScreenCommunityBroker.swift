@@ -2,11 +2,13 @@
 import CryptoKit
 import Foundation
 import CoreFoundation
+import OSLog
 import ScreenControlCore
 
 /// Native Screen owns its key. The signed Viewer may request only a community-protocol proof bound to this exact
 /// device/profile/viewer key and fixed authority. There is no arbitrary signing, session/capture/input RPC.
 public actor ScreenCommunityBroker {
+    private static let workroomPushLog = Logger(subsystem: "com.intenet.agentstozbycs.screen", category: "workroom-push")
     public struct SafetyActivation:Codable,Sendable,Equatable {
         public let id:String,since:Int64
         var enabled:Bool
@@ -39,9 +41,11 @@ public actor ScreenCommunityBroker {
     private let didChange: @Sendable (ScreenCommunityDirectory?, Bool) -> Void
     private let didAccessChange: @Sendable (CommunityAuthorization?, [CommunityAuthorization], Bool) -> Void
     private var accessDirectory: [CommunityAuthorization] = []
+    private let accessRefresh = CommunityAccessRefreshGate()
     private var ownerTarget:ScreenOwnerRecoveryTarget?
     private let ownerProtectedStore:ScreenOwnerRecoveryStore
-    private var viewerTargetHandoff:CommunityViewerHandoff?
+    private var viewerTargets=ViewerTargetQueue()
+    private var workroomPushBudget = WorkroomActivityBudget()
 
     /// Called only by Screen's real list button. No IPC operation accepts a selected target or creates a handoff.
     func chooseViewerTarget(_ selection:CommunityDesktopScreenTrust)throws->String {
@@ -49,14 +53,15 @@ public actor ScreenCommunityBroker {
         guard own.isCurrent(),own.body==selection.controller,
               let peer=accessDirectory.first(where:{$0.body==selection.receiver}),peer.isCurrent() else {throw ScreenCommunityError.expired}
         _=try CommunityDesktopScreenTrust.verified(authority:authority,controller:own,receiver:peer)
-        viewerTargetHandoff=try CommunityViewerHandoff(selection:selection)
-        return viewerTargetHandoff!.nonce
+        let hint=try CommunityViewerHandoff(selection:selection)
+        viewerTargets.add(hint)
+        return hint.nonce
     }
-    func cancelViewerTarget(_ nonce:String) {if viewerTargetHandoff?.nonce==nonce {viewerTargetHandoff=nil}}
-    func cancelViewerTargetHint(){viewerTargetHandoff=nil}
+    func cancelViewerTarget(_ nonce:String) {viewerTargets.cancel(nonce)}
+    func cancelViewerTargetHint(){viewerTargets.clear()}
+    /// One pick per call, oldest first, so a Viewer built before Revision 7 (one value per consume) still reads it.
     private func consumeViewerTarget()throws->ScreenCommunityBrokerReply {
-        let hint=viewerTargetHandoff;viewerTargetHandoff=nil
-        guard let hint,hint.expiresAt>Int64(Date().timeIntervalSince1970*1000) else {return ScreenCommunityBrokerReply()}
+        guard let hint=viewerTargets.next(now:Int64(Date().timeIntervalSince1970*1000)) else {return ScreenCommunityBrokerReply()}
         return ScreenCommunityBrokerReply(values:[.string(ScreenCommunityRequest.base64(try JSONEncoder().encode(hint)))])
     }
 
@@ -67,12 +72,16 @@ public actor ScreenCommunityBroker {
             ownerProtectedStore.allowFreshInitialization()
         }
         _=try ownerProtectedStore.read()
-        let value=ScreenOwnerRecoveryTarget(store:ownerProtectedStore,authority:authority,signer:identity,context:{ [weak self] qualifying in
-            guard let self else {throw ScreenCommunityError.expired};return try await self.ownerRecoveryContext(qualifying:qualifying)
+        let value=ScreenOwnerRecoveryTarget(store:ownerProtectedStore,authority:authority,signer:identity,context:{ [weak self] freshness in
+            guard let self else {throw ScreenCommunityError.expired};return try await self.ownerRecoveryContext(freshness)
         });ownerTarget=value;return value
     }
-    private func ownerRecoveryContext(qualifying:Bool)async throws->ScreenOwnerRecoveryTarget.Context {
-        if qualifying {try await refreshAccess()}
+    private func ownerRecoveryContext(_ freshness:ScreenOwnerRecoveryTarget.Freshness)async throws->ScreenOwnerRecoveryTarget.Context {
+        switch freshness {
+        case .stored: break
+        case .recent: try await refreshAccessIfStale()
+        case .issuer: try await refreshAccess()
+        }
         return .init(own:try accessIdentity(),peers:accessDirectory,receivingHeld:state.held)
     }
 
@@ -101,7 +110,7 @@ public actor ScreenCommunityBroker {
         let results=try carried.map { try JSONSerialization.jsonObject(with:JSONEncoder().encode($0)) }
         let observed=try nextSafetyObservation(snapshot)
         let value=observed.value()
-        let request=try CommunityAccessRequest(operation:.safetyPoll,actor:own.body.enrollmentId,argumentsJSON:JSONSerialization.data(withJSONObject:[own.body.communityId,activation.id,afterSequence,results,value],options:.withoutEscapingSlashes))
+        let request=try CommunityAccessRequest(operation:.safetyPoll,actor:own.body.enrollmentId,argumentsJSON:JSONSerialization.data(withJSONObject:[own.body.communityId,activation.id,afterSequence,results,value,true],options:.withoutEscapingSlashes))
         let reply=try await CommunityAccessHTTP(authority:authority).send(request.signed(by:identity),requestId:request.id)
         let round=try CommunitySafetyRound.verify(reply.envelope,authority:authority,own:own,activationId:activation.id,request:request)
         let current=try accessIdentity()
@@ -154,7 +163,7 @@ public actor ScreenCommunityBroker {
         let carried=Array((state.safetyResults ?? []).prefix(16)).map(\.envelope);guard !carried.isEmpty else { return }
         let results=try carried.map { try JSONSerialization.jsonObject(with:JSONEncoder().encode($0)) }
         let snapshot=try nextSafetyObservation(CommunitySafetyHostState(power:.off,held:state.held,session:nil))
-        let request=try CommunityAccessRequest(operation:.safetyPoll,actor:own.body.enrollmentId,argumentsJSON:JSONSerialization.data(withJSONObject:[own.body.communityId,activation.id,0,results,snapshot.value()],options:.withoutEscapingSlashes))
+        let request=try CommunityAccessRequest(operation:.safetyPoll,actor:own.body.enrollmentId,argumentsJSON:JSONSerialization.data(withJSONObject:[own.body.communityId,activation.id,0,results,snapshot.value(),true],options:.withoutEscapingSlashes))
         let reply=try await CommunityAccessHTTP(authority:authority).send(request.signed(by:identity),requestId:request.id)
         try CommunitySafetyRound.verifyAcknowledgement(reply.envelope,authority:authority,own:own,activationId:activation.id,request:request)
         let ids=Set(carried.map(\.payload));state.safetyResults=(state.safetyResults ?? []).filter { !ids.contains($0.envelope.payload) };try save()
@@ -211,7 +220,7 @@ public actor ScreenCommunityBroker {
         case .identity:
             guard a.isEmpty else { throw ScreenCommunityError.malformed }
             if !metadataSaved { try save() }
-            let name = Host.current().localizedName.flatMap { RegistrationInvite.isShowableName($0) ? $0 : nil } ?? "Mac"
+            let name = AgentsToZDeviceName.preferred(over: Host.current().localizedName)
             return ScreenCommunityBrokerReply(values: [.string(authority.profileID), .string(state.deviceID), .string(name),
                 .string(ScreenCommunityRequest.base64(state.hostKey)), state.viewerKey.map { .string(ScreenCommunityRequest.base64($0)) } ?? .null])
         case .bind:
@@ -247,13 +256,18 @@ public actor ScreenCommunityBroker {
             return ScreenCommunityBrokerReply()
         case .accessCommit:
             guard a.isEmpty, let envelope = command.certificate else { throw ScreenCommunityError.malformed }
+            let previous = try? accessIdentity()
             let current = try verifiedAccess(envelope, historical: false)
             try persistAccess(current)
-            if current.body.capabilities.contains(.receiveView) { try await refreshAccess() }
+            if current.body.capabilities.contains(.receiveView) {
+                // A Viewer re-commits the same policy on every 30 s poll; only a new revision or policy asks the issuer now.
+                let same = try previous.map { try CommunityMobileControlPolicy.authorizationDigest($0) == CommunityMobileControlPolicy.authorizationDigest(current) } ?? false
+                if same { try await refreshAccessIfStale() } else { try await refreshAccess() }
+            }
             return ScreenCommunityBrokerReply(envelopes: [state.accessCertificate].compactMap { $0 })
         case .accessStatus:
             guard a.isEmpty else { throw ScreenCommunityError.malformed }
-            try await refreshAccess()
+            try await refreshAccessIfStale()
             return ScreenCommunityBrokerReply(envelopes: [state.accessCertificate].compactMap { $0 })
         case .ownerDelegationStatus:
             guard a.isEmpty else {throw ScreenCommunityError.malformed}
@@ -275,7 +289,19 @@ public actor ScreenCommunityBroker {
         case .viewerTargetConsume:
             guard a.isEmpty else {throw ScreenCommunityError.malformed}
             return try consumeViewerTarget()
+        case .anchorPin, .localConsentBegin, .localConsentApply:
+            // Answered in front of the broker (ScreenCommunityAnchorPinReply); the broker holds no anchor.
+            throw ScreenCommunityError.malformed
         }
+    }
+    func checkedLocalConsentAuthorization() async throws -> CommunityAuthorization {
+        try await refreshAccess()
+        let authorization = try accessIdentity()
+        let items = authorization.body.capabilities
+        guard authorization.isCurrent(), !state.held, [.desktopTrust, .receiveView, .receiveControl].allSatisfy(items.contains) else {
+            throw ScreenCommunityError.expired
+        }
+        return authorization
     }
     /// Strictly validates the complete automatic-proof domain and scope before touching the Secure Enclave key.
     private func validateAutomaticProof(_ transcript: Data) throws {
@@ -351,7 +377,7 @@ public actor ScreenCommunityBroker {
     }
     private func withdrawMembership() throws {
         _ = try? ownerRecoveryTarget()
-        ownerProtectedStore.invalidateInMemory();_ = try? ownerProtectedStore.closeLocally();viewerTargetHandoff=nil
+        ownerProtectedStore.invalidateInMemory();_ = try? ownerProtectedStore.closeLocally();viewerTargets.clear()
         let old = try? certificate()
         if let old {
             let previous = state.withdrawnEnrollmentIDs ?? []
@@ -386,7 +412,7 @@ public actor ScreenCommunityBroker {
             guard old.body.communityId == body.communityId, old.body.enrollmentId == body.enrollmentId,
                   body.keyEpoch >= old.body.keyEpoch else { throw ScreenCommunityError.wrongCommunity }
             if try CommunityMobileControlPolicy.authorizationDigest(old) != CommunityMobileControlPolicy.authorizationDigest(access) {
-                if state.ownerRecoveryInitialized==true {try? ownerProtectedStore.observePolicyChange()};viewerTargetHandoff=nil
+                if state.ownerRecoveryInitialized==true {try? ownerProtectedStore.observePolicyChange()};viewerTargets.clear()
             }
         }
         let changed = state.minimumAccessRevision != body.revision || state.accessCertificate == nil
@@ -399,7 +425,27 @@ public actor ScreenCommunityBroker {
             argumentsJSON: JSONSerialization.data(withJSONObject: [own.body.communityId] + extra))
         return try await CommunityAccessHTTP(authority: authority).send(request.signed(by: identity), requestId: request.id)
     }
+    /// Asks the issuer now (turning on, session renewal, enabling delegation, releasing an input hold). Concurrent callers
+    /// share one refresh that began after they asked (`CommunityAccessRefreshGate`).
+    /// Re-read the issuer's live desktop lease for this particular local host key. The UI must
+    /// not mistake a cached historical enrollment used for refresh for a right to issue an invitation.
+    func phoneInviteAuthorization() async throws -> CommunityAuthorization {
+        try await refreshAccess()
+        let own = try accessIdentity()
+        guard !state.held, own.isCurrent(), own.body.capabilities.contains(.receiveView) else { throw ScreenCommunityError.expired }
+        return own
+    }
+
     public func refreshAccess() async throws {
+        try await accessRefresh.refresh { [self] in try await fetchAccess() }
+    }
+    /// Read-only polls (the 30 s loop, owner-recovery tick, a Viewer's status or re-commit): reuse a refresh under 60 s old
+    /// while the stored authorization has at least 20 s left. 2026-11-08: these forced two requests every 2.8 s while idle.
+    func refreshAccessIfStale() async throws {
+        let expiresAt = (try? accessIdentity()).map { Date(timeIntervalSince1970: Double($0.body.expiresAt) / 1000) }
+        try await accessRefresh.refreshIfStale(expiresAt: expiresAt) { [self] in try await fetchAccess() }
+    }
+    private func fetchAccess() async throws {
         let old = try accessIdentity()
         guard old.body.capabilities.contains(.receiveView) else { didAccessChange(nil, [], state.held); return }
         do {
@@ -414,10 +460,40 @@ public actor ScreenCommunityBroker {
     }
     public func receiverAuthorization() async throws -> CommunityAuthorization {
         let current = try accessIdentity()
-        if !current.isCurrent(at: Date().addingTimeInterval(20)) { try await refreshAccess() }
+        if !current.isCurrent(at: Date().addingTimeInterval(20)) { try await refreshAccessIfStale() } // Under 20 s left is always stale.
         let own = try accessIdentity()
         guard own.isCurrent(), !state.held, own.body.capabilities.contains(.receiveView) else { throw ScreenCommunityError.expired }
         return own
+    }
+    /// The Screen host key is never made available through IPC for these operations.
+    func publishWorkroomNotices(_ handoffs: [WorkroomActivityHandoff]) async {
+        guard !handoffs.isEmpty, !Task.isCancelled else { return }
+        do {
+            let own = try await receiverAuthorization()
+            let reply = try await receiverRequest(.workroomPushTargets)
+            struct Targets: Decodable { let hostId: String; let recipientIds: [String] }
+            guard reply.kind == "workroom-push-targets" else { throw ScreenCommunityError.wrongRequest }
+            let targets = try JSONDecoder().decode(Targets.self, from: reply.encodedValue())
+            let recipients = targets.recipientIds.compactMap { ScreenPush.bytes(hex: $0) }
+            guard targets.hostId == own.body.enrollmentId, recipients.count == targets.recipientIds.count,
+                  recipients.count <= 16, Set(recipients).count == recipients.count else { throw ScreenCommunityError.malformed }
+            let events = WorkroomActivityEvent.plan(handoffs, macKey: identity.publicKey, macName: own.body.name,
+                                                      recipients: recipients, budget: &workroomPushBudget, at: Date())
+            for event in events {
+                guard !Task.isCancelled, !state.held, let current = try? accessIdentity(), current.isCurrent(),
+                      current.body.enrollmentId == own.body.enrollmentId, current.body.revision == own.body.revision,
+                      current.body.keyEpoch == own.body.keyEpoch else { return }
+                let signed = try await event.signed(by: identity)
+                guard !Task.isCancelled, !state.held else { return }
+                let result = try await receiverRequest(.workroomPushPublish, [
+                    ScreenCommunityRequest.base64(signed.message), ScreenCommunityRequest.base64(signed.signature)
+                ])
+                guard result.kind == "workroom-push-queued" else { throw ScreenCommunityError.wrongRequest }
+            }
+        } catch {
+            // Advisory alerts never change work execution or the screen access readiness.
+            if !Task.isCancelled { Self.workroomPushLog.error("Community Workroom push round failed") }
+        }
     }
     public func consentForTurningOn() async throws -> CommunityAuthorization {
         try await refreshAccess()
@@ -461,10 +537,35 @@ public actor ScreenCommunityBroker {
     }
     public func receiverHandshake(replay: NonceReplayCache) async throws -> CommunityScreenHostHandshake {
         let own = try await receiverAuthorization()
-        return try CommunityScreenHostHandshake(authority: authority, own: own, signer: identity, replay: replay) { [weak self] controller, session in
+        return try CommunityScreenHostHandshake(authority: authority, own: own, signer: identity, replay: replay, acceptsFiles: true,
+                                                sendsCursorShapes: true, acceptsFilePull: true,
+                                                answersLatencyProbe: true, acceptsDirectInput: true) { [weak self] controller, session in
             guard let self else { throw ScreenCommunityError.expired }
             _ = try await self.admitted(controller, session: session)
         }
+    }
+}
+/// Screen's list picks waiting for the Viewer (Revision 7 of docs/design/community-desktop-trust-2026-11-03.md): several Macs
+/// may be picked before the Viewer reads them, so they wait first in, first out. One per target Mac (picking it again only
+/// renews it), at most `maximum` (a fifth drops the oldest, which the person picked earliest and is the likeliest to be
+/// stale), each still within its own 30-second handoff lifetime. Each one is validated again by the Viewer before it opens.
+struct ViewerTargetQueue {
+    static let maximum=4
+    private(set) var waiting:[CommunityViewerHandoff]=[]
+    mutating func add(_ hint:CommunityViewerHandoff) {
+        waiting.removeAll{$0.targetEnrollmentId==hint.targetEnrollmentId}
+        waiting.append(hint)
+        if waiting.count>Self.maximum {waiting.removeFirst(waiting.count-Self.maximum)}
+    }
+    mutating func cancel(_ nonce:String) {waiting.removeAll{$0.nonce==nonce}}
+    mutating func clear() {waiting.removeAll()}
+    /// The oldest pick still alive; expired ones ahead of it are dropped.
+    mutating func next(now:Int64)->CommunityViewerHandoff? {
+        while !waiting.isEmpty {
+            let hint=waiting.removeFirst()
+            if hint.expiresAt>now {return hint}
+        }
+        return nil
     }
 }
 #endif

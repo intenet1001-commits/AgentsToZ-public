@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {createServer as createHttpServer} from 'node:http';
+import {realpathSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {chromium,webkit} from 'playwright';
 import {workroomBackgroundResponse} from './fixtures/workroom-runtime-background-mocks.mjs';
+import {fixtureWorkspaceAnswer} from './fixtures/workroom-rail-fixture.mjs';
 /** Production Workroom, real xterm and real CDP host; terminal output is an explicit fixture. */
 /** `tabs` (optional) opens, checks and closes one more real Chrome tab for the Workroom's own tab set. */
 /**
@@ -29,7 +32,7 @@ const assertGaps=async(page,testid)=>{
 const chooseChrome=async page=>{
  const unavailable=page.getByTestId('owned-browser-unavailable');
  if(await unavailable.isVisible())await unavailable.getByTestId('workroom-browser-connect-chrome').click();
- else await page.getByTestId('workroom-browser-source-chrome').click();
+ else await page.getByTestId('workroom-browser-open-my-chrome').click();
 };
 const detachChrome=async page=>{
  const direct=page.getByTestId('workroom-browser-detach');
@@ -41,7 +44,9 @@ export async function runWorkroomBrowserScreens({host,profile,tabs}){
  // Vite treats port=0 as its default 5173. Own an actual OS-assigned listener
  // instead, so another project's dev server is never a test dependency.
  const http=createHttpServer();
- const vite=await createServer({server:{middlewareMode:true,hmr:{server:http}},configFile:new URL('../vite.config.ts',import.meta.url).pathname});
+ const root=fileURLToPath(new URL('../',import.meta.url));
+ const vite=await createServer({root,configLoader:'runner',server:{middlewareMode:true,hmr:{server:http},
+  fs:{allow:[root,realpathSync(new URL('../node_modules',import.meta.url))]}}});
  http.on('request',vite.middlewares);await new Promise((resolve,reject)=>{http.once('error',reject);http.listen(0,'127.0.0.1',resolve);});
  const origin=`http://127.0.0.1:${http.address().port}`;
  const source=await fetch(`${origin}/src/AiTerminalPanel.tsx`).then(r=>r.text()),main=await fetch(`${origin}/src/main.tsx`).then(r=>r.text());
@@ -111,7 +116,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
      if(r.operation==='accounts')return route.fulfill({json:{accounts:{agent:'codex',selectedAccountId:'host-default',items:[{id:'host-default',agent:'codex',label:'Test CLI',authState:'unknown',checkedAt:null,loginState:'idle'}]}}});
      if(r.operation==='workspace'){
       assert.ok(['workroom.status','workroom.effort'].includes(r.workspace?.action));
-      return route.fulfill({status:400,json:{error:'Fixture workspace unsupported'}});
+      // r9: answered as a real host does (the English 400 showed 「요청을 처리하지 못했어요」 under the composer).
+      const answer=fixtureWorkspaceAnswer(r.workspace);return route.fulfill({status:answer.status,json:answer.body});
      }
      if(r.operation==='resize')return route.fulfill({json:{session}});
      unmocked.push(`terminal operation ${r.operation}`);
@@ -121,6 +127,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     return route.fulfill({status:500,json:{error:'Unmocked API in browser screen fixture'}});
    });
    await page.goto(`${origin}/__browser-workroom`);await page.waitForFunction(()=>document.querySelector('.xterm-rows')?.textContent?.includes('WORKROOM_BROWSER_TERMINAL_OK'));
+   const draft=page.getByRole('textbox',{name:'워크룸 입력',exact:true});
+   const draftBefore='검토하던 요청';
+   await draft.fill(draftBefore);
    // Controls are found by data-testid and state is read from the panel's data attributes (data-owner, data-source), never
    // by their wording; one smoke assertion below checks that the Korean 터미널 label still names the terminal view.
    await page.getByTestId('workroom-browser-toggle').click();await page.getByTestId('owned-browser-unavailable').waitFor();await chooseChrome(page);
@@ -156,16 +165,21 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
      await page.waitForFunction(()=>document.querySelectorAll('[data-testid=workroom-browser-tab-set] [data-testid=workroom-browser-tab-show]').length===2);
      assert.equal(await set.locator('[data-testid=workroom-browser-tab-show][aria-selected=true]').textContent().then(t=>t.includes(tabs.title)),true,'the added tab is the one shown');
      await strip.first().click();await page.waitForFunction(()=>document.querySelector('[data-testid=workroom-browser-tab-set] [data-testid=workroom-browser-tab-show]')?.getAttribute('aria-selected')==='true');
-     await set.getByTestId('workroom-browser-tab-item').nth(1).getByTestId('workroom-browser-tab-release').click();await page.waitForFunction(()=>document.querySelectorAll('[data-testid=workroom-browser-tab-set] [data-testid=workroom-browser-tab-show]').length===1);
+     // A narrow resting tab shows no × (only the tab on screen does, as in Chrome); a middle click still releases it.
+     await set.getByTestId('workroom-browser-tab-show').nth(1).click({button:'middle'});await page.waitForFunction(()=>document.querySelectorAll('[data-testid=workroom-browser-tab-set] [data-testid=workroom-browser-tab-show]').length===1);
      assert.equal(await tabs.exists(second),true,'removing a tab from the task must not close it');
     }finally{await tabs.close(second);}
    }
    // One person's click must produce the old two steps' exact authority, kept only in the ephemeral composer chip.
    assert.equal(browserRequests.filter(r=>r.operation==='resume').length,0);
    assert.equal(browserRequests.filter(r=>r.operation==='grant').length,0);
-   const draft=page.getByRole('textbox',{name:'워크룸 입력',exact:true}),draftBefore=await draft.inputValue();
    await page.getByTestId('workroom-browser-handoff').click();
    await page.locator('[data-testid=workroom-browser-panel][data-owner=agent]').waitFor();
+   const occupancy=page.getByTestId('agent-occupancy-badge');
+   await occupancy.waitFor();
+   assert.equal(await occupancy.textContent(),'AgentsToZ AI 사용 중');
+   const badgeBox=await occupancy.boundingBox(),panelBox=await page.getByTestId('workroom-browser-panel').boundingBox();
+   assert(badgeBox&&panelBox&&badgeBox.x-panelBox.x<20&&badgeBox.y-panelBox.y<24,'agent indicator is at the top left');
    await page.getByTestId('workroom-browser-observation').waitFor({state:'attached'});
    const chip=page.getByTestId('workroom-browser-handoff-chip');await chip.waitFor();
    assert.equal(await chip.getAttribute('data-state'),'ready');
@@ -187,6 +201,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
    assert.equal(await page.getByRole('button',{name:'터미널',exact:true}).getAttribute('data-testid'),'workroom-browser-view-terminal','smoke: the terminal view keeps its Korean label');
    await page.getByTestId('workroom-browser-view-terminal').click();assert.equal(await page.locator('.xterm[data-browser-test-identity=retained]').count(),1);assert.equal(await draft.inputValue(),draftBefore);assert.equal(await chip.getAttribute('data-state'),'ready');
    await page.getByTestId('workroom-browser-toggle').click();await page.getByTestId('workroom-browser-take').click();await page.locator('[data-testid=workroom-browser-panel][data-owner=human]').waitFor();
+   await occupancy.waitFor({state:'hidden'});
    await page.locator('[data-testid=workroom-browser-handoff-chip][data-state=expired]').waitFor();
    await page.getByTestId('workroom-browser-handoff-expired').waitFor();
    await assert.rejects(host.agent({...access,operation:'observe'}),'human takeover revokes the access issued by the single handoff');

@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { REMOTE_CONTROL_MAX_SESSIONS } from './remoteControlProtocol';
+import { normalizeActionReceiptRecords, type ActionReceiptRecord } from './remoteControlActionReceipts';
 import type { RemoteControlRelayReceiveCursor } from './remoteControlRelayContract';
 import {
   REMOTE_CONTROL_CONVERSATION_SCOPE,
@@ -66,6 +67,12 @@ export interface RemoteControlHostSessionRecord {
    * authority; upgrading an existing host must never grant a new scope.
    */
   scopes?: RemoteControlGrantedScope[];
+  /**
+   * What this Mac did with the phone's recent actions (src/remoteControlActionReceipts.ts). Optional and read
+   * leniently: an older app ignores it and drops it on its next save, which is exactly right — receipts it did not
+   * keep must not be vouched for. A damaged entry costs that receipt, never the session.
+   */
+  actionReceipts?: ActionReceiptRecord[];
 }
 
 export interface RemoteControlHostRecord {
@@ -215,7 +222,8 @@ export function normalizeRemoteControlHostRecord(value: unknown): RemoteControlH
         || new Set(session.scopes).size !== session.scopes.length) return null;
       scopes = [...session.scopes] as RemoteControlGrantedScope[];
     }
-    sessions.push({ sessionId, controllerId, sendSequence, receiveCursor, scopes });
+    const actionReceipts = normalizeActionReceiptRecords(session.actionReceipts);
+    sessions.push({ sessionId, controllerId, sendSequence, receiveCursor, scopes, ...(actionReceipts.length ? { actionReceipts } : {}) });
   }
   if (new Set(sessions.map(session => session.sessionId)).size !== sessions.length) return null;
 
@@ -278,8 +286,8 @@ export function readPrivateFileStrict(path: string): string | null {
     if (!existsSync(path)) return null;
     descriptor = openSync(path, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW));
     const stat = fstatSync(descriptor);
-    if (!stat.isFile()) return null;
-    if (process.platform !== 'win32' && ((stat.mode & 0o077) !== 0 || stat.nlink !== 1)) return null;
+    if (!stat.isFile() || stat.nlink !== 1) return null;
+    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) return null;
     return readFileSync(descriptor, 'utf8');
   } catch {
     return null;
@@ -340,9 +348,8 @@ export function writePrivateFileAtomically(appDataDir: string, path: string, con
       0o600,
     );
     const stat = fstatSync(descriptor);
-    if (!stat.isFile()
-      || (process.platform !== 'win32'
-        && ((stat.mode & 0o077) !== 0 || stat.nlink !== 1))) {
+    if (!stat.isFile() || stat.nlink !== 1
+      || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0)) {
       throw new Error('REMOTE_CONTROL_PRIVATE_FILE_TEMP_UNSAFE');
     }
     writeFileSync(descriptor, content, { encoding: 'utf8' });
@@ -387,11 +394,8 @@ export function readRemoteControlHostRecord(appDataDir: string): RemoteControlHo
       constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW),
     );
     const stat = fstatSync(descriptor);
-    if (!stat.isFile()) return null;
-    // Unix is where mode bits and hard-link counts are authoritative. Windows
-    // keeps the prior regular-file behavior because its POSIX mode is synthetic.
-    if (process.platform !== 'win32'
-      && ((stat.mode & 0o077) !== 0 || stat.nlink !== 1)) return null;
+    if (!stat.isFile() || stat.nlink !== 1) return null;
+    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) return null;
     return normalizeRemoteControlHostRecord(JSON.parse(readFileSync(descriptor, 'utf8')));
   } catch {
     return null;
@@ -419,18 +423,72 @@ export function deleteRemoteControlHostRecord(appDataDir: string): boolean {
   return unlinkPrivateFileStrict(appDataDir, remoteControlHostRecordPath(appDataDir));
 }
 
+/**
+ * Why the internet relay host was switched off on this Mac (2026-12-12). The tombstone used to be written with no log line,
+ * so a Mac whose 「외부 인터넷 원격제어」 had been off for a week (1호, since 12-04) could not say whether a person turned it off
+ * or the agent simply had no pairing left. Every writer names its cause; none of them turns the relay back on by itself.
+ * - `person-disabled` — 「외부 인터넷 원격제어 전체 끄기」 on the Mac.
+ * - `no-active-pairing` — the agent's record became empty (no active pairing or session left, its host deadline passed, or it
+ *   stopped), or a per-session revocation could not be stored and the agent fell back to the host-level marker
+ *   (`onRecordChanged(null)`).
+ * - `relay-rejected` — the relay refused the stored host on restore (revoked, expired, secret mismatch).
+ * - `enable-failed` — turning it on could not store the new identity, so it was switched off again.
+ */
+export type RemoteControlHostDisableCause = 'person-disabled' | 'no-active-pairing' | 'relay-rejected' | 'enable-failed';
+
+const REMOTE_CONTROL_HOST_DISABLE_CAUSE_TEXT: Record<RemoteControlHostDisableCause, string> = {
+  'person-disabled': 'Mac에서 사람이 전체 끄기를 눌렀습니다',
+  'no-active-pairing': '남은 연결(QR 페어링·세션)이 없거나, 호스트 기한이 지났거나, 연결 상태를 저장하지 못했습니다',
+  'relay-rejected': '릴레이가 저장된 호스트를 거부했습니다(만료·해제)',
+  'enable-failed': '켜는 중 새 보안정보를 저장하지 못해 다시 껐습니다',
+};
+
+/** The one line the sidecar log gets when the marker is (re)written with a new cause. Codes and fixed words only. */
+export function remoteControlHostDisabledLogLine(cause: RemoteControlHostDisableCause): string {
+  return `[RemoteControl] 외부 인터넷 원격제어를 껐습니다 · 사유=${cause} (${REMOTE_CONTROL_HOST_DISABLE_CAUSE_TEXT[cause]}) · 자동으로 다시 켜지지 않습니다 — Mac의 원격제어 설정에서 켭니다`;
+}
+
+/** The cause the marker records, or null (no marker, an older marker without one, or one that does not read). */
+export function readRemoteControlHostDisabledCause(appDataDir: string): RemoteControlHostDisableCause | null {
+  const text = readPrivateFileStrict(remoteControlHostDisabledPath(appDataDir));
+  if (!text) return null;
+  try {
+    const cause = (JSON.parse(text) as { cause?: unknown }).cause;
+    return typeof cause === 'string' && Object.prototype.hasOwnProperty.call(REMOTE_CONTROL_HOST_DISABLE_CAUSE_TEXT, cause)
+      ? cause as RemoteControlHostDisableCause : null;
+  } catch {
+    return null;
+  }
+}
+
 /** First phase of local disable. Once this durable marker exists, startup will
- * refuse the vault even if deleting that vault fails afterward. */
-export function markRemoteControlHostLocallyDisabled(appDataDir: string): void {
+ * refuse the vault even if deleting that vault fails afterward. The marker is always written (fail closed); the log line is
+ * written when it appears or its cause changes, so an agent that keeps reporting an empty record does not repeat it. */
+export function markRemoteControlHostLocallyDisabled(
+  appDataDir: string,
+  cause: RemoteControlHostDisableCause,
+  log: (line: string) => void = line => console.warn(line),
+): void {
+  let previous: RemoteControlHostDisableCause | null = null;
+  let existed = false;
+  try {
+    existed = pathEntryExists(remoteControlHostDisabledPath(appDataDir));
+    previous = existed ? readRemoteControlHostDisabledCause(appDataDir) : null;
+  } catch { /* unreadable: still write, and say so */ }
   writePrivateFileAtomically(
     appDataDir,
     remoteControlHostDisabledPath(appDataDir),
-    `${JSON.stringify({ schemaVersion: 1, disabled: true })}\n`,
+    `${JSON.stringify({ schemaVersion: 1, disabled: true, cause, at: new Date().toISOString() })}\n`,
   );
+  if (!existed || previous !== cause) log(remoteControlHostDisabledLogLine(cause));
 }
 
-export function disableRemoteControlHostRecord(appDataDir: string): void {
-  markRemoteControlHostLocallyDisabled(appDataDir);
+export function disableRemoteControlHostRecord(
+  appDataDir: string,
+  cause: RemoteControlHostDisableCause,
+  log?: (line: string) => void,
+): void {
+  markRemoteControlHostLocallyDisabled(appDataDir, cause, log);
   deleteRemoteControlHostRecord(appDataDir);
 }
 

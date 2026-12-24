@@ -16,6 +16,7 @@ const roots: string[] = [];
 const children: Bun.Subprocess[] = [];
 const WHAT_I_SAID_CAPABILITY = 'a'.repeat(64);
 const REMOTE_CONTROL_CAPABILITY = 'b'.repeat(64);
+const VIEWER_WORKROOM_CAPABILITY = 'c'.repeat(64);
 const TAURI_ORIGIN = 'http://tauri.localhost';
 
 afterEach(async () => {
@@ -39,6 +40,7 @@ function isolatedSidecarEnvironment(home: string): NodeJS.ProcessEnv {
     PORTMGR_PARENT_PID: String(process.pid),
     PORTMGR_WHAT_I_SAID_CAPABILITY: WHAT_I_SAID_CAPABILITY,
     PORTMGR_REMOTE_CONTROL_CAPABILITY: REMOTE_CONTROL_CAPABILITY,
+    PORTMGR_VIEWER_WORKROOM_CAPABILITY: VIEWER_WORKROOM_CAPABILITY,
     AGENTSTOZ_SKIP_HERMES_SYNC: '1',
   };
   env.APP_DATA_DIR = resolveAppDataDir(process.platform, env, home);
@@ -98,6 +100,31 @@ describe('QR remote-control bundled sidecar security boundary', () => {
     expect(correct.response.status).toBe(200);
     expect(correct.body).toEqual({ enabled: false, listener: null, pairing: null, sessions: [], stalled: null });
     expect(correct.response.headers.get('cache-control')).toContain('no-store');
+
+    const viewer = {
+      baseUrl, path: '/api/viewer/workroom-peer-approval', origin: null,
+      body: '{"operation":"routes"}',
+      extraHeaders: {
+        Host: '127.0.0.1:3001',
+        'X-AgentsToZ-Viewer-Workroom-Capability': VIEWER_WORKROOM_CAPABILITY,
+      },
+    };
+    for (const untrusted of [
+      { ...viewer, origin: TAURI_ORIGIN },
+      { ...viewer, path: viewer.path + '?extra=1' },
+      { ...viewer, method: 'GET' },
+      { ...viewer, body: '{}'.padEnd(513) },
+      { ...viewer, capability: 'remote' as const, extraHeaders: { Host: '127.0.0.1:3001' } },
+      { ...viewer, extraHeaders: { ...viewer.extraHeaders, Host: 'localhost:3001' } },
+    ]) {
+      const { response } = await apiRequest(untrusted);
+      expect(response.status).toBe(403);
+      expect(response.headers.get('access-control-allow-origin')).toBeNull();
+    }
+    const viewerAccess = await apiRequest(viewer);
+    // This test sidecar does not have an authenticated community carrier.
+    expect(viewerAccess.response.status).toBe(process.platform === 'darwin' ? 409 : 403);
+    expect(viewerAccess.response.headers.get('cache-control')).toBe('no-store');
 
     const dialogueWithoutNativeProxy = await apiRequest({
       baseUrl, path: '/api/agent-dialogue/manage', capability: 'none', body: '{"operation":"status"}',
@@ -241,7 +268,7 @@ describe('QR remote-control bundled sidecar security boundary', () => {
     expect(correctPreflight.response.status).toBe(200);
   });
 
-  test('removes both sidecar capabilities before a registered project process is spawned', async () => {
+  test('removes sidecar capabilities before a registered project process is spawned', async () => {
     const home = mkdtempSync(join(tmpdir(), 'agentstoz-remote-security-env-'));
     roots.push(home);
     const env = isolatedSidecarEnvironment(home);
@@ -254,7 +281,7 @@ describe('QR remote-control bundled sidecar security boundary', () => {
     const quotedResult = resultPath.replace(/'/g, `'"'"'`);
     writeFileSync(commandPath, [
       '#!/bin/bash',
-      'if [ -n "${PORTMGR_WHAT_I_SAID_CAPABILITY:-}${PORTMGR_REMOTE_CONTROL_CAPABILITY:-}${APP_DATA_DIR:-}${PORTMGR_PARENT_PID:-}${PORTMGR_BUNDLED_SIDECAR:-}" ]; then',
+      'if [ -n "${PORTMGR_WHAT_I_SAID_CAPABILITY:-}${PORTMGR_REMOTE_CONTROL_CAPABILITY:-}${PORTMGR_VIEWER_WORKROOM_CAPABILITY:-}${APP_DATA_DIR:-}${PORTMGR_PARENT_PID:-}${PORTMGR_BUNDLED_SIDECAR:-}" ]; then',
       `  printf leaked > '${quotedResult}'`,
       'else',
       `  printf absent > '${quotedResult}'`,

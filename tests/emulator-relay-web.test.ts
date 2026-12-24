@@ -6,6 +6,7 @@ import {describe, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {mentionsProductionSupabase} from '../scripts/emulator-e2e/environment';
 import {HARNESS_SOURCE_FILES, LANE_MODULES, resolveLane} from '../scripts/emulator-e2e';
 import {listenerOwnedBy, reserveLoopbackPort} from '../scripts/emulator-e2e/isolatedSidecar';
 import {detectForbiddenTools} from '../scripts/emulator-e2e/preflight';
@@ -33,10 +34,8 @@ import {
   withPortalQuery,
 } from '../scripts/emulator-e2e/portalFixtureBuild';
 import {
-  CARD_FOLLOW_TAP_ALLOWANCE,
   CLAIM_RPC,
   FAKE_AGENT_NAMES,
-  KNOWN_CARD_FOLLOW_ISSUE,
   REAL_LABELS,
   RELAY_RESTART_MIN_SKIP,
   SANDBOX_PS_STUB,
@@ -44,8 +43,6 @@ import {
   auditRelaySequences,
   fakeAgentCliSource,
   fixtureServerSource,
-  followCard,
-  judgeCardFollow,
   judgePhones,
   judgeRestartSkip,
   judgeShimReport,
@@ -75,7 +72,7 @@ describe('QR (pairing URL) helpers', () => {
     const foreign = decodePairingUrl(withForeignSupabase(pairingUrl)).payload;
     expect(foreign.supabase).toEqual({url: FOREIGN_SUPABASE_ORIGIN, anonKey: ANON});
     expect({...foreign, supabase: payload.supabase}).toEqual(payload);
-    expect(FOREIGN_SUPABASE_ORIGIN).not.toContain('yfbivsatsorbidfutkvb');
+    expect(mentionsProductionSupabase(FOREIGN_SUPABASE_ORIGIN)).toBe(false);
   });
 
   test('a QR without supabase cannot be rewritten, and a URL without a fragment is refused', () => {
@@ -265,44 +262,6 @@ describe('restart sequence skip', () => {
   test('the minimum skip is the host’s REMOTE_CONTROL_SEND_SEQUENCE_RECOVERY_GAP (copied — the lane does not import src/)', () => {
     const source = readFileSync(join(REPO, 'src', 'remoteControlInternetAgent.ts'), 'utf8');
     expect(Number(/export const REMOTE_CONTROL_SEND_SEQUENCE_RECOVERY_GAP = (\d+);/.exec(source)?.[1])).toBe(RELAY_RESTART_MIN_SKIP);
-  });
-});
-
-describe('phone card follows the host', () => {
-  test('followCard counts attempts, not taps: an offline phone (no 새로고침 button) ends instead of looping', async () => {
-    let clock = 0;
-    let waits = 0;
-    const result = await followCard({
-      waitEnabled: async ms => { waits += 1; clock += ms; return false; },
-      tapRefresh: async ms => { clock += ms; return false; },
-      checkAlert: async () => {},
-    }, {now: () => clock});
-    expect(result).toEqual({followed: false, refreshTaps: 0, attempts: 3});
-    expect(waits).toBe(4);
-    // The overall deadline also ends it.
-    clock = 0;
-    const capped = await followCard({waitEnabled: async ms => { clock += ms; return false; }, tapRefresh: async () => true, checkAlert: async () => {}}, {now: () => clock, deadlineMs: 20_000, maxAttempts: 100});
-    expect(capped.followed).toBe(false);
-    expect(capped.attempts).toBeLessThanOrEqual(1);
-    // A phone alert stops the wait at once.
-    await expect(followCard({waitEnabled: async () => false, tapRefresh: async () => true, checkAlert: async () => { throw new Error('alert'); }})).rejects.toThrow('alert');
-    // One tap that works.
-    let enabled = false;
-    expect(await followCard({waitEnabled: async () => enabled, tapRefresh: async () => { enabled = true; return true; }, checkAlert: async () => {}}))
-      .toEqual({followed: true, refreshTaps: 1, attempts: 1});
-  });
-
-  test('judgeCardFollow: one tap after 실행 is the named known issue; a tap anywhere else, or more taps, fails', () => {
-    expect(CARD_FOLLOW_TAP_ALLOWANCE).toEqual({before: 0, start: 1, stop: 0});
-    const clean = judgeCardFollow([{step: 'web-before', transition: 'before', refreshTaps: 0, followed: true}, {step: 'web-start', transition: 'start', refreshTaps: 0, followed: true}]);
-    expect(clean).toEqual({problems: [], knownIssue: null});
-    const known = judgeCardFollow([{step: 'web-start', transition: 'start', refreshTaps: 1, followed: true}, {step: 'web-stop', transition: 'stop', refreshTaps: 0, followed: true}]);
-    expect(known.problems).toEqual([]);
-    expect(known.knownIssue).toMatchObject({id: KNOWN_CARD_FOLLOW_ISSUE, occurrences: [{step: 'web-start', taps: 1}]});
-    expect(judgeCardFollow([{step: 'web-stop', transition: 'stop', refreshTaps: 1, followed: true}]).problems.join(' ')).toMatch(/web-stop.*1 새로고침 tap\(s\), allowed 0/);
-    expect(judgeCardFollow([{step: 'web-before', transition: 'before', refreshTaps: 1, followed: true}]).problems.length).toBe(1);
-    expect(judgeCardFollow([{step: 'web-start', transition: 'start', refreshTaps: 2, followed: true}]).problems.length).toBe(1);
-    expect(judgeCardFollow([{step: 'web-start', transition: 'start', refreshTaps: 0, followed: false}]).problems.join(' ')).toMatch(/never followed/);
   });
 });
 

@@ -21,12 +21,14 @@ private final class OwnerEvidenceMemory:ViewerTargetsBackend,@unchecked Sendable
     func finish(){reply?.resume();reply=nil;sink.finish()}
 }
 @MainActor final class ViewerOwnerWorkflowChecks:XCTestCase {
-    func testCapability10IsSeparateFromOrdinarySelectAllAndLosesSelectionWithDependency()throws {
+    func testCapability10JoinsSelectAllAndLosesSelectionWithDependency()throws {
         let file=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path:"Fixtures/community-desktop-trust-v1.json")
         let f=try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as! [String:Any],a=f["authority"] as! [String:String]
         let authority=try ScreenCommunityAuthority(origin:URL(string:a["origin"]!)!,issuer:.init(x963Representation:ScreenCommunityRequest.decodeBase64(a["issuerPublicKey"]!,max:87)),profileID:a["profileId"]!)
         let ui=ViewerUnifiedEnrollment(authority:authority,store:ViewerUnifiedStore(backend:OwnerEvidenceMemory()))
-        ui.selectAll();XCTAssertFalse(ui.selected.contains(.desktopTrust));XCTAssertFalse(ui.selected.contains(.ownerDelegation))
+        // Revision 5 (2026-11-07): the one entry request selects device trust and owner delegation too.
+        ui.selectAll();XCTAssertTrue(ui.selected.contains(.desktopTrust));XCTAssertTrue(ui.selected.contains(.ownerDelegation))
+        ui.set(.desktopTrust,selected:false);XCTAssertFalse(ui.selected.contains(.ownerDelegation),"owner delegation needs device trust")
         ui.set(.ownerDelegation,selected:true);XCTAssertFalse(ui.selected.contains(.ownerDelegation))
         ui.set(.desktopTrust,selected:true);ui.set(.ownerDelegation,selected:true);XCTAssertTrue(ui.selected.contains(.ownerDelegation))
         ui.set(.receiveControl,selected:false);XCTAssertFalse(ui.selected.contains(.ownerDelegation))
@@ -81,19 +83,21 @@ private final class OwnerEvidenceMemory:ViewerTargetsBackend,@unchecked Sendable
                     opened+=1
                 }catch{}
             }
-            await barrier.entered();XCTAssertNil(list.active)
+            await barrier.entered();XCTAssertTrue(list.sessions.isEmpty)
             list.guardTripped();barrier.finish();await pending.value
-            XCTAssertEqual(opened,0);XCTAssertNil(list.active);XCTAssertFalse(list.window.isVisible)
+            XCTAssertEqual(opened,0);XCTAssertTrue(list.sessions.isEmpty);XCTAssertFalse(list.window.isVisible)
         }
     }
-    func testNewerSelectionCannotBeReplacedByAnOlderPendingRead()async throws {
+    /// Revision 7 (2026-11-08): several desktops at once, so a second pick no longer invalidates the first one still being
+    /// read (Revision 5 kept only the newer); both reach `connectTrusted`, which opens one window per Mac.
+    func testASecondSelectionKeepsTheFirstOneStillBeingRead()async throws {
         let list=try list(),barrier=HandoffReadBarrier();defer{list.window.close()}
         var opened:[String]=[]
-        let old=Task {do{let name=try await list.prepareScreenSelection {await barrier.hold();return "old"};opened.append(name)}catch{}}
+        let first=Task {do{let name=try await list.prepareScreenSelection {await barrier.hold();return "first"};opened.append(name)}catch{}}
         await barrier.entered()
-        let current=try await list.prepareScreenSelection {"current"};opened.append(current)
-        barrier.finish();await old.value
-        XCTAssertEqual(opened,["current"]);XCTAssertNil(list.active)
+        let second=try await list.prepareScreenSelection {"second"};opened.append(second)
+        barrier.finish();await first.value
+        XCTAssertEqual(opened,["second","first"]);XCTAssertTrue(list.sessions.isEmpty)
     }
 
 }

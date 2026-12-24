@@ -89,9 +89,24 @@ try {
     root, surface: 'desktop', url: `http://127.0.0.1:${server.port}/`, viewport: '1440x900',
     ready: page => page.getByRole('tablist').first().waitFor({timeout: 20000}),
     // 경로로만 고른다(projects-tab-ui와 같은 규칙) — 이 앱은 읽기에도 POST를 쓰는 곳이 많다.
-    mock: (url, method) => {
+    mock: (url, method, request) => {
       if (url.origin !== `http://127.0.0.1:${server.port}`) return null; // 다른 출처: 엔진 기본 규칙(막음)
       if (!url.pathname.startsWith('/api/')) return 'continue';
+      if (url.pathname === '/api/code-app-launch-options' || url.pathname === '/api/open-code-app') {
+        if (method !== 'POST') return 'block';
+        let body;
+        try { body = request.postDataJSON(); } catch { return 'block'; }
+        if (body?.agent !== 'codex' || !PORTS.some(project => project.folderPath === body.folderPath)) return 'block';
+        const fields = Object.keys(body).sort().join(',');
+        if (url.pathname === '/api/code-app-launch-options') {
+          if (fields !== 'agent,folderPath') return 'block';
+          return {status: 200, json: {success: true, recentState: 'found', appAvailable: true}};
+        }
+        if (fields !== 'agent,bypass,folderPath,mode' || body.bypass !== false) return 'block';
+        if (body.mode === 'prepare') return {status: 200, json: {success: true, mode: 'reopened', projectConfirmed: true, deliveryRequested: true, selectionVerified: false}};
+        if (body.mode === 'new') return {status: 200, json: {success: true, mode: 'new', projectApplied: true}};
+        return 'block';
+      }
       if (url.pathname === '/api/ports' && method === 'POST') return {status: 200, json: {success: true}};
       if (Object.hasOwn(FIXTURE, url.pathname)) return {status: 200, json: FIXTURE[url.pathname]};
       return 'block';

@@ -1,9 +1,8 @@
 import type { OnboardingDeviceStage, OnboardingLocalEvidence } from './onboardingDiagnosis';
 
 export type OnboardingEntryState = OnboardingDeviceStage | 'checking' | 'unavailable';
-export type OnboardingWizardMode = 'choose' | 'existing' | 'infrastructure' | 'first' | 'first_cli'
-  | 'additional' | 'pair_device' | 'portal' | 'windows_env' | 'mac_env' | 'dev_env'
-  | 'terminal_tools' | 'one_click';
+export type OnboardingWizardMode = 'choose' | 'existing' | 'infrastructure' | 'first'
+  | 'additional' | 'pair_device' | 'portal' | 'dev_env' | 'terminal_tools';
 
 const stages = new Set<unknown>(['fresh', 'configured-unregistered', 'additional-pending', 'registered']);
 
@@ -23,7 +22,7 @@ export function resolveOnboardingMode(
   requested: OnboardingWizardMode,
   state: OnboardingEntryState,
 ): OnboardingWizardMode {
-  if (['first', 'first_cli', 'one_click'].includes(requested)) {
+  if (requested === 'first') {
     if (state === 'registered') return 'existing';
     if (state === 'additional-pending') return 'additional';
     if (state === 'checking' || state === 'unavailable') return 'choose';

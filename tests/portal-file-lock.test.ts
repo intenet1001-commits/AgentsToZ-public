@@ -67,6 +67,7 @@ describe('owned portal file lock', () => {
   });
 
   test('serializes stale release and replacement acquire through one crash-safe coordinator', async () => {
+    const deadline = Date.now() + 5_000;
     const lockPath = fixture();
     const root = dirname(lockPath);
     const oldOwner = `v2:999997:${'d'.repeat(32)}`;
@@ -74,6 +75,7 @@ describe('owned portal file lock', () => {
     const releaseResult = join(root, 'release-result');
     const acquireReady = join(root, 'acquire-ready');
     const acquireResult = join(root, 'acquire-result');
+    const startGate = join(root, 'start-gate');
     const letAcquirerRelease = join(root, 'let-acquirer-release');
     const coordinatorPath = `${lockPath}.coordinator-v1.sqlite`;
     const moduleUrl = new URL('../src/portalFileLock.ts', import.meta.url).href;
@@ -90,12 +92,14 @@ describe('owned portal file lock', () => {
       RELEASE_RESULT: releaseResult,
       ACQUIRE_READY: acquireReady,
       ACQUIRE_RESULT: acquireResult,
+      START_GATE: startGate,
       LET_ACQUIRER_RELEASE: letAcquirerRelease,
     };
     const staleReleaser = Bun.spawn([process.execPath, '-e', `
-      import { renameSync, writeFileSync } from 'node:fs';
+      import { existsSync, renameSync, writeFileSync } from 'node:fs';
       import { releasePortalFileLockIfOwned } from ${JSON.stringify(moduleUrl)};
       writeFileSync(process.env.RELEASE_READY, 'ready');
+      while (!existsSync(process.env.START_GATE)) await Bun.sleep(5);
       const released = releasePortalFileLockIfOwned(process.env.LOCK_PATH, process.env.OLD_OWNER);
       writeFileSync(process.env.RELEASE_RESULT + '.tmp', String(released));
       renameSync(process.env.RELEASE_RESULT + '.tmp', process.env.RELEASE_RESULT);
@@ -104,6 +108,7 @@ describe('owned portal file lock', () => {
       import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
       import { acquireOwnedFileLock } from ${JSON.stringify(moduleUrl)};
       writeFileSync(process.env.ACQUIRE_READY, 'ready');
+      while (!existsSync(process.env.START_GATE)) await Bun.sleep(5);
       const release = await acquireOwnedFileLock(process.env.LOCK_PATH, {
         attempts: 200,
         retryMs: 5,
@@ -117,7 +122,11 @@ describe('owned portal file lock', () => {
     `], { env: childEnvironment, stdout: 'pipe', stderr: 'pipe' });
 
     try {
-      await Promise.all([waitForPath(releaseReady), waitForPath(acquireReady)]);
+      // Import startup must not consume either child's bounded coordinator lock wait.
+      while (Date.now() < deadline && (!existsSync(releaseReady) || !existsSync(acquireReady))) await Bun.sleep(5);
+      expect(existsSync(releaseReady)).toBe(true);
+      expect(existsSync(acquireReady)).toBe(true);
+      writeFileSync(startGate, 'start');
       await Bun.sleep(50);
       // Both operations have reached the shared coordinator. Neither may use
       // a pre-lock owner observation to mutate the pathname while it is held.
@@ -192,6 +201,7 @@ describe('owned portal file lock', () => {
       attempts: 2,
       retryMs: 1,
       staleAfterMs: 10,
+      recoverReusedMacSystemPid: true,
     })).rejects.toThrow('잠금을 2ms 안에 획득하지 못했습니다');
     expect(readFileSync(lockPath, 'utf8')).toBe(owner);
   });

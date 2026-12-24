@@ -9,6 +9,10 @@ import {REMOTE_HISTORY_SCOPES,type RemoteHistoryScope} from './workroomHistoryRe
  * on every new pairing. The person asked for it to be one step next time. This only PRE-SELECTS what they
  * chose themselves before: nothing is granted until they read the 6-digit code and press approve, the card
  * says the boxes were pre-selected, and one button clears them. A preference, not a secret — local storage.
+ *
+ * 2026-11-09: the stored-Codex-conversation box is gone from the approval card (no phone screen uses that scope since
+ * 2026-11-08), so the preset no longer has a conversation field. A preset stored before still parses: its old
+ * `conversation` key is read past and dropped, and the next save writes the set without it — never as true.
  */
 export const INTERNET_APPROVAL_PRESET_KEY = 'agentstoz.internet-remote.approval-preset.v1';
 
@@ -18,13 +22,17 @@ export interface InternetApprovalPreset {
   scope: string;
   workspaceScopes: MobileWorkspaceScope[];
   historyScopes: RemoteHistoryScope[];
-  conversation: boolean;
   task: boolean;
 }
 
 export type InternetApprovalPresetPatch = Partial<InternetApprovalPreset>;
 
 const KNOWN_WORKSPACE = new Set<string>(Object.keys(MOBILE_WORKSPACE_SCOPE_LABELS));
+KNOWN_WORKSPACE.delete('files.read');
+// Project-bound external sessions and automation require a fresh choice on every phone.
+KNOWN_WORKSPACE.delete('external-sessions.read');
+KNOWN_WORKSPACE.delete('automation.manage');
+KNOWN_WORKSPACE.delete('voice.remote-ops');
 const KNOWN_HISTORY = new Set<string>(REMOTE_HISTORY_SCOPES);
 
 function uniqueKnown<T extends string>(value: unknown, known: Set<string>): T[] {
@@ -32,7 +40,7 @@ function uniqueKnown<T extends string>(value: unknown, known: Set<string>): T[] 
   return [...new Set(value.filter((item): item is T => typeof item === 'string' && known.has(item)))];
 }
 
-/** Strict read: anything malformed or unknown is dropped, never guessed into a grant. */
+/** Strict read: anything malformed or unknown is dropped, never guessed into a grant (an old `conversation` key too). */
 export function parseInternetApprovalPreset(raw: string | null | undefined): InternetApprovalPreset | null {
   if (!raw || raw.length > 4096) return null;
   let value: unknown;
@@ -45,14 +53,13 @@ export function parseInternetApprovalPreset(raw: string | null | undefined): Int
     scope,
     workspaceScopes: uniqueKnown<MobileWorkspaceScope>(record.workspaceScopes, KNOWN_WORKSPACE),
     historyScopes: uniqueKnown<RemoteHistoryScope>(record.historyScopes, KNOWN_HISTORY),
-    conversation: record.conversation === true,
     task: record.task === true,
   };
   return hasAnyGrant(preset) ? preset : null;
 }
 
 function hasAnyGrant(preset: InternetApprovalPreset): boolean {
-  return preset.workroom || preset.conversation || preset.task;
+  return preset.workroom || preset.task;
 }
 
 type PresetStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -67,14 +74,14 @@ export function readInternetApprovalPreset(storage: PresetStorage | null = prese
 
 /**
  * Merge what was just saved into the remembered set. An approval writes every field; a later save on an
- * approved phone (workroom scope and features, or the Codex boxes) updates only its own fields.
+ * approved phone (workroom scope and features, or the Codex task box) updates only its own fields.
  */
 export function rememberInternetApproval(
   patch: InternetApprovalPresetPatch,
   storage: PresetStorage | null = presetStorage(),
 ): InternetApprovalPreset | null {
   const base = readInternetApprovalPreset(storage)
-    ?? { workroom: false, scope: '', workspaceScopes: [], historyScopes: [], conversation: false, task: false };
+    ?? { workroom: false, scope: '', workspaceScopes: [], historyScopes: [], task: false };
   const merged = parseInternetApprovalPreset(JSON.stringify({ ...base, ...patch }));
   try {
     if (merged) storage?.setItem(INTERNET_APPROVAL_PRESET_KEY, JSON.stringify(merged));
@@ -119,7 +126,6 @@ export function describeInternetApprovalPrefill(
     if (prefill.workspaceScopes.length) parts.push(`모바일 기능 ${prefill.workspaceScopes.length}개`);
     if (prefill.historyScopes.length) parts.push(`대화 기록 ${prefill.historyScopes.length}개`);
   }
-  if (prefill.conversation) parts.push('지속형 Codex 대화');
   if (prefill.task) parts.push('Codex 작업');
   return `지난번 승인과 같은 권한을 미리 골라 두었습니다: ${parts.join(' · ')}. 코드를 확인하고 승인해야 적용됩니다.`;
 }

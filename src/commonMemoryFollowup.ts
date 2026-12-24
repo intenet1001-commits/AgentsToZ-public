@@ -3,6 +3,8 @@ import type {CommonMemory,CommonMemorySourceHead} from './commonMemory';
 
 export const COMMON_MEMORY_FOLLOWUP_DAYS = 7;
 export const COMMON_MEMORY_FOLLOWUP_SOURCE_COUNT = 2;
+export type CommonMemoryRecommendation = {scopeId: string; updates: readonly CommonMemoryUpdate[]};
+
 export type CommonMemoryUpdate = {
   groupId: string; name: string; version: number; sourceCount: number;
   changedCount: number; unavailableCount: number; suggested: boolean;

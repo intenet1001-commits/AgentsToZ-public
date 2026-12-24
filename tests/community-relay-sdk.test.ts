@@ -2,7 +2,7 @@ import {test, expect} from 'bun:test';
 import {generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto';
 import {CommunityAccessClient, CommunityAccessReply, CommunityAccessClientError, CommunityRelayTicket,
   COMMUNITY_MOBILE_RELAY_PURPOSES, communityComponentSessionArgs, type CommunityAccessRequest, type CommunityRelayTicketBody} from '../src/communityAccessClient';
-import {CommunityRelayClient, type CommunityRelaySocketFactory} from '../src/communityRelayClient';
+import {CommunityRelayClient, type CommunityRelaySocket, type CommunityRelaySocketFactory} from '../src/communityRelayClient';
 
 const pair = () => generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
 const point = (key: ReturnType<typeof pair>['publicKey']) => {
@@ -60,20 +60,32 @@ test('native signed JSON bytes remain intact across different native object-key 
   await expect(changed.exchange({...request(), args: [{z: 1, a: 2}]})).rejects.toThrow('INVALID_NATIVE_PROOF');
 });
 
-async function relayFixture() {
+async function relayFixture({stallFirstOpen = false, stallFirstTicket = false} = {}) {
   const identity = {communityId: randomUUID(), enrollmentId: randomUUID(), deviceId: randomUUID(), purpose: 'screen' as const, role: 'client' as const, sessionId: null};
   const records: Array<{type: string; to: string; id: string}> = [];
   let onMessage: (text: string) => void = () => {}, onClose: () => void = () => {}, buffered = 0, opened = 0;
   let lastTicket: CommunityRelayTicket;
+  const stalled = Promise.withResolvers<AbortSignal>(), lateOpen = Promise.withResolvers<CommunityRelaySocket>();
+  const lateClosed = Promise.withResolvers<void>();
+  const acquiringTicket = Promise.withResolvers<void>(), lateTicket = Promise.withResolvers<void>();
+  let ticketRequests = 0;
+  let releaseLateOpen = () => {};
   const ticket = async (connectionId: string) => {
+    if (++ticketRequests === 1 && stallFirstTicket) { acquiringTicket.resolve(); await lateTicket.promise; }
     const now = Date.now(), body: CommunityRelayTicketBody = {version: 1, ticketId: randomUUID(), ...identity, connectionId,
-      deviceKind: 'desktop', publicKey: point(operation.publicKey), revision: 1, issuedAt: now, expiresAt: now + 30_000, leaseExpiresAt: now + 90_000};
+      deviceKind: 'desktop', publicKey: point(operation.publicKey), revision: 1, issuedAt: now, expiresAt: now + (stallFirstOpen && opened === 0 ? 200 : 30_000), leaseExpiresAt: now + 90_000};
     const reply = await CommunityAccessReply.verify(signed('ticket', body.ticketId, now, body), point(issuer.publicKey), body.ticketId);
     lastTicket = CommunityRelayTicket.fromReply(reply, {...identity, connectionId, publicKey: body.publicKey}); return lastTicket;
   };
   const sockets: CommunityRelaySocketFactory = {open: async input => {
     ++opened; onMessage = input.onMessage; onClose = input.onClose;
     expect(input.url).toBe('wss://fixture.workers.dev/relay'); expect(input.authorization.startsWith('AgentsToZ ')).toBe(true);
+    if (stallFirstOpen && opened === 1) {
+      releaseLateOpen = () => lateOpen.resolve({bufferedAmount: 0, send: () => { throw Error('Stale socket'); },
+        close: () => { lateClosed.resolve(); input.onClose(); }});
+      stalled.resolve(input.signal);
+      return lateOpen.promise;
+    }
     queueMicrotask(() => onMessage(JSON.stringify({type: 'challenge', ticketId: lastTicket.body.ticketId,
       connectionId: lastTicket.body.connectionId, challenge: randomBytes(32).toString('base64url')})));
     return {get bufferedAmount() { return buffered; }, close: () => onClose(), send: text => {
@@ -83,11 +95,57 @@ async function relayFixture() {
     }};
   }};
   const client = new CommunityRelayClient('https://fixture.workers.dev', identity, {publicKey: point(operation.publicKey), signRelayProof: async () => new Uint8Array(64)}, ticket, sockets, () => {});
-  await client.connect();
-  return {client, records, buffered: (n: number) => { buffered = n; }, opened: () => opened,
+  if (!stallFirstOpen && !stallFirstTicket) await client.connect();
+  return {client, records, acquiringTicket: acquiringTicket.promise, releaseLateTicket: () => lateTicket.resolve(), stalled: stalled.promise, releaseLateOpen: () => releaseLateOpen(), lateClosed: lateClosed.promise, buffered: (n: number) => { buffered = n; }, opened: () => opened,
     ack: (id: string, reachable = true) => onMessage(JSON.stringify({type: 'forwarded', id, reachable}))};
 }
 const cipher = Buffer.from('opaque authenticated record fixture').toString('base64url');
+
+test('closing while obtaining a relay ticket releases the caller and ignores that late ticket after reconnect', async () => {
+  const f = await relayFixture({stallFirstTicket: true});
+  const first = f.client.connect().then(() => null, error => error);
+  try {
+    await f.acquiringTicket;
+    f.client.close();
+    const closed = await Promise.race([first, Bun.sleep(250).then(() => null)]);
+    expect(closed).toMatchObject({code: 'CLOSED', outcome: 'unsent'});
+    await f.client.connect();
+    f.releaseLateTicket();
+    await Bun.sleep(0);
+    expect(f.opened()).toBe(1);
+    const id = randomUUID(), sent = f.client.sendRecord({to: randomUUID(), id, ciphertext: cipher});
+    f.ack(id);
+    expect(await sent).toMatchObject({requestId: id, stage: 'forwarded'});
+  } finally {
+    f.releaseLateTicket();
+    f.client.close();
+    await first;
+  }
+});
+
+test('an adapter that never opens releases the relay deadline and its late socket cannot end the reconnected session', async () => {
+  const f = await relayFixture({stallFirstOpen: true});
+  const first = f.client.connect();
+  try {
+    const firstSignal = await f.stalled;
+    const toolsDeadline = AbortSignal.timeout(1_500);
+    await expect(Promise.race([first, new Promise<never>((_, reject) => {
+      toolsDeadline.addEventListener('abort', () => reject(Error('Socket opening still holds the connection')), {once: true});
+    })])).rejects.toThrow('PROOF_TIMEOUT');
+    expect(firstSignal.aborted).toBe(true);
+    await f.client.connect();
+    f.releaseLateOpen();
+    await f.lateClosed;
+    expect(f.opened()).toBe(2);
+    const id = randomUUID(), result = f.client.sendRecord({to: randomUUID(), id, ciphertext: cipher});
+    f.ack(id);
+    expect(await result).toMatchObject({stage: 'forwarded', reachable: true, requestId: id});
+    expect(f.records.map(frame => frame.id)).toEqual([id]);
+  } finally {
+    f.client.close();
+    f.releaseLateOpen();
+  }
+});
 
 test('an unresponsive peer has bounded slots while another peer still sends; unknown outcomes are never replayed', async () => {
   const f = await relayFixture(), offline = randomUUID(), awake = randomUUID();
@@ -156,4 +214,16 @@ test('issuer-verified SDK tickets enforce mobile alias device roles instead of a
     publicKey:point(operation.publicKey),purpose:'agent',role:'client',sessionId:randomUUID(),revision:1,issuedAt:at,expiresAt:at+30_000,leaseExpiresAt:at+90_000};
   const reply=await CommunityAccessReply.verify(signed('ticket',body.ticketId,at,body),point(issuer.publicKey),body.ticketId);
   expect(()=>CommunityRelayTicket.fromReply(reply,body)).toThrow('INVALID_TICKET');
+});
+
+test('a relay ticket from an issuer clock ahead of this Mac is accepted within the envelope skew, not beyond it',async()=>{
+  // 2026-11-06: 3호 ran 0.38 s behind the issuer and `issuedAt > now` refused every ticket that came back faster than that.
+  const at=Date.now(),body:CommunityRelayTicketBody={version:1,ticketId:randomUUID(),communityId:randomUUID(),enrollmentId:randomUUID(),deviceId:randomUUID(),deviceKind:'desktop',
+    connectionId:randomUUID(),publicKey:point(operation.publicKey),purpose:'teams',role:'host',sessionId:null,revision:1,issuedAt:at,expiresAt:at+30_000,leaseExpiresAt:at+90_000};
+  const expected={communityId:body.communityId,enrollmentId:body.enrollmentId,deviceId:body.deviceId,connectionId:body.connectionId,publicKey:body.publicKey,purpose:body.purpose,role:body.role,sessionId:null};
+  const reply=await CommunityAccessReply.verify(signed('ticket',body.ticketId,at,body),point(issuer.publicKey),body.ticketId);
+  expect(CommunityRelayTicket.fromReply(reply,expected,at-400).body.ticketId).toBe(body.ticketId);
+  expect(CommunityRelayTicket.fromReply(reply,expected,at-5_000).body.ticketId).toBe(body.ticketId);
+  expect(()=>CommunityRelayTicket.fromReply(reply,expected,at-5_001)).toThrow('INVALID_TICKET');
+  expect(()=>CommunityRelayTicket.fromReply(reply,expected,at+30_000)).toThrow('INVALID_TICKET');
 });

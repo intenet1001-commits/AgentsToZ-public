@@ -3,12 +3,17 @@ import {constants,openSync,renameSync,writeFileSync,closeSync,fsyncSync,unlinkSy
 import {join} from 'node:path';
 import {createProductionPromptGuideKeyProvider,promptGuideDirectory,readPromptGuideFile,syncPromptGuideDirectory} from './promptGuideKeyProvider';
 import {describeAgentDialogueRpcError} from './agentDialogueDatabaseState';
+import {ceoProfileReference, type UserProfileCommunityOperation} from './userProfileHost';
 import {parseAgentDialogueRequest,type AgentDialogueRequest,type AgentDialogueTarget} from './agentDialogueContract';
-import {communityDeviceRef,communityDeviceRows} from './communityDeviceRef';
+import {communityDeviceRef,communityDeviceRows,type CommunityDevicePlatform} from './communityDeviceRef';
+import {parseHallReportSchedule} from './hallReportSchedule';
 import {withAgentDialoguePairingStates} from './agentDialoguePairingRows';
 import {COMMUNITY_CONTROL_ACTIVE_WINDOW_MS} from './agentDialogueControl';
 import {COMMUNITY_CONTROL_EXECUTE_TIMEOUT_MESSAGE,COMMUNITY_CONTROL_RESPONSE_TOO_LARGE_MESSAGE} from './opsRequestProtocol';
 import type {AgentDialogueControlTransport,CommunityControlOperation} from './authenticatedCommunityTransport';
+import {COMMUNITY_CONTROL_FALLBACK_TEXT,COMMUNITY_CONTROL_IDENTITY_TEXT,COMMUNITY_CONTROL_PEER_TEXT,communityControlFailureText,communityFailureVariant} from './communityControlFailure';
+import type {CommunityControlTextVariant} from './communityControlFailureText';
+import {windowsOpsPeerReasonFromError,type WindowsOpsPeerReason} from './windowsOpsReceiver';
 
 export interface AgentDialogueLocalTarget {kind:'ops'|'project';portId?:string;displayName:string;memoryId?:string|null}
 export interface AgentDialogueHostDependencies {
@@ -33,10 +38,32 @@ export interface AgentDialogueHostDependencies {
   controlTransport?:AgentDialogueControlTransport;
   /** Trusted local Teams receiver. The generic OPS/workroom executor never handles a Teams transport packet. */
   trustedTeamsDispatcher?:AgentDialogueControlExecutor;
+  /** This device's OS, published with its endpoints and heartbeats so other devices can tell a Windows PC from a Mac. */
+  platform?:CommunityDevicePlatform;
+  /**
+   * The seat a community device sits in, as its number only (「3호」), for log lines (2026-12-06, F2): a 「control-open
+   * COMMUNITY_PEER_OFFLINE」 line could not say which Mac was unreachable. Never an alias, name or ID; null when unseated.
+   */
+  seatOf?:(deviceId:string)=>string|null;
 }
 interface EnabledEndpoint {kind:'ops'|'project';portId?:string;incarnationId:string;endpointId:string;displayName:string}
 /** Another community device this Mac can drive. Display only; every request is re-checked by the database. */
-export interface AgentDialogueControlDevice {endpointId:string;deviceId:string;displayName:string;kind:'ops'|'project';lastSeenAt:string|null}
+export interface AgentDialogueControlDevice {endpointId:string;deviceId:string;displayName:string;kind:'ops'|'project';lastSeenAt:string|null;
+  platform?:CommunityDevicePlatform|null;opsReceiveReady?:true;windowsAgentReady?:true}
+export type AgentDialoguePeerRouteEvidence = 'recent-response' | 'recent-unreachable';
+/** At most this many Windows PCs keep a reason at once (a community is far smaller); the oldest is dropped first. */
+const WINDOWS_OPS_BLOCKED_MAX=256;
+/** A refused mailbox read's code as `controlAgentInboxRefusal` keeps it: an upper-snake code only, anything else null. */
+const inboxRefusalCode=(reason:unknown)=>{
+  const code=reason&&typeof reason==='object'?(reason as {code?:unknown}).code:undefined;
+  return typeof code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(code)?code:null;
+};
+const PEER_ROUTE_EVIDENCE_MS = 2 * 60_000;
+const PEER_ROUTE_EVIDENCE_LIMIT = 64;
+type PeerRouteObservation = {
+  profileId: string; sourceDeviceId: string; sourceEndpointId: string; targetDeviceId: string;
+  attempt: number; observedAt: number; state: AgentDialoguePeerRouteEvidence;
+};
 /** Below the Tauri proxy's 30-second read timeout for the control route, with room to answer. */
 export const AGENT_DIALOGUE_CONTROL_TIMEOUT_MS=20_000;
 /**
@@ -65,6 +92,8 @@ export const CONTROL_DETACHED_DEADLINE_MS=CONTROL_EXECUTE_DEADLINE_MS;
  * answered before the poll marked it detached, or the net already fired), the net is armed again this soon.
  */
 export const CONTROL_DETACHED_RETRY_MS=1_000;
+/** Mutations stay ordered by the Teams receiver, while the community inbox remains available. */
+const TEAMS_CONTROL_PENDING_LIMIT=8;
 /**
  * What an executor returns from `controlPoll` for a row it took over: the poll neither waits for it nor answers it, and
  * the executor answers later with `controlRespond`. Only rows the poll's `detach` predicate accepts may be detached.
@@ -77,6 +106,8 @@ export interface AgentDialogueControlSent {controlId:string;sourceEndpointId:str
 export interface AgentDialogueControlCallOptions {
   /** Host-only route selection by an existing trusted Teams caller. Never inferred from a remote request body. */
   transportPurpose?:'agent'|'teams';
+  /** Verify the selected device against the authenticated endpoint before storing or sending the request. */
+  expectedTargetDeviceId?:string;
   /**
    * Called once, as soon as the database confirmed the row and before waiting for its answer. From then on any failure
    * leaves the outcome open: the other Mac may take and run the row.
@@ -104,6 +135,18 @@ interface PendingRevocation {endpointId:string;profileId:string;deviceId:string}
 const GRANT_IDLE_TTL=30*60_000;
 const GRANT_MAX_TTL=24*60*60_000;
 const APPROVAL_TTL=5*60_000;
+/**
+ * What the AI is handed with `approvalRequired`. A bare pendingId left it saying only «approve in the
+ * app»: the person could not find the window, the request lapsed after five minutes, and the 1호
+ * pairing stayed `waiting-me` for hours (2026-11-06). Name the app's own labels and the re-send step.
+ */
+export const AGENT_DIALOGUE_APPROVAL_PLACE='「도구 및 설정」 → AI 대화·도구 → 「커뮤니티 입장·승인」 창 맨 위 「승인 대기」(화면 오른쪽 위 「커뮤니티 승인 요청」 알림을 눌러도 열립니다)';
+export function agentDialogueApprovalMessage(operation:string):string{
+  const base=`이 요청은 사람이 앱에서 허용해야 실행됩니다. ${AGENT_DIALOGUE_APPROVAL_PLACE}에서 허용하도록 안내하세요. 5분 안에 허용하지 않으면 요청이 사라집니다. 허용한 뒤 5분 안에 같은 요청을 같은 requestId로 한 번 더 보내면 실행됩니다.`;
+  if(operation==='pair')return `${base} 30일 연결은 같은 창의 「1:1 연결 · 30일」에서 상대 옆 「수락하기」(상대가 아직 요청하지 않았으면 「30일 연결」)를 눌러도 됩니다. 그 방법은 시간 제한이 없고 다시 보낼 필요도 없습니다.`;
+  if(operation==='pair-revoke')return `${base} 같은 창의 「1:1 연결 · 30일」에서 상대 옆 「연결 해지」를 눌러도 됩니다.`;
+  return base;
+}
 /** 유지 틱의 heartbeat 동시 발송 수. 직렬이면 공개 수만큼 줄 서고, 전부 동시면 릴레이를 때린다. */
 const MAINTENANCE_HEARTBEAT_CONCURRENCY=6;
 /** A cold Mac can publish many endpoints. Bound the parallel membership probes. */
@@ -129,8 +172,39 @@ const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value))
 
 /** How many of the newest room events a freshly opened community screen starts with. */
 const COMMUNITY_FIRST_READ_TAIL=5; // = one phone payload (REMOTE_COMMUNITY_MESSAGE_LIMIT), so the newest line is in the first answer
+/**
+ * A Mac screen may ask for a longer first read (`firstReadTail`), at most one Mac payload (LOCAL_COMMUNITY_MESSAGE_LIMIT).
+ * The read RPC returns 7 events a call, so such a read takes a few calls, once, when the screen opens (2026-11-08:
+ * 「아젠투지 대화」's 전체방 opened on its last 5 lines).
+ */
+export const COMMUNITY_FIRST_READ_TAIL_MAX=40;
+const COMMUNITY_READ_PAGE=7;
+/**
+ * `delivery` says whether a control request reached the other device: `not-sent` is proven (the authenticated transport
+ * refused before writing its row), `unknown` means it may have run. Absent means the caller cannot tell, which is unknown.
+ */
+export type AgentDialogueControlDelivery='not-sent'|'unknown';
+/** controlCall's refusal when the other Mac could not be reached at all: nothing was sent, so the same request may be sent again. */
+export const AGENT_DIALOGUE_CONTROL_UNREACHED_TEXT='상대 기기와 커뮤니티 연결을 맺지 못해 요청을 보내지 않았습니다. 상대 기기에서 AgentsToZ가 켜져 있고 커뮤니티에 연결돼 있는지 확인하세요.';
+export type CommunitySeatOperation='read'|'seat-create'|'seat-assign'|'seat-vacate'|'seat-remove'|'seat-alias'|'senior-candidates'|'lease-renew'|'lease-release';
 export class AgentDialogueHostError extends Error {
-  constructor(readonly code:string,message:string,readonly status=409){super(message);this.name='AgentDialogueHostError';}
+  constructor(readonly code:string,message:string,readonly status=409,readonly delivery?:AgentDialogueControlDelivery){super(message);this.name='AgentDialogueHostError';}
+}
+/**
+ * One line per operation, code and target every 10 minutes: the inbox poll runs every few seconds and would flood the log.
+ * `target` (2026-12-06, F2) is the other device's seat number (「3호」) when it has one, so two unreachable Macs are two
+ * lines and a line says which one. Absent for this Mac's own inbox and for a device without a known seat.
+ */
+const CONTROL_FAILURE_LOG_MS=10*60_000,controlFailureLogged=new Map<string,number>();
+export function logControlFailure(operation:string,code:string,native?:unknown,now=Date.now(),target?:string,log:(line:string)=>void=line=>console.warn(line)){
+  // Control's own refusal behind COMMUNITY_COMPONENT_REFUSED (`refresh:community-not-enrolled`) or the failed registration
+  // check behind COMMUNITY_COMPONENT_CONTEXT_INVALID (`registration:profile-mismatch`): already a short code pair, no values.
+  const detail=typeof native==='string'&&/^[a-z0-9-]{1,40}:[a-z0-9-]{1,64}$/.test(native)?native:undefined;
+  const seat=typeof target==='string'&&/^[1-9][0-9]?호$/.test(target)?target:undefined;
+  const key=operation+' '+code+(detail?' '+detail:'')+(seat?' '+seat:''),last=controlFailureLogged.get(key);if(last!==undefined&&now-last<CONTROL_FAILURE_LOG_MS)return;
+  if(controlFailureLogged.size>=64)controlFailureLogged.clear();controlFailureLogged.set(key,now);
+  // Codes and a seat number only: no message text, names, IDs or secrets. console.warn reaches the installed app's api-sidecar.log.
+  log(`[CommunityControl] ${new Date(now).toISOString()} ${operation} ${code}${detail?` native=${detail}`:''}${seat?` target=${seat}`:''}`);
 }
 
 /** No remote write, Keychain access or directory creation during construction/status. */
@@ -152,8 +226,10 @@ function stableRequestUuid(seed:string):string{
 export interface AgentDialogueCommunityMobileSnapshot extends Record<string,unknown> {
   inside:boolean;
   roomId:string|null;
-  devices:{ref:string;name:string;kind:'ops'|'project'}[];
+  devices:{ref:string;name:string;kind:'ops'|'project';platform?:CommunityDevicePlatform|null;opsReceiveReady?:true}[];
   messages:unknown[];
+  senderRefs?:ReadonlyMap<string,string>;
+  workroomSendBinding?:string;
 }
 
 export class AgentDialogueHost {
@@ -175,6 +251,26 @@ export class AgentDialogueHost {
   private devicePairings:{pairs:Map<string,Set<string>>;expiresAt:number}|null=null;
   private autoJoinRunning=false;
   private controlPolling=false;
+  /**
+   * Why the last finished poll took what it took (2026-11-08: 1호 answered no other Mac for minutes while even its debug
+   * log stayed empty — every way out of `controlPoll` that takes nothing was silent). `off`: no dialogue endpoint is on
+   * here; `outside`: an endpoint is on but none is inside the community room; `inside`: membership was checked.
+   * `failed` names every refused inbox purpose, including when all inboxes were refused. `via` is the mailbox read:
+   * `relay` (the authenticated transport) or `database` (no Control link at start). A sender with the transport never
+   * falls back to the database, so a `database` Mac never sees its requests, while the shared device list still shows it.
+   */
+  private lastControlInbox:{state:'unknown'|'off'|'outside'|'inside';failed:string[]}={state:'unknown',failed:[]};
+  get controlInboxState():{state:'unknown'|'off'|'outside'|'inside';failed:readonly string[];via:'relay'|'database'}{
+    return {...this.lastControlInbox,via:this.deps.controlTransport?'relay':'database'};
+  }
+  /**
+   * The code of the last refused `agent` mailbox read, or null when it was read or not tried (2026-12-06 review F1). `failed` names
+   * only the purpose, and a relay outage, a locked Windows console and a missing enrollment all fail it; the Windows install's own
+   * receive notice (windowsOpsReceiver.ts) needs the cause. A bounded code only (`COMMUNITY_*`/`AGENT_DIALOGUE_*`), never a native
+   * message; kept out of `controlInboxState`, so `/api/device-health` and `transport-status` answer exactly as before.
+   */
+  private lastAgentInboxRefusal:string|null=null;
+  get controlAgentInboxRefusal():string|null{return this.lastAgentInboxRefusal;}
   /** endpointId -> this endpoint's standing community membership. Entering is the consent, so a
    *  member may talk in that room without a per-request approval; everything else still asks. */
   private community=new Map<string,CommunityMembership>();
@@ -184,13 +280,21 @@ export class AgentDialogueHost {
   /** A project already found inside is checked immediately after OPS on later scans. */
   private preferredCommunityEndpointId:string|null=null;
   /** 전달 대상 조회 캐시(ref → endpointId). 권한이 아니라 **조회**만 캐시한다 — DB가 매 요청마다 본다. */
-  private forwardTargets:{byRef:Map<string,string>;expiresAt:number}|null=null;
+  private forwardTargets:{byRef:Map<string,Pick<AgentDialogueControlDevice,'endpointId'|'deviceId'|'platform'>>;expiresAt:number}|null=null;
   /** 파생 비밀의 짧은 메모 — 폴링이 보호 저장소를 매번 읽지 않게. */
   private secrets=new Map<string,{value:string;expiresAt:number}>();
   /** 상대 기기가 마지막으로 답한 시각 — 되묻기 간격을 물러나게 할지 판단한다. */
   private controlAnsweredAt:number|null=null;
+  private peerRouteAttempt=0;
+  private peerRoutes=new Map<string,PeerRouteObservation>();
+  /**
+   * endpointId → the device and its reported OS from the last community device list, for log lines and the wording of a
+   * refusal only (never routing or authority).
+   */
+  private endpointDevices=new Map<string,{deviceId:string;platform:CommunityDevicePlatform|null}>();
   /** Detached rows still waiting for their executor's `controlRespond`, each with its safety-net timer. */
   private detachedControls=new Map<string,ReturnType<typeof setTimeout>>();
+  private pendingTeamMutations=new Set<string>();
   /** Rows an executor answered before the poll had marked them detached: no safety net is armed for them afterwards. */
   private answeredBeforeDetach=new Set<string>();
   /** requestId → the one post of that community notice (in flight or done). A failed post is forgotten so it can be retried. */
@@ -208,18 +312,44 @@ export class AgentDialogueHost {
         localEndpointIds:[...this.enabled.values()].map(value=>value.endpointId),members};
     });
   }
-  private async controlRpc(operation:CommunityControlOperation,profileId:string,deviceId:string,secret:string,args:Record<string,unknown>,purpose:'agent'|'teams'='agent'){
+  /** The seat of the device a call goes to, for a log line; undefined without another device or a known seat. */
+  private logTarget(args:Record<string,unknown>):string|undefined{
+    const deviceId=this.targetDevice(args)?.deviceId;
+    if(deviceId===undefined)return undefined;
+    try{return this.deps.seatOf?.(deviceId)??undefined;}catch{return undefined;}
+  }
+  private targetDevice(args:Record<string,unknown>):{deviceId:string;platform:CommunityDevicePlatform|null}|undefined{
+    if(typeof args.expectedTargetDeviceId==='string'){
+      const deviceId=args.expectedTargetDeviceId;
+      for(const device of this.endpointDevices.values())if(device.deviceId===deviceId)return device;
+      return {deviceId,platform:null};
+    }
+    return typeof args.targetEndpointId==='string'?this.endpointDevices.get(args.targetEndpointId):undefined;
+  }
+  /**
+   * A refused send to a Windows PC that is not in the authenticated directory reads as that PC's state, not as a missing
+   * registration (2026-12-06, F5). Never for a receipt read: that sentence must not ask for the work to be sent again. Only
+   * on the 'agent' route: the directory is filtered by the purpose's approval, and a Teams send keeps pointing to 「Teams 작업」.
+   */
+  private refusalVariant(code:string,error:unknown,args:Record<string,unknown>,purpose:'agent'|'teams',intent?:'ops-receipt-read'):CommunityControlTextVariant|undefined{
+    const own=communityFailureVariant(error);if(own)return own;
+    return purpose==='agent'&&intent!=='ops-receipt-read'&&code==='COMMUNITY_COMPONENT_PEER_UNAVAILABLE'&&this.targetDevice(args)?.platform==='win32'?'windows-peer':undefined;
+  }
+  private async controlRpc(operation:CommunityControlOperation,profileId:string,deviceId:string,secret:string,args:Record<string,unknown>,purpose:'agent'|'teams'='agent',intent?:'ops-receipt-read'){
     if(this.deps.controlTransport){
       try{return await this.deps.controlTransport.rpc(operation,profileId,deviceId,secret,args,purpose);}
       catch(error){
         const value=error as {code?:unknown;outcome?:unknown},code=typeof value?.code==='string'&&/^COMMUNITY_[A-Z_]+$/.test(value.code)?value.code:'COMMUNITY_CONTROL_UNAVAILABLE';
-        const message=code.includes('STORE_')?'기존 제어 영수증을 읽거나 저장하지 못했습니다. 같은 요청을 다시 보내지 말고 저장소 상태를 확인하세요.'
-          :code.includes('IDENTITY_')?'이 기기의 커뮤니티 등록과 AgentsToZ 프로필을 확인하세요.'
-          :code.includes('PEER_')||code.includes('TARGET_')?'상대 기기의 커뮤니티 등록과 연결 상태를 확인하세요.'
+        logControlFailure(operation,code,(error as {native?:unknown})?.native,this.clock(),this.logTarget(args));
+        const message=communityControlFailureText(code,purpose,this.refusalVariant(code,error,args,purpose,intent),intent)??(code.includes('STORE_')?'기존 제어 영수증을 읽거나 저장하지 못했습니다. 같은 요청을 다시 보내지 말고 저장소 상태를 확인하세요.'
+          :code.includes('IDENTITY_')?COMMUNITY_CONTROL_IDENTITY_TEXT
+          :code.includes('PEER_')||code.includes('TARGET_')?COMMUNITY_CONTROL_PEER_TEXT
           :code==='COMMUNITY_TEAMS_ROUTE_UNAVAILABLE'?'대상 기기의 Teams 수신 설정을 준비해 주세요.'
           :code.includes('BUSY')?'대기 중인 원격 요청이 많습니다. 기존 요청의 결과를 먼저 확인하세요.'
-          :'커뮤니티 간편 등록 상태와 Cloudflare 연결을 확인하세요.';
-        throw new AgentDialogueHostError(code,message,value?.outcome==='unknown'?504:409);
+          :COMMUNITY_CONTROL_FALLBACK_TEXT);
+        // The transport says 'unknown' when its receipt store or channel is uncertain; keep that, so controlCall never
+        // calls such a send "not sent". Gate refusals (identity, issuer, relay, directory) carry 'not-run'.
+        throw new AgentDialogueHostError(code,message,value?.outcome==='unknown'?504:409,value?.outcome==='unknown'?'unknown':undefined);
       }
     }
     return this.rpc(operation,profileId,deviceId,secret,args);
@@ -367,7 +497,7 @@ export class AgentDialogueHost {
         let beatError:unknown;
         for(let index=0;index<beats.length;index+=MAINTENANCE_HEARTBEAT_CONCURRENCY){
           const results=await Promise.allSettled(beats.slice(index,index+MAINTENANCE_HEARTBEAT_CONCURRENCY)
-            .map(item=>this.deps.rpc('heartbeat',profileId,deviceId,secret,{sourceEndpointId:item.endpointId})));
+            .map(item=>this.deps.rpc('heartbeat',profileId,deviceId,secret,{sourceEndpointId:item.endpointId,...this.platformArgs()})));
           for(const result of results)if(result.status==='rejected')beatError??=result.reason;
         }
         if(beatError)throw beatError;
@@ -407,7 +537,7 @@ export class AgentDialogueHost {
         }
         const result=await this.deps.rpc('register-endpoint',profileId,deviceId,secret,{
           kind:item.kind,...(item.kind==='project'?{portId:item.portId,memoryId:local.memoryId??null}:{}),
-          incarnationId:item.incarnationId,displayName:local.displayName});
+          incarnationId:item.incarnationId,displayName:local.displayName,...this.platformArgs()});
         if(typeof result.endpointId!=='string')throw new AgentDialogueHostError('AGENT_DIALOGUE_BAD_RECEIPT','대화 상대 이름 변경 영수증을 확인하지 못했습니다.');
         if(result.endpointId!==item.endpointId){
           this.pending.clear();this.approved.clear();this.grants.clear();this.invalidateCommunityMembership();
@@ -432,7 +562,7 @@ export class AgentDialogueHost {
     const incarnationId=previous?.incarnationId??randomUUID();
     const result=await this.deps.rpc('register-endpoint',profileId,deviceId,secret,{
       kind:local.kind,...(local.kind==='project'?{portId:local.portId,memoryId:local.memoryId??null}:{}),
-      incarnationId,displayName:local.displayName});
+      incarnationId,displayName:local.displayName,...this.platformArgs()});
     if(typeof result.endpointId!=='string')throw new AgentDialogueHostError('AGENT_DIALOGUE_BAD_RECEIPT','대화 상대 등록 영수증을 확인하지 못했습니다.');
     this.enabled.set(key(target),{kind:local.kind,...(local.kind==='project'?{portId:local.portId}:{}),
       incarnationId,endpointId:result.endpointId,displayName:local.displayName});
@@ -463,6 +593,8 @@ export class AgentDialogueHost {
       this.communityInFlight.clear();
     }
   }
+  /** A DB function older than 20261107020000 ignores the extra argument, so this is sent unconditionally. */
+  private platformArgs():{platform?:CommunityDevicePlatform}{return this.deps.platform?{platform:this.deps.platform}:{};}
   private publishCommunityDirectory(inside:boolean,devices:AgentDialogueControlDevice[]){
     try{this.deps.communityDirectory?.({inside,devices});}catch{/* Discovery failure cannot break the mailbox. */}
   }
@@ -500,6 +632,63 @@ export class AgentDialogueHost {
     this.communityInFlight.set(endpointId,flight);
     try{return await pending;}
     finally{if(this.communityInFlight.get(endpointId)===flight)this.communityInFlight.delete(endpointId);}
+  }
+  /** The CEO profile's community store. `UserProfileHost` enrolls a joined device itself; no person opts each Mac in. */
+  async userProfileCommunity(operation: UserProfileCommunityOperation, args: Record<string, unknown> = {}) {
+    const reading = operation === 'status' || operation === 'context';
+    let self;
+    try { self = await this.communityEndpoint(); }
+    catch (error) {
+      if (!(error instanceof AgentDialogueHostError)
+        || !['AGENT_DIALOGUE_SHARED_PROFILE_REQUIRED','AGENT_DIALOGUE_DEVICE_REQUIRED','AGENT_DIALOGUE_PROFILE_REQUIRED'].includes(error.code)) throw error;
+      self = null;
+    }
+    if (!self) {
+      if (reading) return {enabled: false, joined: false};
+      throw new AgentDialogueHostError('USER_PROFILE_COMMUNITY_REQUIRED', '아젠투지 대화의 커뮤니티에 먼저 입장하세요.');
+    }
+    if (args.expectedRoomId !== undefined && args.expectedRoomId !== self.roomId)
+      throw new AgentDialogueHostError('USER_PROFILE_CONFLICT', '선임 프로필의 커뮤니티가 변경되었습니다.');
+    const {expectedProfileRef, ...dbArgs} = args;
+    const profileRef = ceoProfileReference(self.profileId);
+    if (expectedProfileRef !== undefined && expectedProfileRef !== profileRef)
+      throw new AgentDialogueHostError('USER_PROFILE_COMMUNITY_MISMATCH', '이 기기의 커뮤니티가 변경되었습니다.');
+    const revision = this.communityRevision;
+    const result = await this.rpc(`profile-${operation}`, self.profileId, self.deviceId, self.secret,
+      {...dbArgs, expectedRoomId: self.roomId, sourceEndpointId: self.endpoint.endpointId});
+    const identity = this.identity();
+    if (revision !== this.communityRevision || identity.profileId !== self.profileId || identity.deviceId !== self.deviceId
+      || ![...this.enabled.values()].some(endpoint => endpoint.endpointId === self.endpoint.endpointId) || result.roomId !== self.roomId)
+      throw new AgentDialogueHostError('USER_PROFILE_COMMUNITY_DENIED', '커뮤니티 연결이 변경되었습니다.');
+    return {...result, profileRef};
+  }
+  /**
+   * Seats (「호」) and the 선임 lease (PLAN 4-1/4-3, 2026-11-29) through portmgr_community_seat_call. The rpc dependency
+   * routes the `seat:` prefix there. Moving a device between seats is an app-screen action (Touch ID) — no AI path calls
+   * the write operations; `read` and the lease are the sidecar's own.
+   */
+  communitySeat(operation: CommunitySeatOperation, args: Record<string, unknown> = {}) {
+    return this.communityRoomOperation(`seat:${operation}`,args);
+  }
+  async communityHallReportSchedule(operation:'read'|'save',args:Record<string,unknown>={}) {
+    const reply=await this.communityRoomOperation(`hall-schedule:${operation}`,args);
+    return {roomId:reply.roomId,schedule:parseHallReportSchedule(reply.schedule)};
+  }
+  async communityHallReportDispatch(operation:'reserve'|'start-dispatch',args:{at:string;revision:string;epoch:number}){
+    const reply=await this.communityRoomOperation(`hall-schedule:${operation}`,args);
+    const result:unknown=reply.dispatch;
+    if(result!=='owned'&&result!=='other'&&result!=='stale')throw Error('정기 업무보고 발송 권한을 확인하지 못했습니다.');
+    return result;
+  }
+  private async communityRoomOperation(operation:string,args:Record<string,unknown>):Promise<Record<string,any>&{deviceId:string}>{
+    const self = await this.communityEndpoint();
+    if (!self) throw new AgentDialogueHostError('COMMUNITY_SEAT_COMMUNITY_REQUIRED', '아젠투지 대화의 커뮤니티에 먼저 입장하세요.');
+    const revision = this.communityRevision;
+    const result = await this.rpc(operation, self.profileId, self.deviceId, self.secret,
+      {...args, expectedRoomId: self.roomId, sourceEndpointId: self.endpoint.endpointId});
+    if (revision !== this.communityRevision || result.roomId !== self.roomId)
+      throw new AgentDialogueHostError('COMMUNITY_SEAT_DENIED', '커뮤니티 연결이 변경되었습니다.');
+    return {...result, deviceId: self.deviceId};
   }
   private async activePairings(profileId:string,deviceId:string,secret:string,endpointId:string,fresh=false):Promise<Map<string,number>>{
     const cached=this.pairedPeers.get(endpointId);
@@ -683,7 +872,10 @@ export class AgentDialogueHost {
    * ⚠️ 방 id와 참여자 id는 **여기서 정한다** — 휴대폰이 보낸 값을 쓰지 않는다. 휴대폰은 커서(`afterSeq`)와
    * 보낼 글만 준다. 커뮤니티에 들어가고 나가는 것은 여전히 Mac 화면에서만 한다.
    */
-  async communityMobile(action:'status'|'read'|'send',options:{afterSeq?:number;text?:string;requestId?:string}={}):Promise<AgentDialogueCommunityMobileSnapshot>{
+  async communityMobile(action:'status'|'read'|'send',options:{
+    afterSeq?:number;text?:string;requestId?:string;firstReadTail?:number;
+    opsReceiverStatus?:true;messageDeviceRefs?:true;workroom?:true;expectedSendBinding?:string;
+  }={}):Promise<AgentDialogueCommunityMobileSnapshot>{
     // ⚠️ `fresh=true`로 부르지 않는다. 그러면 멤버십 캐시를 건너뛰어 `community-status`를 한 번 더
     // 쓰고(아래에서 또 부른다) 보호 저장소 읽기도 두 번이 된다 — 휴대폰이 12초마다 두드리는 경로라
     // 그 비용이 지연에 그대로 붙었다(2026-10-05 감사). 캐시는 멤버십 **조회**뿐이고, 입장·나가기는
@@ -691,7 +883,7 @@ export class AgentDialogueHost {
     const self=await this.communityEndpoint();
     if(!self){
       if(action!=='status')throw new AgentDialogueHostError('AGENT_DIALOGUE_COMMUNITY_OUTSIDE',
-        '이 기기가 먼저 커뮤니티에 입장해야 합니다. 이 기기의 AgentsToZ 「기기 간 대화」(아젠투지 설정 옆)에서 입장하세요.');
+        '이 기기가 먼저 커뮤니티에 입장해야 합니다. 이 기기의 AgentsToZ 「커뮤니티 입장·승인」(아젠투지 설정 옆)에서 입장하세요.');
       // 입장 전에도 방이 있는지는 보여 준다 — 「커뮤니티가 없다」와 「아직 안 들어갔다」는 다르다.
       const ops=[...this.enabled.values()].sort((a,b)=>(a.kind==='ops'?0:1)-(b.kind==='ops'?0:1))[0];
       if(!ops)return {inside:false,roomId:null,unread:0,nextSeq:0,members:[],devices:[],messages:[]};
@@ -704,10 +896,19 @@ export class AgentDialogueHost {
     const participantId=typeof status.participantId==='string'?status.participantId:null;
     if(status.inside!==true||!participantId)throw new AgentDialogueHostError('AGENT_DIALOGUE_COMMUNITY_OUTSIDE',
       '이 기기가 커뮤니티에서 나갔습니다. 이 기기의 AgentsToZ 「아젠투지 설정」에서 다시 입장하세요.');
+    const roomId=options.workroom&&typeof status.roomId==='string'?status.roomId:self.roomId;
+    const workroomSendBinding=options.workroom?createHash('sha256').update(JSON.stringify([
+      self.profileId,self.deviceId,roomId,self.endpoint.endpointId,participantId,
+    ])).digest('hex'):undefined;
+    const changed=options.expectedSendBinding!==undefined&&options.expectedSendBinding!==workroomSendBinding;
+    if(action==='send'&&changed)throw new AgentDialogueHostError('AGENT_DIALOGUE_COMMUNITY_CHANGED',
+      '보낼 때의 대화 연결이 바뀌었습니다. 현재 방을 다시 확인하세요.',409);
     const roomNextSeq=Number.isSafeInteger(status.nextSeq)?Number(status.nextSeq):0;
-    const devices=communityDeviceRows(status.members,self.deviceId)
-      .map(device=>({ref:communityDeviceRef(device.endpointId),name:device.displayName,kind:device.kind}));
-    const args={sourceEndpointId:self.endpoint.endpointId,roomId:self.roomId,participantId};
+    const deviceRows:AgentDialogueControlDevice[]=communityDeviceRows(status.members,self.deviceId);
+    if(options.opsReceiverStatus)await this.addWindowsAgentReadiness(self,deviceRows);
+    const devices=deviceRows.map(device=>({ref:communityDeviceRef(device.endpointId),name:device.displayName,kind:device.kind,
+      ...(device.platform?{platform:device.platform}:{}),...(device.opsReceiveReady?{opsReceiveReady:device.opsReceiveReady}:{})}));
+    const args={sourceEndpointId:self.endpoint.endpointId,roomId,participantId};
     if(action==='send'){
       // 사람이 휴대폰에서 적어 보내는 말은 상대 AI가 답하거나 실행할 것 — 그래서 `question`이다.
       await this.rpc('send',self.profileId,self.deviceId,self.secret,
@@ -719,22 +920,43 @@ export class AgentDialogueHost {
     let messages:unknown[]=[],nextSeq=roomNextSeq;
     // 커서를 주지 않은 `send`는 읽지 않는다 — 0부터 읽으면 가장 **오래된** 7건이 돌아와 방금 보낸 말
     // 대신 옛 대화가 보인다. 커서는 읽은 쪽만 안다.
-    const cursorGiven=Number.isSafeInteger(options.afterSeq);
+    const cursorGiven=!changed&&Number.isSafeInteger(options.afterSeq);
     if(action==='read'||action==='send'&&cursorGiven){
       const given=Math.max(0,Math.min(cursorGiven?Number(options.afterSeq):0,roomNextSeq));
       // 보낸 직후에는 **보낸 줄 앞**에서 읽어야 그 줄이 들어온다 — 방금 쓴 메시지의 seq가 보내기 전의
       // next_seq이고 `read`는 `seq>afterSeq`만 주므로, 커서가 그 끝에 있으면 자기 말이 빠진다.
       // 처음 여는 화면(커서 0)은 방의 **끝 몇 줄**부터 읽는다. 읽기는 오래된 것부터 오므로 0에서 시작하면
       // 며칠 전 대화가 먼저 보이고, 한 번에 몇 줄씩이라 최신에 닿기까지 몇 분이 걸렸다(2026-10-06 실기).
+      const first=action==='read'&&given===0;
+      const tail=first&&Number.isSafeInteger(options.firstReadTail)?Math.max(1,Math.min(COMMUNITY_FIRST_READ_TAIL_MAX,Number(options.firstReadTail))):COMMUNITY_FIRST_READ_TAIL;
       const after=action==='send'?Math.max(0,Math.min(given,roomNextSeq-1))
-        :given===0?Math.max(0,roomNextSeq-1-COMMUNITY_FIRST_READ_TAIL):given;
+        :first?Math.max(0,roomNextSeq-1-tail):given;
       if(after<nextSeq||action==='send'){
-        const read=await this.rpc('read',self.profileId,self.deviceId,self.secret,{...args,afterSeq:after},'community-read');
-        messages=Array.isArray(read.events)?read.events:[];
-        if(Number.isSafeInteger(read.nextSeq))nextSeq=Number(read.nextSeq);
+        // One call, except a first read asked for more lines than one call returns: it reads on from the cursor the last
+        // call reached, while the room has more, until it holds the tail. The phone's first read stays one call.
+        const calls=first?Math.max(1,Math.ceil(tail/COMMUNITY_READ_PAGE)):1;
+        let cursor=after;
+        for(let call=1;;call++){
+          const read=await this.rpc('read',self.profileId,self.deviceId,self.secret,{...args,afterSeq:cursor},'community-read');
+          if(Array.isArray(read.events))messages.push(...read.events);
+          const reached=Number.isSafeInteger(read.nextSeq)?Number(read.nextSeq):null;
+          if(reached!==null)nextSeq=reached;
+          if(call>=calls||read.hasMore!==true||reached===null||reached<=cursor||messages.length>=tail)break;
+          cursor=reached;
+        }
       }else nextSeq=after;
     }
-    return {...status,inside:true,roomId:self.roomId,devices,messages,nextSeq,selfEndpointId:self.endpoint.endpointId,selfParticipantId:participantId};
+    const senderRefs=new Map<string,string>();
+    if(options.messageDeviceRefs&&messages.length&&Array.isArray(status.members)){
+      // The device room is represented by OPS even when a project endpoint on that device wrote the message.
+      const refsByDevice=new Map(deviceRows.map((device,index)=>[device.deviceId,devices[index]!.ref]));
+      for(const member of status.members){
+        const ref=refsByDevice.get(member?.deviceId);
+        if(ref&&typeof member?.participantId==='string')senderRefs.set(member.participantId,ref);
+      }
+    }
+    return {...status,inside:true,roomId,devices,messages,nextSeq,selfEndpointId:self.endpoint.endpointId,selfParticipantId:participantId,
+      ...(options.messageDeviceRefs?{senderRefs}:{}),...(workroomSendBinding?{workroomSendBinding}:{})};
   }
   /**
    * 휴대폰이 고른 다른 아젠투지에 요청 하나를 넘긴다. 참조는 **지금의** 커뮤니티 목록에서 되찾으므로
@@ -747,17 +969,20 @@ export class AgentDialogueHost {
     // 권한이 캐시되는 것이 아니다 — DB가 **모든 제어 요청마다** 양쪽 멤버십을 다시 보므로, 캐시는
     // 「ref → endpointId」 조회뿐이고 나간 기기에 보내면 그쪽에서 거절된다.
     const now=this.clock();
-    let endpointId=this.forwardTargets&&this.forwardTargets.expiresAt>now
+    let target=this.forwardTargets&&this.forwardTargets.expiresAt>now
       ?this.forwardTargets.byRef.get(deviceRef)??null:null;
-    if(!endpointId){
+    if(!target){
       const {devices}=await this.controlDevices();
-      const byRef=new Map(devices.map(device=>[communityDeviceRef(device.endpointId),device.endpointId]));
+      const byRef=new Map(devices.map(({endpointId,deviceId,platform})=>[communityDeviceRef(endpointId),{endpointId,deviceId,platform}]));
       this.forwardTargets={byRef,expiresAt:this.clock()+FORWARD_TARGET_CACHE_MS};
-      endpointId=byRef.get(deviceRef)??null;
+      target=byRef.get(deviceRef)??null;
     }
-    if(!endpointId)throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_TARGET_INVALID',
+    if(!target)throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_TARGET_INVALID',
       '그 아젠투지가 지금 커뮤니티에 없습니다. 기기 목록을 새로고침하세요.',404);
-    try{return await this.controlCall(endpointId,request,timeoutMs);}
+    if(target.platform==='win32'&&!this.deps.controlTransport)
+      throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_NATIVE_REQUIRED','Windows 원격 워크룸의 인증된 커뮤니티 연결을 확인하세요.',403,'not-sent');
+    try{return await this.controlCall(target.endpointId,request,timeoutMs,
+      target.platform==='win32'?{expectedTargetDeviceId:target.deviceId}:{});}
     catch(error){
       // 상대가 커뮤니티에서 나갔거나 끝점이 바뀐 신호 — 다음 요청은 새로 조회하게 캐시를 버린다.
       const text=error instanceof Error?error.message:String(error);
@@ -780,14 +1005,49 @@ export class AgentDialogueHost {
    * 동안 따로 두드리지 않게 하는 것이 목적이다.
    */
   /** Several windows (main, pop-outs, the dock) ask for the same list within seconds: one RPC answers them all. */
-  private devicesCache:{at:number;value:Promise<{inside:boolean;deviceId:string;devices:AgentDialogueControlDevice[];unread:number;lastMessageAt:string|null}>}|null=null;
+  private devicesCache:{readAt:number|null;value:Promise<{inside:boolean;deviceId:string;devices:AgentDialogueControlDevice[];unread:number;lastMessageAt:string|null}>}|null=null;
   controlDevices():Promise<{inside:boolean;deviceId:string;devices:AgentDialogueControlDevice[];unread:number;lastMessageAt:string|null}>{
-    if(this.devicesCache&&this.clock()-this.devicesCache.at<5_000)return this.devicesCache.value;
+    // Share a pending read even when the network takes longer than the cache lifetime.
+    if(this.devicesCache&&(this.devicesCache.readAt===null||this.clock()-this.devicesCache.readAt<5_000))return this.devicesCache.value;
     const value=this.loadControlDevices();
-    this.devicesCache={at:this.clock(),value};
-    value.catch(()=>{if(this.devicesCache?.value===value)this.devicesCache=null;});
+    this.devicesCache={readAt:null,value};
+    value.then(()=>{
+      if(this.devicesCache?.value===value)this.devicesCache.readAt=this.clock();
+    },()=>{if(this.devicesCache?.value===value)this.devicesCache=null;});
     return value;
   }
+  /**
+   * deviceId -> why this Mac's last check did not open that Windows PC for OPS (2026-12-06). A bounded code only — no ID,
+   * key or native message — for the local 「아젠투지 대화」 window and OPS tools. Each send is checked again.
+   */
+  private windowsOpsBlocked=new Map<string,WindowsOpsPeerReason>();
+  private noteWindowsOpsBlocked(deviceId:string,reason:WindowsOpsPeerReason|null){
+    this.windowsOpsBlocked.delete(deviceId);
+    if(!reason)return;
+    if(this.windowsOpsBlocked.size>=WINDOWS_OPS_BLOCKED_MAX)this.windowsOpsBlocked.delete(this.windowsOpsBlocked.keys().next().value!);
+    this.windowsOpsBlocked.set(deviceId,reason);
+  }
+  // A signed agent route can be used to check Workroom readiness. An OPS endpoint is also necessary for OPS requests.
+  // A failed check opens nothing, as before; it now keeps why (2026-12-06: it was swallowed, so the window could only guess).
+  private async addWindowsAgentReadiness(self:{profileId:string;deviceId:string},devices:AgentDialogueControlDevice[]){
+    const windows=devices.filter(device=>device.platform==='win32');
+    if(!windows.length)return;
+    const transport=this.deps.controlTransport;
+    let ready:ReadonlySet<string>|null=null,failure:WindowsOpsPeerReason|null=null;
+    if(!transport?.authorizedOpsPeers)failure='this-mac-unlinked';
+    else{
+      try{ready=await transport.authorizedOpsPeers(self.profileId,self.deviceId,windows.map(row=>row.deviceId));}
+      catch(error){failure=windowsOpsPeerReasonFromError(error);}
+    }
+    for(const device of windows){
+      if(!ready?.has(device.deviceId)){this.noteWindowsOpsBlocked(device.deviceId,failure??'not-approved');continue;}
+      // Approved, but with no OPS endpoint (a project-only PC): it says so, not 「approval not confirmed」 with the four steps (review F4).
+      this.noteWindowsOpsBlocked(device.deviceId,device.kind==='ops'?null:'project-only');
+      device.windowsAgentReady=true;
+      if(device.kind==='ops')device.opsReceiveReady=true;
+    }
+  }
+
   private async loadControlDevices():Promise<{inside:boolean;deviceId:string;devices:AgentDialogueControlDevice[];unread:number;lastMessageAt:string|null}>{
     // ⚠️ `fresh=true`로 부르지 않는다 — `communityMobile`과 같은 이유다(2026-10-05 감사). 멤버십 캐시를
     // 건너뛰면 바로 아래의 `community-status`와 **같은 인자로 두 번** 부르게 되고, 입장하지 않은 Mac은
@@ -796,12 +1056,24 @@ export class AgentDialogueHost {
     // (`uiCommunity`) 판정이 늙지 않고, 아래 status가 `inside`를 어차피 다시 확인한다.
     const self=await this.communityEndpoint();
     const {deviceId}=this.identity();
-    if(!self)return {inside:false,deviceId,devices:[],unread:0,lastMessageAt:null};
-    const result=await this.rpc('community-status',self.profileId,self.deviceId,self.secret,{sourceEndpointId:self.endpoint.endpointId});
-    // 기기 한 대에 한 줄 — 판정은 `communityDeviceRows` 한 곳이다(휴대폰 목록도 같은 것을 쓴다).
-    if(this.loadedProfile===self.profileId&&this.loadedDeviceId===self.deviceId)
-      this.publishCommunityDirectory(result.inside===true,result.inside===true?communityDeviceRows(result.members,self.deviceId):[]);
-    return {inside:true,deviceId,devices:communityDeviceRows(result.members,self.deviceId),
+    const outside={inside:false,deviceId,devices:[],unread:0,lastMessageAt:null};
+    if(!self)return outside;
+    const endpointId=self.endpoint.endpointId,roster=this.devicesCache;
+    const result=await this.rpc('community-status',self.profileId,self.deviceId,self.secret,{sourceEndpointId:endpointId});
+    const inside=result.inside===true;
+    const devices=inside?communityDeviceRows(result.members,deviceId):[];
+    if(inside)await this.addWindowsAgentReadiness(self,devices);
+    // A leave or profile switch clears the device list. An ordinary membership refresh can
+    // run alongside this read and still confirm the same endpoint is inside.
+    if(this.devicesCache!==roster||!this.community.get(endpointId)?.inside)return outside;
+    if(!inside){
+      this.invalidateCommunityMembership(endpointId);
+      this.community.set(endpointId,{roomId:null,inside:false,expiresAt:this.clock()+PAIRED_PEERS_TTL});
+      return outside;
+    }
+    this.publishCommunityDirectory(true,communityDeviceRows(result.members,deviceId));
+    this.endpointDevices=new Map(devices.slice(0,256).map(device=>[device.endpointId,{deviceId:device.deviceId,platform:device.platform??null}]));
+    return {inside:true,deviceId,devices,
       unread:Number.isSafeInteger(result.unread)&&Number(result.unread)>0?Number(result.unread):0,
       lastMessageAt:typeof result.lastMessageAt==='string'?result.lastMessageAt:null};
   }
@@ -815,36 +1087,73 @@ export class AgentDialogueHost {
     options:AgentDialogueControlCallOptions={}):Promise<Record<string,unknown>>{
     if(typeof targetEndpointId!=='string'||!uuidPattern.test(targetEndpointId))
       throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_TARGET_INVALID','제어할 기기를 다시 선택하세요.',400);
+    const readsOpsReceipt=request.kind==='ops-request'&&(request.operation==='status'||request.operation==='threads');
+    const intent=readsOpsReceipt?'ops-receipt-read':undefined;
+    const expectedTarget=options.expectedTargetDeviceId;
+    if(expectedTarget!==undefined&&(!uuidPattern.test(expectedTarget)||!this.deps.controlTransport))
+      throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_TARGET_INVALID','선택한 기기의 인증된 연결을 확인하지 못했습니다.',409,'not-sent');
     const self=await this.communityEndpoint();
     if(!self)throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_NOT_IN_COMMUNITY','이 기기가 커뮤니티에 입장해야 다른 기기를 제어할 수 있습니다.');
     if(options.sourceEndpointId!==undefined&&options.sourceEndpointId!==self.endpoint.endpointId)
-      throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_SOURCE_CHANGED','이 기기의 커뮤니티 끝점이 바뀌어 보내지 않았습니다.');
+      throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_SOURCE_CHANGED',readsOpsReceipt?'이 기기의 커뮤니티 끝점이 바뀌었습니다.':'이 기기의 커뮤니티 끝점이 바뀌어 보내지 않았습니다.');
+    const agentRoute = (options.transportPurpose ?? 'agent') === 'agent'
+      && this.deps.controlTransport && request.kind === 'ops-request';
+    const attempt = agentRoute ? ++this.peerRouteAttempt : null;
     const sent=await this.controlRpc('control-send',self.profileId,self.deviceId,self.secret,
-      {sourceEndpointId:self.endpoint.endpointId,targetEndpointId,request},options.transportPurpose??'agent').catch(error=>{
+      {sourceEndpointId:self.endpoint.endpointId,targetEndpointId,request,...(expectedTarget?{expectedTargetDeviceId:expectedTarget}:{})},options.transportPurpose??'agent',intent).catch(error=>{
         // The target left the community: the shared device list must not keep offering it.
         if(`${(error as {code?:unknown})?.code} ${(error as Error)?.message}`.includes('TARGET_UNAVAILABLE'))this.devicesCache=null;
+        // The authenticated transport returns the row ID before any I/O, so every refusal it throws was never sent. The
+        // database fallback may commit and lose its reply; it stays untagged (unknown).
+        if(this.deps.controlTransport&&error instanceof AgentDialogueHostError&&error.delivery!=='unknown')
+          throw new AgentDialogueHostError(error.code,error.message,error.status,'not-sent');
         throw error;
       });
-    if(typeof sent.controlId!=='string')throw new AgentDialogueHostError('AGENT_DIALOGUE_BAD_RECEIPT','제어 요청 영수증을 확인하지 못했습니다.');
+    if(typeof sent.controlId!=='string')throw new AgentDialogueHostError('AGENT_DIALOGUE_BAD_RECEIPT','제어 요청 영수증을 확인하지 못했습니다.',409,'unknown');
     // A callback bug must not turn a sent row into a failure that looks unsent.
     try{options.onSent?.({controlId:sent.controlId,sourceEndpointId:self.endpoint.endpointId,
       targetDeviceId:typeof sent.targetDeviceId==='string'?sent.targetDeviceId:null});}catch{}
+    const observeRoute = (state: AgentDialoguePeerRouteEvidence) => {
+      if (attempt === null || typeof sent.targetDeviceId !== 'string' || !uuidPattern.test(sent.targetDeviceId)) return;
+      if (expectedTarget !== undefined && sent.targetDeviceId !== expectedTarget) return;
+      const previous = this.peerRoutes.get(targetEndpointId);
+      if (previous && previous.attempt > attempt) return;
+      this.peerRoutes.delete(targetEndpointId);
+      this.peerRoutes.set(targetEndpointId, {
+        profileId: self.profileId, sourceDeviceId: self.deviceId, sourceEndpointId: self.endpoint.endpointId,
+        targetDeviceId: sent.targetDeviceId, attempt, observedAt: this.clock(), state,
+      });
+      if (this.peerRoutes.size > PEER_ROUTE_EVIDENCE_LIMIT) this.peerRoutes.delete(this.peerRoutes.keys().next().value!);
+    };
     const deadline=this.clock()+timeoutMs;
     // 되묻기는 150ms에서 시작해 400ms까지 물러났다. 상대가 **방금 답한 적 있으면**(활성) 그 물러남이
     // 왕복마다 최대 0.25초를 그냥 보태므로 150ms로 고정한다 — 쓰기가 아니라 `control-result` 읽기다.
     const activePeer=this.controlAnsweredAt!==null&&this.clock()-this.controlAnsweredAt<COMMUNITY_CONTROL_ACTIVE_WINDOW_MS;
     for(let delay=150;;delay=activePeer?150:Math.min(delay+100,400)){
       const result=await this.controlRpc('control-result',self.profileId,self.deviceId,self.secret,
-        {sourceEndpointId:self.endpoint.endpointId,controlIds:[sent.controlId]});
+        {sourceEndpointId:self.endpoint.endpointId,controlIds:[sent.controlId]},'agent',intent);
       const answer=(Array.isArray(result.results)?result.results:[]).find((row:any)=>row?.controlId===sent.controlId) as {response?:unknown}|undefined;
       if(answer){
         if(!answer.response||typeof answer.response!=='object'||Array.isArray(answer.response))
-          throw new AgentDialogueHostError('AGENT_DIALOGUE_BAD_RECEIPT','상대 기기의 응답을 확인하지 못했습니다.');
+          throw new AgentDialogueHostError('AGENT_DIALOGUE_BAD_RECEIPT','상대 기기의 응답을 확인하지 못했습니다.',409,'unknown');
         this.controlAnsweredAt=this.clock();
+        observeRoute('recent-response');
         return answer.response as Record<string,unknown>;
       }
+      // The authenticated transport could not open a channel to the other Mac, so the request never left this one. Say so
+      // now rather than at the deadline as an unknown outcome (only that transport reports it; the database never does).
+      const unreached=(Array.isArray(result.unreached)?result.unreached:[]).find((row:any)=>row?.controlId===sent.controlId) as {code?:unknown}|undefined;
+      if(unreached){
+        const cause=typeof unreached.code==='string'&&/^COMMUNITY_[A-Z_]{1,60}$/.test(unreached.code)?unreached.code:'COMMUNITY_CONTROL_UNAVAILABLE';
+        if (cause === 'COMMUNITY_PEER_OFFLINE' || cause === 'COMMUNITY_HANDSHAKE_TIMEOUT') observeRoute('recent-unreachable');
+        const target=typeof sent.targetDeviceId==='string'?{expectedTargetDeviceId:sent.targetDeviceId}:{targetEndpointId};
+        logControlFailure('control-open',cause,undefined,this.clock(),this.logTarget(target));
+        const specific=communityControlFailureText(cause,options.transportPurpose??'agent',this.refusalVariant(cause,undefined,target,options.transportPurpose??'agent',intent),intent);
+        const fallback=readsOpsReceipt?'상대 기기와 커뮤니티 연결을 맺지 못했습니다. 상대 기기에서 AgentsToZ와 커뮤니티 연결을 확인하세요.':AGENT_DIALOGUE_CONTROL_UNREACHED_TEXT;
+        throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_UNREACHED',specific??fallback,409,'not-sent');
+      }
       if(this.clock()+delay>deadline)throw new AgentDialogueHostError('AGENT_DIALOGUE_CONTROL_TIMEOUT',
-        '상대 기기가 제때 답하지 않았습니다. 그 기기의 AgentsToZ가 켜져 있는지 확인하세요. 요청이 실행됐는지는 알 수 없습니다.',504);
+        '상대 기기가 제때 답하지 않았습니다. 그 기기의 AgentsToZ가 켜져 있는지 확인하세요.'+(readsOpsReceipt?'':' 요청이 실행됐는지는 알 수 없습니다.'),504,'unknown');
       await new Promise(resolve=>setTimeout(resolve,delay));
     }
   }
@@ -871,6 +1180,41 @@ export class AgentDialogueHost {
     const self=await this.communityEndpoint();if(!self)return false;
     const result=await this.rpc('community-status',self.profileId,self.deviceId,self.secret,{sourceEndpointId:self.endpoint.endpointId});
     return result.inside===true&&Array.isArray(result.members)&&result.members.some((m:any)=>m.endpointId===endpointId&&m.deviceId===deviceId);
+  }
+  /** Display-only evidence. A directory heartbeat or an outcome-unknown receipt cannot prove this route. */
+  recentOpsRoute(source: {deviceId: string; endpointId: string}, target: {deviceId: string; endpointId: string}):
+    AgentDialoguePeerRouteEvidence | undefined {
+    const seen = this.peerRoutes.get(target.endpointId);
+    if (!seen || seen.sourceDeviceId !== source.deviceId || seen.sourceEndpointId !== source.endpointId
+      || seen.targetDeviceId !== target.deviceId) return;
+    const age = this.clock() - seen.observedAt;
+    if (age < 0 || age >= PEER_ROUTE_EVIDENCE_MS) return;
+    try {
+      const current = this.identity();
+      if (current.profileId === seen.profileId && current.deviceId === seen.sourceDeviceId) return seen.state;
+    } catch { /* No current local profile to match this evidence. */ }
+  }
+  /** Local OPS tools and the desktop room share the same signed-directory diagnosis. */
+  async controlDevicesForOps(){
+    const listed=await this.controlDevices();
+    const devices=listed.devices.map((device):AgentDialogueControlDevice&{opsReceiveBlocked?:WindowsOpsPeerReason}=>{
+      const reason=device.platform==='win32'&&!device.opsReceiveReady?this.windowsOpsBlocked.get(device.deviceId):undefined;
+      return reason?{...device,opsReceiveBlocked:reason}:device;
+    });
+    return {...listed,devices};
+  }
+  /**
+   * Only the local desktop room adds the recent send route. A device can heartbeat in the database while no relay route
+   * reaches it. `route` describes what the last OPS send saw within two minutes, and every send is checked again.
+   */
+  async controlDevicesWithRoutes(){
+    const listed=await this.controlDevicesForOps();
+    const source=listed.inside?await this.controlSource().catch(()=>null):null;
+    const devices=listed.devices.map((device):typeof device&{route?:AgentDialoguePeerRouteEvidence}=>{
+      const route=source?this.recentOpsRoute(source,device):undefined;
+      return route?{...device,route}:device;
+    });
+    return {...listed,devices};
   }
   /** The local endpoint `controlCall` sends from right now, with this device — or null outside the community. */
   async controlSource():Promise<{deviceId:string;endpointId:string}|null>{
@@ -973,6 +1317,32 @@ export class AgentDialogueHost {
       return {posted:true,duplicate:false,seq};
     }catch(error){if(this.notices.get(requestId)===post)this.notices.delete(requestId);throw error;}
   }
+
+  async communityAnnouncements(operation:'announcement-list'|'announcement-confirm'|'announcement-send',input:Record<string,unknown>){
+    const source=await this.communityEndpoint();
+    if(!source){
+      if(operation==='announcement-list')return {inside:false,pending:[],sent:[]};
+      throw new AgentDialogueHostError('AGENT_DIALOGUE_COMMUNITY_OUTSIDE','이 기기가 커뮤니티에 먼저 입장해야 합니다.');
+    }
+    const {profileId,deviceId,secret,endpoint,roomId}=source;
+    const args={sourceEndpointId:endpoint.endpointId};
+    if(operation==='announcement-confirm'){
+      if(input.roomId!==roomId||!Number.isSafeInteger(input.seq)||Number(input.seq)<1)
+        throw new AgentDialogueHostError('AGENT_DIALOGUE_INPUT_INVALID','확인할 공지를 다시 불러오세요.',400);
+      return this.rpc(operation,profileId,deviceId,secret,{...args,roomId,seq:input.seq});
+    }
+    if(operation==='announcement-list')
+      return this.rpc(operation,profileId,deviceId,secret,{...args,inboxOnly:input.inboxOnly===true});
+
+    const status=await this.rpc('community-status',profileId,deviceId,secret,args);
+    if(status.inside!==true)
+      throw new AgentDialogueHostError('AGENT_DIALOGUE_COMMUNITY_OUTSIDE','이 기기가 커뮤니티에 먼저 입장해야 합니다.');
+    const {source:_source,operation:_operation,...message}=parseAgentDialogueRequest({
+      operation:'send',source:endpoint.kind==='ops'?{target:'ops'}:{portId:endpoint.portId},
+      roomId,participantId:status.participantId,requestId:input.requestId,kind:'announcement',text:input.text,
+    });
+    return this.rpc('send',profileId,deviceId,secret,{...args,...message},operation);
+  }
   /**
    * Take the rows other devices addressed to this Mac and run them one at a time, in the order they were sent.
    * - `execute` gets the row's controlId too. For a row the `detach` predicate accepts, it may return
@@ -988,10 +1358,14 @@ export class AgentDialogueHost {
     this.controlPolling=true;
     try{
       const self=await this.communityEndpoint();
-      if(!self)return {handled:0};
+      if(!self){this.lastControlInbox={state:!this.registered||this.enabled.size===0?'off':'outside',failed:[]};this.lastAgentInboxRefusal=null;return {handled:0};}
       const purposes:('agent'|'teams')[]=this.deps.controlTransport&&this.deps.trustedTeamsDispatcher?['agent','teams']:['agent'];
       const inboxes=await Promise.allSettled(purposes.map(purpose=>this.controlRpc('control-inbox',self.profileId,self.deviceId,self.secret,{},purpose)));
-      if(inboxes.every(value=>value.status==='rejected'))throw (inboxes[0] as PromiseRejectedResult).reason;
+      const failed=purposes.filter((_,index)=>inboxes[index]!.status==='rejected');
+      this.lastControlInbox={state:'inside',failed};
+      const agentInbox=inboxes[purposes.indexOf('agent')];
+      this.lastAgentInboxRefusal=agentInbox?.status==='rejected'?inboxRefusalCode(agentInbox.reason):null;
+      if(failed.length===purposes.length)throw (inboxes[0] as PromiseRejectedResult).reason;
       const inbox={controls:inboxes.flatMap(value=>value.status==='fulfilled'&&Array.isArray(value.value.controls)?value.value.controls:[])};
       let handled=0;
       // 한 폴이 쓸 수 있는 전체 시간도 묶는다. 우편함은 한 번에 16건까지 오고, 각자 마감을 다 쓰면
@@ -1020,11 +1394,23 @@ export class AgentDialogueHost {
           // (2026-10-05 감사). 릴레이 쪽에 이미 같은 모양이 있다(`#withinDeadline`). 작업은 취소되지
           // 않으므로(늦은 결과는 버린다) 보내는 쪽에는 「알 수 없음」으로 답한다 — controlCall의 마감
           // 문구와 같은 성질이다.
-            const executor=this.deps.controlTransport&&control.transportPurpose==='teams'?this.deps.trustedTeamsDispatcher:execute;
-            if(!executor)throw new Error('이 기기의 Teams 수신 기능을 준비하지 않았습니다.');
-            const body=await this.withControlDeadline(executor(request,
-            {deviceId:String(control.fromDeviceId??''),name:String(control.fromName??''),endpointId:typeof control.fromEndpointId==='string'?control.fromEndpointId:undefined},
-            control.controlId));
+          const trustedTeams=!!this.deps.controlTransport&&control.transportPurpose==='teams';
+          const executor=trustedTeams?this.deps.trustedTeamsDispatcher:execute;
+          if(!executor)throw new Error('이 기기의 Teams 수신 기능을 준비하지 않았습니다.');
+          const controlId=control.controlId;
+          const from={deviceId:String(control.fromDeviceId??''),name:String(control.fromName??''),endpointId:typeof control.fromEndpointId==='string'?control.fromEndpointId:undefined};
+          const run=()=>executor(request,from,controlId);
+          if(trustedTeams&&request.kind==='team'&&(request.op==='create'||request.op==='instruct'||request.op==='cancel')){
+            if(this.pendingTeamMutations.has(controlId))continue;
+            if(this.pendingTeamMutations.size>=TEAMS_CONTROL_PENDING_LIMIT)
+              throw new Error('상대 기기의 Teams 작업 대기열이 가득 차 이 요청을 실행하지 않았습니다.');
+            this.pendingTeamMutations.add(controlId);
+            this.detachControl(controlId);
+            void this.completeTeamMutation(controlId,run);
+            if(!background)handled+=1;
+            continue;
+          }
+          const body=await this.withControlDeadline(run());
           if(body===AGENT_DIALOGUE_CONTROL_DETACHED){
             if(!detachable)throw new Error('제어 요청을 처리하지 못했습니다.');
             this.detachControl(control.controlId);
@@ -1043,6 +1429,20 @@ export class AgentDialogueHost {
       }
       return {handled};
     }finally{this.controlPolling=false;}
+  }
+  private async completeTeamMutation(controlId:string,run:()=>ReturnType<AgentDialogueControlExecutor>){
+    try{
+      let response:Record<string,unknown>;
+      try{
+        const body=await run();
+        if(body===AGENT_DIALOGUE_CONTROL_DETACHED)throw Error('원격 Teams의 실행 응답을 확인하지 못했습니다.');
+        response={ok:true,body};
+      }catch(error){
+        response={ok:false,error:error instanceof Error?error.message.slice(0,500):'원격 Teams 요청을 처리하지 못했습니다.'};
+      }
+      // Once the transport timeout answers, the sender can only read the original Teams receipt.
+      if(this.detachedControls.has(controlId))await this.controlRespond(controlId,response).catch(()=>undefined);
+    }finally{this.pendingTeamMutations.delete(controlId);}
   }
   /** The safety net of a detached row: its executor did not answer in time, so the sender hears the deadline sentence. */
   private detachControl(controlId:string){
@@ -1099,7 +1499,9 @@ export class AgentDialogueHost {
       }
     }
     this.pending.delete(id);
-    if(accept)this.approved.set(item.requestHash,item.expiresAt);
+    // Five minutes from the click, not from the ask: the AI only re-sends once the person tells it,
+    // and an approval given at minute four used to lapse before it could be used.
+    if(accept)this.approved.set(item.requestHash,Math.max(item.expiresAt,this.clock()+APPROVAL_TTL));
     return {approved:accept,declined:!accept&&item.request.operation==='join',requestId:item.request.requestId??null};
   }
   private approval(instanceId:string,endpointId:string,request:AgentDialogueRequest,detail='',requester:AgentDialogueRequester={}):Record<string,unknown>|null{
@@ -1109,12 +1511,14 @@ export class AgentDialogueHost {
     const requestHash=digest([instanceId,endpointId,request]);
     if(this.approved.has(requestHash))return null;
     const existing=[...this.pending.values()].find(value=>value.requestHash===requestHash);
-    if(existing)return {approvalRequired:true,pendingId:existing.id};
+    const asked=(pendingId:string,expiresAt:number)=>({approvalRequired:true,pendingId,
+      expiresAt:new Date(expiresAt).toISOString(),message:agentDialogueApprovalMessage(request.operation)});
+    if(existing)return asked(existing.id,existing.expiresAt);
     const id=randomUUID(),requestedAt=this.clock(),expiresAt=requestedAt+APPROVAL_TTL;
     const summary=`${request.operation}: ${request.source&&'target'in request.source?'아젠투지(OPS)':('portId'in request.source?request.source.portId:'프로젝트')}${roomId?` / 방 ${roomId.slice(0,8)}`:''}${detail?` / ${detail}`:''}`;
     this.pending.set(id,{id,instanceId,endpointId,roomId,requestHash,summary,expiresAt,request,
       requestedAt,client:agentDialogueClientLabel(requester.client),connection:connectionTag(instanceId)});
-    return {approvalRequired:true,pendingId:id};
+    return asked(id,expiresAt);
   }
   /** Renew a room grant after a successful use; the absolute cap is kept from when it was first granted. */
   private touchGrant(instanceId:string,endpointId:string,roomId:string){

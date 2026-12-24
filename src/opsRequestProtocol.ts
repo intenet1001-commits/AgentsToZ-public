@@ -1,12 +1,34 @@
+import {COMMUNITY_CONTROL_UNKNOWN_KIND_ERROR} from './communityControlFailureText';
 /** Shared by MCP, voice and the app. No caller-selected agent, path, shell or permission mode. */
 export const OPS_REQUEST_VERSION = 'ops-request-v1';
+export const OPS_EXTERNAL_QUESTION_ACCESS = 'external-question-v1';
 // JSON escaping plus the receiver's fixed instructions must fit the CLI's 24,000-byte first prompt.
 export const OPS_REQUEST_MAX_TEXT_BYTES = 10_000;
 export const OPS_REQUEST_MAX_RESULT_BYTES = 8_000;
 export const OPS_REQUEST_STATES = ['queued','starting','running','needs-attention','completed','failed','unknown'] as const;
 export type OpsRequestState = typeof OPS_REQUEST_STATES[number];
-export type OpsRequestCommand = {kind:'ops-request';operation:'submit';requestId:string;text:string}
-  | {kind:'ops-request';operation:'status';requestId:string};
+export type OpsRequestCommand = {kind:'ops-request';operation:'submit';requestId:string;text:string;access?:typeof OPS_EXTERNAL_QUESTION_ACCESS}
+  | {kind:'ops-request';operation:'status';requestId:string}
+  | {kind:'ops-request';operation:'threads';requestId:string};
+/**
+ * The 업무 스레드 a receiving OPS worker opened for one task (2026-11-08): the room on the requesting Mac follows them.
+ * Read with the separate `threads` command, never inside the receipt — an older Mac's receipt reader refuses any key it
+ * does not know, and an older receiver answers `threads` as an unsupported request, so neither side breaks the other.
+ */
+export const OPS_THREAD_LINK_LIMIT = 4;
+export const OPS_THREAD_TEXT_MAX_BYTES = 6_000;
+export interface OpsThreadLink {threadId:string;targetId:string;label:string;createdAt:number}
+const LINK_ID=/^[A-Za-z0-9_-]{8,128}$/,LINK_TARGET=/^[A-Za-z0-9_-]{1,160}$/;
+export function normalizeOpsThreadLinks(value:unknown):OpsThreadLink[] {
+  if(!Array.isArray(value)||value.length>OPS_THREAD_LINK_LIMIT)throw new OpsRequestError('OPS_REQUEST_OUTCOME_UNKNOWN','업무 스레드 목록을 확인하지 못했습니다.');
+  return value.map(item=>{
+    const l=item as Partial<OpsThreadLink>|null;
+    if(!l||typeof l!=='object'||Object.keys(l).some(k=>!['threadId','targetId','label','createdAt'].includes(k))||typeof l.threadId!=='string'||!LINK_ID.test(l.threadId)
+      ||typeof l.targetId!=='string'||!LINK_TARGET.test(l.targetId)||typeof l.label!=='string'||l.label.length>200||/[\x00-\x1f\x7f]/.test(l.label)||!Number.isSafeInteger(l.createdAt))
+      throw new OpsRequestError('OPS_REQUEST_OUTCOME_UNKNOWN','업무 스레드 목록을 확인하지 못했습니다.');
+    return {threadId:l.threadId,targetId:l.targetId,label:l.label,createdAt:l.createdAt!};
+  });
+}
 export interface OpsRequestReceipt {
   version:typeof OPS_REQUEST_VERSION;requestId:string;state:OpsRequestState;createdAt:number;updatedAt:number;
   sessionId?:string;targetId?:string;agent?:'codex'|'claude'|'hermes'|'agy';
@@ -19,7 +41,10 @@ export interface OpsRequestReceipt {
  * and the answer of an AgentsToZ that predates OPS requests (`createCommunityControlExecutor`, unknown kind).
  */
 export const OPS_REQUEST_NOT_FOUND_MESSAGE = '이 기기에서 접수한 작업을 찾지 못했습니다.';
-export const OPS_REQUEST_LEGACY_UNSUPPORTED_MESSAGE = '지원하지 않는 기기 제어 요청입니다.';
+/** An OPS request command this receiver does not know — what a Mac before `threads` answers to it. */
+export const OPS_REQUEST_UNSUPPORTED_MESSAGE = '지원하지 않는 OPS 요청입니다.';
+/** A receiver from before OPS requests: the unknown-kind sentence (communityControlFailureText has no imports). */
+export const OPS_REQUEST_LEGACY_UNSUPPORTED_MESSAGE = COMMUNITY_CONTROL_UNKNOWN_KIND_ERROR;
 /**
  * Answers of the receiver's mailbox loop (`AgentDialogueHost.controlPoll`) that leave the outcome open: the request
  * outlived its execution deadline but keeps running, or ran and its answer was too large to deliver. Never a refusal.
@@ -44,11 +69,14 @@ export function opsRequestText(value:unknown,max=OPS_REQUEST_MAX_TEXT_BYTES,natu
 export function parseOpsRequest(value:unknown):OpsRequestCommand {
   if(!value||typeof value!=='object'||Array.isArray(value))throw new OpsRequestError('OPS_REQUEST_INVALID','작업 요청을 확인하세요.');
   const r=value as Record<string,unknown>;
-  const keys=r.operation==='submit'?['kind','operation','requestId','text']:['kind','operation','requestId'];
-  if(r.kind!=='ops-request'||!['submit','status'].includes(String(r.operation))||Object.keys(r).some(k=>!keys.includes(k)))
-    throw new OpsRequestError('OPS_REQUEST_INVALID','지원하지 않는 OPS 요청입니다.');
+  const keys=r.operation==='submit'?['kind','operation','requestId','text','access']:['kind','operation','requestId'];
+  if(r.kind!=='ops-request'||!['submit','status','threads'].includes(String(r.operation))||Object.keys(r).some(k=>!keys.includes(k)))
+    throw new OpsRequestError('OPS_REQUEST_INVALID',OPS_REQUEST_UNSUPPORTED_MESSAGE);
+  if(r.access!==undefined&&r.access!==OPS_EXTERNAL_QUESTION_ACCESS)throw new OpsRequestError('OPS_REQUEST_INVALID',OPS_REQUEST_UNSUPPORTED_MESSAGE);
   const requestId=opsRequestId(r.requestId);
-  return r.operation==='submit'?{kind:'ops-request',operation:'submit',requestId,text:opsRequestText(r.text)}:{kind:'ops-request',operation:'status',requestId};
+  return r.operation==='submit'?{kind:'ops-request',operation:'submit',requestId,text:opsRequestText(r.text),
+    ...(r.access===OPS_EXTERNAL_QUESTION_ACCESS?{access:OPS_EXTERNAL_QUESTION_ACCESS}:{})}
+    :{kind:'ops-request',operation:r.operation==='threads'?'threads':'status',requestId};
 }
 export function normalizeOpsReceipt(value:unknown):OpsRequestReceipt {
   const r=value as OpsRequestReceipt|null;

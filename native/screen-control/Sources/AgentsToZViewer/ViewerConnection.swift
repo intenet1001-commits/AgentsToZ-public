@@ -22,6 +22,33 @@ enum ViewerConnection {
         try await ScreenTargetConnector.connect(target, approve: { try await approve(target) }, progress: progress)
     }
 
+    /// The Viewer list's own button that reads the community list again (TargetList draws it with this exact title). The shared
+    /// community sentences name it only through here: the phone, which reads the same sentences, has no such button.
+    static let listRefresh = "커뮤니티 목록 새로 고침"
+
+    /// The wording for a failed community (Cloudflare) connection: which side and which step, never one sentence for
+    /// every cause (2026-11-08). Each ends with a public code the person can read back to us.
+    static func communityMessage(for error: Error, name: String) -> String {
+        if let error = error as? CommunityScreenConnectError { return error.message(name: name, listRefresh: listRefresh) }
+        let code = CommunityScreenDiagnostics.code(error)
+        let text: String
+        switch error {
+        case ScreenCommunityError.service("DESKTOP_TRUST_REQUIRED"):
+            text = "\(name)와의 기기 신뢰가 지금 유효하지 않습니다. 커뮤니티 관리 기기에서 두 Mac의 기기 신뢰를 다시 확인하세요."
+        case ScreenCommunityError.service("NOT_ENROLLED"):
+            text = "\(name)가 이 커뮤니티의 현재 등록 기기로 확인되지 않습니다. 「\(listRefresh)」을 누른 뒤 다시 시도하세요."
+        case ScreenCommunityError.notConfigured:
+            text = "이 Mac의 커뮤니티 등록을 아직 읽지 못했습니다. 잠시 뒤 다시 시도하세요."
+        case ScreenCommunityError.expired, ScreenCommunityError.staleRevision:
+            text = "이 Mac의 커뮤니티 권한이 만료되었거나 바뀌었습니다. 「\(listRefresh)」을 누른 뒤 다시 시도하세요."
+        case is CancellationError:
+            text = "연결을 취소했습니다."
+        default:
+            text = "\(name)에 Cloudflare로 연결하지 못했습니다."
+        }
+        return "\(text) (코드: \(code))"
+    }
+
     /// The wording for a failed connection. The nearby `pv` hint is read only after a nearby path opened and went
     /// unanswered, for the message; it never decides anything.
     static func message(for error: Error, target: ViewerTarget) async -> String {

@@ -48,11 +48,17 @@ final class ScreenCommunitySafetyPoller {
                     }
                 } catch {
                     guard self.generation==epoch else { return }
-                    self.invalidate("등록 유지 · 공통 수신 안전 연결을 확인하지 못했습니다. 네트워크·관리 모바일의 알림 상태를 확인하세요.")
+                    CommunityScreenDiagnostics.host.error("safety poll failed code=\(CommunityScreenDiagnostics.code(error), privacy: .public)")
+                    self.invalidate(Self.notice(for: error))
                 }
                 try? await self.pause()
             }
         }
+    }
+    static let noWatcherNotice = "다른 기기의 연결을 받지 않습니다 · 이 Mac의 안전 알림을 받는 휴대폰이 없습니다. " + CommunityApprovalGuide.watcherSteps
+    static func notice(for error: Error) -> String {
+        if case ScreenCommunityError.service("SAFETY_NO_WATCHER") = error { return noWatcherNotice }
+        return "등록 유지 · 공통 수신 안전 연결을 확인하지 못했습니다. 네트워크·관리 모바일의 알림 상태를 확인하세요."
     }
     /// Also used by software checks with a fixed clock. Does not create a task, listener or session.
     func accept(_ round:CommunitySafetyRound,dispatchedAt:TimeInterval) throws {
@@ -61,6 +67,7 @@ final class ScreenCommunitySafetyPoller {
         if dispatches.count>64 { dispatches=dispatches.filter { uptime()-$0.value<1_800 } }
         let remaining=Double(round.expiresAt)/1000-now().timeIntervalSince1970
         let end=min(first+1_800,first+remaining)
+        if round.watchers.isEmpty { CommunityScreenDiagnostics.host.error("safety round has no watching admin phone") }
         guard remaining>0,end>uptime(),!round.watchers.isEmpty else { invalidate("공통 수신 안전 확인이 만료되었습니다.");throw ScreenCommunityError.expired }
         deadline=end;ready=true;changed(true,"공통 수신 준비됨 · 실제 화면 연결은 사용 기기에서 시작하세요.")
         expiry?.cancel();let epoch=generation,expected=end

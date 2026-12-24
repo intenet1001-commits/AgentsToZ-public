@@ -30,6 +30,19 @@ final class ScreenSessionBarTests: XCTestCase {
         XCTAssertEqual(ScreenDeviceKind.allCases.map(\.symbol), ["iphone", "ipad", "desktopcomputer", "display"])
     }
 
+    func testReceivedFilesAddTheirCountAndAFolderButtonBeforeEnding() {
+        var received = state(.control(.flowing))
+        received.receivedFiles = 3
+        let shown = ScreenSessionBarText.present(received)
+        XCTAssertEqual(shown.detail, "12분째 · 입력이 없으면 48분 뒤 끝남", "the count rides on the folder pill, not the line")
+        XCTAssertEqual(shown.receivedFiles, 3)
+        XCTAssertEqual(shown.actions, [.takeOver, .viewOnly, .files, .end])
+        var watching = state(.view(.session))
+        watching.receivedFiles = 1
+        XCTAssertEqual(ScreenSessionBarText.present(watching).actions.suffix(2), [.files, .end])
+        XCTAssertFalse(ScreenSessionBarText.present(state(.control(.flowing))).actions.contains(.files))
+    }
+
     func testEachSessionStateHasItsWordsAndButtons() {
         let flowing = ScreenSessionBarText.present(state(.control(.flowing)))
         XCTAssertEqual(flowing.title, "iPhone ‘민수 폰’ · 조작 중")
@@ -40,10 +53,10 @@ final class ScreenSessionBarTests: XCTestCase {
         XCTAssertEqual(flowing.symbol, "iphone")
         XCTAssertEqual(flowing.hotKey, "⌃⌥⌘.")
 
-        // Local input wins: the person at this Mac is using it, and the bar says so in those words.
+        // The quiet window also applies at session start, before the monitor has seen any input.
         let local = ScreenSessionBarText.present(state(.control(.localActivity)))
         XCTAssertEqual(local.title, "iPhone ‘민수 폰’ · 조작 중")
-        XCTAssertEqual(local.detail, "이 Mac에서 조작 중 — 원격 입력 멈춤 · 12분째")
+        XCTAssertEqual(local.detail, "입력 상태 확인 중 · 원격 입력 멈춤 · 12분째")
         XCTAssertTrue(local.notice)
         XCTAssertEqual(local.tone, .holding)
         XCTAssertEqual(local.actions, [.takeOver, .viewOnly, .end])
@@ -86,6 +99,19 @@ final class ScreenSessionBarTests: XCTestCase {
 
         // Before the stream runs there is no limit to show yet.
         XCTAssertEqual(ScreenSessionBarText.present(state(.control(.flowing), elapsed: 5, limit: nil)).detail, "방금 연결")
+    }
+
+    func testPressingTheHostStopButtonFromTheRemotePictureExplainsWhereToControl() {
+        let flowing = state(.control(.flowing))
+        let shown = ScreenSessionBarText.present(flowing, notice: .takeOverFromRemote)
+        XCTAssertEqual(shown.title, "이 Mac 앞에서 누르는 버튼입니다")
+        XCTAssertEqual(shown.detail, "원격 조작은 연결한 화면에서 합니다")
+        XCTAssertTrue(shown.notice)
+        // Nothing else changes: the press was ignored, so the buttons stay as they were.
+        XCTAssertEqual(shown.actions, ScreenSessionBarText.present(flowing).actions)
+        XCTAssertEqual(shown.actions, [.takeOver, .viewOnly, .end])
+        XCTAssertEqual(shown.tone, ScreenSessionBarText.present(flowing).tone)
+        XCTAssertFalse(ScreenSessionBarAction.takeOver.acceptsScreenInjectedPress(true))
     }
 
     func testARefusedHandBackSaysWhyAndKeepsTheButtons() {
@@ -131,7 +157,11 @@ final class ScreenSessionBarTests: XCTestCase {
     func testOnlyHandingBackNeedsAPersonAtThisMac() {
         // 끊기, 보기만 and 직접 하기 only take input away, so any click counts, the other side's own included.
         XCTAssertEqual(ScreenSessionBarAction.allCases.filter(\.needsPersonAtMac), [.handBack])
-        XCTAssertEqual(ScreenSessionBarAction.allCases.map(\.label), ["직접 하기", "다시 넘기기", "보기만", "끊기"])
+        XCTAssertFalse(ScreenSessionBarAction.takeOver.acceptsScreenInjectedPress(true))
+        XCTAssertTrue(ScreenSessionBarAction.takeOver.acceptsScreenInjectedPress(false))
+        XCTAssertTrue(ScreenSessionBarAction.viewOnly.acceptsScreenInjectedPress(true))
+        XCTAssertTrue(ScreenSessionBarAction.end.acceptsScreenInjectedPress(true))
+        XCTAssertEqual(ScreenSessionBarAction.allCases.map(\.label), ["원격 입력 멈추기", "다시 넘기기", "보기만", "받은 파일", "끊기"])
     }
 
     func testHandBackTakesOnlyAHardwareClickOnTheBar() {

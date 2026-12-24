@@ -5,7 +5,7 @@ import {BROWSER_TAB_LIMIT,type BrowserPage,type BrowserWorkspace} from './workro
 import {workroomBrowserCopy} from './workroomBrowserCopy';
 import {workroomBrowserTabsCopy} from './workroomBrowserTabsCopy';
 import {workroomBrowserUiCopy} from './workroomBrowserUiCopy';
-import {WorkroomBrowserFrameTabStrip} from './WorkroomBrowserFrameTabStrip';
+import {WorkroomBrowserFrameTabStrip,browserTabTitle} from './WorkroomBrowserFrameTabStrip';
 import './WorkroomBrowserFrameChromeSource.css';
 
 /** A Chrome profile the person can connect, as the broker lists it. */
@@ -222,7 +222,7 @@ export function ChromeSourceTabSet({lang,workspace,busy,onShow,onRelease,onAdd}:
  if(workspace.source!=='chrome'||!workspace.tabs?.length)return null;
  const t=workroomBrowserTabsCopy(lang),locked=busy||workspace.connection!=='connected'||workspace.owner!=='human';
  const full=workspace.tabs.length>=BROWSER_TAB_LIMIT;
- const tabs=workspace.tabs.map(tab=>({key:tab.id,title:tab.title||pageHost(tab.url),host:pageHost(tab.url),url:tab.url,
+ const tabs=workspace.tabs.map(tab=>({key:tab.id,title:browserTabTitle(tab.title)||pageHost(tab.url),host:pageHost(tab.url),url:tab.url,
   aiActive:tab.id===workspace.page?.id&&workspace.owner!=='human'}));
  return <div className="wb-chrome-strip" data-testid="workroom-browser-chrome-strip">
   <WorkroomBrowserFrameTabStrip tabs={tabs} activeKey={workspace.page?.id??''} source="chrome" lang={lang}

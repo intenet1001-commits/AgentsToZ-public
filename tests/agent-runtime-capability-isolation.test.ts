@@ -17,7 +17,12 @@ import { delimiter, join } from 'node:path';
 import contract from '../context-api-contract.json';
 import { resolveAppDataDir } from '../src/appDataDir';
 import { acquireWorkspaceLease } from '../src/workspaceLease';
+import { deriveAgentRuntimeWorktreeTargetId } from '../src/agentRuntimeTargetInventory';
+import { WorkroomConversationJournal } from '../src/workroomConversationJournal';
+import { workroomSessionContext } from '../src/workroomConversationIdentity';
 import { startTestApiServer } from './startTestApiServer';
+import { normalizeWeeklyUsagePushStatus } from '../src/weeklyUsagePush';
+import { normalizeWorkroomPushSettings } from '../src/workroomPush';
 
 const roots: string[] = [];
 const children: Bun.Subprocess[] = [];
@@ -42,6 +47,12 @@ function bundledEnvironment(home: string): NodeJS.ProcessEnv {
   mkdirSync(bin, {recursive:true});
   writeFileSync(join(bin,'codex'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin,'codex'), 0o755);
+  if (process.platform !== 'win32') {
+    // The real Hermes launcher can install dependencies even for `auth list` in an empty test home.
+    const hermes = join(bin, 'hermes');
+    writeFileSync(hermes, '#!/bin/sh\n[ "$#" -eq 2 ] && [ "$1" = auth ] && [ "$2" = list ] || exit 1\nprintf "%s\\n" "anthropic (1 credential):"\n');
+    chmodSync(hermes, 0o755);
+  }
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
@@ -98,6 +109,37 @@ function runGit(cwd: string, args: string[]): string {
 }
 
 describe('Agent Runtime bundled-sidecar capability isolation', () => {
+  test.skipIf(process.platform !== 'darwin')('the weekly-use endpoint returns alert settings the installed Mac can read', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentstoz-workroom-push-'));
+    roots.push(home);
+    const env = bundledEnvironment(home);
+    mkdirSync(env.APP_DATA_DIR!, {recursive: true});
+    writeFileSync(join(env.APP_DATA_DIR!, 'ports.json'), '[]');
+    const {baseUrl, child} = await startTestApiServer({cwd: join(import.meta.dir, '..'), env});
+    children.push(child);
+    const request = (body: unknown, capability?: null) => runtimeRequest({
+      baseUrl, path: '/api/agent-runtime/weekly-usage', method: 'POST', body, capability,
+    });
+
+    expect((await request({operation: 'workroom-alerts'}, null)).response.status).toBe(403);
+    const initial = await request({operation: 'workroom-alerts'});
+    expect(initial.response.status).toBe(200);
+    expect(normalizeWorkroomPushSettings(initial.body)?.enabled).toBe(false);
+    const enabled = await request({operation: 'workroom-alerts', enabled: true});
+    expect(enabled.response.status).toBe(200);
+    expect(normalizeWorkroomPushSettings(enabled.body)?.enabled).toBe(true);
+    expect(normalizeWorkroomPushSettings((await request({operation: 'workroom-alerts'})).body)?.enabled).toBe(true);
+    expect(normalizeWeeklyUsagePushStatus((await request({operation: 'alerts'})).body)?.enabled).toBe(false);
+
+    const status = await request({operation: 'status'});
+    expect(status.response.status).toBe(200);
+    expect(status.body.interruptions).toEqual([]);
+    const revision = (status.body.stopSettings as {revision: string}).revision;
+    const saved = await request({operation: 'set-stop', provider: 'codex', rule: null, expectedRevision: revision});
+    expect(saved.response.status).toBe(200);
+    expect(saved.body.interruptions).toEqual([]);
+  });
+
   test('memory diagnosis has one authenticated fixed route, rejects arbitrary prompts, and lists no other project',async()=>{
     const home=mkdtempSync(join(tmpdir(),'agentstoz-memory-diagnosis-'));roots.push(home);
     const env=bundledEnvironment(home);mkdirSync(env.APP_DATA_DIR!,{recursive:true});writeFileSync(join(env.APP_DATA_DIR!,'ports.json'),'[]');
@@ -133,6 +175,24 @@ describe('Agent Runtime bundled-sidecar capability isolation', () => {
     const forbidden=await runtimeRequest({baseUrl,path:'/api/agent-runtime/terminals',method:'POST',body:{operation:'resume.execute',requestId:crypto.randomUUID()}});
     expect(forbidden.response.status).toBe(400);
   },15_000);
+  test('the community anchor route answers only the exact management capability, and only status or propose',async()=>{
+    const home=mkdtempSync(join(tmpdir(),'agentstoz-community-anchor-api-'));roots.push(home);
+    const env=bundledEnvironment(home);mkdirSync(env.APP_DATA_DIR!,{recursive:true});writeFileSync(join(env.APP_DATA_DIR!,'ports.json'),'[]');
+    const {baseUrl,child}=await startTestApiServer({cwd:join(import.meta.dir,'..'),env});children.push(child);
+    const path='/api/agent-runtime/community-anchor',body={action:'status'};
+    for(const capability of [null,REMOTE_CONTROL_CAPABILITY,WHAT_I_SAID_CAPABILITY])expect((await runtimeRequest({baseUrl,path,method:'POST',body,capability})).response.status).toBe(403);
+    expect((await runtimeRequest({baseUrl,path,method:'POST',body,origin:'https://example.invalid'})).response.status).toBe(403);
+    expect((await runtimeRequest({baseUrl,path})).response.status).toBeGreaterThanOrEqual(400);
+    expect((await runtimeRequest({baseUrl,path:path+'?action=status',method:'POST',body})).response.status).toBeGreaterThanOrEqual(400);
+    // No inherited, verified Main link in a test server: the answer is "could not tell", never a guess.
+    const read=await runtimeRequest({baseUrl,path,method:'POST',body});
+    expect(read.response.status).toBe(200);expect(read.body).toEqual({success:true,supported:null});expect(read.response.headers.get('cache-control')).toBe('private, no-store');
+    for(const bad of [{action:'confirm'},{action:'reset'},{action:'clear'},{action:'status',extra:1},{action:'propose',proposalId:crypto.randomUUID()}]){
+      const denied=await runtimeRequest({baseUrl,path,method:'POST',body:bad});
+      expect([bad,denied.response.status,denied.body]).toEqual([bad,400,{success:false,code:'COMMUNITY_ANCHOR_REQUEST_INVALID'}]);
+    }
+    expect((await runtimeRequest({baseUrl,path,method:'POST',body:{action:'status',pad:'x'.repeat(3000)}})).response.status).toBe(400);
+  },15_000);
   test('unreadable Git metadata leaves other projects and the API responsive',async()=>{
     if(process.platform==='win32')return;
     const home=mkdtempSync(join(tmpdir(),'agentstoz-unreadable-head-'));roots.push(home);
@@ -160,6 +220,7 @@ describe('Agent Runtime bundled-sidecar capability isolation', () => {
   },15_000);
   test('Workroom input survives Git directory churn but rejects a replaced checkout', async () => {
     if (process.platform === 'win32') return;
+    const deadline = performance.now() + 30_000;
     const home = mkdtempSync(join(tmpdir(), 'agentstoz-pty-git-churn-'));
     roots.push(home);
     const repository = join(home, 'project'), worktree = join(home, 'linked');
@@ -191,11 +252,15 @@ describe('Agent Runtime bundled-sidecar capability isolation', () => {
     const sessionId = (started.body.session as {id:string}).id;
     let output = '', after = 0;
     const waitOutput = async (text:string) => {
-      for(let n=0;n<100;n++) {
+      // A started PTY can still be preparing its first output. Both handshakes share
+      // the existing whole-test budget; a slow child is never restarted or accepted early.
+      while(performance.now()<deadline) {
         const result = await terminal({operation:'read',sessionId,after});
         for(const chunk of (result.body.chunks ?? []) as Array<{seq:number;text:string}>) {output+=chunk.text;after=chunk.seq;}
         if(output.includes(text)) return;
-        await Bun.sleep(20);
+        const remaining=deadline-performance.now();
+        if(remaining<=0)break;
+        await Bun.sleep(Math.min(20,remaining));
       }
       throw new Error(`Missing fixture output: ${text}`);
     };
@@ -247,6 +312,15 @@ describe('Agent Runtime bundled-sidecar capability isolation', () => {
       { id: 'project_12345678', name: '등록 프로젝트', folderPath: repository },
       { id: 'folder_12345678', name: '등록 폴더', folderPath: plainFolder },
     ]));
+    const linkedId = deriveAgentRuntimeWorktreeTargetId('project_12345678', realpathSync(linkedWorktree));
+    const journal = new WorkroomConversationJournal(env.APP_DATA_DIR!);
+    try {
+      for (const [targetId, cwd] of [['project_12345678', repository], [linkedId, linkedWorktree], ['folder_12345678', plainFolder]] as const) {
+        const session = {id:crypto.randomUUID(),targetId,agent:'claude' as const,state:'exited' as const,
+          createdAt:new Date().toISOString(),exitCode:0,cols:100,rows:25};
+        journal.started(workroomSessionContext(session, cwd, {HOME:home,CLAUDE_CONFIG_DIR:join(home,'.claude')}, false));
+      }
+    } finally { journal.close(); }
     const { baseUrl, child } = await startTestApiServer({
       cwd: join(import.meta.dir, '..'),
       env,
@@ -273,7 +347,16 @@ describe('Agent Runtime bundled-sidecar capability isolation', () => {
       }),
     ]));
     const discovered = targets.find(target => target.scope === 'worktree');
-    expect(discovered?.targetId).toMatch(/^rwt_[0-9a-f]{48}$/);
+    expect(discovered?.targetId).toBe(linkedId);
+    const history=(body:Record<string,unknown>,capability?:string|null)=>runtimeRequest({baseUrl,path:'/api/agent-runtime/terminals/history',
+      method:'POST',capability,body:{protocolVersion:'workroom-history-v1',operation:'list',archived:false,targetId:'project_12345678',...body}});
+    const projectHistory=await history({includeWorktrees:true});
+    expect(projectHistory.response.status).toBe(200);
+    expect(new Set((projectHistory.body.records as {targetId:string}[]).map(row=>row.targetId))).toEqual(new Set(['project_12345678',linkedId]));
+    expect((await history({includeWorktrees:true},REMOTE_CONTROL_CAPABILITY)).response.status).toBe(403);
+    expect((await history({includeWorktrees:true,targetId:linkedId})).response.status).toBe(400);
+    expect((await history({})).body.records).toEqual([expect.objectContaining({targetId:'project_12345678'})]);
+    expect(JSON.stringify(projectHistory.body)).not.toContain(home);
     const serialized = JSON.stringify(result.body);
     expect(serialized).not.toContain(home);
     expect(serialized).not.toContain(repository);
@@ -636,7 +719,13 @@ describe('Agent Runtime bundled-sidecar capability isolation', () => {
       const body=path.endsWith('/terminals')?{operation:'list',requestId:crypto.randomUUID()}:path.endsWith('workroom-teams')?{sessionId:'session_fixture_1',git:false}:{};
       const own=await runtimeRequest({baseUrl,path,method:'POST',body});
       expect(own.response.status).toBe(path.endsWith('quick-labels')?400:200);
-      if(path.endsWith('hermes-variants'))expect((own.body as any).items.map((item:any)=>item.variant)).toEqual(['claude','codex']);
+      if(path.endsWith('hermes-variants')) {
+        expect((own.body as any).items.map((item:any)=>item.variant)).toEqual(['claude','codex']);
+        if (process.platform !== 'win32') expect(own.body).toMatchObject({checked: true, items: [
+          {variant: 'claude', available: true},
+          {variant: 'codex', available: false},
+        ]});
+      }
       if(path.endsWith('workroom-teams'))expect(own.body).toEqual({teams:[]});
       for(const capability of [null,WHAT_I_SAID_CAPABILITY,REMOTE_CONTROL_CAPABILITY]) {
         expect((await runtimeRequest({baseUrl,path,method:'POST',body,capability})).response.status).toBe(403);

@@ -1,0 +1,2584 @@
+{
+  "$comment": "Released agentstoz_use MCP and phone workspace-v1 surface. It may only grow; rewrite only with `bun run mcp:bless` (scripts/mcp-surface.ts).",
+  "mcp": {
+    "tools": {
+      "agentstoz_use_accept_tester_persona": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "candidateId",
+          "checkIds",
+          "goal",
+          "portId",
+          "revision"
+        ]
+      },
+      "agentstoz_use_accept_tester_scenario": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId",
+          "scenarioId"
+        ]
+      },
+      "agentstoz_use_account_vault": {
+        "enums": {
+          "agent": [
+            "agy",
+            "claude",
+            "codex"
+          ],
+          "kind": [
+            "agent",
+            "mail",
+            "site"
+          ],
+          "operation": [
+            "credential-fill",
+            "mail-code",
+            "request-entry",
+            "request-login",
+            "status"
+          ]
+        },
+        "optional": [
+          "accountId",
+          "agent",
+          "grantId",
+          "kind",
+          "mailAddress",
+          "originHint",
+          "requestId"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_add_common_memory_project": {
+        "optional": [],
+        "required": [
+          "memoryId",
+          "plan",
+          "requestId"
+        ]
+      },
+      "agentstoz_use_apply_tester_setup": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId",
+          "revision"
+        ]
+      },
+      "agentstoz_use_ask_community_ops": {
+        "enums": {
+          "mode": [
+            "question",
+            "task"
+          ]
+        },
+        "optional": [
+          "endpointIds",
+          "mode"
+        ],
+        "required": [
+          "fanoutId",
+          "question"
+        ]
+      },
+      "agentstoz_use_bind_project_common_memory": {
+        "optional": [
+          "expectedSelections"
+        ],
+        "required": [
+          "groupIds",
+          "portId",
+          "projectGoal"
+        ]
+      },
+      "agentstoz_use_cancel_tester_run": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId",
+          "runId"
+        ]
+      },
+      "agentstoz_use_ceo_profile": {
+        "enums": {
+          "operation": [
+            "recall",
+            "status"
+          ]
+        },
+        "optional": [
+          "portId",
+          "profileRef",
+          "query"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_close_dialogue": {
+        "optional": [],
+        "required": [
+          "participantId",
+          "requestId",
+          "roomId",
+          "source"
+        ]
+      },
+      "agentstoz_use_close_team": {
+        "optional": [
+          "deleteMergedBranches"
+        ],
+        "required": [
+          "teamId"
+        ]
+      },
+      "agentstoz_use_close_workroom_session": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "saveMemory",
+          "target"
+        ],
+        "required": [
+          "requestId",
+          "sessionId"
+        ]
+      },
+      "agentstoz_use_common_memory_history": {
+        "optional": [],
+        "required": [
+          "groupId"
+        ]
+      },
+      "agentstoz_use_community_status": {
+        "optional": [],
+        "required": [
+          "source"
+        ]
+      },
+      "agentstoz_use_complete_ops_request": {
+        "enums": {
+          "state": [
+            "completed",
+            "failed"
+          ]
+        },
+        "optional": [
+          "capability"
+        ],
+        "required": [
+          "evidence",
+          "requestId",
+          "result",
+          "state"
+        ]
+      },
+      "agentstoz_use_computer": {
+        "enums": {
+          "operation": [
+            "capture",
+            "click",
+            "observe",
+            "press",
+            "receipt",
+            "request-human",
+            "set-value",
+            "status"
+          ]
+        },
+        "optional": [
+          "element",
+          "epoch",
+          "grant",
+          "observationId",
+          "requestId",
+          "value",
+          "x",
+          "y"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_computer_session": {
+        "enums": {
+          "action": [
+            "check",
+            "choose",
+            "clear",
+            "close",
+            "collapse",
+            "decrement",
+            "expand",
+            "focus",
+            "increment",
+            "maximize",
+            "menu",
+            "minimize",
+            "move",
+            "press",
+            "raise",
+            "resize",
+            "restore",
+            "scroll-to",
+            "select",
+            "set-value",
+            "show-menu",
+            "type",
+            "uncheck"
+          ],
+          "button": [
+            "left",
+            "right"
+          ],
+          "modifiers": [
+            "alt",
+            "cmd",
+            "ctrl",
+            "shift"
+          ],
+          "operation": [
+            "act",
+            "capture",
+            "click",
+            "devices",
+            "drag",
+            "focus-app",
+            "key",
+            "observe",
+            "receipt",
+            "release",
+            "request-access",
+            "request-human",
+            "request-protected-approval",
+            "request-secret",
+            "scroll",
+            "status",
+            "type-text"
+          ]
+        },
+        "optional": [
+          "action",
+          "applicationBundleId",
+          "applicationId",
+          "axOnly",
+          "bundleId",
+          "button",
+          "capture",
+          "clickCount",
+          "deltaX",
+          "deltaY",
+          "device",
+          "dialogButton",
+          "dialogId",
+          "displayId",
+          "elements",
+          "endX",
+          "endY",
+          "epoch",
+          "find",
+          "gone",
+          "grant",
+          "height",
+          "key",
+          "maxBytes",
+          "modifiers",
+          "observationId",
+          "observeAfter",
+          "pointer",
+          "purpose",
+          "ref",
+          "requestId",
+          "text",
+          "waitMs",
+          "width",
+          "x",
+          "y"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_confirm_team_member": {
+        "enums": {
+          "confirm": [
+            "delivered",
+            "started"
+          ]
+        },
+        "optional": [],
+        "required": [
+          "confirm",
+          "memberId",
+          "teamId"
+        ]
+      },
+      "agentstoz_use_connect_buzz_channel": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "channelName",
+          "portId",
+          "target"
+        ],
+        "required": [
+          "channelId"
+        ]
+      },
+      "agentstoz_use_create_control_center": {
+        "optional": [
+          "projectName"
+        ],
+        "required": [
+          "workspaceRootId"
+        ]
+      },
+      "agentstoz_use_create_dialogue": {
+        "optional": [],
+        "required": [
+          "endpointIds",
+          "requestId",
+          "source"
+        ]
+      },
+      "agentstoz_use_create_github_repository": {
+        "enums": {
+          "visibility": [
+            "private",
+            "public"
+          ]
+        },
+        "optional": [
+          "archiveMemory"
+        ],
+        "required": [
+          "portId",
+          "visibility"
+        ]
+      },
+      "agentstoz_use_create_mission": {
+        "optional": [],
+        "required": [
+          "goal",
+          "requestId",
+          "title"
+        ]
+      },
+      "agentstoz_use_create_project": {
+        "optional": [
+          "commonMemoryIds",
+          "commonMemorySelections",
+          "projectGoal"
+        ],
+        "required": [
+          "projectName",
+          "workspaceRootId"
+        ]
+      },
+      "agentstoz_use_create_team": {
+        "optional": [
+          "baseCheckout",
+          "members"
+        ],
+        "required": [
+          "goal",
+          "portId",
+          "requestId",
+          "title"
+        ]
+      },
+      "agentstoz_use_create_tester_persona": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "checkIds",
+          "goal",
+          "journey",
+          "portId",
+          "revision",
+          "situation",
+          "successCriteria",
+          "templateId"
+        ]
+      },
+      "agentstoz_use_desktop_effort": {
+        "enums": {
+          "bundleId": [
+            "com.anthropic.claudefordesktop",
+            "com.google.antigravity",
+            "com.nousresearch.hermes",
+            "com.openai.codex",
+            "com.stablyai.orca",
+            "sh.paseo.desktop"
+          ],
+          "chatKind": [
+            "structured",
+            "terminal"
+          ],
+          "effort": [
+            "high",
+            "low",
+            "max",
+            "medium",
+            "ultra",
+            "xhigh"
+          ],
+          "operation": [
+            "action",
+            "boundary",
+            "claim",
+            "hold",
+            "observe",
+            "receipt",
+            "report",
+            "status"
+          ],
+          "phase": [
+            "handoff",
+            "implementation",
+            "planning",
+            "verification"
+          ],
+          "reason": [
+            "input-in-use",
+            "manual-change",
+            "option-unavailable",
+            "scope-unconfirmed",
+            "target-changed",
+            "unsupported-picker"
+          ],
+          "selectionAction": [
+            "dismiss-picker",
+            "navigate-picker",
+            "open-picker",
+            "select-effort",
+            "select-model",
+            "select-pair"
+          ]
+        },
+        "optional": [
+          "action",
+          "agentSession",
+          "automaticModel",
+          "bundleId",
+          "chatKind",
+          "composerEmpty",
+          "confirmationModel",
+          "context",
+          "conversation",
+          "effort",
+          "finish",
+          "jobId",
+          "model",
+          "notice",
+          "observationId",
+          "option",
+          "phase",
+          "pickerOpen",
+          "provider",
+          "reason",
+          "requestId",
+          "running",
+          "screen",
+          "selection",
+          "selectionAction",
+          "taskId"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_device_backup_preview": {
+        "optional": [],
+        "required": []
+      },
+      "agentstoz_use_discover_tester_personas": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_enter_community": {
+        "optional": [],
+        "required": [
+          "requestId",
+          "source"
+        ]
+      },
+      "agentstoz_use_find_project_devices": {
+        "optional": [],
+        "required": [
+          "projectName"
+        ]
+      },
+      "agentstoz_use_get_common_memory_project_add_status": {
+        "optional": [],
+        "required": [
+          "requestId"
+        ]
+      },
+      "agentstoz_use_get_common_memory_request_status": {
+        "optional": [
+          "scopeId"
+        ],
+        "required": [
+          "groupId",
+          "requestHash",
+          "requestId"
+        ]
+      },
+      "agentstoz_use_get_control_profile": {
+        "optional": [],
+        "required": []
+      },
+      "agentstoz_use_get_ops_request_result": {
+        "optional": [
+          "endpointId",
+          "receivedFromDeviceId"
+        ],
+        "required": [
+          "requestId"
+        ]
+      },
+      "agentstoz_use_get_ops_request_threads": {
+        "optional": [],
+        "required": [
+          "endpointId",
+          "requestId"
+        ]
+      },
+      "agentstoz_use_get_tester": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_get_tester_sets": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_hands": {
+        "enums": {
+          "action": [
+            "check",
+            "choose",
+            "close",
+            "collapse",
+            "expand",
+            "minimize",
+            "press",
+            "raise",
+            "scroll_to",
+            "select",
+            "set_text",
+            "show_menu",
+            "uncheck"
+          ],
+          "effect": [
+            "lasting",
+            "none",
+            "unsure"
+          ],
+          "mode": [
+            "auto",
+            "jev",
+            "local"
+          ],
+          "operation": [
+            "act",
+            "confirm",
+            "key",
+            "look",
+            "menu",
+            "open",
+            "press",
+            "stop",
+            "url",
+            "volume"
+          ],
+          "reach": [
+            "me",
+            "others"
+          ],
+          "undo": [
+            "no",
+            "unknown",
+            "yes"
+          ]
+        },
+        "optional": [
+          "action",
+          "app",
+          "bundleId",
+          "by",
+          "command",
+          "effect",
+          "element",
+          "epoch",
+          "evidence",
+          "find",
+          "grant",
+          "key",
+          "label",
+          "mode",
+          "muted",
+          "path",
+          "position",
+          "reach",
+          "requestId",
+          "shift",
+          "text",
+          "times",
+          "to",
+          "undo",
+          "url",
+          "windowTitle"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_helpdesk_tool_setup": {
+        "enums": {
+          "operation": [
+            "cancel",
+            "start",
+            "status"
+          ],
+          "tool": [
+            "gemini-live",
+            "github-browser",
+            "mailboxes"
+          ]
+        },
+        "optional": [
+          "tool"
+        ],
+        "required": [
+          "operation",
+          "requestId"
+        ]
+      },
+      "agentstoz_use_inspect_common_memory": {
+        "optional": [
+          "analysis",
+          "offset"
+        ],
+        "required": [
+          "groupId"
+        ]
+      },
+      "agentstoz_use_inspect_project_memory_links": {
+        "optional": [
+          "memoryId",
+          "portId"
+        ],
+        "required": []
+      },
+      "agentstoz_use_invite_dialogue_peer": {
+        "optional": [],
+        "required": [
+          "endpointId",
+          "participantId",
+          "requestId",
+          "roomId",
+          "source"
+        ]
+      },
+      "agentstoz_use_ios_automation": {
+        "enums": {
+          "operation": [
+            "home",
+            "launch",
+            "receipt",
+            "screenshot",
+            "source",
+            "start",
+            "status",
+            "stop",
+            "swipe",
+            "tap",
+            "type"
+          ]
+        },
+        "optional": [
+          "buildId",
+          "bundleId",
+          "deviceEndpointId",
+          "durationMs",
+          "requestId",
+          "text",
+          "toX",
+          "toY",
+          "udid",
+          "x",
+          "y"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_join_dialogue": {
+        "optional": [],
+        "required": [
+          "requestId",
+          "roomId",
+          "source"
+        ]
+      },
+      "agentstoz_use_leave_dialogue": {
+        "optional": [],
+        "required": [
+          "participantId",
+          "requestId",
+          "roomId",
+          "source"
+        ]
+      },
+      "agentstoz_use_link_mission_utterance": {
+        "optional": [
+          "relatedPortIds"
+        ],
+        "required": [
+          "missionId",
+          "portId",
+          "requestId",
+          "whatISaidEventId"
+        ]
+      },
+      "agentstoz_use_list_common_memories": {
+        "optional": [
+          "offset"
+        ],
+        "required": []
+      },
+      "agentstoz_use_list_common_memory_sources": {
+        "optional": [
+          "after"
+        ],
+        "required": []
+      },
+      "agentstoz_use_list_common_memory_updates": {
+        "optional": [
+          "offset"
+        ],
+        "required": []
+      },
+      "agentstoz_use_list_control_memory_candidates": {
+        "optional": [],
+        "required": []
+      },
+      "agentstoz_use_list_dialogue_invitations": {
+        "optional": [],
+        "required": [
+          "source"
+        ]
+      },
+      "agentstoz_use_list_dialogue_pairings": {
+        "optional": [],
+        "required": [
+          "source"
+        ]
+      },
+      "agentstoz_use_list_dialogue_peers": {
+        "optional": [],
+        "required": [
+          "source"
+        ]
+      },
+      "agentstoz_use_list_missions": {
+        "optional": [],
+        "required": []
+      },
+      "agentstoz_use_list_ops_devices": {
+        "optional": [],
+        "required": []
+      },
+      "agentstoz_use_list_projects": {
+        "optional": [],
+        "required": []
+      },
+      "agentstoz_use_list_tester_proposals": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_list_tester_results": {
+        "optional": [
+          "offset",
+          "revision"
+        ],
+        "required": []
+      },
+      "agentstoz_use_list_user_memory_history": {
+        "enums": {
+          "origin": [
+            "all",
+            "human"
+          ]
+        },
+        "optional": [
+          "cursor",
+          "origin"
+        ],
+        "required": [
+          "end",
+          "portId",
+          "start"
+        ]
+      },
+      "agentstoz_use_list_workroom_accounts": {
+        "enums": {
+          "agent": [
+            "claude",
+            "codex"
+          ],
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "target"
+        ],
+        "required": [
+          "agent"
+        ]
+      },
+      "agentstoz_use_list_workroom_sessions": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "target"
+        ],
+        "required": []
+      },
+      "agentstoz_use_list_workspace_roots": {
+        "optional": [],
+        "required": []
+      },
+      "agentstoz_use_live_hands": {
+        "enums": {
+          "operation": [
+            "observe",
+            "point",
+            "press",
+            "receipt",
+            "start",
+            "status",
+            "stop"
+          ]
+        },
+        "optional": [
+          "element",
+          "observationId",
+          "requestId",
+          "sessionId"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_manage_common_knowledge": {
+        "optional": [
+          "scopeId"
+        ],
+        "required": [
+          "request"
+        ]
+      },
+      "agentstoz_use_manage_common_memory": {
+        "optional": [],
+        "required": [
+          "request"
+        ]
+      },
+      "agentstoz_use_managed_session_action": {
+        "enums": {
+          "operation": [
+            "instruct",
+            "interrupt",
+            "list",
+            "receipt",
+            "status"
+          ]
+        },
+        "optional": [
+          "instruction",
+          "requestId",
+          "sessionNumber"
+        ],
+        "required": [
+          "operation",
+          "portId"
+        ]
+      },
+      "agentstoz_use_managed_session_followup": {
+        "enums": {
+          "operation": [
+            "result",
+            "send"
+          ],
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "target",
+          "text",
+          "waitMs"
+        ],
+        "required": [
+          "operation",
+          "requestId",
+          "sessionNumber"
+        ]
+      },
+      "agentstoz_use_managed_session_message": {
+        "enums": {
+          "operation": [
+            "ack",
+            "bind",
+            "inbox",
+            "send",
+            "wait"
+          ],
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "messageId",
+          "portId",
+          "requestId",
+          "sessionNumber",
+          "target",
+          "text",
+          "waitMs"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_managed_sessions": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "sessionNumber",
+          "target"
+        ],
+        "required": []
+      },
+      "agentstoz_use_mobile_confirmation": {
+        "enums": {
+          "operation": [
+            "cancel",
+            "receipt",
+            "request"
+          ]
+        },
+        "optional": [],
+        "required": [
+          "operation",
+          "requestId"
+        ]
+      },
+      "agentstoz_use_open_buzz_dev": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "target"
+        ],
+        "required": []
+      },
+      "agentstoz_use_open_code_app": {
+        "enums": {
+          "agent": [
+            "agy",
+            "claude",
+            "codex",
+            "hermes"
+          ],
+          "hermesVariant": [
+            "antigravity",
+            "claude",
+            "codex",
+            "default"
+          ],
+          "mode": [
+            "new",
+            "prepare",
+            "reopen"
+          ],
+          "surface": [
+            "app",
+            "orca-chat",
+            "orca-floating",
+            "orca-worktree",
+            "paseo-app"
+          ],
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "agent",
+          "bypass",
+          "hermesVariant",
+          "mode",
+          "portId",
+          "surface",
+          "target",
+          "task"
+        ],
+        "required": []
+      },
+      "agentstoz_use_open_dashboard": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "target"
+        ],
+        "required": []
+      },
+      "agentstoz_use_pair_dialogue_peer": {
+        "optional": [],
+        "required": [
+          "peerEndpointId",
+          "requestId",
+          "source"
+        ]
+      },
+      "agentstoz_use_paseo_launch": {
+        "optional": [],
+        "required": [
+          "portId",
+          "request"
+        ]
+      },
+      "agentstoz_use_plan_common_memory_projects": {
+        "optional": [],
+        "required": [
+          "groupId",
+          "workspaceRootId"
+        ]
+      },
+      "agentstoz_use_plan_tester_setup": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_platform_cli": {
+        "enums": {
+          "operation": [
+            "archive",
+            "bind",
+            "everywhere-set",
+            "execute-push",
+            "login-add-start",
+            "login-cancel",
+            "login-code",
+            "login-start",
+            "login-status",
+            "native-git-setup",
+            "native-status",
+            "native-switch",
+            "prepare-push",
+            "project",
+            "push-options"
+          ],
+          "provider": [
+            "github",
+            "google-workspace",
+            "supabase",
+            "vercel"
+          ]
+        },
+        "optional": [
+          "accountId",
+          "binding",
+          "code",
+          "email",
+          "enabled",
+          "loginId",
+          "planId",
+          "provider",
+          "remote",
+          "requestId"
+        ],
+        "required": [
+          "operation",
+          "portId"
+        ]
+      },
+      "agentstoz_use_prepare_agent_launch": {
+        "enums": {
+          "agent": [
+            "agy",
+            "claude",
+            "codex",
+            "hermes"
+          ],
+          "hermesVariant": [
+            "antigravity",
+            "claude",
+            "codex",
+            "default"
+          ],
+          "surface": [
+            "app",
+            "cmux",
+            "herdr",
+            "herdr-app",
+            "internal",
+            "iterm",
+            "orca-chat",
+            "orca-floating",
+            "orca-worktree",
+            "paseo-app",
+            "powershell",
+            "terminal",
+            "wsl"
+          ]
+        },
+        "optional": [
+          "agent",
+          "hermesVariant",
+          "surface"
+        ],
+        "required": []
+      },
+      "agentstoz_use_prepare_common_memory_workroom": {
+        "enums": {
+          "kind": [
+            "recommend",
+            "update"
+          ]
+        },
+        "optional": [
+          "groupId",
+          "scopeId"
+        ],
+        "required": [
+          "kind"
+        ]
+      },
+      "agentstoz_use_prepare_sdk_project": {
+        "optional": [],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_prepare_tester_handoff": {
+        "enums": {
+          "mode": [
+            "configure",
+            "explore",
+            "persona-context",
+            "repair"
+          ]
+        },
+        "optional": [
+          "personaId",
+          "runId",
+          "workspaceTargetId"
+        ],
+        "required": [
+          "mode",
+          "portId"
+        ]
+      },
+      "agentstoz_use_project_status": {
+        "optional": [],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_propose_control_memory": {
+        "optional": [],
+        "required": [
+          "body",
+          "evidence",
+          "expectedRevision",
+          "requestId",
+          "title"
+        ]
+      },
+      "agentstoz_use_propose_tester_persona": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "checkIds",
+          "goal",
+          "journey",
+          "portId",
+          "reason",
+          "revision",
+          "role",
+          "situation",
+          "sourcePaths",
+          "successCriteria"
+        ]
+      },
+      "agentstoz_use_publish_workroom_thread": {
+        "enums": {
+          "kind": [
+            "progress",
+            "question",
+            "result"
+          ]
+        },
+        "optional": [],
+        "required": [
+          "kind",
+          "requestId",
+          "text"
+        ]
+      },
+      "agentstoz_use_read_ai_label_job": {
+        "optional": [
+          "page"
+        ],
+        "required": [
+          "jobId"
+        ]
+      },
+      "agentstoz_use_read_cloud_common_memory_source": {
+        "optional": [
+          "offset",
+          "scopeId"
+        ],
+        "required": [
+          "memoryId"
+        ]
+      },
+      "agentstoz_use_read_common_memory_source": {
+        "optional": [
+          "scopeId"
+        ],
+        "required": [
+          "contentHash",
+          "entryId",
+          "groupId",
+          "memoryId"
+        ]
+      },
+      "agentstoz_use_read_mission": {
+        "optional": [
+          "afterEventId",
+          "eventLimit"
+        ],
+        "required": [
+          "missionId"
+        ]
+      },
+      "agentstoz_use_read_project_git": {
+        "enums": {
+          "view": [
+            "log",
+            "show",
+            "summary",
+            "worktrees"
+          ]
+        },
+        "optional": [
+          "limit",
+          "path",
+          "query",
+          "ref",
+          "rev",
+          "since",
+          "view"
+        ],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_read_reference": {
+        "enums": {
+          "role": [
+            "dev",
+            "ops",
+            "use"
+          ]
+        },
+        "optional": [
+          "includeRelations",
+          "portId",
+          "serviceKey"
+        ],
+        "required": [
+          "query",
+          "role"
+        ]
+      },
+      "agentstoz_use_read_shared_shell": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "after",
+          "portId",
+          "target"
+        ],
+        "required": [
+          "sessionId"
+        ]
+      },
+      "agentstoz_use_read_team": {
+        "optional": [
+          "portId",
+          "teamId"
+        ],
+        "required": []
+      },
+      "agentstoz_use_read_tester_run": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId",
+          "runId"
+        ]
+      },
+      "agentstoz_use_read_workroom_session": {
+        "enums": {
+          "target": [
+            "ops"
+          ],
+          "view": [
+            "screen",
+            "stream",
+            "tail"
+          ]
+        },
+        "optional": [
+          "after",
+          "portId",
+          "target",
+          "view"
+        ],
+        "required": [
+          "sessionId"
+        ]
+      },
+      "agentstoz_use_read_workroom_thread": {
+        "optional": [
+          "beforeSeq"
+        ],
+        "required": []
+      },
+      "agentstoz_use_recall_common_memory": {
+        "optional": [
+          "groupId",
+          "memoryId",
+          "portId",
+          "query",
+          "revisionId",
+          "scopeId",
+          "task"
+        ],
+        "required": []
+      },
+      "agentstoz_use_recall_control_context": {
+        "optional": [
+          "includeRelations"
+        ],
+        "required": [
+          "query"
+        ]
+      },
+      "agentstoz_use_recall_user_memory": {
+        "optional": [],
+        "required": [
+          "portId",
+          "query"
+        ]
+      },
+      "agentstoz_use_recall_user_profile": {
+        "optional": [
+          "cursor",
+          "includeExplanation",
+          "portId",
+          "query"
+        ],
+        "required": []
+      },
+      "agentstoz_use_recommend_common_memories": {
+        "optional": [],
+        "required": [
+          "projectGoal"
+        ]
+      },
+      "agentstoz_use_recommend_common_memory_topics": {
+        "optional": [
+          "after",
+          "memoryIds"
+        ],
+        "required": []
+      },
+      "agentstoz_use_recommend_sdk_project": {
+        "optional": [],
+        "required": [
+          "portId",
+          "projectGoal"
+        ]
+      },
+      "agentstoz_use_record_common_memory_application": {
+        "optional": [
+          "scopeId"
+        ],
+        "required": [
+          "application",
+          "groupId"
+        ]
+      },
+      "agentstoz_use_record_mission_project_result": {
+        "optional": [],
+        "required": [
+          "changedPortIds",
+          "decisionPortIds",
+          "mentionedPortIds",
+          "missionId",
+          "requestId",
+          "resultSummary",
+          "verifiedResultPortIds"
+        ]
+      },
+      "agentstoz_use_register_existing_project": {
+        "optional": [],
+        "required": [
+          "folderName",
+          "workspaceRootId"
+        ]
+      },
+      "agentstoz_use_reject_tester_persona": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "candidateId",
+          "portId",
+          "revision"
+        ]
+      },
+      "agentstoz_use_reopen_paseo_chat": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "target"
+        ],
+        "required": [
+          "retryChat"
+        ]
+      },
+      "agentstoz_use_report_team_task": {
+        "enums": {
+          "status": [
+            "blocked",
+            "done"
+          ]
+        },
+        "optional": [
+          "manual"
+        ],
+        "required": [
+          "memberId",
+          "status",
+          "summary",
+          "teamId"
+        ]
+      },
+      "agentstoz_use_resolve_target": {
+        "optional": [],
+        "required": [
+          "targetAlias"
+        ]
+      },
+      "agentstoz_use_review_tester_personas": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_revoke_dialogue_pairing": {
+        "optional": [],
+        "required": [
+          "peerEndpointId",
+          "requestId",
+          "source"
+        ]
+      },
+      "agentstoz_use_run_tester_shards": {
+        "optional": [
+          "commit",
+          "endpointIds",
+          "includeThisMac",
+          "profile"
+        ],
+        "required": [
+          "portId",
+          "runId"
+        ]
+      },
+      "agentstoz_use_select_workroom_account": {
+        "enums": {
+          "agent": [
+            "claude",
+            "codex"
+          ],
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "target"
+        ],
+        "required": [
+          "accountId",
+          "agent",
+          "requestId"
+        ]
+      },
+      "agentstoz_use_send_dialogue_message": {
+        "enums": {
+          "kind": [
+            "announcement",
+            "answer",
+            "build-receipt",
+            "observation",
+            "question"
+          ]
+        },
+        "optional": [
+          "toParticipantIds"
+        ],
+        "required": [
+          "kind",
+          "participantId",
+          "requestId",
+          "roomId",
+          "source",
+          "text"
+        ]
+      },
+      "agentstoz_use_send_shared_shell_command": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "target"
+        ],
+        "required": [
+          "command",
+          "requestId",
+          "sessionId"
+        ]
+      },
+      "agentstoz_use_send_workroom_instruction": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "missionId",
+          "portId",
+          "target"
+        ],
+        "required": [
+          "instruction",
+          "requestId",
+          "sessionId"
+        ]
+      },
+      "agentstoz_use_send_workroom_keys": {
+        "enums": {
+          "keys": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "backspace",
+            "ctrl-c",
+            "down",
+            "enter",
+            "esc",
+            "left",
+            "n",
+            "right",
+            "space",
+            "tab",
+            "up",
+            "y"
+          ],
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "portId",
+          "target"
+        ],
+        "required": [
+          "keys",
+          "requestId",
+          "sessionId"
+        ]
+      },
+      "agentstoz_use_service_operation": {
+        "optional": [],
+        "required": [
+          "portId",
+          "serviceUse"
+        ]
+      },
+      "agentstoz_use_session_card": {
+        "enums": {
+          "operation": [
+            "resolve",
+            "self"
+          ]
+        },
+        "optional": [
+          "text"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_set_workroom_effort": {
+        "enums": {
+          "level": [
+            "auto",
+            "high",
+            "low",
+            "max",
+            "medium",
+            "ultra",
+            "xhigh"
+          ],
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "ask",
+          "binding",
+          "level",
+          "portId",
+          "requestId",
+          "selection",
+          "target"
+        ],
+        "required": [
+          "sessionId"
+        ]
+      },
+      "agentstoz_use_start_ops_thread": {
+        "enums": {
+          "agent": [
+            "agy",
+            "claude",
+            "codex",
+            "hermes"
+          ]
+        },
+        "optional": [
+          "agent"
+        ],
+        "required": [
+          "portId",
+          "requestId",
+          "text"
+        ]
+      },
+      "agentstoz_use_start_tester": {
+        "optional": [
+          "workspaceTargetId"
+        ],
+        "required": [
+          "portId",
+          "profileId",
+          "requestId",
+          "revision"
+        ]
+      },
+      "agentstoz_use_start_workroom_session": {
+        "enums": {
+          "agent": [
+            "agy",
+            "aider",
+            "amp",
+            "claude",
+            "codex",
+            "copilot",
+            "crush",
+            "cursor",
+            "gemini",
+            "goose",
+            "hermes",
+            "opencode",
+            "qwen"
+          ],
+          "hermesVariant": [
+            "claude",
+            "codex",
+            "default"
+          ],
+          "surface": [
+            "internal"
+          ],
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "accountId",
+          "agent",
+          "foreground",
+          "hermesVariant",
+          "instruction",
+          "missionId",
+          "portId",
+          "reuse",
+          "surface",
+          "target"
+        ],
+        "required": [
+          "requestId"
+        ]
+      },
+      "agentstoz_use_status_common_memory_projects": {
+        "optional": [],
+        "required": [
+          "groupId"
+        ]
+      },
+      "agentstoz_use_status_sdk_project": {
+        "optional": [],
+        "required": [
+          "portId"
+        ]
+      },
+      "agentstoz_use_submit_ai_labels": {
+        "optional": [],
+        "required": [
+          "jobId",
+          "results"
+        ]
+      },
+      "agentstoz_use_submit_ops_request": {
+        "enums": {
+          "mode": [
+            "question",
+            "task"
+          ]
+        },
+        "optional": [
+          "mode"
+        ],
+        "required": [
+          "endpointId",
+          "requestId",
+          "text"
+        ]
+      },
+      "agentstoz_use_team_member": {
+        "enums": {
+          "keys": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "backspace",
+            "ctrl-c",
+            "down",
+            "enter",
+            "esc",
+            "left",
+            "n",
+            "right",
+            "space",
+            "tab",
+            "up",
+            "y"
+          ],
+          "operation": [
+            "keys",
+            "phase",
+            "read",
+            "reveal",
+            "send"
+          ],
+          "phase": [
+            "handoff",
+            "implementation",
+            "planning",
+            "verification"
+          ]
+        },
+        "optional": [
+          "cursor",
+          "keys",
+          "limit",
+          "phase",
+          "requestId",
+          "text"
+        ],
+        "required": [
+          "memberId",
+          "operation",
+          "teamId"
+        ]
+      },
+      "agentstoz_use_team_message": {
+        "enums": {
+          "operation": [
+            "read",
+            "send"
+          ]
+        },
+        "optional": [
+          "as",
+          "messageId",
+          "operation",
+          "requestId",
+          "text",
+          "to"
+        ],
+        "required": [
+          "teamId"
+        ]
+      },
+      "agentstoz_use_team_remote_devices": {
+        "optional": [],
+        "required": []
+      },
+      "agentstoz_use_team_remote_projects": {
+        "optional": [
+          "compareSource"
+        ],
+        "required": [
+          "deviceId",
+          "endpointId"
+        ]
+      },
+      "agentstoz_use_transition_mission": {
+        "enums": {
+          "transition": [
+            "complete",
+            "pause",
+            "resume"
+          ]
+        },
+        "optional": [],
+        "required": [
+          "missionId",
+          "requestId",
+          "transition"
+        ]
+      },
+      "agentstoz_use_update_user_profile": {
+        "optional": [
+          "portId"
+        ],
+        "required": [
+          "update"
+        ]
+      },
+      "agentstoz_use_wait_community_ops": {
+        "optional": [
+          "timeoutMs"
+        ],
+        "required": [
+          "endpointIds",
+          "fanoutId"
+        ]
+      },
+      "agentstoz_use_wait_dialogue_messages": {
+        "optional": [
+          "timeoutMs"
+        ],
+        "required": [
+          "afterSeq",
+          "participantId",
+          "roomId",
+          "source"
+        ]
+      },
+      "agentstoz_use_wait_ops_request": {
+        "optional": [
+          "timeoutMs"
+        ],
+        "required": [
+          "endpointId",
+          "requestId"
+        ]
+      },
+      "agentstoz_use_wait_team": {
+        "enums": {
+          "until": [
+            "all",
+            "any"
+          ]
+        },
+        "optional": [
+          "afterCursor",
+          "afterQuestionCursor",
+          "afterSettled",
+          "timeoutMs",
+          "until"
+        ],
+        "required": [
+          "teamId"
+        ]
+      },
+      "agentstoz_use_wait_tester_shards": {
+        "optional": [
+          "timeoutMs"
+        ],
+        "required": [
+          "runId"
+        ]
+      },
+      "agentstoz_use_wait_workroom_session": {
+        "enums": {
+          "target": [
+            "ops"
+          ]
+        },
+        "optional": [
+          "idleMs",
+          "portId",
+          "target",
+          "timeoutMs"
+        ],
+        "required": [
+          "sessionId"
+        ]
+      },
+      "agentstoz_use_web_search": {
+        "enums": {
+          "operation": [
+            "receipt",
+            "search",
+            "status"
+          ]
+        },
+        "optional": [
+          "query",
+          "requestId"
+        ],
+        "required": [
+          "operation"
+        ]
+      },
+      "agentstoz_use_workroom_browser": {
+        "enums": {
+          "history": [
+            "back",
+            "forward",
+            "reload"
+          ],
+          "key": [
+            "ArrowDown",
+            "ArrowLeft",
+            "ArrowRight",
+            "ArrowUp",
+            "Backspace",
+            "Delete",
+            "End",
+            "Enter",
+            "Escape",
+            "Home",
+            "PageDown",
+            "PageUp",
+            "Tab"
+          ],
+          "operation": [
+            "click",
+            "close-tab",
+            "dialog",
+            "download",
+            "fill",
+            "hover",
+            "navigate",
+            "observe",
+            "open-tab",
+            "press",
+            "receipt",
+            "request-human",
+            "screenshot",
+            "scroll",
+            "select",
+            "switch-tab",
+            "tabs",
+            "type",
+            "upload",
+            "wait"
+          ],
+          "reason": [
+            "captcha",
+            "confirm",
+            "file",
+            "login",
+            "open-page"
+          ],
+          "to": [
+            "bottom",
+            "top"
+          ],
+          "until": [
+            "navigation",
+            "selector",
+            "text"
+          ]
+        },
+        "optional": [
+          "deltaX",
+          "deltaY",
+          "frame",
+          "history",
+          "key",
+          "note",
+          "observationId",
+          "path",
+          "reason",
+          "requestId",
+          "selector",
+          "tab",
+          "text",
+          "textFilter",
+          "timeoutMs",
+          "to",
+          "until",
+          "url",
+          "value",
+          "viewportOnly",
+          "within"
+        ],
+        "required": [
+          "epoch",
+          "grant",
+          "operation",
+          "workspaceId"
+        ]
+      },
+      "agentstoz_use_workroom_browser_guide": {
+        "optional": [
+          "page",
+          "topic"
+        ],
+        "required": []
+      }
+    }
+  },
+  "mobileWorkspace": {
+    "actions": {
+      "agents.list": {
+        "fields": []
+      },
+      "agents.open": {
+        "fields": [
+          "agentRef"
+        ]
+      },
+      "agents.screen": {
+        "fields": [
+          "agentRef",
+          "sessionId"
+        ]
+      },
+      "app-workspace.statement": {
+        "fields": [
+          "nonce"
+        ]
+      },
+      "attachments.rebind": {
+        "fields": [
+          "attachments"
+        ]
+      },
+      "attachments.receive": {
+        "fields": [
+          "attachments"
+        ]
+      },
+      "attachments.release": {
+        "fields": [
+          "attachments"
+        ]
+      },
+      "attachments.status": {
+        "fields": [
+          "attachments"
+        ]
+      },
+      "automation.list": {
+        "fields": []
+      },
+      "automation.pause": {
+        "fields": [
+          "automation"
+        ]
+      },
+      "automation.workroom": {
+        "fields": [
+          "schedule"
+        ]
+      },
+      "bots.chat": {
+        "fields": [
+          "botChat"
+        ]
+      },
+      "changes.list": {
+        "fields": [
+          "query"
+        ]
+      },
+      "changes.read": {
+        "fields": [
+          "fileId",
+          "fileLane"
+        ]
+      },
+      "common-memory": {
+        "fields": [
+          "meta"
+        ]
+      },
+      "common-memory.bind": {
+        "fields": [
+          "common"
+        ]
+      },
+      "community.ask": {
+        "fields": [
+          "fanoutId",
+          "question"
+        ]
+      },
+      "community.asks": {
+        "fields": [
+          "fanoutId"
+        ]
+      },
+      "community.enrollmentBind": {
+        "fields": [
+          "enrollment"
+        ]
+      },
+      "community.enrollmentTrust": {
+        "fields": []
+      },
+      "community.projects": {
+        "fields": [
+          "deviceRef",
+          "page"
+        ]
+      },
+      "community.read": {
+        "fields": [
+          "afterSeq",
+          "devicePlatforms",
+          "messageDeviceRefs",
+          "opsReceiverStatus"
+        ]
+      },
+      "community.send": {
+        "fields": [
+          "afterSeq",
+          "text"
+        ]
+      },
+      "community.status": {
+        "fields": [
+          "devicePlatforms",
+          "messageDeviceRefs",
+          "opsReceiverStatus"
+        ]
+      },
+      "device-memory": {
+        "fields": [
+          "meta"
+        ]
+      },
+      "duty.diagnose": {
+        "fields": [
+          "connectionId"
+        ]
+      },
+      "duty.disable": {
+        "fields": [
+          "connectionId"
+        ]
+      },
+      "duty.enable": {
+        "fields": [
+          "connectionId",
+          "consent",
+          "knowledgeRevision",
+          "revision"
+        ]
+      },
+      "duty.status": {
+        "fields": []
+      },
+      "external-sessions.focus": {
+        "fields": [
+          "sessionRef"
+        ]
+      },
+      "external-sessions.list": {
+        "fields": []
+      },
+      "external-sessions.targets": {
+        "fields": []
+      },
+      "external-sessions.viewer": {
+        "fields": [
+          "focusRequestId"
+        ]
+      },
+      "files.list": {
+        "fields": [
+          "query"
+        ]
+      },
+      "files.read": {
+        "fields": [
+          "fileId"
+        ]
+      },
+      "history.list": {
+        "fields": [
+          "history"
+        ]
+      },
+      "history.restart": {
+        "fields": [
+          "history"
+        ]
+      },
+      "history.restart.dismiss": {
+        "fields": [
+          "history"
+        ]
+      },
+      "history.resume.execute": {
+        "fields": [
+          "history"
+        ]
+      },
+      "history.resume.review": {
+        "fields": [
+          "history"
+        ]
+      },
+      "history.resume.status": {
+        "fields": [
+          "history"
+        ]
+      },
+      "history.turns.v1": {
+        "fields": [
+          "history"
+        ]
+      },
+      "identity.read": {
+        "fields": [
+          "agentRef",
+          "sessionId"
+        ]
+      },
+      "memory.save": {
+        "fields": []
+      },
+      "memory.status": {
+        "fields": []
+      },
+      "meta-memory": {
+        "fields": [
+          "meta"
+        ]
+      },
+      "push.identity": {
+        "fields": []
+      },
+      "request.alerts": {
+        "fields": [
+          "requestAlerts"
+        ]
+      },
+      "room.post": {
+        "fields": [
+          "deviceRef",
+          "postId",
+          "postMode",
+          "text"
+        ]
+      },
+      "room.tasks": {
+        "fields": [
+          "taskIds"
+        ]
+      },
+      "said.list": {
+        "fields": [
+          "beforeSeq",
+          "query"
+        ]
+      },
+      "said.read": {
+        "fields": [
+          "beforeSeq",
+          "offset",
+          "query",
+          "recordId",
+          "textHash"
+        ]
+      },
+      "stats.week": {
+        "fields": []
+      },
+      "tester.cancel": {
+        "fields": [
+          "runId"
+        ]
+      },
+      "tester.read": {
+        "fields": [
+          "runId"
+        ]
+      },
+      "tester.start": {
+        "fields": [
+          "profileId",
+          "revisionHash",
+          "testRequestId"
+        ]
+      },
+      "tester.status": {
+        "fields": []
+      },
+      "usage.limits": {
+        "fields": []
+      },
+      "usage.limits.v2": {
+        "fields": []
+      },
+      "usage.weekly": {
+        "fields": [
+          "weeklyExtended"
+        ]
+      },
+      "usage.weekly.accounts": {
+        "fields": []
+      },
+      "voc.inbox": {
+        "fields": []
+      },
+      "voc.submit": {
+        "fields": [
+          "voc"
+        ]
+      },
+      "voice": {
+        "fields": [
+          "voice"
+        ]
+      },
+      "workroom.effort": {
+        "fields": [
+          "effortExtended",
+          "effortModes",
+          "effortRaise",
+          "effortTransition",
+          "mode",
+          "raise",
+          "sessionId",
+          "set"
+        ]
+      },
+      "workroom.reply": {
+        "fields": [
+          "sessionId"
+        ]
+      },
+      "workroom.save": {
+        "fields": [
+          "sessionId"
+        ]
+      },
+      "workroom.status": {
+        "fields": [
+          "saveRequestId",
+          "sessionId"
+        ]
+      },
+      "workroom.threads.catalog": {
+        "fields": [
+          "thread"
+        ]
+      },
+      "workroom.threads.close": {
+        "fields": [
+          "thread"
+        ]
+      },
+      "workroom.threads.create": {
+        "fields": [
+          "thread"
+        ]
+      },
+      "workroom.threads.list": {
+        "fields": [
+          "thread"
+        ]
+      },
+      "workroom.threads.read": {
+        "fields": [
+          "thread"
+        ]
+      },
+      "workroom.threads.reply": {
+        "fields": [
+          "thread"
+        ]
+      },
+      "workroom.threads.reports": {
+        "fields": [
+          "thread"
+        ]
+      },
+      "workroom.turns": {
+        "fields": [
+          "sessionId"
+        ]
+      },
+      "workroom.turns.v2": {
+        "fields": [
+          "sessionId"
+        ]
+      },
+      "workroom.turns.v3": {
+        "fields": [
+          "sessionId"
+        ]
+      },
+      "workroom.turns.v4": {
+        "fields": [
+          "sessionId"
+        ]
+      },
+      "workroom.turns.v5": {
+        "fields": [
+          "latestOnly",
+          "sessionId"
+        ]
+      },
+      "worktree.remove": {
+        "fields": [
+          "consent",
+          "reviewToken"
+        ]
+      },
+      "worktree.review": {
+        "fields": []
+      }
+    },
+    "feature": "workspace-v1",
+    "scopes": [
+      "account.select",
+      "automation.manage",
+      "bots.chat",
+      "common-memory.manage",
+      "duty.manage",
+      "external-sessions.read",
+      "files.read",
+      "memory.save",
+      "meta-memory.manage",
+      "ops-memory.manage",
+      "projects.add",
+      "records.read",
+      "tester.read",
+      "tester.run",
+      "voice.remote-ops",
+      "voice.use",
+      "worktree.manage"
+    ]
+  }
+}

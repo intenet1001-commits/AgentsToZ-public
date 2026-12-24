@@ -1,13 +1,21 @@
+import {MOBILE_BOT_CHAT_FEATURE} from './mobileBotChatProtocol';
 import {WORKROOM_THREADS_FEATURE} from './workroomThreadProtocol';
-import {AI_TERMINAL_REFERENCES_FEATURE,AI_TERMINAL_REQUEST_INVALID_CODE} from './aiTerminalProtocol';
+import {AI_TERMINAL_REFERENCES_FEATURE} from './aiTerminalProtocol';
 import {REMOTE_VOC_FEATURE} from './vocAttachments';
 import {REMOTE_VOC_INBOX_FEATURE} from './vocInboxSummary';
 import {COMMON_MEMORY_RPC_V2_FEATURE} from './metaCommonMemoryRemoteProtocol';
 import {WORKROOM_HISTORY_REMOTE_FEATURE,WORKROOM_RESTART_REMOTE_FEATURE} from './workroomHistoryRemoteProtocol';
 import {WORKROOM_ATTACH_FEATURE} from './workroomRemoteAttachmentProtocol';
 import {CODEX_NEW_RECEIPT_FEATURE,REMOTE_CONTROL_SUPPORTED_FEATURE_LIMIT} from './remoteControlProtocol';
-import {normalizeRemoteTerminalRequest,type RemoteTerminalRequest,type RemoteTerminalGateway} from './remoteControlTerminalProtocol';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import {
+  ACTION_RECEIPT_FEATURE,
+  RemoteControlActionReceiptLedger,
+  actionKeepsReceipt,
+  parseActionReceiptQuery,
+  type ActionReceiptQuery,
+} from './remoteControlActionReceipts';
+import {normalizeRemoteTerminalRequest,readRemoteTerminalRequest,type RemoteTerminalRequest,type RemoteTerminalGateway} from './remoteControlTerminalProtocol';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   REMOTE_CONTROL_MAX_SESSIONS,
   REMOTE_CONTROL_PROTOCOL_VERSION,
@@ -49,6 +57,7 @@ import type {
 } from './remoteControlHostVault';
 import { remoteControlRelaySasCode } from './remoteControlRelaySas';
 import { normalizeHttpsExactOrigin } from './portalDeployUrl';
+import type { ScreenWorkroomAgentOptions } from './screenWorkroomDirectContracts';
 import type { RemoteControlConversationGateway } from './remoteControlConversationGateway';
 import {
   REMOTE_CONTROL_CONVERSATION_SCOPE,
@@ -58,6 +67,11 @@ import {
   type RemoteControlConversationResult,
 } from './remoteControlConversationProtocol';
 import type { RemoteControlTaskGateway } from './remoteControlTaskGateway';
+import {
+  WORKROOM_PEER_APPROVAL_ANY_FEATURE, WORKROOM_PEER_APPROVAL_COMMUNITY_FEATURE, WORKROOM_PEER_APPROVAL_FEATURE, WORKROOM_PEER_APPROVAL_REQUEST, WORKROOM_PEER_APPROVAL_SCREEN_FEATURE, parseWorkroomPeerApprovalRelayRequest,
+  parseWorkroomPeerApprovalRelayResult, refuseWorkroomPeerApprovalRelay, workroomPeerApprovalRelayRequestId,
+  type WorkroomPeerApprovalProxyAction, type WorkroomPeerApprovalRelay, type WorkroomPeerApprovalRelayActor,
+} from './workroomPeerApprovalRelay';
 import { AGENT_RUNTIME_MANAGED_EXECUTION_ENABLED } from './agentRuntimeProtocol';
 import {
   REMOTE_CONTROL_TASK_SCOPE,
@@ -136,6 +150,42 @@ export function remoteControlHostPollDelayMs(input: {
     return idleFor < REMOTE_CONTROL_HOST_IDLE_WINDOW_MS ? IDLE_POLL_MS : DORMANT_POLL_MS;
   }
   return ACTIVE_POLL_MS;
+}
+
+/**
+ * In the dormant cadence the two relay calls of one poll are spread over the 20s cycle instead of being made back to
+ * back: the session list at 0s, the message read 8s later, the next session list 12s after that. The relay sees the
+ * same two calls per cycle, and the same single `hosts.last_seen_at` write — the message read lands 8s after the
+ * list's stamp, inside the relay's 10s stamp gap, so it writes nothing (10s would write on every call and double it).
+ *
+ * A phone's first contact is visible to either call: its send stamps the session (the list sees the stamp move) and
+ * leaves a message (the read returns it). So a Mac that slept wakes at the next of the two — at most 12s and 5.2s on
+ * average ((8² + 12²) / (2 × 20)), where one combined poll every 20s made it at most 20s and 10s on average.
+ */
+export const REMOTE_CONTROL_HOST_DORMANT_LISTEN_AFTER_MS = 8_000;
+
+/** What one host poll asks the relay: both calls, only the session list, or only the waiting messages. */
+export type RemoteControlHostPollStep = 'full' | 'sessions' | 'messages';
+
+/**
+ * The next timer-driven poll after one that just finished without an error.
+ *
+ * Only a dormant host splits its poll, and only its own timer does: `pollNow()` always makes both calls.
+ * `receiveDeferred` is false when a `sessions` step saw a controller and read the messages at once.
+ */
+export function remoteControlHostNextPoll(input: {
+  cadenceMs: number;
+  finished: RemoteControlHostPollStep;
+  receiveDeferred: boolean;
+}): { step: RemoteControlHostPollStep; delayMs: number } {
+  if (input.cadenceMs !== DORMANT_POLL_MS) return { step: 'full', delayMs: input.cadenceMs };
+  if (input.finished === 'sessions' && input.receiveDeferred) {
+    return { step: 'messages', delayMs: REMOTE_CONTROL_HOST_DORMANT_LISTEN_AFTER_MS };
+  }
+  return {
+    step: 'sessions',
+    delayMs: input.finished === 'messages' ? DORMANT_POLL_MS - REMOTE_CONTROL_HOST_DORMANT_LISTEN_AFTER_MS : DORMANT_POLL_MS,
+  };
 }
 
 export type RemoteControlInternetState =
@@ -225,6 +275,11 @@ export interface RemoteControlInternetHostTransport {
     envelope: RemoteControlRelayEnvelope,
   ): Promise<void>;
   acknowledge(hostId: string, hostSecret: string, sessionId: string, throughRelaySequence: string): Promise<void>;
+  /**
+   * The Screen-registered relay only (src/screenDirectRelayTransport.ts): the device a live session belongs to. A Screen
+   * agent names its authority `screen:<deviceFp>` from it, and cannot be built on a transport without it.
+   */
+  screenDeviceFp?(sessionId: string): string | null;
 }
 
 export interface RemoteControlInternetPairingIssue {
@@ -261,12 +316,17 @@ export interface RemoteControlInternetStatus {
   error: string | null;
 }
 
-export interface CreateRemoteControlInternetAgentOptions {
+export interface CreateRemoteControlInternetAgentOptions extends ScreenWorkroomAgentOptions {
   gateway: RemoteControlGateway;
   transport: RemoteControlInternetHostTransport;
   controllerOrigin: string;
   hostName: string;
   now?: () => number;
+  /**
+   * A clock that never jumps, for the receipts' quiet period (a wall clock set forward must not end it early).
+   * Default: `performance.now()` — or `now` itself when that is injected, so a test's clock is the only clock.
+   */
+  monotonicNow?: () => number;
   randomUuid?: () => string;
   randomSecret?: () => string;
   autoPoll?: boolean;
@@ -279,19 +339,35 @@ export interface CreateRemoteControlInternetAgentOptions {
    */
   restore?: RemoteControlHostRecord;
   /**
+   * The Screen-registered agent only: its fixed relay host id, `screenWorkroomHostId(macFp)` (src/screenWorkroomDirectProtocol.ts),
+   * so the portal's stored session follows the Screen identity rather than this process.
+   */
+  hostId?: string;
+  /**
    * The Supabase project a phone app needs to open the bundled portal. Read on every QR so a
    * changed desktop setting is reflected. Must return only the PUBLIC anon/publishable key.
    */
   pairingSupabase?: () => RemoteControlRelaySupabaseConfig | null;
   /** Called whenever persistable host state changes, so the caller can store it. */
   onRecordChanged?: (record: RemoteControlHostRecord | null) => void;
+  /**
+   * The Screen-registered agent only (never the internet vault): keep its host across a sidecar restart through the resume
+   * store (src/screenWorkroomResumeStore.ts) — `restore` is what an earlier process stored (null: start new), `write` gets
+   * every change (null: authority is gone, remove it). Without it the screen agent stores nothing, as before.
+   */
+  screenRecord?: { restore: RemoteControlHostRecord | null; write(record: RemoteControlHostRecord | null): void };
   /** Optional semantic task surface. It remains inert without a per-session grant. */
   taskGateway?: Pick<RemoteControlTaskGateway, 'perform'>;
   /** E2EE-only persistent conversation surface, guarded by its own grant. */
   conversationGateway?: Pick<RemoteControlConversationGateway, 'perform'>;
   terminalGateway?: RemoteTerminalGateway;
+  /** Optional, host-local authority for an explicitly enrolled Workroom approval key. */
+  createWorkroomPeerApproval?: (hostId: string, isRegistered: (actor: WorkroomPeerApprovalRelayActor) => boolean) => WorkroomPeerApprovalRelay | null;
+  workroomPeerApprovalRoutes?: (actor: WorkroomPeerApprovalRelayActor, active: () => boolean) => Promise<unknown>;
+  forwardWorkroomPeerApproval?: (actor: WorkroomPeerApprovalRelayActor, route: string,
+    command: WorkroomPeerApprovalProxyAction, active: () => boolean) => Promise<unknown>;
   workspaceSupported?: boolean;
-  deviceMemorySupported?:boolean; metaMemorySupported?: boolean; commonMemorySupported?:boolean;
+  botChatSupported?:boolean; deviceMemorySupported?:boolean; metaMemorySupported?: boolean; commonMemorySupported?:boolean;
   voiceSupported?: boolean;
   testerSupported?: boolean;
   /** Phone Workroom conversation history (list/resume). Extended capability only; the grant is a separate field. */
@@ -307,7 +383,7 @@ export interface CreateRemoteControlInternetAgentOptions {
  * installed. New extended-only flags go at the end so the legacy eight (src/remoteControlCore.ts) never move.
  */
 export function remoteControlHostSupportedFeatures(options: {
-  terminalGateway?: unknown; workspaceSupported?: boolean; deviceMemorySupported?:boolean; metaMemorySupported?: boolean; commonMemorySupported?: boolean;
+  terminalGateway?: unknown; workspaceSupported?: boolean; botChatSupported?:boolean; deviceMemorySupported?:boolean; metaMemorySupported?: boolean; commonMemorySupported?: boolean;
   voiceSupported?: boolean; testerSupported?: boolean; historySupported?: boolean; attachmentsSupported?: boolean; threadsSupported?: boolean;
   taskGateway?: unknown; conversationGateway?: unknown;
 }): string[] {
@@ -328,6 +404,7 @@ export function remoteControlHostSupportedFeatures(options: {
     const attachment=features.indexOf(WORKROOM_ATTACH_FEATURE);
     features.splice(attachment<0?features.length:attachment,0,CODEX_NEW_RECEIPT_FEATURE);
   }
+  if(workspace&&options.botChatSupported&&features.length<REMOTE_CONTROL_SUPPORTED_FEATURE_LIMIT)features.push(MOBILE_BOT_CHAT_FEATURE);
   return features;
 }
 
@@ -399,14 +476,14 @@ function isPairingCheckpoint(serialized: string, activePairingSecret: (token: st
   }
 }
 
-export const REMOTE_CONTROL_SEQUENCE_LOST_CODE = 'REMOTE_CONTROL_SEQUENCE_LOST';
 /**
  * Why a request across a missing sequence is refused. The gap is normally the phone's own messages expiring at the
- * relay (ten minutes) while this Mac could not read them; the phone does not know they were lost and never sends the
- * checkpoint that would bridge it, so this session cannot continue (1호, 2026-10-09: it polled `list` for an hour
- * into silence). Saying so beats 「응답 없음」.
+ * relay (ten minutes) while this Mac could not read them. The phone did not know they were lost; since 2026-11-18 it
+ * answers this refusal with the pairing checkpoint that bridges the gap (src/remoteControlRelayController.ts), and an
+ * older phone shows the message. Constants: src/remoteControlSequenceLost.ts.
  */
-export const REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE = 'Mac이 이 휴대폰이 보낸 요청 일부를 받지 못해(Mac이 오래 응답하지 않는 동안 만료) 이 연결을 안전하게 이어갈 수 없습니다. Mac의 외부 인터넷 QR 원격제어에서 새 QR을 스캔해 다시 연결하세요.';
+export {REMOTE_CONTROL_SEQUENCE_LOST_CODE, REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE} from './remoteControlSequenceLost';
+import {REMOTE_CONTROL_SEQUENCE_LOST_CODE, REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE} from './remoteControlSequenceLost';
 
 /**
  * The refusal in the shape the phone already settles by id: its own result for a terminal request, an action, a task or a
@@ -415,7 +492,10 @@ export const REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE = 'Mac이 이 휴대폰이 보
  */
 function sequenceLostRefusal(decoded: unknown, serialized: string): {messageType: RemoteControlInternetRelayMessageType; payload: unknown} {
   const record = decoded && typeof decoded === 'object' && !Array.isArray(decoded) ? decoded as Record<string, unknown> : null;
-  if (record?.type === 'terminal.request') {
+  if (record?.type === WORKROOM_PEER_APPROVAL_REQUEST) {
+    const requestId = workroomPeerApprovalRelayRequestId(record);
+    if (requestId) return { messageType: 'result', payload: refuseWorkroomPeerApprovalRelay(requestId, 'sequence-lost') };
+  } else if (record?.type === 'terminal.request') {
     try {
       const request = normalizeRemoteTerminalRequest(record).request;
       return {messageType: 'result', payload: {type: 'terminal.result', requestId: request.requestId, ok: false, error: REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE}};
@@ -430,9 +510,13 @@ function sequenceLostRefusal(decoded: unknown, serialized: string): {messageType
     } catch { /* falls through to the generic refusal */ }
   } else {
     try {
-      const message = parseRemoteControlClientJson(serialized);
-      if (message.type === 'action.request') {
-        return {messageType: 'result', payload: {type: 'action.result', actionId: message.actionId, ok: false,
+      // A receipt query is not an action the ordinary parser knows; answer it under its own id like any other
+      // request, so the phone's pending request is not released by a bare refusal.
+      const query = parseActionReceiptQuery(record);
+      const message = query ? null : parseRemoteControlClientJson(serialized);
+      const actionId = query?.queryId ?? (message?.type === 'action.request' ? message.actionId : null);
+      if (actionId) {
+        return {messageType: 'result', payload: {type: 'action.result', actionId, ok: false,
           error: {code: REMOTE_CONTROL_SEQUENCE_LOST_CODE, message: REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE}}};
       }
     } catch { /* falls through to the generic refusal */ }
@@ -506,6 +590,11 @@ function minExpiry(now: number, sessionExpiresAt: string): string {
 export class RemoteControlInternetAgent {
   readonly #transport: RemoteControlInternetHostTransport;
   readonly #core: RemoteControlCore;
+  /**
+   * The Screen-registered agent (`{ownerPrefix:'screen', approval:'screen-bound', persist:false}`): approval only in the
+   * in-memory relay's claim, `screen:` owners and authority, and nothing ever stored. False: today's agent, unchanged.
+   */
+  readonly #screenBound: boolean;
   readonly #controllerUrl: string;
   readonly #pairingSupabase: () => RemoteControlRelaySupabaseConfig | null;
   #hostName: string;
@@ -522,6 +611,9 @@ export class RemoteControlInternetAgent {
   readonly #onRecordChanged: ((record: RemoteControlHostRecord | null) => void) | null;
   readonly #taskGateway: Pick<RemoteControlTaskGateway, 'perform'> | null;
   readonly #terminalGateway: RemoteTerminalGateway | null;
+  readonly #workroomPeerApproval: WorkroomPeerApprovalRelay | null;
+  readonly #workroomPeerApprovalRoutes: CreateRemoteControlInternetAgentOptions['workroomPeerApprovalRoutes'];
+  readonly #forwardWorkroomPeerApproval: CreateRemoteControlInternetAgentOptions['forwardWorkroomPeerApproval'];
   /**
    * Project bindings for read-only terminal polling (output reads, session lists), per relay
    * session. Rebuilding them lists every registered project — manifests, lsof, `git worktree
@@ -530,6 +622,12 @@ export class RemoteControlInternetAgent {
    */
   readonly #readOnlyTerminalBindings = new Map<string, { at: number; token: string; bindings: Awaited<ReturnType<RemoteControlCore['taskTargetBindings']>> }>();
   readonly #conversationGateway: Pick<RemoteControlConversationGateway, 'perform'> | null;
+  /** What this Mac did with each phone's recent actions — the answer to 「what happened to action X?」. */
+  readonly #receipts: RemoteControlActionReceiptLedger;
+  /** Receipt queries answered per relay session in the current ten-second window: a read of memory, kept cheap. */
+  readonly #receiptQueryWindows = new Map<string, { startedAt: number; count: number }>();
+  /** This process continues a host identity an earlier process ran (`#restore` alone does not say: every save sets it). */
+  readonly #resumedHost: boolean;
   #hostKeyPair: CryptoKeyPair | null = null;
   #hostPublicKey = '';
   #hostPublicKeyFingerprint = '';
@@ -561,6 +659,8 @@ export class RemoteControlInternetAgent {
   #timer: ReturnType<typeof setTimeout> | null = null;
   #backoffMs = ACTIVE_POLL_MS;
   #scheduledDelayMs: number | null = null;
+  /** What the timer's next poll asks the relay (`remoteControlHostNextPoll`); anything but a quiet dormant cycle is `full`. */
+  #nextTimerStep: RemoteControlHostPollStep = 'full';
   #lastControllerActivityAtMs = 0;
   #controllerLastSeenAvailable = false;
   #controllerLastSeenBySession = new Map<string, string | null>();
@@ -568,12 +668,17 @@ export class RemoteControlInternetAgent {
 
   constructor(options: CreateRemoteControlInternetAgentOptions) {
     this.#transport = options.transport;
-    const restore = options.restore ?? null;
+    this.#screenBound = screenBoundAgentMode(options);
+    const restore = this.#screenBound ? options.screenRecord?.restore ?? null : options.restore ?? null;
     this.#restore = restore;
+    this.#resumedHost = restore !== null;
     for (const revoked of restore?.revokedSessions ?? []) {
       this.#locallyRevokedSessions.set(revoked.sessionId, revoked.revokedAt);
     }
-    this.#onRecordChanged = options.onRecordChanged ?? null;
+    // The Screen-registered host key lives in memory only unless the resume store is given: `onRecordChanged` (the internet
+    // vault's writer) is never called for it.
+    const screenWrite = options.screenRecord ? options.screenRecord.write.bind(options.screenRecord) : null;
+    this.#onRecordChanged = this.#screenBound ? screenWrite : options.onRecordChanged ?? null;
     this.#taskGateway = options.taskGateway ?? null;
     this.#conversationGateway = options.conversationGateway ?? null;
     this.#terminalGateway = options.terminalGateway ?? null;
@@ -593,7 +698,15 @@ export class RemoteControlInternetAgent {
     this.#randomUuid = options.randomUuid ?? randomUUID;
     this.#randomSecret = options.randomSecret ?? randomSecret;
     // A restored host keeps its relay identity; only a brand-new one mints it.
-    this.#hostId = restore?.hostId ?? this.#randomUuid();
+    this.#hostId = this.#screenBound ? options.hostId! : restore?.hostId ?? this.#randomUuid();
+    const peerApproval = this.#screenBound ? null : options.createWorkroomPeerApproval?.(this.#hostId, actor => {
+      const state = this.#sessionCrypto.get(actor.controllerSessionId);
+      return !!state && this.#peerApprovalActive(state) && state.row.controllerId === actor.requesterDeviceId &&
+        this.#peerControllerFingerprint(state) === actor.requesterKeyFingerprint;
+    });
+    this.#workroomPeerApproval = peerApproval?.hostId === this.#hostId ? peerApproval : null;
+    this.#workroomPeerApprovalRoutes = this.#screenBound ? undefined : options.workroomPeerApprovalRoutes;
+    this.#forwardWorkroomPeerApproval = this.#screenBound ? undefined : options.forwardWorkroomPeerApproval;
     this.#hostSecret = restore?.hostSecret ?? this.#randomSecret();
     if (!/^[A-Za-z0-9_-]{43}$/.test(this.#hostSecret)) throw new Error('randomSecret must return 32 canonical base64url bytes');
     this.#setTimer = options.setTimer ?? setTimeout;
@@ -604,7 +717,11 @@ export class RemoteControlInternetAgent {
       hostName: this.#hostName,
       now: this.#now,
       supportedFeatures,
+      // The sixteen-name list is full, so this one is announced by `protocol.codex-new-v2` (see the receipts module).
+      overflowFeatures: [ACTION_RECEIPT_FEATURE, ...(this.#workroomPeerApproval ? [WORKROOM_PEER_APPROVAL_FEATURE, WORKROOM_PEER_APPROVAL_ANY_FEATURE, WORKROOM_PEER_APPROVAL_SCREEN_FEATURE] : []),
+        ...(this.#workroomPeerApproval && this.#forwardWorkroomPeerApproval ? [WORKROOM_PEER_APPROVAL_COMMUNITY_FEATURE] : [])],
     });
+    this.#receipts = new RemoteControlActionReceiptLedger(this.#now, options.monotonicNow);
   }
 
   /**
@@ -706,7 +823,8 @@ export class RemoteControlInternetAgent {
     this.#hostKeyPair = keyPair;
     this.#hostPublicKey = hostPublicKey;
     this.#hostPublicKeyFingerprint = hostFingerprint;
-    this.#hostPrivateScalar = generated.privateScalar;
+    // Kept only to be stored; a Screen-registered agent without the resume store stores nothing, so it does not keep it either.
+    this.#hostPrivateScalar = this.#screenBound && !this.#onRecordChanged ? '' : generated.privateScalar;
     const localPairing = this.#core.enable(this.#controllerUrl);
     const pairingSecret = corePairingToken(localPairing.pairingUrl);
     this.#pairingSecret = pairingSecret;
@@ -939,6 +1057,9 @@ export class RemoteControlInternetAgent {
     grantTaskScope = false,
     grantConversationScope = false,
   ): Promise<RemoteControlInternetStatus> {
+    if (this.#screenBound) {
+      throw new RemoteControlError('SCREEN_BOUND_APPROVAL_ONLY', '화면 등록으로 연결한 기기는 휴대폰의 Face ID로만 연결됩니다. 이 Mac에서 확인 코드로 승인하지 않습니다.', 409);
+    }
     this.#assertActive();
     const pending = this.#sessions.find(session => session.sessionId === sessionId && session.approvalState === 'pending');
     if (!pending) throw new RemoteControlError('SESSION_NOT_PENDING', '승인 대기 중인 연결이 아닙니다.', 409);
@@ -1010,6 +1131,8 @@ export class RemoteControlInternetAgent {
       ? { ...candidate, approvalState: 'revoked', revokedAt }
       : candidate);
     this.#sessionCrypto.delete(sessionId);
+    this.#receipts.detach(sessionId);
+    this.#receiptQueryWindows.delete(sessionId);
     if (coreSessionToken) this.#core.closeSession(coreSessionToken);
     // Local authority is removed first and is never restored by a failed
     // relay cleanup. The remote host/session rows remain time-bounded by their
@@ -1043,6 +1166,10 @@ export class RemoteControlInternetAgent {
     grantTaskScope: boolean,
     grantConversationScope: boolean,
   ): Promise<RemoteControlInternetStatus> {
+    if (this.#screenBound) {
+      // A Screen-registered session has no task or stored-conversation scope; its Workroom scope is per device (the grant).
+      throw new RemoteControlError('SCREEN_BOUND_APPROVAL_ONLY', '화면 등록으로 연결한 기기의 권한은 「화면 등록으로 연결된 기기」에서 바꿉니다.', 409);
+    }
     this.#assertActive();
     if (typeof grantTaskScope !== 'boolean') {
       throw new RemoteControlError('INVALID_TASK_SCOPE', '에이전트 작업 권한 선택이 올바르지 않습니다.');
@@ -1151,13 +1278,27 @@ export class RemoteControlInternetAgent {
     if (active) this.#lastControllerActivityAtMs = nowMs;
   }
 
+  /** One whole poll now: the session list and the waiting messages. */
   pollNow(): Promise<void> {
+    return this.#startPoll('full');
+  }
+
+  #startPoll(step: RemoteControlHostPollStep): Promise<void> {
     if (this.#pollPromise) return this.#pollPromise;
     this.#pollStage = '릴레이 확인 시작';
     // A poll that never ends schedules no next poll; say where it is stuck instead of going silent.
     const watchdog = this.#setTimer(() => this.#reportPollProblem(`릴레이 확인이 ${POLL_STUCK_REPORT_MS / 60_000}분 넘게 끝나지 않았습니다 — 멈춘 단계: ${this.#pollStage}`), POLL_STUCK_REPORT_MS);
-    this.#pollPromise = this.#poll().finally(() => { this.#clearTimer(watchdog); this.#pollStage = '대기'; this.#pollPromise = null; });
+    this.#pollPromise = this.#poll(step).finally(() => { this.#clearTimer(watchdog); this.#pollStage = '대기'; this.#pollPromise = null; });
     return this.#pollPromise;
+  }
+
+  #pollCadenceMs(sessions: readonly RemoteControlInternetSessionRow[]): number {
+    return remoteControlHostPollDelayMs({
+      nowMs: this.#now(),
+      lastControllerActivityAtMs: this.#lastControllerActivityAtMs,
+      controllerLastSeenAvailable: this.#controllerLastSeenAvailable,
+      hasSessions: sessions.some(session => session.approvalState === 'approved'),
+    });
   }
 
   #assertActive(): void {
@@ -1189,6 +1330,8 @@ export class RemoteControlInternetAgent {
     this.#hostExpiresAt = null;
     this.#pairingExpiresAt = null;
     this.#sessionCrypto.clear();
+    this.#receipts.clear();
+    this.#receiptQueryWindows.clear();
     this.#locallyRevokedSessions.clear();
     this.#sessions = [];
     this.#error = null;
@@ -1210,6 +1353,7 @@ export class RemoteControlInternetAgent {
    * stored record rather than resurrect a disabled host on the next start.
    */
   record(): RemoteControlHostRecord | null {
+    if (this.#screenBound && !this.#onRecordChanged) return null;
     if (this.#stopped || !this.#hostKeyPair || !this.#hostSecret || !this.#hostPrivateScalar) return null;
     if (!this.#pairingId || this.#activePairingSecrets.length === 0) return null;
     const live = new Map(this.#sessions
@@ -1226,6 +1370,8 @@ export class RemoteControlInternetAgent {
         ?? Boolean(restored?.scopes?.includes(REMOTE_CONTROL_TASK_SCOPE));
       const conversationScopeGranted = state?.conversationScopeGranted
         ?? Boolean(restored?.scopes?.includes(REMOTE_CONTROL_CONVERSATION_SCOPE));
+      // Until this process has rebuilt the session it holds no ledger for it: keep what the last process stored.
+      const actionReceipts = this.#receipts.records(sessionId, row.controllerId) ?? restored?.actionReceipts ?? [];
       sessions.push({
         sessionId,
         controllerId: row.controllerId,
@@ -1235,6 +1381,7 @@ export class RemoteControlInternetAgent {
           ...(taskScopeGranted ? [REMOTE_CONTROL_TASK_SCOPE] : []),
           ...(conversationScopeGranted ? [REMOTE_CONTROL_CONVERSATION_SCOPE] : []),
         ],
+        ...(actionReceipts.length > 0 ? { actionReceipts } : {}),
       });
     }
     return {
@@ -1375,13 +1522,36 @@ export class RemoteControlInternetAgent {
         : null,
     };
     this.#sessionCrypto.set(row.sessionId, state);
+    // 「Born here」 = no other process can have handled an envelope of this session, so this process's memory of it is
+    // complete: the host identity itself was created by this process, or the session is still waiting for approval
+    // (only an approved session's envelopes are ever handled). A missing stored session proves nothing by itself —
+    // the earlier process may have run it and failed every save.
+    this.#receipts.attach(row.sessionId, row.controllerId, stored?.actionReceipts,
+      !this.#resumedHost || row.approvalState === 'pending', Date.parse(row.expiresAt));
     return state;
   }
 
-  async #poll(): Promise<void> {
+  async #poll(requested: RemoteControlHostPollStep): Promise<void> {
     this.#expireLocalAuthorityIfNeeded();
     if (this.#stopped) return;
+    // A split step is only for a host that is still dormant: an approval or the operator's panel since it was
+    // scheduled makes this a whole poll again.
+    let step: RemoteControlHostPollStep = requested !== 'full' && this.#pollCadenceMs(this.#sessions) === DORMANT_POLL_MS
+      ? requested : 'full';
+    let receiveDeferred = false;
     try {
+      if (step === 'messages') {
+        // The dormant cycle's second call: only the waiting messages, for the sessions the last list approved.
+        this.#pollStage = '릴레이 메시지 받기';
+        if (await this.#receiveAndHandle() > 0) {
+          this.#lastControllerActivityAtMs = this.#now();
+          this.#persistRecord();
+        }
+        this.#lastRelayContactAt = new Date(this.#now()).toISOString();
+        this.#error = null;
+        this.#planNextPoll(this.#sessions, 'messages', false);
+        return;
+      }
       const relaySessions = await this.#transport.listSessions(this.#hostId, this.#hostSecret);
       const revocationsAtPollStart = new Map(this.#locallyRevokedSessions);
       const sessions = this.#applyLocalRevocations(relaySessions, revocationsAtPollStart);
@@ -1406,14 +1576,25 @@ export class RemoteControlInternetAgent {
           .filter(session => session.approvalState === 'pending' || session.approvalState === 'approved')
           .map(session => session.sessionId),
       );
-      for (const sessionId of this.#sessionCrypto.keys()) {
-        if (!activeSessionIds.has(sessionId)) this.#sessionCrypto.delete(sessionId);
+      for (const [sessionId, state] of this.#sessionCrypto) {
+        if (activeSessionIds.has(sessionId)) continue;
+        // The core session goes with the relay session. Nothing else closes it, and the core
+        // never evicts relay sessions, so a token left here held one of its eight slots until
+        // the process ended.
+        if (state.coreSessionToken) this.#core.closeSession(state.coreSessionToken);
+        this.#sessionCrypto.delete(sessionId);
+        this.#receiptQueryWindows.delete(sessionId);
       }
+      // Receipts outlive a missed listing (the session may be back on the next poll) but not the session itself.
+      this.#receipts.sweep(activeSessionIds);
       for (let index = 0; index < sessions.length; index += 1) {
         const session = sessions[index]!;
         if (session.approvalState === 'pending' || session.approvalState === 'approved') {
           try {
             await this.#ensureSessionCrypto(session);
+            // The relay moves a session's end (a day while pending, thirty once approved, more on renewal), and
+            // every listing carries the current one.
+            this.#receipts.renew(session.sessionId, session.controllerId, Date.parse(session.expiresAt));
           } catch (error) {
             if (!(error instanceof RemoteControlError)
               || error.code !== 'PAIRING_SECRET_UNAVAILABLE'
@@ -1448,41 +1629,60 @@ export class RemoteControlInternetAgent {
           await this.#announceSessionReady(state);
         }
       }
-      this.#pollStage = '릴레이 메시지 받기';
-      const received = await this.#transport.receiveEnvelopes(this.#hostId, this.#hostSecret, this.#relayCursor);
-      for (const delivery of received) {
-        if ('unusable' in delivery) { await this.#skipDelivery(delivery.relaySequence, delivery.unusable.sessionId, delivery.unusable.code); continue; }
-        this.#pollStage = `메시지 처리 · relay ${delivery.relaySequence}`;
-        try {
-          await this.#handleDelivery(delivery);
-        } catch (error) {
-          // One phone's message that can never be accepted (unknown session, rejected sequence, undecryptable)
-          // must not hold every other phone hostage: before, the poll threw here, the cursor never moved, and
-          // the same message was re-read until it expired (2026-10-02 review). Anything that may succeed on a
-          // later poll (a session whose approval this process has not caught up with) still fails the poll.
-          if (!(error instanceof UnusableRelayDelivery)) throw error;
-          await this.#skipDelivery(delivery.relaySequence, delivery.envelope.sessionId, error.code);
-        }
+      let receivedCount = 0;
+      if (step === 'sessions') {
+        // The dormant cycle's first call. A controller that came back shows in the list itself (its stamp moved,
+        // or a pairing waits): then this is a whole poll after all. Otherwise the messages are read 8s from now.
+        this.#observeControllerActivity(sessions, false);
+        if (this.#pollCadenceMs(sessions) === DORMANT_POLL_MS) receiveDeferred = true;
+        else step = 'full';
       }
-      this.#observeControllerActivity(sessions, received.length > 0);
+      if (!receiveDeferred) {
+        this.#pollStage = '릴레이 메시지 받기';
+        receivedCount = await this.#receiveAndHandle();
+      }
+      this.#observeControllerActivity(sessions, receivedCount > 0);
       this.#pollStage = '호스트 갱신';
       await this.#renewHostIfExpiringSoon();
       this.#lastRelayContactAt = new Date(this.#now()).toISOString();
       this.#error = null;
       this.#persistRecord();
-      this.#backoffMs = remoteControlHostPollDelayMs({
-        nowMs: this.#now(),
-        lastControllerActivityAtMs: this.#lastControllerActivityAtMs,
-        controllerLastSeenAvailable: this.#controllerLastSeenAvailable,
-        hasSessions: sessions.some(session => session.approvalState === 'approved'),
-      });
+      this.#planNextPoll(sessions, step, receiveDeferred);
     } catch (error) {
       this.#error = publicErrorMessage(error);
       this.#backoffMs = Math.min(MAX_BACKOFF_MS, Math.max(ACTIVE_POLL_MS, this.#backoffMs * 2));
+      // After a failure the retry is a whole poll.
+      this.#nextTimerStep = 'full';
       throw error;
     } finally {
       if (this.#autoPoll && !this.#stopped) this.#schedule(this.#backoffMs);
     }
+  }
+
+  #planNextPoll(sessions: readonly RemoteControlInternetSessionRow[], finished: RemoteControlHostPollStep, receiveDeferred: boolean): void {
+    const next = remoteControlHostNextPoll({ cadenceMs: this.#pollCadenceMs(sessions), finished, receiveDeferred });
+    this.#nextTimerStep = next.step;
+    this.#backoffMs = next.delayMs;
+  }
+
+  /** Read the controller messages waiting after the cursor and handle each one; returns how many the relay sent. */
+  async #receiveAndHandle(): Promise<number> {
+    const received = await this.#transport.receiveEnvelopes(this.#hostId, this.#hostSecret, this.#relayCursor);
+    for (const delivery of received) {
+      if ('unusable' in delivery) { await this.#skipDelivery(delivery.relaySequence, delivery.unusable.sessionId, delivery.unusable.code); continue; }
+      this.#pollStage = `메시지 처리 · relay ${delivery.relaySequence}`;
+      try {
+        await this.#handleDelivery(delivery);
+      } catch (error) {
+        // One phone's message that can never be accepted (unknown session, rejected sequence, undecryptable)
+        // must not hold every other phone hostage: before, the poll threw here, the cursor never moved, and
+        // the same message was re-read until it expired (2026-10-02 review). Anything that may succeed on a
+        // later poll (a session whose approval this process has not caught up with) still fails the poll.
+        if (!(error instanceof UnusableRelayDelivery)) throw error;
+        await this.#skipDelivery(delivery.relaySequence, delivery.envelope.sessionId, error.code);
+      }
+    }
+    return received.length;
   }
 
   /**
@@ -1532,12 +1732,17 @@ export class RemoteControlInternetAgent {
   }
 
   async #mintSessionReady(state: SessionCryptoState): Promise<RemoteControlSessionReady> {
+    // A Screen-registered session is paired under its device's authority for good, so the Mac's gateway lists (and the core
+    // acts on) only what that device's grant holds. A QR relay session pairs as before. Named before anything is closed.
+    const authority = this.#screenBound ? { controllerId: this.#authorityId(state.row), expiresAt: state.row.expiresAt } : undefined;
     // Nothing is using the previous one: either this process never issued it,
     // or the phone just proved it does not hold it.
     if (state.coreSessionToken) this.#core.closeSession(state.coreSessionToken);
     const minted = corePairingToken(this.#core.rotatePairing(this.#controllerUrl).pairingUrl);
-    const ready = await this.#core.pair(minted);
+    const ready = await this.#core.pair(minted, authority);
     state.coreSessionToken = ready.sessionToken;
+    // An action sent with this token can only be run by this process: the one thing a 「not executed」 answer needs.
+    this.#receipts.issued(state.row.sessionId, state.row.controllerId, ready.sessionToken);
     return ready;
   }
 
@@ -1635,10 +1840,14 @@ export class RemoteControlInternetAgent {
       let taskRequest: RemoteControlTaskRequest | null = null;
       let conversationRequest: RemoteControlConversationRequest | null = null;
       let terminalRequest: RemoteTerminalRequest | null = null;
+      let receiptQuery: ActionReceiptQuery | null = null;
       let response: unknown;
       let responseType: RemoteControlInternetRelayMessageType = 'state';
-      if (decoded && typeof decoded === 'object' && (decoded as Record<string,unknown>).type === 'terminal.request') {
-        try {terminalRequest=normalizeRemoteTerminalRequest(decoded);} catch {response={type:'error',code:AI_TERMINAL_REQUEST_INVALID_CODE,message:'터미널 요청 형식이 올바르지 않습니다.'};}
+      if (decoded && typeof decoded === 'object' && (decoded as Record<string, unknown>).type === WORKROOM_PEER_APPROVAL_REQUEST) {
+        response = await this.#answerWorkroomPeerApproval(state, decoded);
+        responseType = 'result';
+      } else if (decoded && typeof decoded === 'object' && (decoded as Record<string,unknown>).type === 'terminal.request') {
+        const read=readRemoteTerminalRequest(decoded);if(read.refusal)response=read.refusal;else terminalRequest=read.request;
       } else if (decoded && typeof decoded === 'object'
         && !Array.isArray(decoded)
         && (decoded as Record<string, unknown>).type === 'tasks.request') {
@@ -1665,10 +1874,22 @@ export class RemoteControlInternetAgent {
         }
       } else {
         try {
-          request = parseRemoteControlClientJson(serialized);
+          // Taken before the ordinary parser, which knows only the actions the core performs.
+          try { receiptQuery = parseActionReceiptQuery(decoded); }
+          catch { throw new RemoteControlError('INVALID_ACTION_RECEIPT_QUERY', '요청 확인 형식이 올바르지 않습니다.'); }
+          if (receiptQuery && receiptQuery.protocolVersion !== REMOTE_CONTROL_PROTOCOL_VERSION) {
+            throw new RemoteControlError('PROTOCOL_MISMATCH', '지원하지 않는 원격 제어 버전입니다.', 409);
+          }
+          if (!receiptQuery) request = parseRemoteControlClientJson(serialized);
         } catch (error) {
+          receiptQuery = null;
           response = { type: 'error', ...remoteControlPublicError(error) };
         }
+      }
+      if (receiptQuery) {
+        const answered = await this.#answerActionReceipt(state, receiptQuery, envelope.sequence);
+        response = answered.response;
+        responseType = answered.responseType;
       }
       if (terminalRequest) {
         try {
@@ -1676,7 +1897,9 @@ export class RemoteControlInternetAgent {
             response=await this.#mintSessionReady(state);
           } else {
             if(!this.#terminalGateway) throw new Error('이 Mac은 AI 터미널을 지원하지 않습니다.');
-            const readOnly=terminalRequest.request.operation==='read'||terminalRequest.request.operation==='list';
+            // A Screen-registered phone opens this Mac's Workroom and nothing wider: no forwarding to another Mac.
+            if(this.#screenBound&&terminalRequest.device!==undefined) throw new Error(SCREEN_BOUND_FORWARD_REFUSED);
+            const readOnly=terminalRequest.request.operation==='read'||terminalRequest.request.operation==='list'||terminalRequest.request.operation==='activity'||terminalRequest.request.operation==='launch-choices';
             const cached=readOnly?this.#readOnlyTerminalBindings.get(state.row.sessionId):undefined;
             let bindings;
             if(cached&&cached.token===terminalRequest.sessionToken&&this.#now()-cached.at<READ_ONLY_TERMINAL_BINDINGS_TTL_MS)bindings=cached.bindings;
@@ -1684,7 +1907,7 @@ export class RemoteControlInternetAgent {
               bindings=await this.#core.taskTargetBindings(terminalRequest.sessionToken);
               this.#readOnlyTerminalBindings.set(state.row.sessionId,{at:this.#now(),token:terminalRequest.sessionToken,bindings});
             }
-            const body=await this.#withinDeadline('terminal.'+terminalRequest.request.operation,this.#terminalGateway(terminalRequest.request,bindings,'internet:'+state.row.sessionId,()=>!this.#stopped&&this.#sessionCrypto.get(state.row.sessionId)===state&&state.row.approvalState==='approved'&&!this.#locallyRevokedSessions.has(state.row.sessionId),terminalRequest.device));
+            const body=await this.#withinDeadline('terminal.'+terminalRequest.request.operation,this.#terminalGateway(terminalRequest.request,bindings,(this.#screenBound?'screen:':'internet:')+state.row.sessionId,()=>!this.#stopped&&this.#sessionCrypto.get(state.row.sessionId)===state&&state.row.approvalState==='approved'&&!this.#locallyRevokedSessions.has(state.row.sessionId),terminalRequest.device));
             response={type:'terminal.result',requestId:terminalRequest.request.requestId,ok:true,body};
           }
         } catch(error) {
@@ -1786,12 +2009,14 @@ export class RemoteControlInternetAgent {
             if (!this.#isActivePairingSecret(request.token)) {
               throw new RemoteControlError('INVALID_PAIRING', 'QR 연결 정보가 올바르지 않습니다.', 401);
             }
-            const minted = corePairingToken(this.#core.rotatePairing(this.#controllerUrl).pairingUrl);
-            const ready = await this.#core.pair(minted);
-            // Remember which core session this device owns so a later revoke
-            // can disconnect it alone.
-            state.coreSessionToken = ready.sessionToken;
-            response = ready;
+            // A phone re-pairs on a session it already holds (a pairing checkpoint after a
+            // request outlived its envelope). It has dropped its old token by then, so the
+            // mint closes that core session first; left open, each checkpoint kept one of the
+            // core's eight slots until SESSION_LIMIT refused every pairing. The mint also
+            // records which core session this device owns so a later revoke can disconnect
+            // it alone. It stays after the secret check: a wrong secret must not close a
+            // live session.
+            response = await this.#mintSessionReady(state);
           } else {
             if (request.type === 'session.restore') {
               response = await this.#core.restore(request.sessionToken);
@@ -1801,7 +2026,7 @@ export class RemoteControlInternetAgent {
               this.#core.closeSession(request.sessionToken);
               response = { type: 'session.closed', reason: '휴대폰에서 연결을 종료했습니다.' } as never;
             } else {
-              response = await this.#withinDeadline(describeClientRequest(request), this.#core.perform(request,{controllerId:'internet:'+state.row.controllerId,expiresAt:state.row.expiresAt}));
+              response = await this.#withinDeadline(describeClientRequest(request), this.#performRecorded(state, request, envelope.sequence));
               responseType = 'result';
             }
           }
@@ -1859,6 +2084,63 @@ export class RemoteControlInternetAgent {
       state.row.sessionId,
       delivery.relaySequence,
     );
+  }
+
+  #peerApprovalActive(state: SessionCryptoState): boolean {
+    const now = this.#now();
+    return !this.#stopped && !!this.#hostExpiresAt && Date.parse(this.#hostExpiresAt) > now &&
+      this.#sessionCrypto.get(state.row.sessionId) === state && state.row.approvalState === 'approved' &&
+      !this.#locallyRevokedSessions.has(state.row.sessionId) && Date.parse(state.row.expiresAt) > now &&
+      !!state.coreSessionToken && this.#core.hasLiveSession(state.coreSessionToken);
+  }
+
+  /** Local-only derivation. QR rotation and app restarts preserve the original host key; disabling the host clears it. */
+  workroomApprovalTicketKey(): Uint8Array | null {
+    if (this.#stopped || this.#screenBound || !this.#hostPrivateScalar) return null;
+    return createHmac('sha256', Buffer.from(this.#hostPrivateScalar, 'base64url'))
+      .update('AgentsToZ Workroom guest registration v1').digest();
+  }
+
+  #peerControllerFingerprint(state: SessionCryptoState): string {
+    // This base64url digest was checked against the exact ECDH public key on admission.
+    return Buffer.from(state.row.controllerKeyFingerprint, 'base64url').toString('hex');
+  }
+
+  async #answerWorkroomPeerApproval(state: SessionCryptoState, decoded: unknown) {
+    const requestId = workroomPeerApprovalRelayRequestId(decoded);
+    if (!requestId) return { type: 'error', code: 'WORKROOM_PEER_APPROVAL_INVALID', message: '워크룸 재인증 승인 요청 형식이 올바르지 않습니다.' };
+    const request = parseWorkroomPeerApprovalRelayRequest(decoded);
+    if (!request) return refuseWorkroomPeerApprovalRelay(requestId, 'invalid');
+    const token = state.coreSessionToken;
+    const active = () => this.#peerApprovalActive(state) && !!token && state.coreSessionToken === token;
+    if (!token || !sameOpaqueSecret(request.sessionToken, token) || !active()) return refuseWorkroomPeerApprovalRelay(requestId, 'refused');
+    if (!this.#workroomPeerApproval) return refuseWorkroomPeerApprovalRelay(requestId, 'unavailable');
+    const actor = {
+      controllerSessionId: state.row.sessionId, requesterDeviceId: state.row.controllerId,
+      requesterKeyFingerprint: this.#peerControllerFingerprint(state),
+    };
+    try {
+      if (request.operation === 'proxy' || request.operation === 'routes') {
+        const task = request.operation === 'proxy'
+          ? this.#forwardWorkroomPeerApproval?.(actor, request.route, request.command, active)
+          : this.#workroomPeerApprovalRoutes?.(actor, active);
+        if (!task) return refuseWorkroomPeerApprovalRelay(requestId, 'unavailable');
+        const body = await this.#withinDeadline('workroom-peer-approval.' + request.operation, task);
+        return active() && parseWorkroomPeerApprovalRelayResult({ type: 'workroom-peer-approval.result', requestId, ok: true, body }) ||
+          refuseWorkroomPeerApprovalRelay(requestId, 'refused');
+      }
+      return await this.#withinDeadline('workroom-peer-approval.' + request.operation, this.#workroomPeerApproval.perform(request, actor, active, async (sessionId, approvalActive) => {
+        if (!this.#terminalGateway || !approvalActive()) return false;
+        const bindings = await this.#core.taskTargetBindings(token);
+        if (!approvalActive()) return false;
+        const response = await this.#terminalGateway({ operation: 'read', requestId, sessionId, after: 0 },
+          bindings, 'internet:' + state.row.sessionId, approvalActive);
+        // Only the approval receipt leaves this path. The caller opens the authorized Workroom to get its output.
+        return 'session' in response && response.session?.id === sessionId && response.session.state === 'running';
+      }));
+    } catch {
+      return refuseWorkroomPeerApprovalRelay(requestId, 'unavailable');
+    }
   }
 
   async #preparePayload(
@@ -1919,6 +2201,101 @@ export class RemoteControlInternetAgent {
     }
   }
 
+  /**
+   * Run one action, keeping its receipt (src/remoteControlActionReceipts.ts). The record is written before the
+   * action starts and follows the action's own work, not the reply: a task answered as timed out still records how
+   * it really ended. Reads are not recorded — the phone releases those by itself and never asks.
+   */
+  #performRecorded(
+    state: SessionCryptoState,
+    request: Extract<RemoteControlClientMessage, { type: 'action.request' }>,
+    sequence: number,
+  ): ReturnType<RemoteControlCore['perform']> {
+    let authority: { controllerId: string; expiresAt: string };
+    try {
+      authority = { controllerId: this.#authorityId(state.row), expiresAt: state.row.expiresAt };
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    if (!actionKeepsReceipt(request.action)) return this.#core.perform(request, authority);
+    const { sessionId, controllerId } = state.row;
+    // A request with a token this process did not mint is turned away here, before the core: nothing runs that
+    // is not recorded first, and nothing is recorded about it — the process that minted the token may have run it
+    // (this envelope is read again when that process ended before its cursor was stored). The phone gets a fresh
+    // session, exactly as when the core refused the token.
+    if (!state.coreSessionToken || !sameOpaqueSecret(request.sessionToken, state.coreSessionToken)) {
+      return Promise.reject(new RemoteControlError('INVALID_SESSION_TOKEN', '원격 제어 연결이 유효하지 않습니다.', 401));
+    }
+    if (this.#receipts.voided(sessionId, controllerId, request.actionId, sequence)) {
+      // The phone asked about this action, was told it never ran, and may have acted on that. It stays dead.
+      return Promise.reject(new RemoteControlError('ACTION_VOIDED', '이 요청은 실행되지 않은 것으로 이미 확인해 드렸습니다. 필요하면 다시 요청하세요.', 409));
+    }
+    // False: the same id is already running here (the core refuses the copy or shares the first one's result).
+    const recording = this.#receipts.begin(sessionId, controllerId, request.actionId, sequence);
+    // Best effort, like every routine save here. The fact is in memory either way, which is all a negative answer
+    // is ever given from; a lost write only means the next process says 「unknown」 or 「interrupted」.
+    if (recording) this.#persistRecord();
+    const work = this.#core.perform(request, authority);
+    if (!recording) return work;
+    // May run long after the reply (a task past its deadline), so never against a host that was turned off since.
+    const store = (changed: boolean) => { if (changed && !this.#stopped) this.#persistRecord(); };
+    // The core resolves with the action's own result, failed or not, and rejects only what it turned away unrun
+    // (too fast, another action in progress, a session that just expired): that refusal is this attempt's receipt.
+    work.then(result => {
+      store(this.#receipts.settle(sessionId, controllerId, request.actionId, sequence,
+        result.ok ? { ok: true } : { ok: false, code: result.error.code, message: result.error.message }));
+    }, error => {
+      store(this.#receipts.refuse(sessionId, controllerId, request.actionId, sequence, remoteControlPublicError(error)));
+    }).catch(() => undefined);
+    return work;
+  }
+
+  /**
+   * Who the core and the Mac's gates see as acting: `internet:<controllerId>` for a QR relay session, `screen:<deviceFp>` (one
+   * per device, from the relay) for a Screen-registered one. The OPS review gate admits `internet:` only, so it stays SAS-only.
+   */
+  #authorityId(row: RemoteControlInternetSessionRow): string {
+    if (!this.#screenBound) return 'internet:' + row.controllerId;
+    const deviceFp = this.#transport.screenDeviceFp!(row.sessionId);
+    if (!deviceFp || !/^[0-9a-f]{64}$/.test(deviceFp)) {
+      throw new RemoteControlError('SESSION_NOT_APPROVED', '화면 등록 연결이 끝나 요청을 실행하지 않았습니다.', 403);
+    }
+    return 'screen:' + deviceFp;
+  }
+
+  /** Answer 「what happened to action X?」 for the phone that owns this relay session — and only that one. */
+  async #answerActionReceipt(
+    state: SessionCryptoState,
+    query: ActionReceiptQuery,
+    sequence: number,
+  ): Promise<{ response: unknown; responseType: RemoteControlInternetRelayMessageType }> {
+    const refusal = (code: string, message: string) => ({
+      response: { type: 'action.result', actionId: query.queryId, ok: false, error: { code, message } },
+      responseType: 'result' as const,
+    });
+    if (!state.coreSessionToken || !sameOpaqueSecret(query.sessionToken, state.coreSessionToken)) {
+      // Same rule as every other request: a stale token gets a live session, and the phone asks again with it.
+      try {
+        return { response: await this.#mintSessionReady(state), responseType: 'state' };
+      } catch (error) {
+        const publicError = remoteControlPublicError(error);
+        return refusal(publicError.code, publicError.message);
+      }
+    }
+    const now = this.#now();
+    const window = this.#receiptQueryWindows.get(state.row.sessionId);
+    if (!window || now - window.startedAt >= ACTION_RECEIPT_QUERY_WINDOW_MS) {
+      this.#receiptQueryWindows.set(state.row.sessionId, { startedAt: now, count: 1 });
+    } else if (window.count >= ACTION_RECEIPT_QUERIES_PER_WINDOW) {
+      return refusal('RATE_LIMITED', '원격 제어 요청이 너무 빠릅니다. 잠시 후 다시 시도하세요.');
+    } else {
+      window.count += 1;
+    }
+    // A tombstone written here is stored with the reply's own sequence (`#preparePayload` saves before it seals).
+    const actionReceipt = this.#receipts.answer(state.row.sessionId, state.row.controllerId, query.actionId, sequence, query.sentWith);
+    return { response: { type: 'action.result', actionId: query.queryId, ok: true, actionReceipt }, responseType: 'result' };
+  }
+
   /** Moves past one message this Mac will never accept, so the next phone's request is read. */
   async #skipDelivery(relaySequence: string, sessionId: string | null, code: string): Promise<void> {
     this.#relayCursor = relaySequence;
@@ -1966,7 +2343,7 @@ export class RemoteControlInternetAgent {
       this.#scheduledDelayMs = null;
       // The relay's own code goes to the local log only: the public message is one generic line for every refusal,
       // which hid a spent-sequence loop behind 「연결하지 못했습니다」 (1호, 2026-10-09).
-      void this.pollNow().catch(error => this.#reportPollProblem(`릴레이 확인 실패: ${publicErrorMessage(error)}${relayErrorCodeSuffix(error)}`));
+      void this.#startPoll(this.#nextTimerStep).catch(error => this.#reportPollProblem(`릴레이 확인 실패: ${publicErrorMessage(error)}${relayErrorCodeSuffix(error)}`));
     }, delay);
   }
 }
@@ -1985,6 +2362,9 @@ function deliveryRejectionCode(error: unknown): string {
 
 /** About the phone's own wait for a result (60 polls) plus margin. */
 export const HOST_TASK_DEADLINE_MS = 90_000;
+/** Receipt queries one phone may have answered per window. It asks every few seconds at most; this only bounds a flood. */
+export const ACTION_RECEIPT_QUERIES_PER_WINDOW = 10;
+const ACTION_RECEIPT_QUERY_WINDOW_MS = 10_000;
 /**
  * The relay's answers when a host's sender sequence is already spent (portmgr_remote_control_store_message):
  * DEDUPE_MISMATCH while a different message still holds that exact number, REPLAYED once that row is gone but a
@@ -2002,6 +2382,32 @@ function describeClientRequest(request: unknown): string {
   const r = request && typeof request === 'object' ? request as Record<string, unknown> : {};
   const nested = r.workspace && typeof r.workspace === 'object' ? (r.workspace as Record<string, unknown>).action : undefined;
   return [r.type, r.action ?? nested].filter(value => typeof value === 'string').join('.') || 'request';
+}
+
+/** What a Screen-registered phone hears when it asks this Mac to pass a Workroom request to another Mac. */
+export const SCREEN_BOUND_FORWARD_REFUSED = '화면 등록 연결은 이 Mac의 워크룸에만 씁니다. 다른 Mac으로는 전달하지 않습니다.';
+
+/**
+ * Today's agent (every option omitted, or `internet`/`sas`/`true`), or exactly the Screen-registered one — with its fixed host
+ * id and a relay that can name a session's device. Any other mix is refused: a screen owner with SAS approval, or a stored
+ * screen-bound host, is a different security model that nothing was reviewed for.
+ */
+function screenBoundAgentMode(options: CreateRemoteControlInternetAgentOptions): boolean {
+  const { ownerPrefix, approval, persist, hostId, screenRecord } = options;
+  const today = (ownerPrefix === undefined || ownerPrefix === 'internet')
+    && (approval === undefined || approval === 'sas')
+    && (persist === undefined || persist === true)
+    && hostId === undefined && screenRecord === undefined;
+  if (today) return false;
+  const screen = ownerPrefix === 'screen' && approval === 'screen-bound' && persist === false
+    && typeof hostId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(hostId)
+    && options.restore === undefined
+    // The resume store's record is this Screen identity's own host, never another's.
+    && (screenRecord === undefined || (typeof screenRecord.write === 'function'
+      && (screenRecord.restore === null || screenRecord.restore.hostId === hostId)))
+    && typeof options.transport.screenDeviceFp === 'function';
+  if (!screen) throw new Error('REMOTE_CONTROL_SCREEN_AGENT_OPTIONS_INVALID');
+  return true;
 }
 
 export async function createRemoteControlInternetAgent(

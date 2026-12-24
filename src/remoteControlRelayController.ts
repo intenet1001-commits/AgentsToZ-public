@@ -1,17 +1,43 @@
+import {MOBILE_BOT_CHAT_ACTION} from './mobileBotChatProtocol';
+import {MOBILE_MANAGED_IDENTITY_ACTION} from './mobileManagedIdentity';
+import {WEEKLY_ACCOUNTS_ACTION} from './weeklyAccountUsage';
+import {USAGE_LIMITS_ACTION,USAGE_LIMITS_V2_ACTION} from './usageLimits';
+import {AUTOMATION_LIST_ACTION} from './automationList';
+import {MOBILE_WORKROOM_SCHEDULE_ACTION} from './mobileWorkroomSchedule';
+import {WORKROOM_STATS_ACTION} from './workroomStats';
+import {WORKROOM_REPLY_ACTION} from './workroomLastReplyProtocol';
+import {isWorkroomTurnsAction} from './workroomPhoneTurnsProtocol';
 import type {MobileWorkspaceRequest,MobileWorkspaceResult} from './mobileWorkspaceProtocol';
 import {normalizeRemoteTerminalResult,type RemoteTerminalResult} from './remoteControlTerminalProtocol';
 import {AI_TERMINAL_REQUEST_INVALID_CODE,type AiTerminalRequest,type AiTerminalResponse} from './aiTerminalProtocol';
 import {WEEKLY_USAGE_REMOTE_ACTION} from './weeklyUsageRemote';
+import {MOBILE_EXTERNAL_SESSIONS_ACTION,MOBILE_EXTERNAL_SESSION_TARGETS_ACTION,MOBILE_EXTERNAL_SESSION_VIEWER_ACTION} from './mobileExternalSessions';
+import {MOBILE_AGENTS_ACTION,MOBILE_AGENT_SCREEN_ACTION} from './mobileAgents';
+import {WORKROOM_THREAD_REPORTS} from './workroomThreadProtocol';
+import {REMOTE_COMMUNITY_ASKS_ACTION} from './remoteCommunityAsks';
+import {REMOTE_ROOM_TASKS_ACTION} from './remoteRoomPost';
+import {COMMUNITY_ENROLLMENT_TRUST_ACTION} from './communityEnrollmentTrust';
+import {WORKROOM_PUSH_IDENTITY_ACTION} from './workroomPushTap';
+import {SCREEN_APP_WORKSPACE_ACTION} from './screenWorkroomDirectProtocol';
 import type {
   RemoteControlAction,
   RemoteControlActionResult,
   RemoteControlSessionReady,
 } from './remoteControlCore';
 import {
+  CODEX_NEW_RECEIPT_FEATURE,
   REMOTE_CONTROL_PROTOCOL_VERSION,
   normalizeRemoteControlSupportedFeatures,
   type RemoteControlSupportedFeature,
 } from './remoteControlProtocol';
+import {
+  ACTION_RECEIPT_FEATURE,
+  ACTION_RECEIPT_QUERY_ACTION,
+  ACTION_RECEIPT_QUERY_ID_PREFIX,
+  isActionReceiptQueryId,
+  parseActionReceiptAnswer,
+  type ActionReceiptAnswer,
+} from './remoteControlActionReceipts';
 import {
   REMOTE_CONTROL_RELAY_SCHEMA_VERSION,
   acceptRemoteControlRelayEnvelope,
@@ -48,6 +74,7 @@ import type {
   RemoteControlRelayControllerSessionStatus,
 } from './remoteControlRelayRpcClient';
 import { remoteControlRelaySasCode } from './remoteControlRelaySas';
+import {REMOTE_CONTROL_SEQUENCE_LOST_CODE, REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE} from './remoteControlSequenceLost';
 import {
   assertRemoteControlTaskResultMatchesRequest,
   normalizeRemoteControlTaskRequest,
@@ -71,19 +98,56 @@ import {
   type RemoteControlConversationResult,
 } from './remoteControlConversationProtocol';
 import { AGENT_RUNTIME_CONVERSATION_PROTOCOL_VERSION } from './agentRuntimeConversationProtocol';
+import { HostLinkRecorder, isLinkProbeRequest, type HostLinkSamples } from './remoteHostLink';
 import { phoneIsOnline, phoneOfflineNotice, phoneOfflineRefusal, relayUnreachableNotice, relayUnreachableRefusal } from './phoneNetwork';
 import { isTransientNetworkError } from './remoteTransientNetworkError';
+import { SCREEN_WORKROOM_BRIDGE_ERROR_CODES, screenWorkroomBridgeUnsent } from './screenWorkroomDirectContracts';
+import { SCREEN_WORKROOM_OUT_OF_REACH_BANNER, SCREEN_WORKROOM_REAUTH_TEXT } from './remoteControlScreenText';
+import { pageActivity, type PageActivity } from './pageSuspension';
 import { WORKROOM_ATTACH_FEATURE, isWorkroomAttachAction } from './workroomRemoteAttachmentProtocol';
+import {REMOTE_HISTORY_TURNS_ACTION} from './workroomHistoryRemoteProtocol';
+import {
+  WORKROOM_PEER_APPROVAL_REQUEST, parseWorkroomPeerApprovalRelayRequest, parseWorkroomPeerApprovalRelayResult,
+  type WorkroomPeerApprovalRelayOperation, type WorkroomPeerApprovalRelayResult,
+} from './workroomPeerApprovalRelay';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const MESSAGE_TTL_MS = 10 * 60_000;
+const PEER_APPROVAL_DELIVERY_TTL_MS = 30_000;
 /**
  * Once the relay envelope expires, the host cannot take an undelivered request
  * (its receive RPC filters on `envelope_expires_at`). The host may already have
  * executed it, so the extra minute bounds the lock without claiming cancellation.
  */
 const REMOTE_CONTROL_PENDING_ACTION_TIMEOUT_MS = MESSAGE_TTL_MS + 60_000;
+/**
+ * Action receipts (src/remoteControlActionReceipts.ts): how long the phone waits before each next 「what happened to
+ * that request?」. The first goes with the first background poll that still finds the request unanswered — after
+ * the tap's own minute of waiting, or right after a reload.
+ */
+export const ACTION_RECEIPT_ASK_DELAYS_MS: readonly number[] = [5_000, 10_000, 20_000, 30_000];
+/** After a request was given up on (expired, Mac restarted, result missed): how long the phone keeps asking about it. */
+export const ACTION_RECEIPT_FOLLOW_MS = 2 * 60_000;
+const ACTION_RECEIPT_PROBE_LIMIT = 3;
+/** A bare refusal within this long of a receipt request answers that request, not the user's. */
+const ACTION_RECEIPT_REFUSAL_WINDOW_MS = 60_000;
+/** A request the relay took, with no answer by the time it can no longer be taken. */
+const UNANSWERED_REQUEST_MESSAGE = 'Mac의 응답을 받지 못해 이전 요청의 완료 여부를 알 수 없습니다. 이미 실행됐을 수 있으니 프로젝트 상태를 확인한 뒤 판단하세요.';
+/** The tap's own minute of waiting ended without the result. */
+const RESULT_NOT_YET_MESSAGE = 'Mac이 아직 결과를 보내지 않았습니다. 요청은 전달되었고 아직 실행 중일 수 있으니, 목록을 새로고침해 확인한 뒤에 다시 실행하세요.';
+const RESTARTED_UNCERTAIN_MESSAGE = 'Mac이 다시 시작되어 연결을 복구했습니다. 이전 요청의 완료 여부는 확인할 수 없으니, 목록을 새로고침해 상태를 확인한 뒤 판단하세요.';
+const MISSED_RESULT_MESSAGE = 'Mac이 보낸 결과 일부가 만료되어 받지 못했습니다. 그 요청의 완료 여부는 알 수 없으니 목록을 새로고침해 확인하세요.';
+/**
+ * The sentences that say only 「what became of that request is not known」. Once the Mac's receipt says what did, a
+ * screen still showing one of them is showing something that is no longer true (the portal replaces it).
+ */
+export const REMOTE_CONTROL_UNSETTLED_REQUEST_MESSAGES: ReadonlySet<string> = new Set([
+  RESULT_NOT_YET_MESSAGE, UNANSWERED_REQUEST_MESSAGE, RESTARTED_UNCERTAIN_MESSAGE, MISSED_RESULT_MESSAGE,
+]);
+const ACTION_RECEIPT_COMPLETED_MESSAGE = '결과를 받지 못했던 이전 요청은 Mac에서 완료된 것으로 확인됐습니다. 목록을 새로고침하면 결과가 보입니다.';
+const ACTION_RECEIPT_NOT_EXECUTED_MESSAGE = 'Mac에 확인했습니다 — 결과를 받지 못했던 이전 요청으로 실행된 작업은 없습니다. 필요하면 다시 요청하세요.';
+const actionReceiptFailedMessage = (reason: string) => `결과를 받지 못했던 이전 요청은 Mac에서 실패한 것으로 확인됐습니다: ${reason}`;
 
 /** Reads driven by the Workroom/tester refresh loops must not look like a user tap. */
 /**
@@ -95,9 +159,13 @@ const REMOTE_CONTROL_PENDING_ACTION_TIMEOUT_MS = MESSAGE_TTL_MS + 60_000;
 export const TERMINAL_QUEUE_LIMIT=32;
 export const TERMINAL_QUEUE_BACKGROUND_LIMIT=16;
 export const TERMINAL_QUEUE_VOICE_LIMIT=8;
+function isVoiceOpsReceiptProbe(request: AiTerminalRequest|MobileWorkspaceRequest):boolean{
+  return request.operation==='workspace'&&request.workspace.action==='voice'
+    &&request.workspace.voice?.action==='capabilities'&&request.workspace.voice.opsReceiptsV1===true;
+}
 /** 음성은 자기 재시도·마감이 있으므로 줄을 길게 잡지 않는다(묵은 프레임은 의미가 없다). */
 function isVoiceTerminalRequest(request: AiTerminalRequest|MobileWorkspaceRequest): boolean {
-  return request.operation==='workspace'&&request.workspace.action==='voice';
+  return request.operation==='workspace'&&request.workspace.action==='voice'&&!isVoiceOpsReceiptProbe(request);
 }
 export function terminalQueueRejection(counts:{total:number;background:number;voice:number},
   request:{background:boolean;voice:boolean}):string|null {
@@ -108,18 +176,65 @@ export function terminalQueueRejection(counts:{total:number;background:number;vo
   return `대기 중인 원격 입력이 많습니다 (조회 ${counts.background} · 음성 ${counts.voice} · 전체 ${counts.total}). 잠시 후 다시 시도하세요.`;
 }
 
+/** Local queue priority for a read the person explicitly requested. This option is never sent. */
+export interface TerminalSendOptions {
+  pressed?: boolean;
+  /** Retire a history list that has not entered the encrypted send path. A sent request keeps its result slot. */
+  historyReadSignal?: AbortSignal;
+  /**
+   * A background read's own cap on its result polls (one a second; the default is REMOTE_CONTROL_ACTION_RESULT_ATTEMPTS).
+   * Past it the lane is released and the read fails as unanswered — never resent; a later answer carries this request's
+   * id and is dropped (`terminal.result` is matched by `requestId`). Ignored for anything the person pressed or that
+   * changes the Mac. Used by the cold start's saved-anchor read (src/remoteColdStart.ts, S5).
+   */
+  resultAttempts?: number;
+}
+
 export function isBackgroundTerminalRequest(request: AiTerminalRequest|MobileWorkspaceRequest): boolean {
-  return request.operation === 'read'
+  return isVoiceOpsReceiptProbe(request)
+    || request.operation === 'read'
     || request.operation === 'list'
+    // The Workroom state snapshot (terminal-activity-v1) is the feed's own look; nobody pressed anything.
+    || request.operation === 'activity'
+    // The 「새 작업」 sheet's look at which launch items this Mac honours (wr-start-choice); it changes nothing.
+    || request.operation === 'launch-choices'
     || (request.operation === 'workspace'
       // `community.status`는 기기 목록을 주기적으로 확인하는 **배경 조회**다. 사람이 누르는
       // `community.read`·`send`·`projects`는 전경으로 남긴다(그쪽이 기다리는 쪽이다).
       // `history.restart` (w14) is the restart banner's own look when the Workroom shows; nobody is waiting on it.
       && (['workroom.status', 'memory.status', 'tester.status', 'tester.read', 'community.status', 'history.restart'].includes(request.workspace.action)
+        || request.workspace.action===MOBILE_BOT_CHAT_ACTION&&(request.workspace.botChat?.kind==='availability'||request.workspace.botChat?.kind==='read')
         // A 「에포트 자동」 read (w16) is the screen's own look; a change is something the person pressed.
-        || request.workspace.action === 'workroom.effort' && request.workspace.set === undefined && request.workspace.mode === undefined
-        // The Home card's 「주간 잔여」 read changes nothing; even its 「새로고침」 must not crowd out a tap.
-        || request.workspace.action === WEEKLY_USAGE_REMOTE_ACTION));
+        || request.workspace.action === 'workroom.effort' && request.workspace.set === undefined && request.workspace.mode === undefined && request.workspace.raise === undefined
+        // 「마지막 답만」's look at the CLI's recorded answer (r9); it changes nothing.
+        || request.workspace.action === WORKROOM_REPLY_ACTION
+        // 「대화」's look at the host's turn record (r11); it changes nothing.
+        || isWorkroomTurnsAction(request.workspace.action)
+        // M5: a resumed session's 「대화」 reads the turns before it on its own (`sessionId`). The recent list and 「기록 보기」
+        // (`conversationId`) are what a person pressed: they stay in the foreground like `history.list`.
+        || request.workspace.action === REMOTE_HISTORY_TURNS_ACTION && request.workspace.history?.sessionId !== undefined
+        // The Home card reads in the background unless the person presses 「새로고침」.
+        || request.workspace.action === WEEKLY_ACCOUNTS_ACTION
+        || request.workspace.action === USAGE_LIMITS_ACTION || request.workspace.action === USAGE_LIMITS_V2_ACTION
+        // The 자동화 and 통계 views' reads (they change nothing).
+        || request.workspace.action === AUTOMATION_LIST_ACTION
+        || request.workspace.action === MOBILE_WORKROOM_SCHEDULE_ACTION&&request.workspace.schedule?.operation==='list'
+        || request.workspace.action === WORKROOM_STATS_ACTION
+    || request.workspace.action === WEEKLY_USAGE_REMOTE_ACTION
+        || request.workspace.action === MOBILE_EXTERNAL_SESSIONS_ACTION
+        // The openable list is the same passive read; `external-sessions.focus` is what the person pressed (foreground).
+        || request.workspace.action === MOBILE_EXTERNAL_SESSION_TARGETS_ACTION
+        // 「에이전트」's own refresh; `agents.open` is what the person pressed (foreground).
+        || request.workspace.action === MOBILE_AGENTS_ACTION
+        // The agent screen's own 3-second look at one agent (it reads, it changes nothing on the Mac).
+        || request.workspace.action === MOBILE_AGENT_SCREEN_ACTION
+        || request.workspace.action === WORKROOM_THREAD_REPORTS && !request.workspace.thread?.threadId
+        // Reading a question or task receipt never sends the original request again.
+        || request.workspace.action === REMOTE_COMMUNITY_ASKS_ACTION
+        || request.workspace.action === REMOTE_ROOM_TASKS_ACTION
+        // journey ④: the page's own once-per-Mac look at the push identity; nobody pressed anything.
+        || request.workspace.action === COMMUNITY_ENROLLMENT_TRUST_ACTION
+        || request.workspace.action === WORKROOM_PUSH_IDENTITY_ACTION));
 }
 
 /**
@@ -129,9 +244,45 @@ export function isBackgroundTerminalRequest(request: AiTerminalRequest|MobileWor
 export function readOnlyTerminalProbe(request: AiTerminalRequest|MobileWorkspaceRequest): boolean {
   if (request.operation === 'read') return !!request.snapshot;
   // An older Mac refuses `workroom.effort` (w16) and `usage.weekly` outright; the screen hides the option / the card itself.
-  if (request.operation === 'workspace') return request.workspace.action === 'workroom.effort' && request.workspace.set === undefined && request.workspace.mode === undefined
-    || request.workspace.action === WEEKLY_USAGE_REMOTE_ACTION;
+  if (request.operation === 'workspace') return request.workspace.action === 'workroom.effort' && request.workspace.set === undefined && request.workspace.mode === undefined && request.workspace.raise === undefined
+    || request.workspace.action===MOBILE_BOT_CHAT_ACTION&&request.workspace.botChat?.kind==='availability'
+    || request.workspace.action === 'voice' && request.workspace.voice?.action === 'capabilities' && request.workspace.voice.prepareDiagnostics===true
+    // An older Mac refuses `workroom.reply` (r9); the phone then cuts the reply from the screen and says so.
+    || request.workspace.action === WORKROOM_REPLY_ACTION
+    // An older Mac refuses `workroom.turns` (r11); 「대화」 then says so and keeps the terminal view.
+    || isWorkroomTurnsAction(request.workspace.action)
+    // An older Mac refuses `history.turns.v1` (M5); the phone keeps the per-project list and hides 「기록 보기」.
+    || request.workspace.action === REMOTE_HISTORY_TURNS_ACTION
+    || request.workspace.action === WEEKLY_ACCOUNTS_ACTION
+    // The 사용량 tab's read; an older Mac refuses it and the tab falls back to the two above.
+    || request.workspace.action === USAGE_LIMITS_ACTION || request.workspace.action === USAGE_LIMITS_V2_ACTION
+    // The 자동화 and 통계 views' reads; an older Mac refuses them and the view says an update adds it.
+    || request.workspace.action === AUTOMATION_LIST_ACTION
+    || request.workspace.action === MOBILE_WORKROOM_SCHEDULE_ACTION&&request.workspace.schedule?.operation==='list'
+    || request.workspace.action === WORKROOM_STATS_ACTION
+    || request.workspace.action === WEEKLY_USAGE_REMOTE_ACTION
+    || request.workspace.action === MOBILE_EXTERNAL_SESSIONS_ACTION
+    // An older Mac refuses the openable list; the phone then falls back to `external-sessions.list` without refs.
+    || request.workspace.action === MOBILE_EXTERNAL_SESSION_TARGETS_ACTION
+    || request.workspace.action === MOBILE_EXTERNAL_SESSION_VIEWER_ACTION
+    // An older Mac refuses `agents.list`; the phone then keeps its older Workroom and recent-AI feeds.
+    || request.workspace.action === MOBILE_AGENTS_ACTION
+    // An older Mac refuses `agents.screen`; the phone then keeps today's press (Workroom / Mac 화면).
+    || request.workspace.action === MOBILE_AGENT_SCREEN_ACTION
+    || request.workspace.action === MOBILE_MANAGED_IDENTITY_ACTION
+    || request.workspace.action === WORKROOM_THREAD_REPORTS && !request.workspace.thread?.consent
+    // An older Mac refuses `community.asks` too; the phone then keeps 전체방 without its composer.
+    || request.workspace.action === REMOTE_COMMUNITY_ASKS_ACTION
+    || request.workspace.action === REMOTE_ROOM_TASKS_ACTION
+    // An older Mac refuses `push.identity` (journey ④); the page then binds nothing and the tap keeps today's notice.
+    || request.workspace.action === COMMUNITY_ENROLLMENT_TRUST_ACTION
+    || request.workspace.action === WORKROOM_PUSH_IDENTITY_ACTION
+    // An older Mac refuses `app-workspace.statement` (2026-12-17); the app then says that Mac needs an update or the QR.
+    || request.workspace.action === SCREEN_APP_WORKSPACE_ACTION;
   if (request.operation === 'list') return !!request.capabilities;
+  if (request.operation === 'activity') return true;
+  // An older Mac refuses `launch-choices`; the sheet then keeps the four AIs.
+  if (request.operation === 'launch-choices') return true;
   if (request.operation !== 'submission') return false;
   const phase = (request.submission as {phase?: unknown} | undefined)?.phase;
   return phase === 'status' || phase === 'recent';
@@ -173,6 +324,16 @@ export class RemoteControlRelayRequestError extends Error {
 
 export const REMOTE_CONTROL_HOST_UPDATE_REQUIRED = 'REMOTE_CONTROL_HOST_UPDATE_REQUIRED' as const;
 export const REMOTE_CONTROL_SESSION_CHANGED = 'REMOTE_CONTROL_SESSION_CHANGED' as const;
+/**
+ * A renewed Mac session forgets the earlier feature manifest until the next capability answer (a new host process may
+ * know different features). A workspace request in that gap was refused with 「연결한 Mac 앱을 업데이트하세요」, and the
+ * home's agent list took that for an older Mac and showed the older feeds for the rest of the page's life (iPhone 17 Pro,
+ * TestFlight 3059 on a 3061 Mac, 2026-11-23). Not knowing yet is not an older Mac: nothing was sent, ask again shortly.
+ */
+export const REMOTE_CONTROL_FEATURES_UNKNOWN = 'REMOTE_CONTROL_FEATURES_UNKNOWN' as const;
+export function isRemoteControlFeaturesUnknown(error: unknown): boolean {
+  return error instanceof RemoteControlRelayRequestError && error.code === REMOTE_CONTROL_FEATURES_UNKNOWN;
+}
 
 /**
  * The phone's network, not the Mac (2026-10-10, iPhone with Wi‑Fi off). Two different situations:
@@ -208,6 +369,15 @@ export const REMOTE_CONTROL_RESULT_UNREACHABLE = 'REMOTE_CONTROL_RESULT_UNREACHA
  * the session itself was alive.
  */
 export const REMOTE_CONTROL_LOCAL_SAVE_FAILED = 'REMOTE_CONTROL_LOCAL_SAVE_FAILED' as const;
+/**
+ * A queued request that met a renewed Mac session was never sent (`#assertSession`). For a read the phone makes on its
+ * own (the 1 s poll, the feature probe) that is not news: the next poll asks again on the new session. Raising it left
+ * a red 「Mac의 연결이 갱신되어…」 alert on every tab of a phone whose Mac was answering (iPhone 17 Pro, 3039, 2026-11-23).
+ * A tap the person made still reports it — they must know their tap was not sent.
+ */
+export function isRemoteControlSessionChanged(error: unknown): boolean {
+  return error instanceof RemoteControlRelayRequestError && error.code === REMOTE_CONTROL_SESSION_CHANGED;
+}
 function isLocalSaveFailure(error: unknown): boolean {
   return error instanceof RemoteControlRelayRequestError && error.code === REMOTE_CONTROL_LOCAL_SAVE_FAILED;
 }
@@ -232,6 +402,18 @@ export const PERSIST_LAG_NOTICE = '이 휴대폰에 원격제어 연결 상태�
 // flushes the outbox, and only within the envelope's expiry counted from the original tap.
 const UNSENT_NOW_MESSAGE = '휴대폰 네트워크가 끊겨 이 요청을 아직 Mac에 보내지 못했을 수 있습니다. 요청은 이 휴대폰에 그대로 두었다가, 이 화면이 다시 연결되면 같은 요청을 한 번만 보냅니다 — 두 번 실행되지 않으니 다시 누르지 마세요. 처음 보낸 지 약 10분이 지나면 보내지 않습니다.';
 const UNSENT_BLOCKED_PREFIX = '앞서 보낸 요청이 휴대폰 네트워크 문제로 아직 Mac에 전달되지 않았을 수 있습니다. 그 요청은 이 화면이 다시 연결되면 한 번만 보내고, 그 뒤에 새 요청을 보낼 수 있습니다.';
+/**
+ * The Screen-registered bridge had no channel to the Mac (its RELAY_CONNECTION_FAILED — not sent) while this phone has a network:
+ * the Mac is out of reach on this Wi‑Fi. The same hold as the network's, in this connection's words (review 2026-12-08); the
+ * 1 s poll's banner says the same first sentence (`screenWorkroomSessionNotice`).
+ */
+const SCREEN_UNSENT_NOW_MESSAGE = `${SCREEN_WORKROOM_OUT_OF_REACH_BANNER}. 그래서 이 요청은 아직 Mac에 보내지 않았습니다. 요청은 이 휴대폰에 그대로 두었다가, Mac에 다시 닿으면 같은 요청을 한 번만 보냅니다 — 두 번 실행되지 않으니 다시 누르지 마세요. 처음 보낸 지 약 10분이 지나면 보내지 않습니다.`;
+function screenUnsentBlockedMessage(remainingMs: number): string {
+  const prefix = `앞서 보낸 요청이 Mac에 닿지 않아 아직 전달되지 않았을 수 있습니다(${SCREEN_WORKROOM_OUT_OF_REACH_BANNER.replace(/^[^.]*\.\s*/, '')}).`;
+  if (remainingMs <= 0) return `${prefix} 전달 기한(처음 보낸 지 약 10분)이 지나 그 요청은 보내지 않습니다 — 다시 연결되면 목록을 확인하세요.`;
+  const minutes = Math.ceil(remainingMs / 60_000);
+  return `${prefix} 그 요청은 Mac에 다시 닿으면 한 번만 보내고, 그 뒤에 새 요청을 보낼 수 있습니다. ${minutes <= 1 ? '1분' : `약 ${minutes}분`} 안에 닿지 않으면 그 요청은 보내지 않습니다.`;
+}
 /** The time left is the envelope's own, fixed when it was encrypted — not a fresh 10 minutes per tap. */
 function unsentBlockedMessage(remainingMs: number): string {
   if (remainingMs <= 0) return '앞서 보낸 요청이 휴대폰 네트워크 문제로 아직 Mac에 전달되지 않았을 수 있습니다. 전달 기한(처음 보낸 지 약 10분)이 지나 그 요청은 보내지 않습니다 — 이미 전달됐을 수도 있으니, 다시 연결되면 목록을 확인하세요.';
@@ -249,7 +431,48 @@ const EXPIRED_AFTER_STALL_MESSAGE = '휴대폰이 오래 오프라인이어서 �
  * there (a reloaded page forgets the network flags, or the last send failed ambiguously). The relay
  * never confirmed it, so the Mac is not to blame either way.
  */
+/**
+ * The Mac refused our messages past a gap (REMOTE_CONTROL_SEQUENCE_LOST): one of them expired at the relay while the
+ * Mac could not read it (asleep overnight — 3호, 2026-11-16, two days of 「새 QR을 스캔」). Nothing past the gap ran, so
+ * a resend is safe; the phone repairs the gap itself with the pairing checkpoint (`#repairSequenceLoss`).
+ */
+const SEQUENCE_REPAIRING_MESSAGE = 'Mac이 응답하지 않는 동안 이 휴대폰의 요청 일부가 만료되어 Mac이 처리하지 않았습니다. 연결을 다시 맞추는 중입니다.';
+const SEQUENCE_REPAIRED_MESSAGE = 'Mac이 응답하지 않는 동안 만료된 요청은 처리되지 않았습니다. 연결을 다시 맞췄으니 필요하면 다시 보내세요.';
+
+function isSequenceLostRefusal(message: {type: string} & Record<string, unknown>): boolean {
+  const error = message.error as {code?: unknown} | string | undefined;
+  switch (message.type) {
+    case 'error': return message.code === REMOTE_CONTROL_SEQUENCE_LOST_CODE;
+    case 'action.result': case 'tasks.result': case 'conversations.result':
+      return message.ok === false && typeof error === 'object' && error?.code === REMOTE_CONTROL_SEQUENCE_LOST_CODE;
+    case 'terminal.result': return message.ok === false && error === REMOTE_CONTROL_SEQUENCE_LOST_MESSAGE;
+    case 'workroom-peer-approval.result': return message.ok === false && error === 'sequence-lost';
+    default: return false;
+  }
+}
+
 const EXPIRED_UNSENT_MESSAGE = '보내지 못한 채 남아 있던 요청이 전달 기한(처음 보낸 지 약 10분)을 넘겨 다시 보내지 않았습니다. 이미 전달됐을 수도 있으니 목록을 새로고침해 확인한 뒤 판단하세요.';
+/**
+ * Every send of the envelope was refused by the Screen-registered bridge before anything left this phone (Face ID due, or no
+ * channel to the Mac), and it outlived its expiry: it never reached the Mac, so it did not run (iPhone 13, 2026-12-07).
+ */
+const EXPIRED_NEVER_SENT_MESSAGE = '보내지 못한 채 남아 있던 요청이 전달 기한(처음 보낸 지 약 10분)을 넘겨 Mac에 보내지 않았습니다. 이 휴대폰에서 나가지 않은 요청이라 실행되지 않았으니, 필요하면 다시 요청하세요.';
+function expiredOutboxText(kind: 'stall' | 'unknown' | 'never-sent'): string {
+  return kind === 'never-sent' ? EXPIRED_NEVER_SENT_MESSAGE : kind === 'stall' ? EXPIRED_AFTER_STALL_MESSAGE : EXPIRED_UNSENT_MESSAGE;
+}
+/**
+ * The request just made is held because Face ID is due (the Screen bridge refused it before it left this phone). The card asks
+ * for Face ID; after it, the poll sends the same stored envelope once — so the person is told not to send it again.
+ */
+const REAUTH_HELD_MESSAGE = `${SCREEN_WORKROOM_REAUTH_TEXT}. 방금 보낸 요청은 이 휴대폰에 보관했다가, 확인을 마치면 같은 요청을 한 번만 보냅니다 — 다시 보내지 마세요. 처음 보낸 지 약 10분이 지나면 보내지 않습니다.`;
+/** A read whose delivery is unknown changed nothing on the Mac: it is never worded as a request that may be running. */
+const READ_OUTCOME_UNKNOWN_MESSAGE = '앞서 보낸 조회가 Mac에 닿았는지 아직 확인하지 못했습니다. 조회는 Mac에서 아무것도 바꾸지 않으며, 같은 조회를 그대로 한 번 더 보내 확인합니다 — 잠시 뒤 다시 시도하세요.';
+/** Terminal requests that only read (the session list, output, activity, launch choices, link probes). */
+function terminalRequestIsRead(request: AiTerminalRequest|MobileWorkspaceRequest): boolean {
+  if(request.operation==='workspace'&&request.workspace.action===MOBILE_BOT_CHAT_ACTION)return !!request.workspace.botChat&&request.workspace.botChat.kind!=='send';
+  return request.operation === 'list' || request.operation === 'read' || request.operation === 'activity'
+    || request.operation === 'launch-choices' || isLinkProbeRequest(request);
+}
 
 export interface RemoteControlRelayControllerStatus {
   state: RemoteControlRelayControllerState;
@@ -261,6 +484,8 @@ export interface RemoteControlRelayControllerStatus {
   workspaceRoots: QrRemoteControlWorkspaceRoot[];
   projectCount: number;
   nextPage: number | null;
+  /** An authenticated project page has arrived, including when the catalog is empty. Local UI state only. */
+  projectListReceived: boolean;
   /** Null until probed; empty means an authenticated legacy/base host. */
   supportedFeatures: RemoteControlSupportedFeature[] | null;
   /** False until this connection has received the extended manifest or a verified legacy refusal. */
@@ -293,6 +518,20 @@ export interface RemoteControlRelayControllerStatus {
    * screen that gates on one (phone attachments, w13) reads 「checking」 until the extended answer is in.
    */
   featuresProbing: boolean;
+  /**
+   * What the Mac said became of a request whose result never reached this phone (asked through the action receipt
+   * contract). Local UI state: not stored, kept until the next request that changes something. Null: nothing to say —
+   * the Mac was not asked, did not answer, or could not tell, and the screen says what it said before.
+   */
+  actionReceipt?: RemoteControlActionReceiptNotice | null;
+}
+
+export interface RemoteControlActionReceiptNotice {
+  actionId: string;
+  /** `completed`/`failed`: the Mac ran it and this is how it ended. `not-executed`: nothing ran; asking again is safe. */
+  outcome: 'completed' | 'failed' | 'not-executed';
+  message: string;
+  errorCode?: string;
 }
 
 export const REMOTE_CONTROL_RELAY_CONTROLLER_SNAPSHOT_VERSION = 1 as const;
@@ -348,6 +587,12 @@ export interface RemoteControlRelayControllerOptions {
   transport: RemoteControlRelayControllerTransport | RemoteControlRelayControllerRpcClient;
   pairingUrl?: string;
   restoredSession?: unknown;
+  /**
+   * The controller key for a new claim, made by the caller with WebCrypto (P-256 ECDH, private half non-extractable).
+   * The Screen-registered Workroom binds its public half into the phone's Face ID authority before the claim (design §4.5).
+   * Only with `pairingUrl`. Omitted = the controller makes its own key, as before.
+   */
+  keyPair?: CryptoKeyPair;
   controllerName: string;
   now?: () => number;
   randomUuid?: () => string;
@@ -359,14 +604,17 @@ export interface RemoteControlRelayControllerOptions {
   sleep?: (ms: number) => Promise<void>;
   /** The device's network state; defaults to `navigator.onLine` through `phoneIsOnline`. */
   isOnline?: () => boolean;
+  /** Whether the page is hidden and how often it has been (src/pageSuspension.ts); defaults to this document's. */
+  pageActivity?: () => PageActivity;
 }
 
 type ParsedRemoteControlSessionReady = Omit<RemoteControlSessionReady, 'type'> & {
   type: 'session.ready';
 };
+type WorkroomPeerApprovalWaiter = { requestId: string; result?: WorkroomPeerApprovalRelayResult };
 
 type ServerMessage = ParsedRemoteControlSessionReady | RemoteControlActionResult
-  | RemoteControlTaskResult | RemoteControlConversationResult | RemoteTerminalResult | {
+  | RemoteControlTaskResult | RemoteControlConversationResult | RemoteTerminalResult | WorkroomPeerApprovalRelayResult | {
   type: 'error';
   code: string;
   message: string;
@@ -410,6 +658,11 @@ function boundedSupportedFeatures(value: unknown): RemoteControlSupportedFeature
 export function parseServerMessage(value: unknown): ServerMessage {
   const raw = exactObject(value);
   if (raw.type === 'terminal.result') return normalizeRemoteTerminalResult(raw);
+  if (raw.type === 'workroom-peer-approval.result') {
+    const result = parseWorkroomPeerApprovalRelayResult(raw);
+    if (!result) throw new Error('REMOTE_CONTROL_RESPONSE_INVALID');
+    return result;
+  }
   if (raw.type === 'tasks.result') return normalizeRemoteControlTaskResult(raw);
   if (raw.type === 'conversations.result') return normalizeRemoteControlConversationResult(raw);
   // `session.restored` answers a reconnect that resumed an existing session
@@ -452,9 +705,15 @@ export function parseServerMessage(value: unknown): ServerMessage {
       const hasOps = Object.prototype.hasOwnProperty.call(raw, 'ops');
       const hasOpsCandidates = Object.prototype.hasOwnProperty.call(raw, 'opsCandidates');
       const hasCodexReceipt = Object.prototype.hasOwnProperty.call(raw, 'codexNewChatReceipt');
-      if ([hasProjects, hasProject, hasWorkspaceRoots, hasSupportedFeatures, hasOps, hasOpsCandidates, hasCodexReceipt].filter(Boolean).length !== 1
-        || Object.keys(raw).some(key => !['type', 'actionId', 'ok', 'projects', 'project', 'workspaceRoots', 'supportedFeatures', 'ops', 'opsCandidates', 'codexNewChatReceipt', 'page', 'projectCount', 'nextPage'].includes(key))) {
+      const hasActionReceipt = Object.prototype.hasOwnProperty.call(raw, 'actionReceipt');
+      if ([hasProjects, hasProject, hasWorkspaceRoots, hasSupportedFeatures, hasOps, hasOpsCandidates, hasCodexReceipt, hasActionReceipt].filter(Boolean).length !== 1
+        || Object.keys(raw).some(key => !['type', 'actionId', 'ok', 'projects', 'project', 'workspaceRoots', 'supportedFeatures', 'ops', 'opsCandidates', 'codexNewChatReceipt', 'actionReceipt', 'page', 'projectCount', 'nextPage'].includes(key))) {
         throw new Error('REMOTE_CONTROL_RESPONSE_INVALID');
+      }
+      if (hasActionReceipt) {
+        // Only ever the answer to this phone's own receipt request; anything else under this key is not an answer.
+        if (Object.keys(raw).length !== 4 || !isActionReceiptQueryId(actionId)) throw new Error('REMOTE_CONTROL_RESPONSE_INVALID');
+        return {type: 'action.result', actionId, ok: true, actionReceipt: parseActionReceiptAnswer(raw.actionReceipt)};
       }
       if (hasProjects) {
         if (Object.keys(raw).length !== 7) throw new Error('REMOTE_CONTROL_RESPONSE_INVALID');
@@ -543,6 +802,9 @@ export function parseServerMessage(value: unknown): ServerMessage {
   throw new Error('REMOTE_CONTROL_RESPONSE_INVALID');
 }
 
+/** The controller's line for a failure without a REMOTE_CONTROL_* code (a relay's or a bridge's RELAY_* code is dropped here). */
+export const REMOTE_CONTROL_RELAY_FALLBACK_ERROR = '외부 원격제어 연결을 처리하지 못했습니다.';
+
 function safeError(error: unknown): string {
   if (isLocalSaveFailure(error)) return (error as Error).message;
   if (error && typeof error === 'object') {
@@ -550,7 +812,7 @@ function safeError(error: unknown): string {
     if (typeof value.message === 'string' && /^REMOTE_CONTROL_[A-Z0-9_]+$/.test(value.message)) return value.message;
     if (typeof value.code === 'string' && /^REMOTE_CONTROL_[A-Z0-9_]+$/.test(value.code)) return value.code;
   }
-  return '외부 원격제어 연결을 처리하지 못했습니다.';
+  return REMOTE_CONTROL_RELAY_FALLBACK_ERROR;
 }
 
 function relayErrorCode(error: unknown): string {
@@ -559,6 +821,12 @@ function relayErrorCode(error: unknown): string {
   if (typeof value.code === 'string' && /^(?:REMOTE_CONTROL|RELAY)_[A-Z0-9_]+$/.test(value.code)) return value.code;
   if (typeof value.message === 'string' && /^(?:REMOTE_CONTROL|RELAY)_[A-Z0-9_]+$/.test(value.message)) return value.message;
   return '';
+}
+
+function isControllerEcdhPrivateKey(key: unknown): boolean {
+  if (typeof CryptoKey === 'undefined' || !(key instanceof CryptoKey) || key.type !== 'private') return false;
+  const algorithm = key.algorithm as EcKeyAlgorithm;
+  return algorithm.name === 'ECDH' && algorithm.namedCurve === 'P-256' && key.usages.includes('deriveBits');
 }
 
 function isAmbiguousClaimFailure(error: unknown): boolean {
@@ -581,8 +849,8 @@ function isTerminalRelaySessionFailure(error: unknown): boolean {
   ]).has(relayErrorCode(error));
 }
 
-function minExpiry(now: number, expiresAt: string): string {
-  return new Date(Math.min(now + MESSAGE_TTL_MS, Date.parse(expiresAt))).toISOString();
+function minExpiry(now: number, expiresAt: string, ttlMs = MESSAGE_TTL_MS): string {
+  return new Date(Math.min(now + ttlMs, Date.parse(expiresAt))).toISOString();
 }
 
 function restoredString(value: unknown, field: string, maxLength: number): string {
@@ -783,6 +1051,7 @@ export class RemoteControlRelayController {
   #state: RemoteControlRelayControllerState = 'idle';
   #claim: RemoteControlRelayClaimResult | null = null;
   #keyPair: CryptoKeyPair | null = null;
+  #injectedKeyPair: CryptoKeyPair | null = null;
   #sendKey: CryptoKey | null = null;
   #receiveKey: CryptoKey | null = null;
   #sendSequence = 0;
@@ -799,6 +1068,8 @@ export class RemoteControlRelayController {
   /** The extended capability probe was dropped by a failed save (nothing was sent): the portal must ask again. */
   #extendedProbeDropped = false;
   #pairRequestSent = false;
+  /** A pairing checkpoint sent because the Mac refused our messages past a gap; cleared by its session.ready. */
+  #sequenceRepairPending = false;
   #pendingOutbound: RemoteControlRelayEnvelope | null = null;
   #completedActionResult: RemoteControlActionResult | undefined;
   #resultForAction(actionId:string):RemoteControlActionResult|undefined { return this.#completedActionResult?.actionId===actionId?this.#completedActionResult:undefined; }
@@ -816,6 +1087,7 @@ export class RemoteControlRelayController {
   #pendingActionSentAt = 0;
   #terminalResult: RemoteTerminalResult | null = null;
   #terminalRequestId: string | null = null;
+  #peerApprovalWaiter: WorkroomPeerApprovalWaiter | null = null;
   #interactiveRead: {sessionId: string; token: string; until: number} | null = null;
   #pendingTaskOperationId: string | null = null;
   #pendingTaskIsForeground = false;
@@ -830,6 +1102,9 @@ export class RemoteControlRelayController {
   #receiveCursor: RemoteControlRelayReceiveCursor | null = null;
   #relayCursor = '0';
   #sessionToken = '';
+  /** Measured times of reads this controller already makes (src/remoteHostLink.ts). Never stored, never sent. */
+  readonly #link = new HostLinkRecorder();
+  #linkToken = '';
   #hostName: string | null = null;
   #supportedFeatures: RemoteControlSupportedFeature[] | null = null;
   #sasCode: string | null = null;
@@ -838,6 +1113,7 @@ export class RemoteControlRelayController {
   #workspaceRoots: QrRemoteControlWorkspaceRoot[] = [];
   #projectCount = 0;
   #nextPage: number | null = null;
+  #projectListReceived = false;
   #busy = false;
   #pollWaiters = 0;
   #userWaiters = 0;
@@ -848,19 +1124,81 @@ export class RemoteControlRelayController {
   #hostLastSeenAt: string | null = null;
   #sleep: (ms: number) => Promise<void>;
   readonly #isOnline: () => boolean;
+  readonly #pageActivity: () => PageActivity;
   /**
    * The last relay call failed with a network error. Any answer from the relay — success or a
    * refusal — proves it is reachable and clears this.
    */
   #relayUnreachable = false;
-  /** `#pendingOutbound`'s last send failed with a network error (a relay refusal clears it). */
+  /**
+   * `#pendingOutbound`'s last send failed with a network error, or the Screen-registered bridge said it was not sent (Face ID
+   * due, no channel to the Mac). A relay refusal clears it.
+   */
   #outboundStalled = false;
+  /** The last send was refused because Face ID is due: the refusal says that, never the phone's network (S5, 2026-12-07). */
+  #outboundHeldForReauth = false;
+  /**
+   * The last send was refused by the Screen bridge with no channel to the Mac (its RELAY_CONNECTION_FAILED) while this phone has
+   * a network: the refusal says the Mac is out of reach on this Wi‑Fi, not that the phone's network dropped (review 2026-12-08).
+   */
+  #outboundHeldOutOfReach = false;
+  /**
+   * The outbox envelope's sends so far: none yet, every one refused by the Screen bridge before it left this phone, or at least
+   * one whose outcome is unknown. Memory only: a restored envelope is 'unknown'. Only a request the person made starts at
+   * 'none' — this phone's own steps (the pairing message, the expiry checkpoint, a receipt read) are always 'unknown', so their
+   * refusals never become a request's 「not run」 (review 2026-12-08).
+   */
+  #outboxAttempts: 'none' | 'unsent' | 'unknown' = 'unknown';
+  /** The outbox envelope is this phone's own step (pairing message, expiry checkpoint, receipt read), not a request. Memory only. */
+  #outboxOwnStep = false;
+  /** The outbox envelope is a read-only terminal request (`terminalRequestIsRead`). Memory only. */
+  #outboxIsRead = false;
+  /**
+   * The Screen-registered bridge refused the last relay call because Face ID is due (REMOTE_CONTROL_SCREEN_WORKROOM_REAUTH).
+   * Nothing new is encrypted while it is: only the person's tap on the card asks for Face ID. Cleared by the next call that
+   * goes through (after the rebind).
+   */
+  #reauthDue = false;
   /**
    * An outbox envelope outlived its delivery expiry and was not replayed; said once at session.ready.
    * `stall` — this side knows the network held it back; `unknown` — it does not (a reloaded page
-   * forgets the flags). Neither is a Mac restart: the relay never confirmed the envelope.
+   * forgets the flags). Neither is a Mac restart: the relay never confirmed the envelope. `never-sent` — every send was
+   * refused by the Screen bridge before it left this phone: it did not run.
    */
-  #expiredOutbox: 'stall' | 'unknown' | null = null;
+  #expiredOutbox: 'stall' | 'unknown' | 'never-sent' | null = null;
+  /**
+   * Action receipts — all of it memory only (the stored snapshot is unchanged; a reload starts over, and still knows
+   * the pending request it has to ask about).
+   * `#receiptSupport`: whether the Mac behind this session token keeps receipts. Asked once per token, only when a
+   * result is late. `#receiptFollow`: a request this phone gave up on and is still asking about.
+   */
+  #receiptSupport: {token: string; supported: boolean} | null = null;
+  #receiptFollow: {actionId: string; sentAt: number; until: number; token: string} | null = null;
+  /**
+   * The session token the pending action was sent with ('' = not known). The Mac says 「not executed」 only about a
+   * request addressed to the very process that answers, and this is how it knows. It is not `#sessionToken`: that one
+   * is emptied by a sequence repair and replaced by `session.ready` while the request is still being asked about.
+   */
+  #pendingActionToken = '';
+  #receiptAsks = 0;
+  #receiptNextAt = 0;
+  /**
+   * The receipt request the Mac has not answered yet; only its answer is believed. `query`: it is the question itself
+   * (not the read that finds out whether the Mac keeps receipts). `overtaken`: something else was sent after it, so a
+   * refusal without an id is no longer known to be about it.
+   */
+  #receiptOutstanding: {id: string; token: string; at: number; query: boolean; overtaken: boolean} | null = null;
+  /** What `#outboxReceiptRequest` holds is the question itself. */
+  #outboxReceiptIsQuery = false;
+  /** The pending action is known to be a read (this page sent it): it changed nothing, so nobody asks what became of it. */
+  #pendingActionIsRead = false;
+  /** The id of the receipt request held in the outbox: an envelope the user did not send, and is never told about. */
+  #outboxReceiptRequest: string | null = null;
+  /** The checkpoint now on its way replaced an expired receipt request (not a request of the user's, not a Mac restart). */
+  #receiptRequestExpired = false;
+  /** Unanswered `protocol.codex-new-v2` reads under one token. A Mac that leaves three unanswered is not asked again. */
+  #receiptProbes: {token: string; count: number} = {token: '', count: 0};
+  #actionReceipt: RemoteControlActionReceiptNotice | null = null;
 
   constructor(options: RemoteControlRelayControllerOptions) {
     this.#transport = options.transport;
@@ -869,13 +1207,16 @@ export class RemoteControlRelayController {
     this.#now = options.now ?? Date.now;
     this.#sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
     this.#isOnline = options.isOnline ?? (() => phoneIsOnline());
+    this.#pageActivity = options.pageActivity ?? pageActivity;
+    this.#pageActivity();
     this.#randomUuid = options.randomUuid ?? (() => globalThis.crypto.randomUUID());
     this.#onClaimed = options.onClaimed;
     this.#persistAttemptTimeoutMs = options.persistAttemptTimeoutMs ?? PERSIST_ATTEMPT_TIMEOUT_MS;
     this.#onSessionChanged = options.onSessionChanged;
-    if ((options.pairingUrl ? 1 : 0) + (options.restoredSession ? 1 : 0) !== 1) {
+    if ((options.pairingUrl ? 1 : 0) + (options.restoredSession ? 1 : 0) !== 1 || (options.keyPair && !options.pairingUrl)) {
       throw new Error('REMOTE_CONTROL_CONTROLLER_SOURCE_INVALID');
     }
+    this.#injectedKeyPair = options.keyPair ?? null;
     if (options.restoredSession) {
       const restored = parseRestoredSession(options.restoredSession, this.#now());
       const parsed = parseRemoteControlRelayPairingUrl(restored.pairingUrl);
@@ -890,6 +1231,9 @@ export class RemoteControlRelayController {
       this.#pendingActionId = restored.pendingActionId;
       this.#pendingCapabilityProbeActionId = restored.pendingCapabilityProbeActionId ?? null;
       this.#pendingActionSentAt = restored.pendingActionSentAt ?? 0;
+      // A stored token beside a stored pending action is the one that action went out with: the token is only ever
+      // emptied while an action stays pending, and `session.ready` releases the action before it brings a new one.
+      this.#pendingActionToken = restored.pendingActionId ? restored.sessionToken : '';
       this.#pendingTaskOperationId = restored.pendingTaskOperationId ?? null;
       this.#pendingTaskSentAt = restored.pendingTaskSentAt ?? 0;
       this.#pendingConversationOperationId = restored.pendingConversationOperationId ?? null;
@@ -1019,6 +1363,7 @@ export class RemoteControlRelayController {
       workspaceRoots: this.#workspaceRoots.map(root => ({ ...root })),
       projectCount: this.#projectCount,
       nextPage: this.#nextPage,
+      projectListReceived: this.#projectListReceived,
       supportedFeatures: this.#supportedFeatures === null ? null : [...this.#supportedFeatures],
       extendedCapabilitiesChecked: this.#extendedCapabilityProbed,
       requesting: this.#foregroundTerminalRequests > 0
@@ -1036,6 +1381,7 @@ export class RemoteControlRelayController {
       unsentRequest: this.#unsentRequest(),
       persistLagging: this.#persistFailures >= PERSIST_LAG_NOTICE_AFTER || this.#claimNotifyPending,
       featuresProbing: this.#pendingCapabilityProbeActionId !== null || this.#extendedProbeDropped,
+      actionReceipt: this.#actionReceipt ? { ...this.#actionReceipt } : null,
     };
   }
 
@@ -1054,15 +1400,30 @@ export class RemoteControlRelayController {
 
   /** Every relay round trip records whether this side could reach the relay at all. */
   async #relay<T>(run: () => Promise<T>): Promise<T> {
+    const started = this.#pageActivity();
     try {
       const result = await run();
       this.#relayUnreachable = false;
+      this.#reauthDue = false;
       return result;
     } catch (error) {
-      // A refusal is an answer: the relay was reachable. Only a network failure says it was not.
-      this.#relayUnreachable = this.#isNetworkFailure(error);
+      if (relayErrorCode(error) === SCREEN_WORKROOM_BRIDGE_ERROR_CODES.reauth) this.#reauthDue = true;
+      // A refusal is an answer: the relay was reachable. Only a network failure says it was not — and only one from a
+      // call the page stayed in front for: a fetch cut off by the app going to the background proves nothing about the
+      // network now, so the flag stays as it was and the next call decides (iPhone QA 2026-11-10).
+      if (!this.#cutOffByBackground(error, started)) this.#relayUnreachable = this.#isNetworkFailure(error);
       throw error;
     }
+  }
+
+  /**
+   * A network failure of a call that began while the page was hidden, or during which it was hidden, on a device that
+   * still reports a network. A device with no network is never excused: that is the phone being offline.
+   */
+  #cutOffByBackground(error: unknown, started: PageActivity): boolean {
+    if (!this.#isOnline() || !this.#isNetworkFailure(error)) return false;
+    const now = this.#pageActivity();
+    return started.hidden || now.hidden || now.hides !== started.hides;
   }
 
   /**
@@ -1075,7 +1436,8 @@ export class RemoteControlRelayController {
   }
 
   #unsentRequest(): boolean {
-    return this.#pendingOutbound !== null
+    // A receipt request held in the outbox is not something the user sent: it goes out with the next poll, unannounced.
+    return this.#pendingOutbound !== null && this.#outboxReceiptRequest === null
       && (this.#outboundStalled || this.#relayUnreachable || !this.#isOnline());
   }
 
@@ -1085,8 +1447,14 @@ export class RemoteControlRelayController {
    */
   #inProgressError(background = false): Error {
     if (this.#unsentRequest()) {
+      // Held because Face ID is due: the card's code and words, not the phone network's (S5, 2026-12-07).
+      if (this.#outboundHeldForReauth) return this.#reauthRefusal();
       // Its own code: this call was refused, not kept (only `#sendPayload`'s error means "held").
       const remaining = Date.parse(this.#pendingOutbound!.expiresAt) - this.#now();
+      // Held because the Screen-registered Mac is out of reach on this Wi‑Fi (the phone has a network): say that.
+      if (this.#heldOutOfReach()) {
+        return new RemoteControlRelayRequestError(REMOTE_CONTROL_REQUEST_UNSENT_AHEAD, screenUnsentBlockedMessage(remaining));
+      }
       return new RemoteControlRelayRequestError(REMOTE_CONTROL_REQUEST_UNSENT_AHEAD, unsentBlockedMessage(remaining));
     }
     if (this.#relayUnreachable) {
@@ -1131,8 +1499,24 @@ export class RemoteControlRelayController {
    * (review 2026-10-10: a Mac answering the checkpoint after the 11-minute mark got the Mac blamed).
    */
   #expiredOutboxMessage(): string {
-    if (this.#expiredOutbox) return this.#expiredOutbox === 'stall' ? EXPIRED_AFTER_STALL_MESSAGE : EXPIRED_UNSENT_MESSAGE;
-    return this.#outboundStalled || this.#relayUnreachable ? EXPIRED_AFTER_STALL_MESSAGE : EXPIRED_UNSENT_MESSAGE;
+    if (this.#expiredOutbox) return expiredOutboxText(this.#expiredOutbox);
+    // Only the person's own request can be 「never sent」 — never because of this phone's own checkpoint or receipt read in the
+    // outbox (review 2026-12-08: a delivered tap was released with 「실행되지 않았으니, 필요하면 다시 요청하세요」).
+    if (this.#pendingOutbound !== null && !this.#outboxOwnStep && this.#outboxAttempts === 'unsent') return EXPIRED_NEVER_SENT_MESSAGE;
+    return this.#stalledByPhoneNetwork() ? EXPIRED_AFTER_STALL_MESSAGE : EXPIRED_UNSENT_MESSAGE;
+  }
+
+  /**
+   * The outbox is held back by this phone's network (「휴대폰이 오래 오프라인이어서」 is then true). A Screen bridge's 「not sent」
+   * (Face ID due, the Mac out of reach on this Wi‑Fi) is held too, but the phone had a network: not this.
+   */
+  #stalledByPhoneNetwork(): boolean {
+    return (this.#outboundStalled && !this.#outboundHeldForReauth && !this.#outboundHeldOutOfReach) || this.#relayUnreachable;
+  }
+
+  /** Held only because the Screen-registered Mac is out of reach while this phone has a network and reaches its relay. */
+  #heldOutOfReach(): boolean {
+    return this.#outboundHeldOutOfReach && this.#isOnline() && !this.#relayUnreachable;
   }
 
   /**
@@ -1143,6 +1527,19 @@ export class RemoteControlRelayController {
     if (!this.#isOnline()) {
       throw new RemoteControlRelayRequestError(REMOTE_CONTROL_PHONE_OFFLINE, phoneOfflineRefusal(background));
     }
+  }
+
+  /** The Screen bridge's Face ID refusal, worded by this controller: the portal shows the card for it, never a banner. */
+  #reauthRefusal(): Error {
+    return new RemoteControlRelayRequestError(SCREEN_WORKROOM_BRIDGE_ERROR_CODES.reauth, SCREEN_WORKROOM_REAUTH_TEXT);
+  }
+
+  /**
+   * Face ID is due (the bridge refused the last call): refuse before anything is encrypted, so no sequence is used and no request
+   * waits on a tap the person has not made. Never 「Mac이 응답하지 않습니다」 — the frozen last-seen stamp is this phone's.
+   */
+  #refuseWhileReauthDue(): void {
+    if (this.#reauthDue) throw this.#reauthRefusal();
   }
 
   /** The silent-Mac refusal, unless the silence is ours: a relay this phone cannot reach proves nothing. */
@@ -1183,7 +1580,11 @@ export class RemoteControlRelayController {
     this.#state = 'claiming';
     this.#busy = true;
     try {
-      const keyPair = await generateRemoteControlRelayKeyPair();
+      const injected = this.#injectedKeyPair;
+      this.#injectedKeyPair = null;
+      // An injected key is checked before anything is claimed with it: a wrong private half would only fail after the claim.
+      if (injected && !isControllerEcdhPrivateKey(injected.privateKey)) throw new Error('REMOTE_CONTROL_CONTROLLER_KEY_INVALID');
+      const keyPair = injected ?? await generateRemoteControlRelayKeyPair();
       const controllerPublicKey = await exportRemoteControlRelayPublicKey(keyPair.publicKey);
       const controllerFingerprint = await fingerprintRemoteControlRelayPublicKey(controllerPublicKey);
       const claimInput = {
@@ -1250,15 +1651,47 @@ export class RemoteControlRelayController {
     return this.status();
   }
 
-  async refresh(): Promise<RemoteControlRelayControllerStatus> {
+  async refresh({ forceStatus = false }: { forceStatus?: boolean } = {}): Promise<RemoteControlRelayControllerStatus> {
+    // A connection check the person pressed must ask for new evidence, even if the last status
+    // was read recently. Give the current background poll its bounded time to finish.
+    if (forceStatus && this.#busy) {
+      await this.#waitForPollToRelease(REMOTE_CONTROL_BUSY_WAIT_ATTEMPTS, REMOTE_CONTROL_BUSY_WAIT_POLL_MS, true);
+    }
     const claim = this.#claim;
     if (!claim || !this.#sendKey || !this.#receiveKey || !this.#receiveCursor) return this.status();
     if (this.#busy || this.#pollWaiters > 0) return this.status();
     this.#busy = true;
+    const pollStarted = this.#pageActivity();
+    let reusedStatus = false;
     try {
-      const status = await this.#relay(() => this.#transport.status(claim.hostId, claim.sessionId));
-      this.#lastStatusAt = this.#now();
-      this.#hostLastSeenAt = status.hostLastSeenAt;
+      const statusAsked = this.#now();
+      // S7: an approved, online session reads the relay status at most every 5 s (the same age `#statusIfStale` uses) and
+      // otherwise only receives. A revocation, an expired session or a removed member still ends it at once: the receive
+      // RPC passes the same membership check and fails with ACCESS_DENIED (src/remoteControlRelaySql.ts). The checks below
+      // run on the last status every poll, so a session that expires between reads closes on time. Approval and every
+      // other state keep the 1 s status read; so does a phone without a network (its status call is what says so).
+      const cached = this.#lastStatus;
+      const reusable = !forceStatus && cached !== null && cached.sessionId === claim.sessionId && cached.controllerId === claim.controllerId
+        && cached.approvalState === 'approved' && this.#state === 'online' && this.#isOnline()
+        // Face ID due: ask the bridge (it refuses at once, natively) instead of re-sending the held envelope on an old status.
+        && !this.#reauthDue;
+      // Reused by the age of the last read that succeeded, never of an attempt: a refused read must not let an older status
+      // (and its older relay stamp) stand in for a new one (review 2026-12-05).
+      const fresh = reusable && statusAsked - this.#lastStatusReadAt < REMOTE_CONTROL_STATUS_REFRESH_MS;
+      // A request's own read (`#statusIfStale`) is on its way: the poll does not ask again in the same 5 s, and leaves the
+      // last-seen to that read — the status it holds is older than the read it waits for.
+      const awaited = reusable && !fresh && this.#statusReadInFlight;
+      let status: RemoteControlRelayControllerSessionStatus;
+      if (fresh || awaited) { status = cached!; reusedStatus = true; }
+      else {
+        status = await this.#relay(() => this.#transport.status(claim.hostId, claim.sessionId));
+        this.#lastStatus = status;
+        this.#lastStatusAt = this.#lastStatusReadAt = this.#now();
+        if (this.#stayedVisible(pollStarted)) this.#noteRelayRoundTrip(this.#lastStatusAt - statusAsked);
+      }
+      // Every poll applies the relay's stamp, as before S7: a decrypted answer counts as the Mac being up only until the next
+      // poll (an answer on a relay that has not seen the Mac for minutes is still 「응답 없음」, e2e silent-mac).
+      if (!awaited) this.#hostLastSeenAt = status.hostLastSeenAt;
       const now = this.#now();
       let stopped = false;
       if (status.sessionId !== claim.sessionId || status.controllerId !== claim.controllerId
@@ -1273,23 +1706,25 @@ export class RemoteControlRelayController {
       }
       if (!stopped) {
         this.#claim = { ...claim, expiresAt: status.sessionExpiresAt };
-        this.#error = null;
+        // While our checkpoint is out, keep saying why the phone is reconnecting (the poll clears every other notice).
+        this.#error = this.#sequenceRepairPending ? SEQUENCE_REPAIRING_MESSAGE : null;
         this.#requestErrorCode = null;
         // After the envelope expires, an undelivered request can no longer be
         // taken by the host. It may already have run, so release the bounded
         // lock while reporting an unknown outcome, never a cancellation.
         // Checked before the flush below, which is what replaces an expired outbox envelope. After that flush the
         // outbox is empty while `#expiredOutbox` still says why the request never went (until session.ready).
-        const unconfirmed = this.#pendingOutbound !== null || this.#expiredOutbox !== null;
+        // (A receipt request waiting in the outbox says nothing about the user's request: that one was handed over.)
+        const unconfirmed = (this.#pendingOutbound !== null && this.#outboxReceiptRequest === null) || this.#expiredOutbox !== null;
         if (this.#pendingActionId !== null
           && this.#pendingActionSentAt > 0
           && now - this.#pendingActionSentAt > REMOTE_CONTROL_PENDING_ACTION_TIMEOUT_MS) {
+          this.#followReleasedAction();
           this.#pendingActionId = null;
           this.#pendingCapabilityProbeActionId = null;
           this.#pendingActionSentAt = 0;
           // Still in the outbox: the relay never confirmed it, so the Mac is not why there is no answer.
-          this.#error = unconfirmed ? this.#expiredOutboxMessage()
-            : 'Mac의 응답을 받지 못해 이전 요청의 완료 여부를 알 수 없습니다. 이미 실행됐을 수 있으니 프로젝트 상태를 확인한 뒤 판단하세요.';
+          this.#error = unconfirmed ? this.#expiredOutboxMessage() : UNANSWERED_REQUEST_MESSAGE;
         }
         if (this.#pendingTaskOperationId !== null
           && this.#pendingTaskSentAt > 0
@@ -1327,7 +1762,7 @@ export class RemoteControlRelayController {
             type: 'controller.pair',
             protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION,
             token: this.#bootstrap.pairingSecret,
-          }).catch(error => {
+          }, {ownStep: true}).catch(error => {
             if (isLocalSaveFailure(error)) {
               // Nothing was sent: undo what this step set, or no later refresh would ever send the pairing request
               // (it waits for !#pairRequestSent) and the approved phone would spin until a new QR (review 2026-10-16).
@@ -1339,25 +1774,35 @@ export class RemoteControlRelayController {
           });
           await this.#receive();
         }
+        if (status.approvalState === 'approved') await this.#askActionReceipt();
       }
       // Saved before #busy is released, so a tap waiting on this poll starts after the poll's own save.
       await this.#persistSession();
     } catch (error) {
       if (isTerminalRelaySessionFailure(error)) {
-        this.#closeLocal('원격제어 연결 시간이 만료되었거나 종료되었습니다.');
+        // A receive that ended the session on a poll that reused the last status (S7): one status read names why, as the
+        // status path always said. Unreadable: the general notice, as before.
+        const reason = reusedStatus ? await this.#endedReason(claim) : null;
+        this.#closeLocal(reason ?? '원격제어 연결 시간이 만료되었거나 종료되었습니다.');
+        await this.#persistSession();
+        // The status path ends a revoked or expired session without an error; a poll that learned the same from its
+        // receive ends the same way (it falls through to `finally` and returns the closed status).
+        if (!reason) throw error;
+      } else {
+        // A dropped fetch is this phone's network, not a broken session: say that, keep the outbox as it is.
+        // (The pairing send's error arrives unwrapped — `#notAUserRequest`.)
+        // A background step this phone could not store yet sent nothing; it must not replace a request's outcome this poll
+        // already set (an expired request's 「may have run」 notice), or the portal would later read that request as sent.
+        // A poll cut off by the app going to the background says nothing new either (iPhone QA 2026-11-10) — not in the
+        // error line, and not as a 「연결 오류」 state for a phone still waiting for the Mac's approval or its session.
+        const cutOff = this.#cutOffByBackground(error, pollStarted);
+        if (!(isLocalSaveFailure(error) && this.#error) && !cutOff) this.#error = this.#isNetworkFailure(error)
+          ? (this.#isOnline() ? relayUnreachableNotice() : phoneOfflineNotice())
+          : safeError(error);
+        if (this.#state !== 'online' && !cutOff) this.#state = 'error';
         await this.#persistSession();
         throw error;
       }
-      // A dropped fetch is this phone's network, not a broken session: say that, keep the outbox as it is.
-      // (The pairing send's error arrives unwrapped — `#notAUserRequest`.)
-      // A background step this phone could not store yet sent nothing; it must not replace a request's outcome this poll
-      // already set (an expired request's 「may have run」 notice), or the portal would later read that request as sent.
-      if (!(isLocalSaveFailure(error) && this.#error)) this.#error = this.#isNetworkFailure(error)
-        ? (this.#isOnline() ? relayUnreachableNotice() : phoneOfflineNotice())
-        : safeError(error);
-      if (this.#state !== 'online') this.#state = 'error';
-      await this.#persistSession();
-      throw error;
     } finally {
       this.#busy = false;
     }
@@ -1418,6 +1863,7 @@ export class RemoteControlRelayController {
     }
     if (this.#unsentRequest()) throw this.#inProgressError();
     this.#refuseWhilePhoneOffline();
+    this.#refuseWhileReauthDue();
     if (this.#pendingOutbound || this.#pendingActionId
       || this.#pendingTaskOperationId || this.#pendingConversationOperationId) {
       throw this.#inProgressError();
@@ -1429,6 +1875,7 @@ export class RemoteControlRelayController {
       throw new RemoteControlRelayRequestError(REMOTE_CONTROL_HOST_UPDATE_REQUIRED, '새 대화를 안전하게 만들려면 연결된 Mac의 AgentsToZ를 업데이트하세요.');
     }
     this.#refuseWhilePhoneOffline();
+    this.#refuseWhileReauthDue();
     if (this.#busy || this.#pendingOutbound || this.#pendingActionId
       || this.#pendingTaskOperationId || this.#pendingConversationOperationId) {
       throw this.#inProgressError();
@@ -1468,7 +1915,19 @@ export class RemoteControlRelayController {
       request.page = page;
     }
     this.#completedActionResult = undefined;
+    if (!READ_ONLY_RELAY_ACTIONS.has(action)) {
+      // The person moved on: what the Mac says about the request before this one is no longer asked or shown.
+      // An answer still on its way is about the request before this one, which may carry the same id (a creation
+      // retried under its intent id): it must not be read as this one's.
+      this.#receiptFollow = null;
+      this.#receiptOutstanding = null;
+      this.#actionReceipt = null;
+      this.#receiptAsks = 0;
+      this.#receiptNextAt = 0;
+    }
+    this.#pendingActionIsRead = READ_ONLY_RELAY_ACTIONS.has(action);
     this.#pendingActionId = actionId;
+    this.#pendingActionToken = this.#sessionToken;
     this.#pendingActionIsForeground = !READ_ONLY_RELAY_ACTIONS.has(action);
     this.#pendingCapabilityProbeActionId = (action === 'protocol.capabilities'||action==='protocol.capabilities.extended') ? actionId : null;
     this.#pendingActionSentAt = this.#now();
@@ -1515,7 +1974,7 @@ export class RemoteControlRelayController {
         }
         throw new Error('Mac의 응답이 늦어 조회를 멈췄습니다. 조회는 다시 해도 안전합니다 — 새로고침하세요.');
       }
-      throw new Error('Mac이 아직 결과를 보내지 않았습니다. 요청은 전달되었고 아직 실행 중일 수 있으니, 목록을 새로고침해 확인한 뒤에 다시 실행하세요.');
+      throw new Error(RESULT_NOT_YET_MESSAGE);
     } finally {
       this.#busy = false;
       this.#pendingActionIsForeground = false;
@@ -1557,6 +2016,69 @@ export class RemoteControlRelayController {
       || (!this.#extendedCapabilityProbed && this.#extendedProbeRetryAt !== null && this.#now() >= this.#extendedProbeRetryAt);
   }
 
+  /** An approval request or receipt on an already paired internet controller. The native app owns the biometric key. */
+  async sendWorkroomPeerApproval(operation: WorkroomPeerApprovalRelayOperation, requestId: string): Promise<WorkroomPeerApprovalRelayResult> {
+    return this.#exclusive(async () => {
+      const claim = this.#claim;
+      const token = this.#sessionToken;
+      if (!claim || this.#state !== 'online' || !token) throw new Error('REMOTE_CONTROL_SESSION_NOT_READY');
+      await this.#waitForPollToRelease(REMOTE_CONTROL_BUSY_WAIT_ATTEMPTS, REMOTE_CONTROL_BUSY_WAIT_POLL_MS, true);
+      this.#assertSession(token);
+      if (this.#state !== 'online' || this.#claim?.sessionId !== claim.sessionId) throw new Error('REMOTE_CONTROL_SESSION_NOT_READY');
+      this.#refuseWhilePhoneOffline();
+      this.#refuseWhileReauthDue();
+      if (this.#busy || this.#pendingOutbound || this.#pendingActionId || this.#pendingTaskOperationId ||
+          this.#pendingConversationOperationId) throw this.#inProgressError();
+      const request = parseWorkroomPeerApprovalRelayRequest({ ...operation, type: WORKROOM_PEER_APPROVAL_REQUEST, requestId, sessionToken: token });
+      if (!request) throw new Error('워크룸 재인증 승인 요청 형식이 올바르지 않습니다.');
+      const waiter: WorkroomPeerApprovalWaiter = { requestId };
+      this.#peerApprovalWaiter = waiter;
+      this.#busy = true;
+      this.#error = null;
+      this.#requestErrorCode = null;
+      try {
+        const read = operation.operation === 'inbox' || operation.operation === 'status' || operation.operation === 'choices' || operation.operation === 'routes' ||
+          (operation.operation === 'proxy' && ['identify', 'inbox'].includes(operation.command.action));
+        await this.#sendPayload(request, { read, ttlMs: PEER_APPROVAL_DELIVERY_TTL_MS });
+        const attempts = Math.ceil(PEER_APPROVAL_DELIVERY_TTL_MS / REMOTE_CONTROL_ACTION_RESULT_POLL_MS);
+        for (let attempt = 0; attempt < attempts; attempt++) {
+          await this.#receiveForResult();
+          this.#assertSession(token);
+          const result = waiter.result;
+          if (result) {
+            if (!result.ok) return result;
+            const body = result.body;
+            const matches = operation.operation === 'proxy'
+              ? operation.command.action === 'identify' ? !Array.isArray(body) && 'hostId' in body
+                : operation.command.action === 'inbox' || operation.command.action === 'inbox-screen' ? Array.isArray(body)
+                : operation.command.action === 'enroll' ? !Array.isArray(body) && 'hostPublicKey' in body
+                : !Array.isArray(body) && 'nonce' in body && body.nonce === operation.command.nonce
+              : operation.operation === 'routes' ? !Array.isArray(body) && 'routes' in body
+              : operation.operation === 'enroll'
+              ? !Array.isArray(body) && 'hostPublicKey' in body && body.hostId === claim.hostId
+              : operation.operation === 'choices' ? !Array.isArray(body) && 'choices' in body
+              : operation.operation === 'begin' || operation.operation === 'begin-any'
+              ? !Array.isArray(body) && 'challenge' in body && body.challenge.hostId === claim.hostId &&
+                body.challenge.requestId === requestId && body.challenge.controllerSessionId === claim.sessionId &&
+                body.challenge.requesterDeviceId === claim.controllerId && body.challenge.workroomSessionId === operation.workroomSessionId &&
+                (operation.operation === 'begin-any' || body.challenge.approverKeyFingerprint === operation.approverKeyFingerprint)
+              : operation.operation === 'inbox' || operation.operation === 'inbox-screen'
+                ? Array.isArray(body) && body.every(row => row.challenge.hostId === claim.hostId)
+                : !Array.isArray(body) && 'nonce' in body && body.nonce === operation.nonce;
+            if (!matches) throw new Error('워크룸 재인증 승인 응답이 요청과 일치하지 않습니다.');
+            return result;
+          }
+          if (this.#error) throw new Error(this.#error);
+          await this.#sleep(REMOTE_CONTROL_ACTION_RESULT_POLL_MS);
+        }
+        throw new Error('워크룸 재인증 승인 응답을 확인하지 못했습니다.');
+      } finally {
+        this.#peerApprovalWaiter = null;
+        this.#busy = false;
+      }
+    });
+  }
+
   async sendTask<TOperation extends RemoteControlTaskOperation>(
     operation: TOperation,
     payload: RemoteControlTaskRequestPayloadByOperation[TOperation],
@@ -1572,6 +2094,7 @@ export class RemoteControlRelayController {
     }
     if (this.#unsentRequest()) throw this.#inProgressError();
     this.#refuseWhilePhoneOffline();
+    this.#refuseWhileReauthDue();
     if (this.#pendingOutbound || this.#pendingActionId
       || this.#pendingTaskOperationId || this.#pendingConversationOperationId) {
       throw this.#inProgressError();
@@ -1589,6 +2112,7 @@ export class RemoteControlRelayController {
     }
     this.#assertSession(admittedToken);
     this.#refuseWhilePhoneOffline();
+    this.#refuseWhileReauthDue();
     if (this.#busy || this.#pendingOutbound || this.#pendingActionId
       || this.#pendingTaskOperationId || this.#pendingConversationOperationId) {
       throw this.#inProgressError();
@@ -1659,12 +2183,43 @@ export class RemoteControlRelayController {
       this.#assertSession(token);
       await this.#statusIfStale();
       this.#assertSession(token);
+      // Awaited only when an envelope is held: an extra tick on every request moves the cold path's pinned races
+      // (tests/remote-cold-path-budget.test.ts).
+      if (this.#outboundHeldForReauth) await this.#sendHeldAfterReauth();
       return await run();
     } finally { release(); }
+  }
+  /**
+   * Face ID passed (a relay call went through again) while a request was held for it, and no poll has sent it yet: send that
+   * stored envelope now, unchanged — the request behind it would otherwise be refused with the Face ID words after the fact.
+   */
+  async #sendHeldAfterReauth(): Promise<void> {
+    if (!this.#outboundHeldForReauth || this.#reauthDue || !this.#pendingOutbound || this.#busy || this.#state !== 'online') return;
+    // Under `#busy`, like every other flush: a poll that starts meanwhile returns at once instead of flushing the same outbox. An
+    // expired envelope would otherwise get two different checkpoints at one sequence, and the relay refuses the second for good
+    // (review 2026-12-08).
+    this.#busy = true;
+    try { await this.#flushPendingOutbound(); } catch { /* still held or unknown: the request's own checks word it */ }
+    finally { this.#busy = false; }
   }
   #assertSession(token:string){
     if(this.#sessionToken!==token)throw new RemoteControlRelayRequestError(REMOTE_CONTROL_SESSION_CHANGED,
       'Mac의 연결이 갱신되어 대기 요청을 보내지 않았습니다. 현재 화면과 대상 프로젝트를 확인한 뒤 다시 시도하세요.');
+  }
+
+  /** Why the relay ended this session, from one status read (null when it cannot say). Same words as `refresh()`'s checks. */
+  async #endedReason(claim: RemoteControlRelayClaimResult): Promise<string | null> {
+    try {
+      const status = await this.#relay(() => this.#transport.status(claim.hostId, claim.sessionId));
+      this.#lastStatus = status;
+      this.#lastStatusAt = this.#lastStatusReadAt = this.#now();
+      this.#hostLastSeenAt = status.hostLastSeenAt;
+      if (status.sessionId !== claim.sessionId || status.controllerId !== claim.controllerId || !status.hostEnabled
+        || status.approvalState === 'revoked' || status.revokedAt) return '이 Mac에서 원격제어 연결을 종료했습니다.';
+      const now = this.#now();
+      if (Date.parse(status.hostExpiresAt) <= now || Date.parse(status.sessionExpiresAt) <= now) return '원격제어 연결 시간이 만료되었습니다.';
+    } catch { /* the relay refused the status as well */ }
+    return null;
   }
 
   /**
@@ -1673,14 +2228,57 @@ export class RemoteControlRelayController {
    * slept (2026-10-02 iPhone 17). Between queued requests, read the relay status when it is over 5 s old.
    */
   #lastStatusAt = 0;
+  /**
+   * When `#lastStatus` was read: set only by a read that succeeded. `#lastStatusAt` also counts a failed attempt (the
+   * throttle above); reusing a status by that time put an old relay stamp over a fresh answer's, and an answering Mac
+   * read as 「N분째 응답 없음」 after a run of refused status reads (review 2026-12-05).
+   */
+  #lastStatusReadAt = 0;
+  /** `#statusIfStale`'s read is on its way (its attempt time is set, its answer not yet in). */
+  #statusReadInFlight = false;
+  /** The last relay status read (by `refresh()` or `#statusIfStale`): `refresh()` reuses it for 5 s after it was read (S7). */
+  #lastStatus: RemoteControlRelayControllerSessionStatus | null = null;
   async #statusIfStale(): Promise<void> {
     const claim = this.#claim;
-    if (!claim || this.#now() - this.#lastStatusAt < REMOTE_CONTROL_STATUS_REFRESH_MS) return;
+    // While Face ID is due every request asks again: the rebind may have happened since the last refused read.
+    if (!claim || (!this.#reauthDue && this.#now() - this.#lastStatusAt < REMOTE_CONTROL_STATUS_REFRESH_MS)) return;
     // No network on this device: the request itself refuses with the phone's reason; asking would only fail.
     if (!this.#isOnline()) return;
     this.#lastStatusAt = this.#now();
-    try { this.#hostLastSeenAt = (await this.#relay(() => this.#transport.status(claim.hostId, claim.sessionId))).hostLastSeenAt; }
+    const asked = this.#now(), askedActivity = this.#pageActivity();
+    this.#statusReadInFlight = true;
+    try {
+      const status = await this.#relay(() => this.#transport.status(claim.hostId, claim.sessionId));
+      // Kept for `refresh()`, which runs its revocation and expiry checks on it: one read serves both within 5 s.
+      this.#lastStatus = status;
+      // Counted from the ask, as the attempt time always was: a slow read's answer is no older than that.
+      this.#lastStatusReadAt = asked;
+      this.#hostLastSeenAt = status.hostLastSeenAt;
+      if (this.#stayedVisible(askedActivity)) this.#noteRelayRoundTrip(this.#now() - asked);
+    }
     catch { /* the request itself reports a dead relay */ }
+    finally { this.#statusReadInFlight = false; }
+  }
+
+  /** The link times measured for this Mac (src/remoteHostLink.ts) — a method, not a status key: nothing about the wire changes. */
+  linkSamples(): HostLinkSamples {
+    return this.#linkToken && this.#linkToken !== this.#sessionToken ? {mac: [], relay: []} : this.#link.samples();
+  }
+  /**
+   * Whether the page stayed in front for the whole of a timed call. A call that iOS suspended with the page finishes when
+   * the person comes back, and its time is the time away (minutes), not the link — such a time is no sample.
+   */
+  #stayedVisible(started: PageActivity): boolean {
+    const now = this.#pageActivity();
+    return !started.hidden && !now.hidden && now.hides === started.hides;
+  }
+  #noteMacRoundTrip(ms: number, token: string): void {
+    if (this.#linkToken !== token) { this.#link.reset(); this.#linkToken = token; }
+    this.#link.recordMac(ms, this.#now());
+  }
+  #noteRelayRoundTrip(ms: number): void {
+    if (this.#sessionToken && this.#linkToken !== this.#sessionToken) { this.#link.reset(); this.#linkToken = this.#sessionToken; }
+    this.#link.recordRelay(ms, this.#now());
   }
 
   /** 결과를 놓친 마지막 시각 — 화면이 「왜 비었나」를 설명할 수 있게 상태에 싣는다. */
@@ -1691,9 +2289,21 @@ export class RemoteControlRelayController {
   #backgroundTerminalQueued = 0;
   #voiceTerminalQueued = 0;
 
-  #admitTerminal(background:boolean,voice:boolean):Promise<void>{
+  #admitTerminal(background:boolean,voice:boolean,releaseCanceled:()=>void,signal?:AbortSignal):Promise<void>{
+    signal?.throwIfAborted();
     if(!this.#terminalAdmissionActive){this.#terminalAdmissionActive=true;return Promise.resolve();}
-    return new Promise(resolve=>this.#terminalAdmissions.push({background,voice,resolve}));
+    return new Promise((resolve,reject)=>{
+      const waiter={background,voice,resolve:()=>{signal?.removeEventListener('abort',cancel);resolve();}};
+      const cancel=()=>{
+        const index=this.#terminalAdmissions.indexOf(waiter);
+        if(index<0)return;
+        this.#terminalAdmissions.splice(index,1);
+        releaseCanceled();
+        reject(signal?.reason);
+      };
+      this.#terminalAdmissions.push(waiter);
+      signal?.addEventListener('abort',cancel,{once:true});
+    });
   }
   #releaseTerminal(){
     if(!this.#terminalAdmissions.length){this.#terminalAdmissionActive=false;this.#terminalPriorityStreak=0;return;}
@@ -1715,12 +2325,14 @@ export class RemoteControlRelayController {
    * `device`는 봉투에만 실린다 — 그 Mac이 요청을 **다른 아젠투지**에 그대로 넘긴다
    * (`src/communityDeviceRef.ts`). 요청 안에 넣으면 실행하는 Mac의 키 검사가 거절한다.
    */
-  async sendTerminal(request: AiTerminalRequest, device?: string): Promise<AiTerminalResponse>;
-  async sendTerminal(request: MobileWorkspaceRequest, device?: string): Promise<MobileWorkspaceResult>;
-  async sendTerminal(request: AiTerminalRequest|MobileWorkspaceRequest, device?: string): Promise<AiTerminalResponse|MobileWorkspaceResult> {
+  async sendTerminal(request: AiTerminalRequest, device?: string, options?: TerminalSendOptions): Promise<AiTerminalResponse>;
+  async sendTerminal(request: MobileWorkspaceRequest, device?: string, options?: TerminalSendOptions): Promise<MobileWorkspaceResult>;
+  async sendTerminal(request: AiTerminalRequest|MobileWorkspaceRequest, device?: string, options?: TerminalSendOptions): Promise<AiTerminalResponse|MobileWorkspaceResult> {
     // Workroom status and terminal input originate from separate UI requesters.
     // Serialize admission at their shared cursor owner, with a bounded queue.
-    const background=isBackgroundTerminalRequest(request),voice=isVoiceTerminalRequest(request);
+    const background=!options?.pressed&&isBackgroundTerminalRequest(request),voice=isVoiceTerminalRequest(request);
+    const historyReadSignal=request.operation==='workspace'&&(request.workspace.action==='history.list'||request.workspace.action===REMOTE_HISTORY_TURNS_ACTION)?options?.historyReadSignal:undefined;
+    historyReadSignal?.throwIfAborted();
     const rejection=terminalQueueRejection(
       {total:this.#terminalQueued,background:this.#backgroundTerminalQueued,voice:this.#voiceTerminalQueued},
       {background,voice});
@@ -1729,23 +2341,37 @@ export class RemoteControlRelayController {
     if(background)this.#backgroundTerminalQueued++;
     if(voice)this.#voiceTerminalQueued++;
     this.#terminalQueued++;
-    const token = this.#sessionToken;
-    try {
-      await this.#admitTerminal(background,voice);
-      if (this.#sessionToken !== token) throw new Error('Mac의 연결이 갱신되었습니다. 터미널 목록을 새로고침하세요.');
-      return await this.#sendTerminalRequest(request,device);
-    } finally {
+    let counted=true;
+    const releaseCount=()=>{
+      if(!counted)return;
+      counted=false;
       if(!background)this.#foregroundTerminalRequests--;
       if(background)this.#backgroundTerminalQueued--;
       if(voice)this.#voiceTerminalQueued--;
       this.#terminalQueued--;
-      this.#releaseTerminal();
+    };
+    const token = this.#sessionToken;
+    let admitted=false;
+    try {
+      await this.#admitTerminal(background,voice,releaseCount,historyReadSignal);
+      admitted=true;
+      if (this.#sessionToken !== token) throw new Error('Mac의 연결이 갱신되었습니다. 터미널 목록을 새로고침하세요.');
+      return await this.#sendTerminalRequest(request,device,background,historyReadSignal,background?options?.resultAttempts:undefined);
+    } finally {
+      releaseCount();
+      if(admitted)this.#releaseTerminal();
     }
   }
 
-  async #sendTerminalRequest(request: AiTerminalRequest|MobileWorkspaceRequest, device?: string): Promise<AiTerminalResponse|MobileWorkspaceResult> {
+  async #sendTerminalRequest(request: AiTerminalRequest|MobileWorkspaceRequest, device: string|undefined, background: boolean, historyReadSignal?:AbortSignal, resultAttempts?:number): Promise<AiTerminalResponse|MobileWorkspaceResult> {
     return this.#exclusive(async () => {
+    historyReadSignal?.throwIfAborted();
     const admittedToken=this.#sessionToken;
+    const phase=request.operation==='submission'&&request.sessionId?request.submission?.phase:undefined;
+    const recoverSubmission=!background
+      &&(phase==='single'||phase==='begin'||phase==='chunk'||phase==='commit');
+    if(request.operation==='workspace'&&this.#supportedFeatures===null)throw new RemoteControlRelayRequestError(REMOTE_CONTROL_FEATURES_UNKNOWN,
+      '연결한 Mac의 기능을 확인하고 있습니다. 잠시 뒤 다시 시도하세요.');
     if(request.operation==='workspace'&&!this.#supportedFeatures?.includes('workspace-v1'))throw new Error('연결한 Mac 앱을 업데이트하세요.');
     if(request.operation==='workspace'&&['common-memory','common-memory.bind'].includes(request.workspace.action)&&!this.#supportedFeatures?.includes('goal-common-memory-v1'))throw new Error('연결한 Mac 앱을 업데이트하면 클라우드 공통기억을 관리할 수 있습니다.');
     if(request.operation==='workspace'&&request.workspace.action==='device-memory'&&!this.#supportedFeatures?.includes('device-memory-v1'))throw new Error('연결한 Mac 앱을 업데이트하면 기기 운영기억을 관리할 수 있습니다.');
@@ -1758,19 +2384,24 @@ export class RemoteControlRelayController {
     // An older Mac refuses the restart actions and `detail` outright (its request normaliser is strict): never sent there.
     if(request.operation==='workspace'&&(request.workspace.action==='history.restart'||request.workspace.action==='history.restart.dismiss'||request.workspace.history?.detail)&&!this.#supportedFeatures?.includes('workroom-restart-v1'))throw new Error('Mac 앱 업데이트 필요 — 연결한 Mac 앱을 업데이트하면 업데이트 전 작업 세션을 휴대폰에서 이어 열 수 있습니다.');
     // Periodic host refresh shares the relay cursor. Wait for that reader instead of dropping a typed key.
-    const background=isBackgroundTerminalRequest(request);
     if(background)await this.#yieldToUserRequests();
     await this.#waitForPollToRelease(400,25);
     if(background&&(this.#userWaiters>0||this.#busy)){await this.#yieldToUserRequests();await this.#waitForPollToRelease(400,25);}
+    historyReadSignal?.throwIfAborted();
     if(this.#state!=='online'||!this.#sessionToken) throw new Error('원격 연결을 먼저 완료하세요.');
     this.#assertSession(admittedToken);
     // The phone's own network first: 「Mac이 아직 결과를 보내지 않았습니다」 blamed the Mac for a request
     // that never left this phone (2026-10-10 iPhone, Wi‑Fi off).
-    if(this.#unsentRequest())throw this.#inProgressError(background);
+    const held=this.#unsentRequest();
+    if(held&&(!recoverSubmission||this.#busy))throw this.#inProgressError(background);
     this.#refuseWhilePhoneOffline(background);
-    if(this.#busy||this.#pendingOutbound||this.#pendingActionId||this.#pendingTaskOperationId||this.#pendingConversationOperationId){
+    this.#refuseWhileReauthDue();
+    if(this.#busy||(!held&&this.#pendingOutbound)||this.#pendingActionId||this.#pendingTaskOperationId||this.#pendingConversationOperationId){
       // A relay this phone cannot reach says nothing about what the Mac has or has not sent.
       if(this.#relayUnreachable)throw this.#inProgressError(background);
+      // Only a read is outstanding: whatever became of it changed nothing on the Mac (RCA S2, 2026-12-07). The poll sends the
+      // same stored envelope again; nothing here re-encrypts it.
+      if(!this.#busy&&!held&&this.#pendingOutbound&&this.#outboxIsRead&&!this.#pendingActionId&&!this.#pendingTaskOperationId&&!this.#pendingConversationOperationId)throw new Error(READ_OUTCOME_UNKNOWN_MESSAGE);
       throw new Error('앞서 보낸 요청의 결과를 Mac이 아직 보내지 않았습니다. 그 요청은 실행 중일 수 있으니 목록을 새로고침해 확인한 뒤 다시 시도하세요.');
     }
     const token=this.#sessionToken;
@@ -1782,17 +2413,33 @@ export class RemoteControlRelayController {
       &&interactiveRead.token===token
       &&interactiveRead.until>this.#now());
     this.#busy=true;this.#terminalRequestId=request.requestId;this.#terminalResult=null;
+    // A cheap read answered straight away is a sample of this Mac's link (src/remoteHostLink.ts). Not one held back by
+    // this phone's network, and not one forwarded to another device (its time would be that device's).
+    const linkStarted=!held&&!device&&isLinkProbeRequest(request)?this.#now():null;
+    const linkActivity=linkStarted!==null?this.#pageActivity():null;
     try {
       this.#error=null;
-      await this.#sendPayload({type:'terminal.request',sessionToken:token,request,...(device?{device}:{})});
+      const deadline=this.#now()+MESSAGE_TTL_MS;
+      if(held)await this.#recoverSubmissionRelay(token,deadline,()=>this.#flushPendingOutbound());
+      try {
+        await this.#sendPayload({type:'terminal.request',sessionToken:token,request,...(device?{device}:{})},{read:terminalRequestIsRead(request)});
+      } catch(error) {
+        if(!recoverSubmission||!(error instanceof RemoteControlRelayRequestError)||error.code!==REMOTE_CONTROL_REQUEST_UNSENT)throw error;
+        // Keep the terminal waiter and flush only the already stored envelope. Creating a new one would lose the
+        // original reply and could execute a request whose first relay acknowledgement was lost.
+        await this.#recoverSubmissionRelay(token,deadline,()=>this.#flushPendingOutbound());
+      }
       if(request.operation==='read'&&fastResultPoll)this.#interactiveRead=null;
       // A terminal key needs two relay round trips (input acknowledgement, then output read).
       // Poll just that key and its first read more responsively; the later idle reads and
       // workspace/status requests retain the one-second budget. Four short waits replace
       // one long wait, so the overall uncertain-result timeout stays about 60 seconds.
-      const attempts=REMOTE_CONTROL_ACTION_RESULT_ATTEMPTS+(fastResultPoll?REMOTE_CONTROL_INTERACTIVE_TERMINAL_FAST_POLLS-1:0);
+      const fullAttempts=REMOTE_CONTROL_ACTION_RESULT_ATTEMPTS+(fastResultPoll?REMOTE_CONTROL_INTERACTIVE_TERMINAL_FAST_POLLS-1:0);
+      const attempts=resultAttempts!==undefined&&Number.isInteger(resultAttempts)&&resultAttempts>0&&!recoverSubmission
+        ?Math.min(resultAttempts,fullAttempts):fullAttempts;
       for(let attempt=0;attempt<attempts;attempt++) {
-        await this.#receive();
+        if(recoverSubmission)await this.#recoverSubmissionRelay(token,deadline,()=>this.#receive());
+        else await this.#receive();
         if(this.#error){
           if(this.#requestErrorCode===AI_TERMINAL_REQUEST_INVALID_CODE){
             const refused=new RemoteControlRelayRequestError(AI_TERMINAL_REQUEST_INVALID_CODE,this.#error);
@@ -1804,7 +2451,7 @@ export class RemoteControlRelayController {
           throw new Error(this.#error);
         }
         const result=this.#terminalResult as RemoteTerminalResult|null;
-        if(result){if(!result.ok)throw new Error(result.error);if((request.operation==='workspace')!==!!(result.body&&'kind' in result.body&&result.body.kind==='workspace'))throw new Error('모바일 요청과 응답이 일치하지 않습니다.');if(fastControlInput&&request.sessionId)this.#interactiveRead={sessionId:request.sessionId,token,until:this.#now()+REMOTE_CONTROL_INTERACTIVE_READ_WINDOW_MS};return result.body!;}
+        if(result){if(!result.ok)throw new Error(result.error);if(linkStarted!==null&&linkActivity&&this.#stayedVisible(linkActivity)&&this.#sessionToken===token)this.#noteMacRoundTrip(this.#now()-linkStarted,token);if((request.operation==='workspace')!==!!(result.body&&'kind' in result.body&&result.body.kind==='workspace'))throw new Error('모바일 요청과 응답이 일치하지 않습니다.');if(fastControlInput&&request.sessionId)this.#interactiveRead={sessionId:request.sessionId,token,until:this.#now()+REMOTE_CONTROL_INTERACTIVE_READ_WINDOW_MS};return result.body!;}
         if(this.#sessionToken!==token)throw new Error('Mac의 연결이 갱신되었습니다. 터미널 목록을 새로고침하세요.');
         await this.#sleep(fastResultPoll&&attempt<REMOTE_CONTROL_INTERACTIVE_TERMINAL_FAST_POLLS
           ?REMOTE_CONTROL_INTERACTIVE_TERMINAL_POLL_MS:REMOTE_CONTROL_ACTION_RESULT_POLL_MS);
@@ -1819,6 +2466,25 @@ export class RemoteControlRelayController {
       throw error;
     } finally {this.#busy=false;this.#terminalRequestId=null;this.#terminalResult=null;}
     });
+  }
+
+  async #recoverSubmissionRelay(token:string,deadline:number,call:()=>Promise<void>):Promise<void>{
+    const expiry=this.#pendingOutbound?.expiresAt;
+    const until=expiry?Math.min(deadline,Date.parse(expiry)):deadline;
+    let delay=REMOTE_CONTROL_ACTION_RESULT_POLL_MS;
+    let failure:unknown=new RemoteControlRelayRequestError(REMOTE_CONTROL_PHONE_OFFLINE,phoneOfflineRefusal(false));
+    while(this.#now()<until){
+      this.#assertSession(token);
+      if(this.#isOnline()){
+        try{await call();this.#assertSession(token);return;}
+        catch(error){if(!this.#isNetworkFailure(error))throw error;failure=error;}
+      }
+      const remaining=until-this.#now();
+      if(remaining<=0)break;
+      await this.#sleep(Math.min(delay,remaining));
+      delay=Math.min(delay*2,8000);
+    }
+    throw failure;
   }
 
   async sendConversation<TOperation extends RemoteControlConversationOperation>(
@@ -1836,6 +2502,7 @@ export class RemoteControlRelayController {
     }
     if (this.#unsentRequest()) throw this.#inProgressError();
     this.#refuseWhilePhoneOffline();
+    this.#refuseWhileReauthDue();
     if (this.#pendingOutbound || this.#pendingActionId
       || this.#pendingTaskOperationId || this.#pendingConversationOperationId) {
       throw this.#inProgressError();
@@ -1852,6 +2519,7 @@ export class RemoteControlRelayController {
     }
     this.#assertSession(admittedToken);
     this.#refuseWhilePhoneOffline();
+    this.#refuseWhileReauthDue();
     if (this.#busy || this.#pendingOutbound || this.#pendingActionId
       || this.#pendingTaskOperationId || this.#pendingConversationOperationId) {
       throw this.#inProgressError();
@@ -1943,6 +2611,12 @@ export class RemoteControlRelayController {
     this.#pairRequestSent = false;
     this.#pendingOutbound = null;
     this.#outboundStalled = false;
+    this.#outboundHeldForReauth = false;
+    this.#outboundHeldOutOfReach = false;
+    this.#outboxAttempts = 'unknown';
+    this.#outboxOwnStep = false;
+    this.#outboxIsRead = false;
+    this.#reauthDue = false;
     this.#expiredOutbox = null;
     this.#pendingActionId = null;
     this.#pendingCapabilityProbeActionId = null;
@@ -1965,17 +2639,30 @@ export class RemoteControlRelayController {
     this.#workspaceRoots = [];
     this.#projectCount = 0;
     this.#nextPage = null;
+    this.#projectListReceived = false;
     this.#supportedFeatures = null;
     this.#extendedCapabilityProbed = false;
     this.#extendedProbeRetryAt = null;
     this.#sasCode = null;
+    this.#receiptSupport = null;
+    this.#receiptFollow = null;
+    this.#receiptOutstanding = null;
+    this.#outboxReceiptRequest = null;
+    this.#receiptRequestExpired = false;
+    this.#pendingActionIsRead = false;
+    this.#actionReceipt = null;
   }
 
-  async #sendPayload(payload: unknown): Promise<void> {
+  /**
+   * `read` — a read-only terminal request (`terminalRequestIsRead`). `ownStep` — this phone's own step (the pairing message, a
+   * receipt read), not a request the person made: its refusals never become a request's 「not run」.
+   */
+  async #sendPayload(payload: unknown, options: {read?: boolean; ownStep?: boolean; ttlMs?: number} = {}): Promise<void> {
     const claim = this.#claim;
     const key = this.#sendKey;
     if (!claim || !key) throw new Error('REMOTE_CONTROL_SESSION_NOT_READY');
     if (this.#pendingOutbound) throw new Error('REMOTE_CONTROL_ACTION_IN_PROGRESS');
+    if (this.#receiptOutstanding && this.#outboxReceiptRequest === null) this.#receiptOutstanding.overtaken = true;
     const sequence = this.#sendSequence + 1;
     this.#pendingOutbound = await encryptRemoteControlRelayEnvelope({
       key,
@@ -1985,13 +2672,18 @@ export class RemoteControlRelayController {
         sessionId: claim.sessionId,
         controllerId: claim.controllerId,
         sequence,
-        expiresAt: minExpiry(this.#now(), claim.expiresAt),
+        expiresAt: minExpiry(this.#now(), claim.expiresAt, options.ttlMs),
       },
       plaintext: encoder.encode(JSON.stringify(payload)),
       now: this.#now(),
     });
     this.#outboxDurable = false;
     this.#outboundStalled = false;
+    this.#outboundHeldForReauth = false;
+    this.#outboundHeldOutOfReach = false;
+    this.#outboxOwnStep = options.ownStep === true;
+    this.#outboxAttempts = this.#outboxOwnStep ? 'unknown' : 'none';
+    this.#outboxIsRead = options.read === true;
     if (!await this.#persistSession()) {
       // Nothing has left this phone and the sequence is unused: drop the envelope so pressing again is a fresh,
       // safe request. Sending it unstored would let a reload re-encrypt a different message at the same sequence.
@@ -2001,6 +2693,9 @@ export class RemoteControlRelayController {
       // like requests the user had sent (review 2026-10-16, third round).
       this.#pendingOutbound = null;
       this.#outboxDurable = true;
+      this.#outboxIsRead = false;
+      this.#outboxOwnStep = false;
+      this.#outboxAttempts = 'unknown';
       throw new RemoteControlRelayRequestError(REMOTE_CONTROL_LOCAL_SAVE_FAILED, LOCAL_SAVE_FAILED_MESSAGE);
     }
     try {
@@ -2008,9 +2703,16 @@ export class RemoteControlRelayController {
     } catch (error) {
       // The envelope stays in the outbox, unchanged (the lock this keeps is the exactly-once guarantee).
       // Only the words change: the network on this side is why, and the caller must not blame the Mac.
-      if (!this.#isNetworkFailure(error)) throw error;
+      // Face ID due keeps its own code: the card says it and offers the button. The envelope is held for after the tap.
+      if (relayErrorCode(error) === SCREEN_WORKROOM_BRIDGE_ERROR_CODES.reauth) {
+        throw Object.assign(new RemoteControlRelayRequestError(SCREEN_WORKROOM_BRIDGE_ERROR_CODES.reauth, REAUTH_HELD_MESSAGE), { cause: error });
+      }
+      // The Screen bridge's other 「not sent」 (no channel to the Mac) is held like a network failure — and said as the Mac out of
+      // reach on this Wi‑Fi while the phone has a network, never as the phone's network (review 2026-12-08).
+      const network = this.#isNetworkFailure(error);
+      if (!network && !screenWorkroomBridgeUnsent(error)) throw error;
       throw Object.assign(
-        new RemoteControlRelayRequestError(REMOTE_CONTROL_REQUEST_UNSENT, UNSENT_NOW_MESSAGE),
+        new RemoteControlRelayRequestError(REMOTE_CONTROL_REQUEST_UNSENT, network ? UNSENT_NOW_MESSAGE : SCREEN_UNSENT_NOW_MESSAGE),
         { cause: error },
       );
     }
@@ -2037,8 +2739,24 @@ export class RemoteControlRelayController {
       // instead of the restart notice — the Mac did not restart, the phone was offline.
       // Set even when this side does not know why it stayed (a reloaded page): an envelope still here
       // was never confirmed by the relay, so 「Mac이 다시 시작되어」 would be a guess against the Mac.
-      this.#expiredOutbox=this.#outboundStalled||this.#relayUnreachable?'stall':'unknown';
+      // (Our own receipt request is not a request the user is waiting on: the checkpoint still repairs the sequence,
+      // but nothing is later said about 「a request that could not be sent」, and the Mac is not said to have restarted.)
+      // Every send refused by the Screen bridge before it left this phone (Face ID due, no channel): it never reached the Mac.
+      // Only a request the person made can be that: our own pairing message or checkpoint says nothing about it, and keeps what
+      // the request's own expiry said (review 2026-12-08).
+      const ownStep=this.#outboxOwnStep;
+      this.#expiredOutbox=this.#outboxReceiptRequest?null:ownStep&&this.#expiredOutbox?this.#expiredOutbox
+        :!ownStep&&this.#outboxAttempts==='unsent'?'never-sent'
+        :this.#stalledByPhoneNetwork()?'stall':'unknown';
+      this.#receiptRequestExpired=this.#outboxReceiptRequest!==null;
+      this.#outboxReceiptRequest=null;
       this.#outboundStalled=false;
+      this.#outboundHeldForReauth=false;
+      this.#outboundHeldOutOfReach=false;
+      this.#outboxIsRead=false;
+      // The checkpoint is ours: its sends never make a request 「not run」.
+      this.#outboxOwnStep=true;
+      this.#outboxAttempts='unknown';
       this.#sendSequence=envelope.sequence;
       this.#pendingOutbound=checkpoint;
       this.#sessionToken='';
@@ -2060,14 +2778,174 @@ export class RemoteControlRelayController {
     try {
       await this.#relay(() => this.#transport.sendEnvelope(claim.hostId, claim.sessionId, envelope));
     } catch (error) {
-      // A relay refusal is not a stall: the network carried it and the relay answered.
-      this.#outboundStalled = this.#isNetworkFailure(error);
+      // A relay refusal is not a stall: the network carried it and the relay answered. The Screen bridge's 「not sent」 is one:
+      // nothing left this phone (Face ID due, or no channel), so the envelope is held — never 「sent and awaiting its answer」,
+      // which locked every later request behind 「실행 중일 수 있으니」 (iPhone 13, 2026-12-07).
+      const unsent = screenWorkroomBridgeUnsent(error);
+      const network = this.#isNetworkFailure(error);
+      this.#outboundStalled = network || unsent;
+      this.#outboundHeldForReauth = relayErrorCode(error) === SCREEN_WORKROOM_BRIDGE_ERROR_CODES.reauth;
+      this.#outboundHeldOutOfReach = unsent && !network && !this.#outboundHeldForReauth;
+      this.#outboxAttempts = unsent && this.#outboxAttempts !== 'unknown' ? 'unsent' : 'unknown';
       throw error;
     }
     this.#outboundStalled = false;
+    this.#outboundHeldForReauth = false;
+    this.#outboundHeldOutOfReach = false;
+    this.#outboxIsRead = false;
+    this.#outboxOwnStep = false;
+    this.#outboxAttempts = 'unknown';
     this.#sendSequence = envelope.sequence;
     this.#pendingOutbound = null;
+    if (this.#outboxReceiptRequest) {
+      this.#receiptOutstanding = {id: this.#outboxReceiptRequest, token: this.#sessionToken, at: this.#now(), query: this.#outboxReceiptIsQuery, overtaken: false};
+      this.#outboxReceiptRequest = null;
+    }
     await this.#persistSession();
+  }
+
+  /**
+   * The request this phone is about to give up on (expired, Mac restarted, result missed): keep asking the Mac what
+   * became of it for a while. Nothing here changes how it is released — the uncertain notice is shown exactly as
+   * before; an answer can only replace it with what really happened. Call before the pending fields are cleared.
+   */
+  #followReleasedAction(): void {
+    const actionId = this.#pendingActionId;
+    if (!actionId || actionId === this.#pendingCapabilityProbeActionId || this.#pendingActionIsRead) return;
+    this.#receiptFollow = {actionId, sentAt: this.#pendingActionSentAt, until: this.#now() + ACTION_RECEIPT_FOLLOW_MS, token: this.#pendingActionToken};
+    this.#receiptAsks = 0;
+    this.#receiptNextAt = 0;
+  }
+
+  /**
+   * Ask the Mac what became of a request whose result has not arrived (docs/claude/remote-relay.md 「영수증」).
+   * Runs from the background poll only, after it has read everything waiting — so an answer already on its way is
+   * taken first — and only with an empty outbox, a live session and a Mac that is answering.
+   *
+   * ⚠️ Never on a guess. A Mac that does not know the request answers with a bare refusal, which releases every
+   * pending lock. So: (1) only a Mac whose feature list names `codex-new-receipt-v1` is asked at all — every such
+   * Mac answers `protocol.codex-new-v2` under the request's own id; (2) that read is sent first, once per session
+   * token; (3) the receipt question follows only if its answer names `action-receipt-v1`.
+   */
+  async #askActionReceipt(): Promise<void> {
+    const now = this.#now();
+    if (this.#receiptFollow && now > this.#receiptFollow.until) this.#receiptFollow = null;
+    // A request this page knows to be a read is never asked about. After a reload the page no longer knows what the
+    // pending request was, and asks: for a read the Mac keeps no receipt and says, truthfully, that nothing ran.
+    const pending = this.#pendingActionId !== null && this.#pendingActionId !== this.#pendingCapabilityProbeActionId
+      && !this.#pendingActionIsRead ? this.#pendingActionId : null;
+    const target = pending ?? (this.#pendingActionId === null ? this.#receiptFollow?.actionId ?? null : null);
+    if (!target) return;
+    if (this.#state !== 'online' || !this.#sessionToken || this.#pendingOutbound || this.#reauthDue
+      || this.#sequenceRepairPending || this.#expiredOutbox
+      || this.#pendingTaskOperationId || this.#pendingConversationOperationId) return;
+    if (!this.#isOnline() || this.#relayUnreachable || this.#hostIsSilent()) return;
+    if (!this.#supportedFeatures?.includes(CODEX_NEW_RECEIPT_FEATURE)) return;
+    const support = this.#receiptSupport?.token === this.#sessionToken ? this.#receiptSupport.supported : null;
+    if (support === false || now < this.#receiptNextAt) return;
+    if (support === null) {
+      // The read costs the Mac one of the session's action ids, so a Mac that leaves it unanswered is not asked
+      // without end. One that answers — even with a refusal — is there: `#takeReceiptAnswer` starts the count again.
+      if (this.#receiptProbes.token !== this.#sessionToken) this.#receiptProbes = {token: this.#sessionToken, count: 0};
+      if (this.#receiptProbes.count >= ACTION_RECEIPT_PROBE_LIMIT) return;
+      this.#receiptProbes.count += 1;
+    }
+    // Which token the request went out with: without it the Mac never says 「not executed」.
+    const sentWith = pending ? this.#pendingActionToken : this.#receiptFollow?.token ?? '';
+    const id = ACTION_RECEIPT_QUERY_ID_PREFIX + this.#randomUuid();
+    const request = {type: 'action.request', protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION, sessionToken: this.#sessionToken, actionId: id};
+    this.#receiptNextAt = now + ACTION_RECEIPT_ASK_DELAYS_MS[Math.min(this.#receiptAsks, ACTION_RECEIPT_ASK_DELAYS_MS.length - 1)]!;
+    this.#receiptAsks += 1;
+    this.#outboxReceiptRequest = id;
+    this.#outboxReceiptIsQuery = support !== null;
+    try {
+      await this.#sendPayload(support === null
+        ? {...request, action: 'protocol.codex-new-v2'}
+        : {...request, action: ACTION_RECEIPT_QUERY_ACTION, input: target, ...(sentWith ? {sentWith} : {})}, {ownStep: true});
+    } catch (error) {
+      // Not stored → nothing was sent and the sequence is unused. Held back by the network → the same envelope goes
+      // out with a later poll. Neither is a request the user made, so neither is reported as one.
+      if (this.#pendingOutbound === null) this.#outboxReceiptRequest = null;
+      if (isLocalSaveFailure(error) || this.#isNetworkFailure(this.#notAUserRequest(error))
+        || screenWorkroomBridgeUnsent(this.#notAUserRequest(error))) return;
+      throw error;
+    }
+  }
+
+  /** The Mac's answer to a receipt request of ours (`rcpt-…`). */
+  #takeReceiptAnswer(message: Extract<RemoteControlActionResult, {type: 'action.result'}>): void {
+    const outstanding = this.#receiptOutstanding;
+    const expected = outstanding?.id === message.actionId && outstanding.token === this.#sessionToken;
+    if (outstanding?.id === message.actionId) {
+      this.#receiptOutstanding = null;
+      // The Mac answered the read, if only to refuse it (another action still running, too fast): it is there, and
+      // the read goes again with the usual delay. The limit is for reads nobody answers — counting a refusal let an
+      // action that outlived its reply use up all three and never be asked about under that token again.
+      if (this.#receiptProbes.token === outstanding.token) this.#receiptProbes.count = 0;
+    }
+    // Refused (too fast, a sequence repair on its way): asked again later, never shown.
+    if (!message.ok) return;
+    // Only the answer to the request still outstanding is believed: an older answer may describe an earlier attempt
+    // under the same id, or a Mac process that is gone.
+    if (!expected) return;
+    if ('supportedFeatures' in message) {
+      const supported = message.supportedFeatures.includes(ACTION_RECEIPT_FEATURE);
+      this.#receiptSupport = {token: this.#sessionToken, supported};
+      // The real question goes with the next poll.
+      if (supported) this.#receiptNextAt = 0;
+      return;
+    }
+    if ('actionReceipt' in message) this.#settleFromReceipt(message.actionReceipt);
+  }
+
+  #settleFromReceipt(receipt: ActionReceiptAnswer): void {
+    const pending = this.#pendingActionId === receipt.actionId && this.#pendingCapabilityProbeActionId !== receipt.actionId
+      && !this.#pendingActionIsRead;
+    const followed = !pending && this.#receiptFollow?.actionId === receipt.actionId;
+    if (!pending && !followed) return;
+    const sentAt = pending ? this.#pendingActionSentAt : this.#receiptFollow!.sentAt;
+    let notice: RemoteControlActionReceiptNotice | null = null;
+    if (receipt.state === 'completed') {
+      notice = {actionId: receipt.actionId, outcome: 'completed', message: ACTION_RECEIPT_COMPLETED_MESSAGE};
+    } else if (receipt.state === 'failed' && receipt.error) {
+      notice = {actionId: receipt.actionId, outcome: 'failed', message: actionReceiptFailedMessage(receipt.error.message), errorCode: receipt.error.code};
+    } else if (receipt.state === 'not-executed') {
+      // Believed only while the request is young enough to still be pending. A Mac that restarted answers 「no
+      // record」 from memory that begins at the restart; for an older request that proves nothing.
+      if (sentAt > 0 && this.#now() - sentAt <= REMOTE_CONTROL_PENDING_ACTION_TIMEOUT_MS) {
+        notice = {actionId: receipt.actionId, outcome: 'not-executed', message: ACTION_RECEIPT_NOT_EXECUTED_MESSAGE};
+      } else if (followed) {
+        this.#receiptFollow = null;
+      }
+    } else if (followed && (receipt.state === 'interrupted' || receipt.state === 'unknown')) {
+      // The Mac cannot say, and will not be able to soon: what the screen already says stands.
+      this.#receiptFollow = null;
+    }
+    // `running`, and `unknown`/`interrupted` for a request still pending: nothing changes; the poll asks again.
+    if (!notice) return;
+    if (pending) {
+      this.#pendingActionId = null;
+      this.#pendingActionSentAt = 0;
+    }
+    this.#receiptFollow = null;
+    this.#actionReceipt = notice;
+  }
+
+  /**
+   * A bare refusal that answers our receipt request and not the user's. Reachable only when the Mac behind the
+   * session changed to a build that does not know the request while this phone still held the old feature list:
+   * the phone then behaves as if it had never asked.
+   */
+  #takeReceiptRefusal(message: ServerMessage): boolean {
+    const outstanding = this.#receiptOutstanding;
+    // Only the question itself (every Mac that is asked answers the read before it under its id), and only while
+    // nothing was sent after it: the Mac answers in order, so a refusal without an id that arrives then is its.
+    if (message.type !== 'error' || message.code !== 'ACTION_NOT_ALLOWED' || !outstanding
+      || !outstanding.query || outstanding.overtaken
+      || this.#now() - outstanding.at > ACTION_RECEIPT_REFUSAL_WINDOW_MS) return false;
+    this.#receiptOutstanding = null;
+    this.#receiptSupport = {token: outstanding.token, supported: false};
+    return true;
   }
 
   /**
@@ -2078,9 +2956,10 @@ export class RemoteControlRelayController {
     // ⚠️ The message that revealed the gap may itself be the answer to the request in flight: keep that one
     // pending so the branch below can match it (2026-10-06 review — a real result was reported as missing).
     const answers = (type: string, id: unknown, pending: unknown) => arrived.type === type && id === pending;
-    const notice = 'Mac이 보낸 결과 일부가 만료되어 받지 못했습니다. 그 요청의 완료 여부는 알 수 없으니 목록을 새로고침해 확인하세요.';
+    const notice = MISSED_RESULT_MESSAGE;
     if (this.#pendingActionId && !answers('action.result', arrived.actionId, this.#pendingActionId)) {
       const wasCapabilityProbe = this.#pendingCapabilityProbeActionId === this.#pendingActionId;
+      this.#followReleasedAction();
       this.#pendingActionId = null;
       this.#pendingCapabilityProbeActionId = null;
       this.#pendingActionSentAt = 0;
@@ -2097,6 +2976,7 @@ export class RemoteControlRelayController {
       this.#error = notice; this.#requestErrorCode = null;
     }
     if (this.#terminalRequestId && !answers('terminal.result', arrived.requestId, this.#terminalRequestId)) { this.#error = notice; this.#requestErrorCode = null; }
+    if (this.#peerApprovalWaiter && !answers('workroom-peer-approval.result', arrived.requestId, this.#peerApprovalWaiter.requestId)) { this.#error = notice; this.#requestErrorCode = null; }
   }
 
   async #receive(): Promise<void> {
@@ -2140,6 +3020,10 @@ export class RemoteControlRelayController {
       // 확인됐으며, 모든 결과는 **id로 대조**된다(`requestId===#terminalRequestId`,
       // `operationId===#pending…`). 그래서 건너뛴 결과가 다른 요청에 잘못 적용될 수 없다.
       // 뒤로 가는 순번(`stale-sequence`)은 여전히 치명적으로 남긴다 — 그건 재생 공격의 모양이다.
+      // The Mac's receipt for the request in flight answers it as surely as its result would have: taken before the
+      // gap below is read as 「that request's result was lost」.
+      const receiptAnswer = message.type === 'action.result' && isActionReceiptQueryId(message.actionId) ? message : null;
+      if (receiptAnswer) this.#takeReceiptAnswer(receiptAnswer);
       if (isSequenceGap && message.type !== 'session.ready') {
         this.#releasePendingAfterMissedResults(message as {type?: unknown});
       }
@@ -2158,23 +3042,26 @@ export class RemoteControlRelayController {
         // lock without inviting a duplicate retry and require a state refresh.
         if (this.#pendingActionId) {
           const wasCapabilityProbe = this.#pendingCapabilityProbeActionId === this.#pendingActionId;
+          this.#followReleasedAction();
           this.#pendingActionId = null;
           this.#pendingCapabilityProbeActionId = null;
           this.#pendingActionSentAt = 0;
           if (!wasCapabilityProbe) {
             this.#error = this.#expiredOutbox
-              ? (this.#expiredOutbox === 'stall' ? EXPIRED_AFTER_STALL_MESSAGE : EXPIRED_UNSENT_MESSAGE)
-              : 'Mac이 다시 시작되어 연결을 복구했습니다. 이전 요청의 완료 여부는 확인할 수 없으니, 목록을 새로고침해 상태를 확인한 뒤 판단하세요.';
+              ? expiredOutboxText(this.#expiredOutbox)
+              : this.#receiptRequestExpired ? UNANSWERED_REQUEST_MESSAGE
+              : RESTARTED_UNCERTAIN_MESSAGE;
             this.#requestErrorCode = null;
           }
         }
+        this.#receiptRequestExpired = false;
         if (this.#pendingTaskOperationId) {
           this.#pendingTaskOperationId = null;
           this.#pendingTaskRequest = null;
           this.#pendingTaskResult = null;
           this.#pendingTaskSentAt = 0;
           this.#error = this.#expiredOutbox
-            ? (this.#expiredOutbox === 'stall' ? EXPIRED_AFTER_STALL_MESSAGE : EXPIRED_UNSENT_MESSAGE)
+            ? expiredOutboxText(this.#expiredOutbox)
             : 'Mac이 다시 시작되어 연결을 복구했습니다. 이전 작업 요청의 완료 여부는 작업 목록에서 확인하세요.';
           this.#requestErrorCode = null;
         }
@@ -2184,12 +3071,21 @@ export class RemoteControlRelayController {
           this.#pendingConversationResult = null;
           this.#pendingConversationSentAt = 0;
           this.#error = this.#expiredOutbox
-            ? (this.#expiredOutbox === 'stall' ? EXPIRED_AFTER_STALL_MESSAGE : EXPIRED_UNSENT_MESSAGE)
+            ? expiredOutboxText(this.#expiredOutbox)
             : 'Mac이 다시 시작되어 연결을 복구했습니다. 이전 대화 요청의 결과는 대화 목록에서 확인하세요.';
           this.#requestErrorCode = null;
         }
         this.#expiredOutbox = null;
+        if (this.#sequenceRepairPending) {
+          this.#sequenceRepairPending = false;
+          this.#error = SEQUENCE_REPAIRED_MESSAGE;
+          this.#requestErrorCode = null;
+        }
         this.#sessionToken = message.sessionToken;
+        // Whatever was asked under the old token is answered, if at all, by a process that no longer holds it.
+        this.#receiptOutstanding = null;
+        this.#receiptAsks = 0;
+        this.#receiptNextAt = 0;
         this.#interactiveRead = null;
         this.#pairRequestSent = false;
         this.#hostName = message.hostName;
@@ -2201,9 +3097,12 @@ export class RemoteControlRelayController {
         this.#projects = message.projects;
         this.#projectCount = message.projectCount;
         this.#nextPage = message.nextPage;
+        this.#projectListReceived = true;
         this.#state = 'online';
       } else if (message.type === 'terminal.result') {
         if(message.requestId===this.#terminalRequestId)this.#terminalResult=message;
+      } else if (message.type === 'workroom-peer-approval.result') {
+        if (this.#peerApprovalWaiter?.requestId === message.requestId) this.#peerApprovalWaiter.result = message;
       } else if (message.type === 'tasks.result') {
         if (message.operationId === this.#pendingTaskOperationId) {
           const matched = this.#pendingTaskRequest
@@ -2227,6 +3126,8 @@ export class RemoteControlRelayController {
           this.#pendingConversationRequest = null;
           this.#pendingConversationSentAt = 0;
         }
+      } else if (receiptAnswer) {
+        // This phone's own receipt request, never a tap's (taken above): the request error and the tap's result stay.
       } else if (message.type === 'action.result') {
         const matchesPendingAction = message.actionId === this.#pendingActionId;
         const answersCapabilityProbe = matchesPendingAction
@@ -2259,6 +3160,7 @@ export class RemoteControlRelayController {
               ))];
           this.#projectCount = message.projectCount;
           this.#nextPage = message.nextPage;
+          this.#projectListReceived = true;
         }
         else if ('workspaceRoots' in message) {
           this.#workspaceRoots = message.workspaceRoots;
@@ -2274,6 +3176,8 @@ export class RemoteControlRelayController {
           if (index >= 0) this.#projects = this.#projects.map((project, offset) => offset === index ? message.project! : project);
           else { this.#projects = [...this.#projects, message.project]; this.#projectCount = Math.max(this.#projectCount, this.#projects.length); }
         }
+      } else if (this.#takeReceiptRefusal(message)) {
+        // Answered our receipt request, not the user's: every lock stays as it was.
       } else {
         // A {type:'error'} reply is the Mac refusing the request outright
         // (a malformed message, an unsupported protocol version). It is NOT an
@@ -2296,7 +3200,9 @@ export class RemoteControlRelayController {
         this.#pendingConversationRequest = null;
         this.#pendingConversationResult = null;
         this.#pendingConversationSentAt = 0;
-        if (!this.#sessionToken) {
+        if (!this.#sessionToken && this.#sequenceRepairPending && message.code === REMOTE_CONTROL_SEQUENCE_LOST_CODE) {
+          // An older message's refusal, still queued behind our checkpoint: the repair already answers it.
+        } else if (!this.#sessionToken) {
           // Refused before a session existed: pairing itself failed. Make it
           // terminal, otherwise the next poll blanks #error and the phone sits
           // on a spinner claiming the Mac approved.
@@ -2325,7 +3231,42 @@ export class RemoteControlRelayController {
       if (await this.#persistSession()) {
         await this.#transport.acknowledge(claim.hostId, claim.sessionId, delivery.relaySequence);
       }
+      if (isSequenceLostRefusal(message as {type: string} & Record<string, unknown>)) {
+        // Later refusals queued behind the first one keep the repair notice instead of 「새 QR을 스캔」.
+        if (this.#sequenceRepairPending) { this.#error = SEQUENCE_REPAIRING_MESSAGE; this.#requestErrorCode = null; }
+        else await this.#repairSequenceLoss();
+      }
     }
+  }
+
+  /**
+   * The Mac refused a message of ours because an earlier one expired unread at the relay. The phone had handed that one
+   * over successfully, so `#flushPendingOutbound` never saw it expire and never sent its checkpoint; the session stayed
+   * dead until a new QR. Only an authenticated pairing checkpoint may bridge the gap (never a read — see
+   * docs/claude/remote-relay.md), so send exactly that, once, at the next sequence. The Mac answers with session.ready.
+   * A request that is still in our outbox is left alone: its own expiry path sends the checkpoint.
+   */
+  async #repairSequenceLoss(): Promise<void> {
+    const claim = this.#claim;
+    const key = this.#sendKey;
+    if (!claim || !key || this.#sequenceRepairPending || this.#pendingOutbound) return;
+    const checkpoint = await encryptRemoteControlRelayEnvelope({key, metadata: {
+      schemaVersion: REMOTE_CONTROL_RELAY_SCHEMA_VERSION, messageId: this.#randomUuid(),
+      sessionId: claim.sessionId, controllerId: claim.controllerId, sequence: this.#sendSequence + 1,
+      expiresAt: minExpiry(this.#now(), claim.expiresAt),
+    }, plaintext: encoder.encode(JSON.stringify({type: 'controller.pair', protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION, token: this.#bootstrap.pairingSecret})), now: this.#now()});
+    if (this.#pendingOutbound || this.#sequenceRepairPending) return;
+    this.#pendingOutbound = checkpoint;
+    this.#sequenceRepairPending = true;
+    this.#sessionToken = '';
+    this.#pairRequestSent = true;
+    this.#state = 'connecting';
+    this.#outboxDurable = false;
+    this.#error = SEQUENCE_REPAIRING_MESSAGE;
+    this.#requestErrorCode = null;
+    await this.#persistSession();
+    try { await this.#flushPendingOutbound(); }
+    catch { /* the checkpoint stays in the outbox; the next poll's flush retries the same envelope */ }
   }
 }
 
@@ -2377,7 +3318,7 @@ export const REMOTE_CONTROL_BUSY_WAIT_ATTEMPTS = 30;
 export const REMOTE_CONTROL_ACTION_RESULT_POLL_MS = 1_000;
 export const REMOTE_CONTROL_ACTION_RESULT_ATTEMPTS = 60;
 /** Actions that only read; an unanswered one never holds the in-flight lock. */
-const READ_ONLY_RELAY_ACTIONS: ReadonlySet<string> = new Set([
+export const READ_ONLY_RELAY_ACTIONS: ReadonlySet<string> = new Set([
   'projects.list', 'workspace-roots.list', 'protocol.capabilities', 'protocol.capabilities.extended', 'protocol.codex-new-v2', 'codex.thread.review.v2', 'project.status', 'ops.status', 'ops.memory.pending',
 ]);
 export const REMOTE_CONTROL_INTERACTIVE_TERMINAL_POLL_MS = 250;

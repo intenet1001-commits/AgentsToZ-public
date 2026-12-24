@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {createServer as createHttpServer} from 'node:http';
+import {realpathSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {chromium,webkit} from 'playwright';
 /** The production browser frame with a scripted built-in Chromium and broker: who a built-in page request belongs to.
  * A request belongs to what was chosen when it started — a saved task, or this Workroom's own profile. Choosing
@@ -9,7 +11,9 @@ import {chromium,webkit} from 'playwright';
  * what is real is the frame, the request stages and every native operation and broker request they send. */
 export async function runOwnedRequestScreens(){
  const http=createHttpServer();
- const vite=await createServer({server:{middlewareMode:true,hmr:{server:http}},configFile:new URL('../vite.config.ts',import.meta.url).pathname});
+ const root=fileURLToPath(new URL('../',import.meta.url));
+ const vite=await createServer({root,configLoader:'runner',server:{middlewareMode:true,hmr:{server:http},
+  fs:{allow:[root,realpathSync(new URL('../node_modules',import.meta.url))]}}});
  http.on('request',vite.middlewares);await new Promise((resolve,reject)=>{http.once('error',reject);http.listen(0,'127.0.0.1',resolve);});
  const origin=`http://127.0.0.1:${http.address().port}`,checks=[];
  const source=await fetch(`${origin}/src/WorkroomBrowserFrame.tsx`).then(r=>r.text()),main=await fetch(`${origin}/src/main.tsx`).then(r=>r.text());
@@ -28,7 +32,7 @@ const tabsOf=sessionId=>mine(sessionId).map(v=>({tab:v.tab,targetId:v.targetId,u
 // \`holdClosing\` keeps a closed view \`closing\` (listed, on its way out) until finishClosing(), like CEF before on_before_close.
 const shut=v=>{if(native.holdClosing)v.closing=true;else v.closed=true;};
 native.tabs=tabsOf;native.finishClosing=()=>{for(const v of views.values())if(v.closing){v.closing=false;v.closed=true;}};
-const status=v=>({available:true,tab:v.tab,tabs:tabsOf(v.sessionId),closed:v.closed,profileKey:v.profileKey,url:v.url,targetId:v.targetId,port:9333,loading:!!v.loading,readiness:{targetProbes:1,targetResults:1,navigations:v.navigations}});
+const status=v=>({available:true,tab:v.tab,tabs:tabsOf(v.sessionId),closed:v.closed,closing:!!v.closing,profileKey:v.profileKey,url:v.url,targetId:v.targetId,loading:!!v.loading,readiness:{targetProbes:1,targetResults:1,navigations:v.navigations}});
 // A cold renderer accepts navigation before its first document commits. Status snapshots can finish later, as with
 // the real native bridge; releasing them never re-reads a newer view and accidentally makes the test pass.
 native.releaseStatus=()=>{native.holdStatus=false;for(const {reply,resolve} of native.statusWaiters.splice(0))resolve(reply);};
@@ -36,14 +40,14 @@ native.commitDocument=(sessionId,url)=>{const v=views.get(sessionId);if(!v)throw
 window.isTauri=true;
 window.__TAURI_INTERNALS__={transformCallback:()=>0,invoke:async(cmd,args)=>{
  if(cmd!=='workroom_browser_native')throw new Error('Not in this fixture: '+cmd);
- const {sessionId,operation}=args,tab=args.tab??'main',key=viewKey(sessionId,args.tab);native.ops.push({sessionId,operation,profileKey:args.profileKey,tab:args.tab});
+ const {sessionId,operation}=args,tab=args.tab??'main',key=viewKey(sessionId,args.tab);native.ops.push({sessionId,operation,profileKey:args.profileKey,tab:args.tab,rect:args.rect});
  if(operation==='availability')return {available:true};
  if(operation==='tabs')return {available:true,sessionId,tabs:tabsOf(sessionId)};
  let view=views.get(key);
  if(operation==='open'){
   if(!view||view.closed){
    const sibling=mine(sessionId).find(v=>!v.closed);
-   if(sibling){if(sibling.profileKey!==args.profileKey)throw new Error('Close the current browser before restoring another profile.');if(mine(sessionId).filter(v=>!v.closed).length>=6)throw new Error('This Workroom already has 6 tabs.');}
+   if(sibling){if(sibling.profileKey!==args.profileKey)throw new Error('Close the current browser before restoring another profile.');if(mine(sessionId).filter(v=>!v.closed).length>=16)throw new Error('This Workroom already has 16 tabs.');}
    else{
     for(const [other,profile] of pending)if(other!==sessionId&&profile===args.profileKey)throw new Error('This saved browser profile is preparing in another Workroom.');
     pending.set(sessionId,args.profileKey);if(native.holdOpen)return {available:true,preparing:true};pending.delete(sessionId);}
@@ -54,8 +58,15 @@ window.__TAURI_INTERNALS__={transformCallback:()=>0,invoke:async(cmd,args)=>{
  // Without a tab, close and hide act on every tab of the Workroom, like lib.rs.
  if(!args.tab&&(operation==='close'||operation==='hide')){const all=mine(sessionId);if(!all.length)throw new Error('Open the embedded browser first');if(operation==='close')for(const v of all)if(!v.closed)shut(v);return status(views.get(key)??all[0]);}
  if(!view)throw new Error('Open the embedded browser first');
- if(operation==='close')shut(view);
- if(operation==='navigate'){view.navigations++;if(native.holdDocument)view.loading=true;else{view.url=args.url;view.loading=false;}native.navigations.push({sessionId,profileKey:view.profileKey,url:args.url});native.tabNavigations.push({sessionId,tab,url:args.url});if(!native.holdDocument)native.documentCommitted?.(status(view));}
+ // With no back or forward history this fixture's native close-recent falls back to a close.
+ if(operation==='close'||operation==='close-recent'){
+  const closedPage={url:view.url,title:''};shut(view);
+  return {...status(view),url:undefined,closedPage};
+ }
+ if(operation==='navigate'&&native.refuseNextNavigation){native.refuseNextNavigation=false;throw new Error('Fixture refused before navigation.');}
+ if(operation==='navigate'){view.navigations++;if(native.holdDocument)view.loading=true;else{view.url=args.url;view.loading=false;}native.navigations.push({sessionId,profileKey:view.profileKey,url:args.url});native.tabNavigations.push({sessionId,tab,url:args.url});if(!native.holdDocument)native.documentCommitted?.(status(view));
+  if(native.loseNextNavigationReply){native.loseNextNavigationReply=false;throw new Error('Fixture lost the accepted native reply.');}
+ }
  if(operation==='status'&&native.holdStatus){const reply=status(view);return await new Promise(resolve=>native.statusWaiters.push({reply,resolve})).then(reply=>{native.deliveredStatus++;return reply;});}
  return status(view);}};
 // The broker labels a connect the way workroomBrowserHost does: a saved task's profile, else this Workroom's own — or,
@@ -68,8 +79,10 @@ broker.releaseSelect=()=>{broker.holdSelectPage=null;for(const {reply,resolve} o
 const copy=w=>w&&{...w,page:w.page&&{...w.page},tabs:w.tabs.map(p=>({...p}))};
 const pageOf=id=>{const v=[...views.values()].find(v=>v.targetId===id);return {id,url:v?.url??'',title:''};};
 const request=async r=>{
+ if(r.operation==='status'&&broker.statusOffline)throw new Error('Fixture host went away.');
  if(r.operation==='recoveries')return {success:true,recoveries:saved};
- if(r.operation==='connect-owned'){broker.connects.push(r);const n=broker.connects.length;if(broker.hold)await broker.hold;if(broker.fail){broker.fail=false;throw new Error('A browser connection is awaiting approval.');}
+ // The host's strict parser refuses an engine port: the built-in browser has none.
+ if(r.operation==='connect-owned'){if('port' in r)throw new Error('Unsupported browser operation.');broker.connects.push(r);const n=broker.connects.length;if(broker.hold)await broker.hold;if(broker.fail){broker.fail=false;throw new Error('A browser connection is awaiting approval.');}
   const own=saved.find(s=>s.id===r.recoveryId)?.profileId??'owned:'+r.sessionId,existing=[...spaces.values()].find(w=>w.sessionId===r.sessionId&&w.connection==='connected');
   const profileId=r.profileKey===undefined?own:'owned:'+r.profileKey;
   if(profileId!==own&&!(!r.recoveryId&&existing?.profileId===profileId))throw new Error(existing?'Detach the original browser before changing this Workroom connection.':'A new built-in browser runs in this Workroom own profile or in the chosen saved task.');
@@ -84,6 +97,8 @@ const request=async r=>{
  if(r.operation==='detach'){broker.detaches.push(r.workspaceId);spaces.delete(r.workspaceId);return {success:true};}
  const w=spaces.get(r.workspaceId);
  if(w&&r.operation==='release'){broker.releases.push(r.pageId);if(w.owner!=='human')throw new Error("Take control before changing this Workroom tabs.");w.tabs=w.tabs.filter(p=>p.id!==r.pageId);if(w.page?.id===r.pageId)w.page=w.tabs[0]??null;}
+ // Taking control back from the AI, as the host does for a connected Workroom.
+ if(w&&r.operation==='take')w.owner=w.connection==='connected'?'human':'disconnected';
  if(w&&r.operation==='select'){broker.selects.push(r.pageId);if(w.owner!=='human')throw new Error('Take control before choosing another tab.');const known=w.tabs.find(p=>p.id===r.pageId);if(!known)throw new Error('Chrome tab no longer exists.');w.page=known;}
  const reply={success:true,workspace:copy(w)};
  if(r.operation==='select'&&broker.holdSelectPage===r.pageId)return await new Promise(resolve=>broker.selectWaiters.push({reply,resolve})).then(reply=>{broker.selectDelivered++;return reply;});
@@ -100,7 +115,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   const browser=await engine.launch({headless:true});try{
    const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.route('**/*',route=>{const url=new URL(route.request().url());if(url.origin!==origin)return route.abort();if(url.pathname==='/__owned-requests')return route.fulfill({contentType:'text/html',body:html});return route.continue();});
-   const state=()=>page.evaluate(()=>({navigations:window.native.navigations,ops:window.native.ops.filter(o=>o.operation==='open'||o.operation==='close'),connects:window.broker.connects.map(({recoveryId,sessionId})=>recoveryId?{sessionId,recoveryId}:{sessionId}),detaches:window.broker.detaches}));
+   const state=()=>page.evaluate(()=>({navigations:window.native.navigations,ops:window.native.ops.filter(o=>o.operation==='open'||o.operation==='close'||o.operation==='close-recent'),connects:window.broker.connects.map(({recoveryId,sessionId})=>recoveryId?{sessionId,recoveryId}:{sessionId}),detaches:window.broker.detaches}));
    // Controls are found by data-testid and state is read from data attributes (data-page-url, data-recovery), never by
    // their wording; one smoke assertion below checks that the Korean address label still names the field.
    const stage=()=>page.evaluate(()=>document.querySelector('[data-testid=owned-browser-stage]')?.getAttribute('data-stage')??null);
@@ -117,7 +132,12 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
    const ended=async label=>{await page.waitForFunction(()=>!document.querySelector('[data-testid=owned-browser-stage]'),undefined,{timeout:3000}).catch(async()=>{throw new Error(`${name}: ${label}: the request stayed in stage ${await stage()} with its controls disabled`);});
     assert.equal(await page.getByTestId('owned-browser-address').isEditable(),true,`${name}: ${label}: the address field is usable again`);};
    const switchAway=async()=>{await page.getByLabel('Test session').selectOption('session_other');await page.getByLabel('Test session').selectOption('session_own');await show();};
-   const ownProfile=()=>page.getByTestId('workroom-browser-source-owned').click();
+   // 2026-12-01: the first view has no 「이 작업용 브라우저 | 내 Chrome」 switch any more. 「이 작업용 브라우저로 돌아가기」
+   // appears where there is something to go back from (a saved task chosen, or My Chrome); with neither, the built-in
+   // browser and its own profile are already the choice, which the old pressed button only restated.
+   const ownProfile=async()=>{const link=page.getByTestId('workroom-browser-source-owned');
+    if(await link.count())return link.click();
+    assert.equal(await page.getByTestId('workroom-browser-recovery-chosen').count(),0,`${name}: no saved task is chosen, so this Workroom's own profile is already the choice`);};
    // K1: 브라우저 종료 lives in the bar's ⋯ menu and asks first, inline in the bar, because it closes every tab.
    const closeBrowser=async()=>{await page.getByTestId('workroom-browser-menu').click();await page.getByTestId('owned-browser-close').click();await page.locator('[data-testid=workroom-browser-close-confirm],[data-testid=workroom-browser-close-all-confirm]').click();};
    const terminalView=()=>page.getByTestId('workroom-browser-view-terminal').click();
@@ -155,7 +175,10 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await switchAway();await openAddress('https://example.com/saved-next');await page.waitForFunction(()=>window.native.navigations.length===2);await ended('navigating the connected page');
     s=await state();assert.deepEqual(s.navigations.at(-1),{sessionId:'session_own',profileKey:'profile_saved',url:'https://example.com/saved-next'});assert.equal(s.connects.length,1,`${name}: the connected page navigated without another connect`);
     for(const how of ['the built-in source choice','another Workroom']){
-     const detach=async()=>{await page.getByTestId('workroom-browser-detach').click();await page.getByTestId('workroom-browser-recoveries').waitFor();};
+     const detach=async()=>{
+      // r5: the built-in browser's 「연결 해제」 lives in the toolbar's 「⋯」 menu; the control bar has no plug icon.
+      assert.equal(await page.getByTestId('workroom-browser-detach').count(),0,`${name}: the built-in browser's control bar carries no detach icon`);
+      await page.getByTestId('workroom-browser-menu').click();await page.getByTestId('workroom-browser-menu-detach').click();await page.getByTestId('workroom-browser-recoveries').waitFor();};
      if(how==='another Workroom'){await detach();await chooseSaved('saved_a');await openAddress('https://example.com/saved-again');await connectedTo('https://example.com/saved-again');}
      await detach();
      if(how==='another Workroom')await switchAway();else await ownProfile();
@@ -203,7 +226,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     const shownTab=()=>page.evaluate(()=>document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab'));
     const framed=()=>page.evaluate(()=>window.native.ops.filter(o=>o.operation==='frame').at(-1)?.tab??'main');
     const first=await space();assert.equal(first.tabs.length,1);
-    await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(()=>document.querySelectorAll('[data-testid=owned-browser-tab]').length===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'));
+    await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'));
     const second=await tabButtons().nth(1).getAttribute('data-tab');assert.notEqual(second,'main');assert.equal(await shownTab(),second,`${name}: the new tab is on screen`);
     await page.evaluate(()=>{window.broker.hold=new Promise(r=>{window.releaseConnect=r;});});
     await openAddress('https://example.com/tab-two');await page.waitForFunction(()=>document.querySelector('[data-testid=owned-browser-stage]')?.getAttribute('data-stage')==='connecting');
@@ -226,13 +249,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await page.evaluate(id=>{window.broker.spaces.get(id).owner='human';},first.id);await page.waitForFunction(()=>!document.querySelectorAll('[data-testid=owned-browser-tab]')[1]?.disabled,undefined,{timeout:5000});
     await tabButtons().nth(1).click();await page.waitForFunction(()=>window.broker.selects.length===1);
     assert.deepEqual(await page.evaluate(()=>window.broker.selects),[twoTarget]);assert.equal((await space()).page,twoTarget);assert.equal(await shownTab(),second);
-    await tabCloses().nth(1).click();await page.waitForFunction(()=>document.querySelectorAll('[data-testid=owned-browser-tab]').length===1);
+    await page.getByTestId('owned-browser-tab').nth(1).click({button:'middle'}); // a resting narrow tab shows no ×await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===1);
     w=await space();assert.deepEqual(w.tabs,[first.page]);assert.equal(w.page,first.page);assert.deepEqual(await page.evaluate(()=>window.broker.releases),[twoTarget,twoTarget]);
-    assert.deepEqual(await page.evaluate(tab=>window.native.ops.filter(o=>o.operation==='close').map(o=>o.tab??'all'),second),[second],`${name}: only that tab's page closed`);
+    assert.deepEqual(await page.evaluate(tab=>window.native.ops.filter(o=>o.operation==='close'||o.operation==='close-recent').map(o=>o.tab??'all'),second),[second],`${name}: only that tab's page closed`);
     assert.equal(await shownTab(),'main');assert.deepEqual((await state()).detaches,[]);
     // Each tab keeps its own pending connect: a third tab's failed connect is still finished on expanding, after the
     // person used the first tab in between.
-    await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(()=>document.querySelectorAll('[data-testid=owned-browser-tab]').length===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'));
+    await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'));
     const third=await tabButtons().nth(1).getAttribute('data-tab');await page.evaluate(()=>{window.broker.fail=true;});
     await openAddress('https://example.com/tab-three');await page.getByTestId('workroom-browser-control').locator('[role=alert]').waitFor();await page.getByTestId('owned-browser-retry-connect').waitFor();
     await tabButtons().nth(0).click();assert.equal(await shownTab(),'main');await openAddress('https://example.com/tab-main-again');
@@ -253,7 +276,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     if(run(6)){
     await reload();await chooseSaved('saved_a');await openAddress('https://example.com/saved-first');await connectedTo('https://example.com/saved-first');
     await switchAway();
-    await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(()=>document.querySelectorAll('[data-testid=owned-browser-tab]').length===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'));
+    await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'));
     await openAddress('https://example.com/saved-second');
     await page.waitForFunction(()=>[...window.broker.spaces.values()][0]?.tabs.length===2,undefined,{timeout:5000}).catch(async()=>{throw new Error(`${name}: the restored Workroom's new tab did not join its set: ${await page.locator('[role=alert]').allTextContents()}`);});
     await ended('a new tab of a restored Workroom');assert.equal(await page.locator('[role=alert]').count(),0,`${name}: no error after the new tab joined`);
@@ -268,19 +291,19 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await reload();await openAddress('https://example.com/close-main');await connectedTo('https://example.com/close-main');
     const tabButtons=()=>page.getByTestId('owned-browser-tab');
     const addTab=async address=>{const before=await tabButtons().count();await page.getByTestId('owned-browser-new-tab').click();
-     await page.waitForFunction(n=>document.querySelectorAll('[data-testid=owned-browser-tab]').length===n&&!document.querySelector('[data-testid=owned-browser-stage]'),Math.max(2,before+1));
+     await page.waitForFunction(n=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===n&&!document.querySelector('[data-testid=owned-browser-stage]'),Math.max(2,before+1));
      await openAddress(address);await page.waitForFunction(n=>[...window.broker.spaces.values()][0]?.tabs.length===n,Math.max(2,before+1),{timeout:5000});await ended('opening '+address);};
     await addTab('https://example.com/close-two');await addTab('https://example.com/close-three');
     const [,second,third]=await tabButtons().evaluateAll(els=>els.map(e=>e.getAttribute('data-tab')));
-    await page.evaluate(()=>{window.native.holdClosing=true;});const closesBefore=(await state()).ops.filter(o=>o.operation==='close').length;
-    await tabCloses().nth(1).click();
-    await page.waitForFunction(()=>document.querySelectorAll('[data-testid=owned-browser-tab]').length===2&&!document.querySelector('[data-testid=owned-browser-stage]'));
+    await page.evaluate(()=>{window.native.holdClosing=true;});const closesBefore=(await state()).ops.filter(o=>o.operation==='close'||o.operation==='close-recent').length;
+    await page.getByTestId('owned-browser-tab').nth(1).click({button:'middle'}); // a resting narrow tab shows no ×
+    await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===2&&!document.querySelector('[data-testid=owned-browser-stage]'));
     assert.equal(await page.evaluate(t=>window.native.tabs('session_own').find(x=>x.tab===t)?.closing,second),true,`${name}: the closed tab is still closing natively`);
     await tabButtons().nth(0).click();await page.waitForFunction(()=>document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')==='main');
     await openAddress('https://example.com/close-main-again');
     await page.waitForFunction(()=>window.native.tabNavigations.some(n=>n.url==='https://example.com/close-main-again'),undefined,{timeout:5000}).catch(async()=>{throw new Error(`${name}: the address never opened while a sibling tab was closing: ${await page.locator('[role=alert]').allTextContents()}`);});
     await ended('opening an address while a sibling tab closes');
-    assert.deepEqual((await state()).ops.filter(o=>o.operation==='close').slice(closesBefore).map(o=>o.tab??'all'),[second],`${name}: only the closed tab was closed`);
+    assert.deepEqual((await state()).ops.filter(o=>o.operation==='close'||o.operation==='close-recent').slice(closesBefore).map(o=>o.tab??'all'),[second],`${name}: only the closed tab was closed`);
     assert.deepEqual((await page.evaluate(()=>window.native.tabNavigations.at(-1))),{sessionId:'session_own',tab:'main',url:'https://example.com/close-main-again'});
     const live=await page.evaluate(()=>window.native.tabs('session_own').filter(x=>!x.closed&&!x.closing).map(x=>x.tab));assert.deepEqual(live,['main',third],`${name}: the first and third tabs stay open`);
     assert.equal((await page.evaluate(()=>[...window.broker.spaces.values()][0].tabs.length)),2);assert.deepEqual((await state()).detaches,[]);
@@ -295,12 +318,12 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await reload();
     assert.equal(await page.locator('[data-testid=owned-workroom-browser] label').count(),0,`${name}: the address field has no visible label`);
     assert.equal(await page.getByTestId('owned-browser-address').getAttribute('placeholder'),'주소 입력 또는 검색',`${name}: smoke: the field says what it takes as a placeholder`);
-    assert.equal(await page.getByTestId('workroom-browser-back').count(),0,`${name}: no navigation group while native reports no back/forward support`);
+    for(const id of ['workroom-browser-back','workroom-browser-forward','workroom-browser-reload'])assert.equal(await page.getByTestId(id).isDisabled(),true,`${name}: ${id} is there but disabled while native reports no back/forward support (the bar keeps its shape)`);
     await openAddress('https://example.com/bar-1');await connectedTo('https://example.com/bar-1');
     for(let n=2;n<=6;n++){
-     await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(n=>document.querySelectorAll('[data-testid=owned-browser-tab]').length===n&&!document.querySelector('[data-testid=owned-browser-stage]'),n);
+     await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(n=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===n&&!document.querySelector('[data-testid=owned-browser-stage]'),n);
      await openAddress(`https://example.com/bar-${n}`);await page.waitForFunction(n=>[...window.broker.spaces.values()][0]?.tabs.length===n,n,{timeout:5000});await ended(`opening tab ${n}`);}
-    assert.equal(await page.getByTestId('owned-browser-new-tab').isDisabled(),true,`${name}: no seventh tab`);
+    assert.equal(await page.getByTestId('owned-browser-new-tab').isDisabled(),false,`${name}: six tabs still leave room under the 16-tab limit`);
     const rows=()=>page.evaluate(()=>{const bar=document.querySelector('[data-testid=workroom-browser-bar]'),strip=document.querySelector('[data-testid=owned-browser-tabs]'),b=bar.getBoundingClientRect(),s=strip.getBoundingClientRect();
      // Icons, the owner pill and the address have different heights in the same centred row.
      const rows=list=>[...new Set([...list].map(e=>{const r=e.getBoundingClientRect();return Math.round(r.top+r.height/2);} ))];
@@ -371,7 +394,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     assert.equal((await state()).navigations.length,2,`${name}: the same saved URL actually navigates again`);
     await page.waitForFunction(url=>document.querySelector('[data-testid=owned-workroom-browser]')?.getAttribute('data-page-url')===url,same,{timeout:5000});
     await page.evaluate(()=>{window.native.holdStatus=true;});await page.getByTestId('owned-browser-new-tab').click();
-    await page.waitForFunction(()=>{const tab=document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab');return document.querySelectorAll('[data-testid=owned-browser-tab]').length===2&&tab!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]')&&window.native.statusWaiters.some(({reply})=>reply.tab===tab);});
+    await page.waitForFunction(()=>{const tab=document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab');return (document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===2&&tab!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]')&&window.native.statusWaiters.some(({reply})=>reply.tab===tab);});
     const second=await tabButtons().nth(1).getAttribute('data-tab');assert.equal(await address.inputValue(),'',`${name}: a new blank tab starts with an empty address`);
     await address.fill(same);assert.equal(await page.getByTestId('owned-browser-open').isEnabled(),true,`${name}: the old tab's URL offers Open in a new blank tab`);
     await page.getByTestId('owned-browser-open').click();await page.waitForFunction(()=>window.native.navigations.length===3);
@@ -399,7 +422,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     const first='https://example.com/select-first',second='https://example.com/select-second',tabButtons=()=>page.getByTestId('owned-browser-tab');
     const twoTabs=async()=>{
      await reload();await openAddress(first);await connectedTo(first);await ended('opening the first selection tab');
-     await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(()=>document.querySelectorAll('[data-testid=owned-browser-tab]').length===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'));
+     await page.getByTestId('owned-browser-new-tab').click();await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'));
      await openAddress(second);await page.waitForFunction(()=>[...window.broker.spaces.values()][0]?.tabs.length===2);await ended('opening the second selection tab');
      await tabButtons().first().click();await connectedTo(first);
      return page.evaluate(()=>{const tabs=window.native.tabs('session_own');return {first:tabs.find(t=>t.tab==='main').targetId,second:tabs.find(t=>t.tab!=='main').targetId};});
@@ -450,6 +473,200 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     const imeUrl='https://www.google.com/search?q='+encodeURIComponent('日本語 検索');await connectedTo(imeUrl);await ended('search after IME confirmation');
     assert.equal((await state()).navigations.length,beforeIme+1,`${name}: the explicit Enter after composition submits once`);
     checks.push(`${name}: Korean and English searches use Enter and the go button from blank and existing pages; IME confirmation never navigates before the next explicit Enter`);
+    }
+    // 13. No connection is not a reason: after a failed connect + and ⌘T still open a tab. The new tab shows the start card
+    //     in place of a white page, its native view never framed over it, with the person in its address bar; ⌘T from
+    //     that bar opens a third tab, and a page given to the blank tab replaces the card.
+    if(run(13)){
+    await reload();await page.evaluate(()=>{window.broker.fail=true;});await openAddress('https://example.com/add-after-fail');
+    await page.locator('[role=alert][data-failure=connect]').waitFor();
+    assert.equal(await panel().getAttribute('data-page-url'),'',`${name}: the failed connect left no connection`);
+    const plus=page.getByTestId('owned-browser-new-tab');
+    assert.equal(await plus.isDisabled(),false,`${name}: + is usable without a connection`);assert.equal(await plus.getAttribute('data-reason'),null);
+    await plus.click();
+    await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'));
+    const added=await page.getByTestId('owned-browser-slot').getAttribute('data-tab');
+    await page.getByTestId('owned-browser-blank-tab').waitFor({timeout:3000});
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('[data-testid=owned-browser-address]'),undefined,{timeout:3000}).catch(()=>{throw new Error(`${name}: the new tab did not put the person in its address bar`);});
+    assert.equal(await page.getByTestId('owned-browser-address').inputValue(),'',`${name}: the new tab starts with an empty address`);
+    await page.waitForTimeout(300);
+    const framedNew=await page.evaluate(tab=>window.native.ops.filter(o=>o.operation==='frame'&&o.tab===tab).length,added);
+    assert.equal(framedNew,0,`${name}: the blank tab's native view is never framed over its start card`);
+    await page.keyboard.press('Meta+T');
+    await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===3&&!document.querySelector('[data-testid=owned-browser-stage]'),undefined,{timeout:3000}).catch(()=>{throw new Error(`${name}: ⌘T from the address bar opened no tab`);});
+    const third=await page.getByTestId('owned-browser-slot').getAttribute('data-tab');assert.notEqual(third,added);
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('[data-testid=owned-browser-address]'));
+    await openAddress('https://example.com/add-third');await connectedTo('https://example.com/add-third');await ended('a page for a tab added after a failed connect');
+    assert.equal(await page.getByTestId('owned-browser-blank-tab').count(),0,`${name}: the start card goes once the tab has a page`);
+    assert.deepEqual(await page.evaluate(()=>window.native.tabNavigations.map(n=>n.url)),['https://example.com/add-after-fail','https://example.com/add-third'],`${name}: adding tabs navigated nothing`);
+    checks.push(`${name}: after a failed connect + and ⌘T open tabs; a new tab shows the start card with its native view hidden and the person in its address bar`);
+    }
+    // 14. The AI holds the browser: the locked + gives its place to the compact 「AgentsToZ AI 사용 중」 badge, whose tooltip
+    //     and description keep the +'s reason (never 「연결이 끊겼습니다」); ⌘T says it for a moment in the control line
+    //     without opening a tab; after 「직접 하기」 + is back and opens a tab again.
+    if(run(14)){
+    await reload();await openAddress('https://example.com/held');await connectedTo('https://example.com/held');await ended('opening the page the AI will hold');
+    const held='AI가 사용 중입니다. 「직접 하기」를 누르면 탭을 추가할 수 있습니다.',plus=page.getByTestId('owned-browser-new-tab');
+    await page.evaluate(()=>{const w=[...window.broker.spaces.values()][0];w.owner='agent';});
+    const occupancy=page.getByTestId('agent-occupancy-badge');
+    await occupancy.waitFor({timeout:5000});
+    assert.equal(await plus.count(),0,`${name}: the locked + gives its place to the badge`);
+    assert.equal(await occupancy.textContent(),'AgentsToZ AI 사용 중');
+    assert.equal(await occupancy.getAttribute('title'),held,`${name}: the badge in the +'s place names the AI and the way back`);
+    const described=await occupancy.getAttribute('aria-describedby');assert.equal(await page.locator(`[id="${described}"]`).textContent(),held,`${name}: a screen reader hears the same reason`);
+    const tabsBefore=await page.evaluate(()=>window.native.tabs('session_own').length);
+    await page.getByTestId('owned-browser-address').focus();await page.keyboard.press('Meta+T');
+    const line=page.locator('[data-testid=workroom-browser-owner][data-tab-notice]');
+    await line.waitFor({timeout:3000}).catch(()=>{throw new Error(`${name}: ⌘T while the AI holds the browser said nothing`);});
+    assert.equal((await line.textContent()).includes(held),true,`${name}: the control line says why ⌘T opened no tab`);
+    assert.equal(await page.evaluate(()=>window.native.tabs('session_own').length),tabsBefore,`${name}: ⌘T opened no native tab`);
+    await line.waitFor({state:'detached',timeout:6000}).catch(()=>{throw new Error(`${name}: the ⌘T reason stayed past its moment`);});
+    await page.evaluate(()=>{window.broker.statusOffline=true;});
+    await occupancy.waitFor({state:'hidden',timeout:5000});
+    await page.evaluate(()=>{window.broker.statusOffline=false;});
+    await occupancy.waitFor({timeout:5000});
+    await page.getByTestId('workroom-browser-take').click();
+    await page.waitForFunction(()=>{const b=document.querySelector('[data-testid=owned-browser-new-tab]');return b&&!b.disabled;},undefined,{timeout:5000}).catch(()=>{throw new Error(`${name}: + stayed off after taking control back`);});
+    assert.equal(await plus.getAttribute('data-reason'),null);
+    await occupancy.waitFor({state:'hidden'});
+    await plus.click();await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===2&&!document.querySelector('[data-testid=owned-browser-stage]'));
+    // A lost connection is its own reason, never 「AI가 사용 중」.
+    await page.evaluate(()=>{const w=[...window.broker.spaces.values()][0];w.connection='disconnected';w.owner='disconnected';});
+    await page.waitForFunction(()=>document.querySelector('[data-testid=owned-browser-new-tab]')?.disabled,undefined,{timeout:5000});
+    assert.equal(await plus.getAttribute('data-reason'),'브라우저 연결이 끊겼습니다. 「다시 연결」을 누르면 탭을 쓸 수 있습니다.',`${name}: a lost connection says so`);
+    assert.equal((await page.getByTestId('owned-browser-tab').first().getAttribute('title')).includes('AI'),false,`${name}: the tabs never blame the AI for a lost connection`);
+    checks.push(`${name}: while the AI holds the browser the badge takes the locked +'s place with its reason and ⌘T says it in the control line; after taking over + opens a tab; a lost connection names itself`);
+    }
+    // 15. Another tab still loading never holds back a new tab: + opens one while the first page loads, the person stays
+    //     there while that page connects, and the first tab is still there to go back to.
+    if(run(15)){
+    await reload();await page.evaluate(()=>{window.native.holdDocument=true;});
+    const slow='https://example.com/slow-first';await openAddress(slow);
+    await page.waitForFunction(()=>document.querySelector('[data-testid=owned-browser-stage]')?.getAttribute('data-stage')==='loading',undefined,{timeout:5000});
+    const plus=page.getByTestId('owned-browser-new-tab');
+    assert.equal(await plus.isDisabled(),false,`${name}: + is usable while another tab loads`);
+    await plus.click();
+    await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===2&&document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')!=='main'&&!document.querySelector('[data-testid=owned-browser-stage]'),undefined,{timeout:5000}).catch(()=>{throw new Error(`${name}: no tab opened while another tab loads`);});
+    const added=await page.getByTestId('owned-browser-slot').getAttribute('data-tab');await page.getByTestId('owned-browser-blank-tab').waitFor();
+    await page.evaluate(url=>{window.native.holdDocument=false;window.native.commitDocument('session_own',url);},slow);
+    await connectedTo(slow);await page.waitForTimeout(300);
+    assert.equal(await page.getByTestId('owned-browser-slot').getAttribute('data-tab'),added,`${name}: the first tab connecting does not take the screen from the new tab`);
+    await page.getByTestId('owned-browser-tab').first().click();
+    await page.waitForFunction(()=>document.querySelector('[data-testid=owned-browser-slot]')?.getAttribute('data-tab')==='main');
+    assert.equal(await page.getByTestId('owned-browser-address').inputValue(),slow,`${name}: the first tab keeps its address`);
+    assert.equal(await page.getByTestId('owned-browser-blank-tab').count(),0);
+    assert.deepEqual((await state()).connects,[{sessionId:'session_own'}],`${name}: the first page connected once`);
+    checks.push(`${name}: a tab opens while another tab is still loading; that tab connects without taking the screen and is there to go back to`);
+    }
+    // 16. ⌘T before the first page puts the person in the address bar and opens nothing; the limit counts a tab still
+    //     closing, and + says it is being cleaned up until it is gone.
+    if(run(16)){
+    await reload();await page.getByTestId('workroom-browser-open-my-chrome').focus();await page.keyboard.press('Meta+T');
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('[data-testid=owned-browser-address]'),undefined,{timeout:3000}).catch(()=>{throw new Error(`${name}: ⌘T before the first page did not focus the address bar`);});
+    assert.deepEqual((await state()).ops,[],`${name}: ⌘T before the first page opens nothing`);
+    await openAddress('https://example.com/full-1');await connectedTo('https://example.com/full-1');
+    for(let n=2;n<=16;n++){
+     await page.getByTestId('owned-browser-address').focus();await page.keyboard.press('Meta+T');await page.waitForFunction(n=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===n&&!document.querySelector('[data-testid=owned-browser-stage]'),n);
+     await openAddress(`https://example.com/full-${n}`);await page.waitForFunction(n=>[...window.broker.spaces.values()][0]?.tabs.length===n,n,{timeout:5000});await ended(`opening tab ${n}`);}
+    const plus=page.getByTestId('owned-browser-new-tab');
+    assert.equal(await plus.getAttribute('data-reason'),'한 작업에는 탭을 16개까지 둘 수 있습니다.',`${name}: sixteen tabs say the limit`);
+    // Q7: sixteen tabs are narrow, so only the tab on screen shows its ×; a resting tab still closes with a middle click.
+    const restingClose=page.getByTestId('owned-browser-tab-item').nth(1);
+    assert.equal(await restingClose.getAttribute('data-active'),null,`${name}: the second tab is not the one on screen`);
+    assert.equal(await restingClose.getByTestId('owned-browser-tab-close').evaluate(e=>getComputedStyle(e).display),'none',`${name}: a narrow resting tab shows no ×`);
+    assert.notEqual(await page.locator('[data-testid=owned-browser-tab-item][data-active] [data-testid=owned-browser-tab-close]').evaluate(e=>getComputedStyle(e).display),'none',`${name}: the tab on screen keeps its ×`);
+    await page.evaluate(()=>{window.native.holdClosing=true;});await restingClose.getByTestId('owned-browser-tab').click({button:'middle'});
+    await page.waitForFunction(()=>(document.querySelectorAll('[data-testid=owned-browser-tab]').length+Number(document.querySelector('[data-testid=owned-browser-tabs]')?.dataset.overflow||0))===15&&!document.querySelector('[data-testid=owned-browser-stage]'));
+    await page.waitForFunction(()=>document.querySelector('[data-testid=owned-browser-new-tab]')?.getAttribute('data-reason')==='닫은 탭을 정리하는 중입니다. 잠시 후 새 탭을 열 수 있습니다.',undefined,{timeout:3000}).catch(async()=>{throw new Error(`${name}: a tab still closing is not named: ${await plus.getAttribute('data-reason')}`);});
+    assert.equal(await plus.isDisabled(),true,`${name}: the closing tab still counts toward the limit`);
+    await page.evaluate(()=>{window.native.holdClosing=false;window.native.finishClosing();});
+    await page.waitForFunction(()=>!document.querySelector('[data-testid=owned-browser-new-tab]')?.disabled,undefined,{timeout:5000}).catch(()=>{throw new Error(`${name}: + stayed off after the tab finished closing`);});
+    checks.push(`${name}: ⌘T before the first page focuses the address bar; a tab still closing counts toward the limit and + names it until it is gone`);
+    }
+    if(run(17)){
+    await reload();await openAddress('https://example.com/scroll-clip');await connectedTo('https://example.com/scroll-clip');
+    const setup=await page.evaluate(()=>{
+     const scroller=document.querySelector('#root'),slot=document.querySelector('[data-testid=owned-browser-slot]');
+     const spacer=document.createElement('div');spacer.style.height='600px';scroller.append(spacer);
+     Object.assign(scroller.style,{position:'fixed',top:'80px',left:'0',right:'0',height:'280px',overflowY:'auto'});
+     const clipTop=scroller.getBoundingClientRect().top,slotTop=slot.getBoundingClientRect().top;
+     scroller.scrollTop=Math.max(0,Math.round(slotTop-clipTop+30));
+     return {clipTop,clipBottom:clipTop+scroller.clientHeight,slotTop:slot.getBoundingClientRect().top,slotBottom:slot.getBoundingClientRect().bottom};
+    });
+    assert.ok(setup.slotTop<setup.clipTop&&setup.slotBottom>setup.clipBottom,`${name}: both edges of the viewed page are clipped by the scroll panel`);
+    await page.waitForFunction(({clipTop,clipBottom})=>{
+     const last=window.native.ops.findLast(o=>o.sessionId==='session_own'&&(o.operation==='frame'||o.operation==='hide'));
+     return last?.operation==='frame'&&Math.abs(last.rect[1]-clipTop)<1&&Math.abs(last.rect[1]+last.rect[3]-clipBottom)<1;
+    },setup,{timeout:2500});
+    await page.evaluate(()=>{const scroller=document.querySelector('#root');scroller.scrollTop=scroller.scrollHeight;});
+    await page.waitForFunction(()=>window.native.ops.findLast(o=>o.sessionId==='session_own'&&(o.operation==='frame'||o.operation==='hide'))?.operation==='hide');
+    await page.evaluate(()=>{document.querySelector('#root').removeAttribute('style');});
+    await page.waitForFunction(()=>{
+     const last=window.native.ops.findLast(o=>o.sessionId==='session_own'&&(o.operation==='frame'||o.operation==='hide'));
+     const bounds=document.querySelector('[data-testid=owned-browser-slot]').getBoundingClientRect();
+     return last?.operation==='frame'&&Math.abs(last.rect[1]-bounds.top)<1&&Math.abs(last.rect[3]-bounds.height)<1;
+    });
+    assert.deepEqual((await state()).navigations.map(n=>n.url),['https://example.com/scroll-clip']);
+    checks.push(`${name}: the native view stays inside the scroll area, hides offscreen and restores without navigating`);
+    }
+    if(run(18)){
+    await reload();
+    const first='https://example.com/restore-first',middle='https://example.com/restore-middle',last='https://example.com/restore-last';
+    await openAddress(first);await connectedTo(first);
+    for(const url of [middle,last]){
+     await page.getByTestId('owned-browser-new-tab').click();await page.getByTestId('owned-browser-blank-tab').waitFor();
+     await openAddress(url);await connectedTo(url);await ended('new tab ready');
+    }
+    const second=page.locator('[data-testid="owned-browser-tab"][aria-keyshortcuts="Meta+2"]');
+    const originalKey=await second.getAttribute('data-tab');
+    await second.click({button:'middle'});await ended('middle tab closed');
+    await page.getByLabel('Test session').selectOption('session_other');await show();
+    await page.getByTestId('owned-browser-address').focus();await page.keyboard.press('Meta+Shift+T');
+    assert.equal((await state()).navigations.length,3,'The other Workroom cannot restore a tab from the first');
+    await page.getByLabel('Test session').selectOption('session_own');await show();
+    await page.getByTestId('workroom-browser-menu').click();
+    await page.getByTestId('workroom-browser-reopen-tab').first().click();
+    await connectedTo(middle);await ended('restored tab ready');
+    assert.notEqual(await second.getAttribute('data-tab'),originalKey);
+    assert.equal(await page.getByTestId('owned-browser-slot').getAttribute('data-tab'),await second.getAttribute('data-tab'));
+    assert.deepEqual((await state()).navigations.map(x=>[x.sessionId,x.url]),[first,middle,last,middle].map(url=>['session_own',url]));
+    checks.push(`${name}: restores one closed page in its original position after switching Workrooms, without offering it to the other session`);
+    }
+    if(run(19)){
+    await reload();
+    const start='https://example.com/history-home',a='https://example.com/history-a',b='https://example.com/history-b',end='https://example.com/history-end';
+    const activeTab=()=>page.getByTestId('owned-browser-slot').getAttribute('data-tab');
+    const recent=()=>page.getByTestId('workroom-browser-reopen-tab');
+    const menu=()=>page.getByTestId('workroom-browser-menu').click();
+    const slot=index=>page.locator(`[data-testid="owned-browser-tab"][aria-keyshortcuts="Meta+${index}"]`);
+    await openAddress(start);await connectedTo(start);await ended('home ready');
+    for(const url of [a,b,end]){
+     await page.getByTestId('owned-browser-new-tab').click();await page.getByTestId('owned-browser-blank-tab').waitFor();
+     await openAddress(url);await connectedTo(url);await ended('original page ready');
+    }
+    await slot(2).click({button:'middle'});await ended('closed A');
+    await slot(2).click({button:'middle'});await ended('closed B');
+
+    await page.evaluate(()=>{window.native.refuseNextNavigation=true;});
+    await menu();await recent().nth(1).click();await ended('refused A');
+    const retryA=await activeTab();
+    assert.equal(await slot(2).getAttribute('data-tab'),retryA);
+    await page.evaluate(()=>{window.native.loseNextNavigationReply=true;});
+    await menu();await recent().nth(0).click();await ended('lost B');
+    const retryB=await activeTab();
+    assert.notEqual(retryA,retryB);
+    assert.equal(await slot(3).getAttribute('data-tab'),retryB);
+
+    await menu();await recent().nth(1).click();await connectedTo(a);await ended('retried A');
+    assert.equal(await activeTab(),retryA,'A uses its own blank retry tab after trying B');
+    await menu();await recent().nth(0).click();await connectedTo(b);await ended('retried B');
+    assert.equal(await activeTab(),retryB,'B uses its own already navigated tab after trying A');
+    assert.equal(await page.getByTestId('owned-browser-tab').count(),4,'neither retry created a duplicate tab');
+    const nav=await page.evaluate(()=>window.native.tabNavigations);
+    assert.deepEqual(nav.filter(n=>n.url===a).map(n=>n.tab).slice(1),[retryA]);
+    assert.deepEqual(nav.filter(n=>n.url===b).map(n=>n.tab).slice(1),[retryB]);
+    await menu();assert.equal(await recent().count(),0);
+    checks.push(`${name}: restores adjacent tabs oldest first, separately retrying a refusal and a lost accepted reply without reordering or duplicating them`);
     }
     assert.deepEqual(errors,[]);
    }catch(e){if(process.env.OWNED_SHOT)await page.screenshot({path:`${process.env.OWNED_SHOT}-${name}.png`}).catch(()=>{});console.error(errors,await state().catch(()=>null));throw e;}

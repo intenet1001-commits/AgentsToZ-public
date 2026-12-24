@@ -20,17 +20,28 @@ function fakeExecutable(folder: string, name: string, body: string): string {
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
+// Every call runs against a throwaway home. If resolution ever reaches a real CLI instead of the
+// fake (another Bun, a missing fake), `codex mcp add` must land in this folder, not in the user's
+// ~/.codex: a run on a Windows PC once left `agentstoz_use` pointing at this file's deleted temp
+// MCP fake with AGENTSTOZ_CONTROLLER_PORT_ID=controller-a. PATH keeps only what the fakes use.
 async function withEnvironment<T>(values: Record<string, string>, work: () => Promise<T>): Promise<T> {
-  const previous = new Map(Object.keys(values).map(key => [key, process.env[key]]));
-  Object.assign(process.env, values);
+  const home = mkdtempSync(join(tmpdir(), "agentstoz-bootstrap-home-"));
+  const isolated = {CODEX_HOME: join(home, ".codex"), HOME: home, USERPROFILE: home, PATH: "/usr/bin:/bin", ...values};
+  mkdirSync(isolated.CODEX_HOME, {recursive: true});
+  const previous = new Map(Object.keys(isolated).map(key => [key, process.env[key]]));
+  Object.assign(process.env, isolated);
   try { return await work(); }
   finally {
     for (const [key, value] of previous) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+    rmSync(home, {recursive: true, force: true});
   }
 }
+
+// The fakes are `#!/bin/sh` scripts, which Windows cannot start; there the tests would only fail.
+const shellTest = test.skipIf(process.platform === "win32");
 
 describe("Buzz USE service agent bootstrap", () => {
   test("reports Hermes model readiness without exposing provider credentials", () => {
@@ -38,13 +49,16 @@ describe("Buzz USE service agent bootstrap", () => {
       state: "needs-model",
       problem: expect.stringContaining("기본 모델"),
     });
+    for (const output of ["", "Hermes status unavailable\n", "Model: \nProvider: AWS Bedrock\n"]) {
+      expect(parseHermesRuntimeConfiguration(output)).toMatchObject({state: "unknown"});
+    }
     expect(parseHermesRuntimeConfiguration("\u001b[32mModel: anthropic/claude-sonnet-4.6\u001b[0m\n")).toEqual({
       state: "ready",
       problem: null,
     });
   });
 
-  test("detects the real AgentsToZ project shape before enabling USE control", async () => {
+  shellTest("detects the real AgentsToZ project shape before enabling USE control", async () => {
     const root = mkdtempSync(join(tmpdir(), "agentstoz-use-control-project-"));
     const bin = join(root, "bin");
     mkdirSync(join(root, "src"), { recursive: true });
@@ -87,7 +101,7 @@ describe("Buzz USE service agent bootstrap", () => {
     } finally { rmSync(root, {recursive: true, force: true}); }
   });
 
-  test("shares only overlapping Hermes probes and stays responsive while the CLI waits", async () => {
+  shellTest("shares only overlapping Hermes probes and stays responsive while the CLI waits", async () => {
     const root = mkdtempSync(join(tmpdir(), "agentstoz-hermes-status-"));
     const bin = join(root, "bin");
     const log = join(root, "status.log");
@@ -117,7 +131,7 @@ describe("Buzz USE service agent bootstrap", () => {
     } finally { rmSync(root, {recursive: true, force: true}); }
   }, 10_000);
 
-  test("runs Hermes status and Codex MCP inspection concurrently for a control project", async () => {
+  shellTest("runs Hermes status and Codex MCP inspection concurrently for a control project", async () => {
     const root = mkdtempSync(join(tmpdir(), "agentstoz-control-status-parallel-"));
     const bin = join(root, "bin");
     const hermesStarted = join(root, "hermes.started");
@@ -152,7 +166,7 @@ describe("Buzz USE service agent bootstrap", () => {
     } finally { rmSync(root, {recursive: true, force: true}); }
   }, 15_000);
 
-  test("does not block the event loop while Codex MCP configuration is read", async () => {
+  shellTest("does not block the event loop while Codex MCP configuration is read", async () => {
     const root = mkdtempSync(join(tmpdir(), "agentstoz-codex-mcp-status-"));
     const bin = join(root, "bin");
     const codex = fakeExecutable(bin, "codex", 'sleep 0.3\nprintf "{}\\n"');
@@ -170,7 +184,7 @@ describe("Buzz USE service agent bootstrap", () => {
     } finally { rmSync(root, {recursive: true, force: true}); }
   }, 10_000);
 
-  test("coalesces concurrent Codex MCP reads without retaining a completed result", async () => {
+  shellTest("coalesces concurrent Codex MCP reads without retaining a completed result", async () => {
     const root = mkdtempSync(join(tmpdir(), "agentstoz-codex-mcp-reads-"));
     const bin = join(root, "bin");
     const log = join(root, "get.log");
@@ -187,7 +201,7 @@ describe("Buzz USE service agent bootstrap", () => {
     } finally { rmSync(root, {recursive: true, force: true}); }
   }, 10_000);
 
-  test("serializes synthetic Codex MCP installs and preserves the first controller binding", async () => {
+  shellTest("serializes synthetic Codex MCP installs and preserves the first controller binding", async () => {
     const root = mkdtempSync(join(tmpdir(), "agentstoz-codex-mcp-install-"));
     const bin = join(root, "bin");
     const log = join(root, "commands.log");
@@ -225,11 +239,13 @@ fi`);
     } finally { rmSync(root, {recursive: true, force: true}); }
   }, 15_000);
 
-  test("times out and reaps a hung Hermes status child without caching unknown", async () => {
+  shellTest("times out and reaps a hung Hermes status child without caching unknown", async () => {
     const root = mkdtempSync(join(tmpdir(), "agentstoz-hermes-timeout-"));
     const bin = join(root, "bin");
     const pidPath = join(root, "hermes.pid");
-    const hermes = fakeExecutable(bin, "hermes", `printf "%s\\n" "$$" > ${shellQuote(pidPath)}\nsleep 30`);
+    const hermes = fakeExecutable(bin, "hermes", `if [ -f ${shellQuote(pidPath)} ]; then printf "Model: fixture/model\\n"; exit 0; fi
+printf "%s\\n" "$$" > ${shellQuote(pidPath)}
+sleep 30`);
     const hermesAcp = fakeExecutable(bin, "hermes-acp", "exit 0");
     const codex = fakeExecutable(bin, "codex", "exit 0");
     const claude = fakeExecutable(bin, "claude-agent-acp", "exit 0");
@@ -238,11 +254,15 @@ fi`);
         HERMES_CLI_PATH: hermes, HERMES_ACP_PATH: hermesAcp,
         CODEX_CLI_PATH: codex, CLAUDE_AGENT_ACP_PATH: claude,
       }, async () => {
-        const status = await inspectBuzzAgentBootstrap();
-        expect(status.runtimes.find(runtime => runtime.id === "hermes")?.configurationState).toBe("unknown");
+        const getHermes = async () => (await inspectBuzzAgentBootstrap()).runtimes.find(runtime => runtime.id === "hermes");
+        expect(await getHermes()).toMatchObject({
+          installed: true, configurationState: "unknown",
+          configurationProblem: "Hermes 모델 상태 확인 시간이 초과됐습니다. 다시 확인하세요.",
+        });
         const pid = Number(readFileSync(pidPath, "utf8").trim());
         expect(Number.isSafeInteger(pid)).toBe(true);
         expect(() => process.kill(pid, 0)).toThrow();
+        expect(await getHermes()).toMatchObject({installed: true, configurationState: "ready", configurationProblem: null});
       });
     } finally { rmSync(root, {recursive: true, force: true}); }
   }, 15_000);

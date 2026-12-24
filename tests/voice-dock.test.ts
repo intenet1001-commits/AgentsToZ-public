@@ -85,6 +85,64 @@ test('an utterance belongs to whoever was listening when it was spoken, not when
   expect((await turns(w,segment!.id)).map(t=>t.text)).toEqual(['README 봐 줘']);
 },30_000);
 
+/**
+ * Memory audit 2026-11-06: 「아젠투지, 이건 운영 결정으로 기억해」 said while talking to vibe2's AI went into
+ * vibe2's voice record — so an OPS decision could become a vibe2 memory. Words for 아젠투지 itself, and the
+ * 총괄's answer (also after its tool calls), are the OPS record; the project keeps only what was said to it.
+ */
+test('words said to 아젠투지 mid-delegate, and the 총괄’s answer, stay in the OPS record',async()=>{
+  const w=await voiceWorld(cleanup);
+  const voice=await opsVoice(w);
+  await call(w.provider,'connect_project_delegate',{targetId:VIBE2,agent:'claude'});
+  say(w.provider,'u1','아젠투지, 이건 운영 결정으로 기억해: 금요일 배포 금지');
+  w.provider.event({type:'response.created'});
+  await call(w.provider,'recall_ops',{query:'배포'});
+  w.provider.event({type:'response.done',response:{output:[]}});
+  // The reply after the tool's result is still the 총괄's.
+  w.provider.event({type:'response.created'});
+  answer(w.provider,'a1','OPS 기억 후보로 제출했습니다.');
+  w.provider.event({type:'response.done',response:{output:[]}});
+  // Said to the project AI: relayed, and its read-back is that project's.
+  say(w.provider,'u2','테스트 돌려 줘');
+  w.provider.event({type:'response.created'});
+  answer(w.provider,'a2','테스트 3개 모두 통과했어요.');
+  w.provider.event({type:'response.done',response:{output:[]}});
+  // Typed with the explicit marker, which the 총괄 never sees as text.
+  await w.host.perform(request('say',{sessionId:voice,text:'@@아젠투지 상황 알려줘'}),authority);
+  w.provider.event({type:'response.created'});
+  answer(w.provider,'a3','vibe2 담당자와 테스트를 진행 중입니다.');
+  w.provider.event({type:'response.done',response:{output:[]}});
+  await w.host.perform(request('stop',{sessionId:voice}),authority);
+
+  const [segment]=(await w.store.list(undefined,VIBE2)).sessions;
+  expect((await turns(w,segment!.id)).map(t=>t.text)).toEqual(['테스트 돌려 줘','테스트 3개 모두 통과했어요.']);
+  expect(segment).toMatchObject({turnCount:2,complete:true});
+  await w.store.assertRememberable(segment!.id);
+  const ops=(await turns(w,voice)).map(t=>t.text);
+  expect(ops.filter(t=>!t.startsWith('[아젠투지 기록]'))).toEqual(['아젠투지, 이건 운영 결정으로 기억해: 금요일 배포 금지','OPS 기억 후보로 제출했습니다.','상황 알려줘','vibe2 담당자와 테스트를 진행 중입니다.']);
+  expect(ops.find(t=>t.startsWith('[아젠투지 기록]'))).toMatch(/직접 대화 2개 발언/);
+},30_000);
+
+test('Gemini: a turn addressed to 아젠투지 moves its already-announced reply to the OPS record too',async()=>{
+  const w=await voiceWorld(cleanup);
+  const voice=await opsVoice(w);
+  await call(w.provider,'connect_project_delegate',{targetId:VIBE2,agent:'claude'});
+  // Gemini announces both sides of a turn before either transcript arrives.
+  w.provider.event({type:'conversation.item.added',item:{id:'gemini_3_in',type:'message',role:'user',content:[{type:'input_audio'}]}});
+  w.provider.event({type:'conversation.item.added',item:{id:'gemini_3_out',type:'message',role:'assistant',content:[{type:'audio'}]}});
+  w.provider.event({type:'conversation.item.input_audio_transcription.completed',item_id:'gemini_3_in',transcript:'아젠투지, 오늘 일정 알려줘'});
+  w.provider.event({type:'response.output_audio_transcript.done',item_id:'gemini_3_out',transcript:'오늘은 배포가 없습니다.'});
+  w.provider.event({type:'conversation.item.added',item:{id:'gemini_4_in',type:'message',role:'user',content:[{type:'input_audio'}]}});
+  w.provider.event({type:'conversation.item.added',item:{id:'gemini_4_out',type:'message',role:'assistant',content:[{type:'audio'}]}});
+  w.provider.event({type:'conversation.item.input_audio_transcription.completed',item_id:'gemini_4_in',transcript:'README 봐 줘'});
+  w.provider.event({type:'response.output_audio_transcript.done',item_id:'gemini_4_out',transcript:'README를 열었습니다.'});
+  await w.host.perform(request('stop',{sessionId:voice}),authority);
+  const [segment]=(await w.store.list(undefined,VIBE2)).sessions;
+  expect((await turns(w,segment!.id)).map(t=>t.text)).toEqual(['README 봐 줘','README를 열었습니다.']);
+  expect(segment).toMatchObject({turnCount:2,complete:true});
+  expect((await turns(w,voice)).map(t=>t.text).filter(t=>!t.startsWith('[아젠투지 기록]'))).toEqual(['아젠투지, 오늘 일정 알려줘','오늘은 배포가 없습니다.']);
+},30_000);
+
 test('ending the voice while talking to a project AI closes both records and leaves the marker',async()=>{
   const w=await voiceWorld(cleanup);
   const voice=await opsVoice(w);
@@ -381,6 +439,10 @@ test('a phone allowed several projects keeps its OPS voice working after prepare
   // A workroom-target prepare still reaches only its own project.
   expect([...remoteVoiceAllowedTargets({action:'prepare',target:{kind:'workroom'}},VIBE,new Set([OPS,VIBE]))]).toEqual([VIBE]);
   expect([...remoteVoiceAllowedTargets({action:'state'},VIBE,new Set([OPS,VIBE]))]).toEqual([OPS,VIBE]);
+  for(const action of ['ops.recover','ops.receipt']){
+    expect([...remoteVoiceAllowedTargets({action},VIBE,new Set([OPS,VIBE]))]).toEqual([VIBE]);
+    expect([...remoteVoiceAllowedTargets({action},VIBE,new Set([OPS]))]).toEqual([]);
+  }
 },30_000);
 
 test('a reply still being spoken when the person switches stays with the project AI, and the marker counts it',async()=>{
@@ -441,7 +503,9 @@ test('a person typing into the workroom still blocks the draft even after the vo
   expect((await call(w.provider,'send_prepared_instruction',{})).error).toMatch(/질문에 답을 기다리고/);
   // Someone types on the Mac, then the voice presses keys.
   await w.terminal.perform({operation:'input',requestId:crypto.randomUUID(),sessionId:room,data:'x'});
-  await call(w.provider,'answer_workroom_prompt',{keys:['y','enter']});
+  expect((await call(w.provider,'answer_workroom_prompt',{keys:['y','enter']})).error).toMatch(/질문 화면이 바뀌었습니다/);
+  expect((await call(w.provider,'read_workroom',{targetId:VIBE2,sessionId:room})).question).toContain('Do you trust');
+  expect(await call(w.provider,'answer_workroom_prompt',{keys:['y','enter']})).toMatchObject({state:'keys-sent',keys:['y','enter']});
   await until(async()=>(await output(w.terminal,room)).includes('READY:claude'),'claude ready');
   expect((await call(w.provider,'send_prepared_instruction',{})).error).toMatch(/입력이 변경/);
   expect(await output(w.terminal,room)).not.toContain('GOT:claude:빌드해 줘');
@@ -482,7 +546,8 @@ test('items that never carry a transcript (tool calls, results, notes, typed tex
 },30_000);
 
 test('a key answer goes to the workroom whose question blocked the send, not to the connected project AI',async()=>{
-  const w=await voiceWorld(cleanup,{trustPrompt:'codex'});
+  const diagnostics:string[]=[];
+  const w=await voiceWorld(cleanup,{trustPrompt:'codex',reportFailure:area=>diagnostics.push(area)});
   const voice=await opsVoice(w);
   const vibe2=(await call(w.provider,'connect_project_delegate',{targetId:VIBE2,agent:'claude'})).activeTarget.sessionId as string;
   await call(w.provider,'prepare_ops_instruction',{text:'새 프로젝트 만들어 줘'});
@@ -494,6 +559,140 @@ test('a key answer goes to the workroom whose question blocked the send, not to 
   expect(await output(w.terminal,vibe2)).not.toContain('GOT:claude:y');
   expect(await call(w.provider,'send_prepared_instruction',{})).toMatchObject({state:'submitted'});
   await w.host.perform(request('stop',{sessionId:voice}),authority);
+  expect(diagnostics).toEqual([]);
+},30_000);
+
+test('an answered question never redirects its voice key to a different connected workroom',async()=>{
+  const w=await voiceWorld(cleanup,{trustPrompt:'codex'});
+  const voice=await opsVoice(w);
+  const delegate=(await call(w.provider,'connect_project_delegate',{targetId:VIBE2,agent:'claude'})).activeTarget.sessionId as string;
+  await call(w.provider,'prepare_ops_instruction',{text:'새 프로젝트 만들어 줘'});
+  const ops=(await w.terminal.perform({operation:'list',requestId:crypto.randomUUID()})).sessions!.find(s=>s.targetId===OPS)!.id;
+  await until(async()=>(await output(w.terminal,ops)).includes('Do you trust'),'the OPS question');
+  const readScreen=w.terminal.screenText.bind(w.terminal);
+  let moved=false;
+  w.terminal.screenText=async(sessionId,targetId)=>{
+    const value=await readScreen(sessionId,targetId);
+    if(sessionId===ops&&value&&!moved){moved=true;return {...value,nextCursor:value.nextCursor-1};}
+    return value;
+  };
+  expect((await call(w.provider,'send_prepared_instruction',{})).error).toMatch(/질문에 답을 기다리고/);
+  expect(moved).toBe(true);
+  await w.terminal.perform({operation:'input',requestId:crypto.randomUUID(),sessionId:ops,data:'y\r'});
+  await until(async()=>(await output(w.terminal,ops)).includes('READY:codex'),'the person answered on the Mac');
+
+  const before=w.terminal.inspectSession(delegate,VIBE2).inputRevision;
+  w.terminal.screenText=async(sessionId,targetId)=>{
+    const value=await readScreen(sessionId,targetId);
+    // The fixture CLI retains past lines; show the ready composer after the manual answer.
+    return sessionId===ops&&value?{...value,rows:['❯']}:value;
+  };
+  const result=await call(w.provider,'answer_workroom_prompt',{keys:['1']});
+  expect(result.error).toMatch(/질문.*확인/);
+  expect(w.terminal.inspectSession(delegate,VIBE2).inputRevision).toBe(before);
+  await w.host.perform(request('stop',{sessionId:voice}),authority);
+},30_000);
+
+test('a voice answer cannot select a replacement question in the same workroom until it is read again',async()=>{
+  const w=await voiceWorld(cleanup,{trustPrompt:'codex'});
+  const voice=await opsVoice(w);
+  await call(w.provider,'prepare_ops_instruction',{text:'새 프로젝트 만들어 줘'});
+  const room=(await w.terminal.perform({operation:'list',requestId:crypto.randomUUID()})).sessions!.find(s=>s.targetId===OPS)!.id;
+  await until(async()=>(await output(w.terminal,room)).includes('Do you trust'),'the first question');
+  expect((await call(w.provider,'send_prepared_instruction',{})).error).toMatch(/질문에 답을 기다리고/);
+  await w.terminal.perform({operation:'input',requestId:crypto.randomUUID(),sessionId:room,data:'y\r'});
+  await until(async()=>(await output(w.terminal,room)).includes('READY:codex'),'the first question closed');
+  const readScreen=w.terminal.screenText.bind(w.terminal);
+  w.terminal.screenText=async(sessionId,targetId)=>{
+    const screen=await readScreen(sessionId,targetId);
+    return screen&&sessionId===room?{...screen,rows:['Do you want to proceed?','❯ 1. Approve the next operation','  2. Cancel this operation','Enter to confirm · Esc to cancel']}:screen;
+  };
+  const revision=w.terminal.inspectSession(room,OPS).inputRevision;
+  expect((await call(w.provider,'answer_workroom_prompt',{keys:['1']})).error).toMatch(/질문 화면이 바뀌었습니다/);
+  expect(w.terminal.inspectSession(room,OPS).inputRevision).toBe(revision);
+  const observed=await call(w.provider,'read_workroom',{targetId:OPS,sessionId:room});
+  expect(observed.question).toContain('Approve the next operation');
+  expect(await call(w.provider,'answer_workroom_prompt',{keys:['1']})).toMatchObject({state:'keys-sent',keys:['1'],sessionId:room});
+  expect(w.terminal.inspectSession(room,OPS).inputRevision).toBe(revision+1);
+  await w.host.perform(request('stop',{sessionId:voice}),authority);
+},30_000);
+
+test('a question that changes after voice navigation never receives the remaining Enter',async()=>{
+  const w=await voiceWorld(cleanup,{trustPrompt:'claude',exitFirst:true});
+  const voice=await opsVoice(w);
+  const room=(await w.terminal.perform({operation:'start',requestId:crypto.randomUUID(),targetId:VIBE2,agent:'claude',cols:100,rows:28})).session!.id;
+  await until(async()=>(await output(w.terminal,room)).includes('No, exit'),'the initial question');
+  await w.host.perform(request('partner',{sessionId:voice,partner:{kind:'workroom',targetId:VIBE2,sessionId:room}}),authority);
+  const before=w.terminal.inspectSession(room,VIBE2).inputRevision;
+  const readScreen=w.terminal.screenText.bind(w.terminal);
+  w.terminal.screenText=async(sessionId,targetId)=>{
+    const screen=await readScreen(sessionId,targetId);
+    return screen&&sessionId===room&&w.terminal.inspectSession(room,VIBE2).inputRevision>before
+      ?{...screen,rows:['Do you want to proceed?','❯ 1. Approve another operation','  2. Cancel','Enter to confirm']}:screen;
+  };
+  expect(await call(w.provider,'answer_workroom_prompt',{keys:['down','enter']})).toMatchObject({state:'keys-sent',keys:['down']});
+  expect(w.terminal.inspectSession(room,VIBE2).inputRevision).toBe(before+1);
+  expect(await output(w.terminal,room)).not.toContain('READY:claude');
+  await w.host.perform(request('stop',{sessionId:voice}),authority);
+},30_000);
+
+test.each([
+  ['컨텍스트 사용량', ['>','└ Context Usage','Related: /artifact · /skill · /rewind',
+    '↑/↓ Scroll · pgup/pgdown Page · ctrl+end Bottom · ctrl+home Top · esc Close']],
+  ['모델 선택', ['Switch Model','> Gemini 4 Carbon (current)','Effort ◂ ● ● ◉ ▸',
+    'Keyboard: ↑/↓ Navigate ←/→ Effort enter Select esc Go Back']],
+] as const)('Live holds a draft above the Antigravity %s panel and permits only Escape',async(panel,rows)=>{
+  const w=await voiceWorld(cleanup);
+  const voice=await opsVoice(w);
+  await call(w.provider,'prepare_ops_instruction',{text:'테스트 결과를 정리해 줘'});
+  const room=(await w.terminal.perform({operation:'list',requestId:crypto.randomUUID()})).sessions!.find(session=>session.targetId===OPS)!;
+  await until(async()=>(await output(w.terminal,room.id)).includes('READY:'),'the workroom composer');
+  let open=true;
+  const readScreen=w.terminal.screenText.bind(w.terminal);
+  w.terminal.screenText=async(sessionId,targetId)=>{
+    const original=await readScreen(sessionId,targetId);
+    return original&&open&&sessionId===room.id?{...original,rows:[...rows]}:original;
+  };
+  const perform=w.terminal.perform.bind(w.terminal);
+  w.terminal.perform=async(...args)=>{
+    const request=args[0] as {operation?:string;sessionId?:string;data?:string};
+    const result=await perform(...args);
+    if(request.operation==='input'&&request.sessionId===room.id&&request.data==='\x1b')open=false;
+    return result;
+  };
+  const before=w.terminal.inspectSession(room.id,OPS).inputRevision;
+  expect((await call(w.provider,'send_prepared_instruction',{})).error).toContain(panel+' 화면');
+  expect((await call(w.provider,'answer_workroom_prompt',{keys:['enter']})).error).toContain('Esc만');
+  expect(w.terminal.inspectSession(room.id,OPS).inputRevision).toBe(before);
+  expect(await call(w.provider,'answer_workroom_prompt',{keys:['esc']})).toMatchObject({state:'keys-sent',keys:['esc'],sessionId:room.id});
+  expect(open).toBe(false);
+  expect(await call(w.provider,'send_prepared_instruction',{})).toMatchObject({state:'submitted'});
+  expect(w.terminal.inspectSession(room.id,OPS).inputRevision).toBe(before+2);
+  await w.host.perform(request('stop',{sessionId:voice}),authority);
+},30_000);
+
+test('voice option selection refuses an idle composer and an unnumbered question',async()=>{
+  const diagnostics:string[]=[];
+  const w=await voiceWorld(cleanup,{trustPrompt:'claude',exitFirst:true,reportFailure:area=>{
+    diagnostics.push(area);
+    throw Error('fixture reporter unavailable');
+  }});
+  const voice=await opsVoice(w);
+  const room=(await w.terminal.perform({operation:'start',requestId:crypto.randomUUID(),targetId:VIBE2,agent:'claude',cols:100,rows:28})).session!.id;
+  await until(async()=>(await output(w.terminal,room)).includes('No, exit'),'the unnumbered question');
+  await w.host.perform(request('partner',{sessionId:voice,partner:{kind:'workroom',targetId:VIBE2,sessionId:room}}),authority);
+  const before=w.terminal.inspectSession(room,VIBE2).inputRevision;
+  expect((await call(w.provider,'answer_workroom_prompt',{keys:['1']})).error).toMatch(/번호/);
+  expect(w.terminal.inspectSession(room,VIBE2).inputRevision).toBe(before);
+  const readScreen=w.terminal.screenText.bind(w.terminal);
+  w.terminal.screenText=async(sessionId,targetId)=>{
+    const value=await readScreen(sessionId,targetId);
+    return value?{...value,rows:['❯']}:null;
+  };
+  expect((await call(w.provider,'answer_workroom_prompt',{keys:['enter']})).error).toMatch(/질문.*확인/);
+  expect(w.terminal.inspectSession(room,VIBE2).inputRevision).toBe(before);
+  await w.host.perform(request('stop',{sessionId:voice}),authority);
+  expect(diagnostics).toEqual(['voice-option','voice-option']);
 },30_000);
 
 test('a switch that finishes after the voice ended opens no record that stays open forever',async()=>{
@@ -556,6 +755,35 @@ test('relaying never types into a question; the model is told what is on screen'
   await until(async()=>(await output(w.terminal,room)).includes('GOT:claude:이제 빌드해 줘'),'the line after the answer');
   await w.host.perform(request('stop',{sessionId:voice}),authority);
 },30_000);
+
+test('a retransmitted final transcript is entered only once while a new utterance with the same words still goes through',async()=>{
+  const w=await voiceWorld(cleanup);
+  const voice=await opsVoice(w);
+  const room=(await call(w.provider,'connect_project_delegate',{targetId:VIBE2,agent:'claude'})).activeTarget.sessionId as string;
+  await until(async()=>(await output(w.terminal,room)).includes('READY:claude'),'the workroom composer');
+  say(w.provider,'voice-replay-first','테스트 돌려 줘');
+  w.provider.event({type:'conversation.item.input_audio_transcription.completed',item_id:'voice-replay-first',transcript:'테스트 돌려 줘'});
+  say(w.provider,'voice-replay-second','테스트 돌려 줘');
+  say(w.provider,'voice-replay-marker','상태도 알려 줘');
+  await until(async()=>(await output(w.terminal,room)).includes('GOT:claude:상태도 알려 줘'),'the next queued utterance');
+  const text=await output(w.terminal,room);
+  expect(text.split('GOT:claude:테스트 돌려 줘')).toHaveLength(3);
+  await w.host.perform(request('stop',{sessionId:voice}),authority);
+},30_000);
+
+test('retrying the same typed OPS instruction does not submit another message to the provider',async()=>{
+  const w=await voiceWorld(cleanup);
+  const voice=await opsVoice(w,false);
+  const text='테스트 실행 결과 알려 줘';
+  const typed=request('say',{sessionId:voice,text});
+  await Promise.all([w.host.perform(typed,authority),w.host.perform(typed,authority)]);
+  const matching=()=>w.provider.outputs.filter(e=>e.type==='conversation.item.create'&&JSON.stringify(e.item).includes(text));
+  expect(matching()).toHaveLength(1);
+  await expect(w.host.perform({...typed,text:'다른 지시'},authority)).rejects.toThrow('같은 요청 ID');
+  await w.host.perform(request('say',{sessionId:voice,text}),authority);
+  expect(matching()).toHaveLength(2);
+  await w.host.perform(request('stop',{sessionId:voice}),authority);
+});
 
 test('who 아젠투지 is addressed by, across real transcripts',async()=>{
   const {addressedToAgentsToZ}=await import('../src/voiceOrchestrationGuidance');
@@ -639,6 +867,9 @@ test('Enter or a digit that would choose 「No, exit」 is recognised; other ans
   expect(workroomKeyChoosesExit(['> 1. Yes, I trust this folder','  2. No, exit'],'2')).toBe('No, exit');
   expect(workroomKeyChoosesExit(['> 1. Yes, I trust this folder','  2. No, exit'],'1')).toBeNull();
   expect(workroomKeyChoosesExit(['> 1. Yes, I trust this folder','  2. No, exit'],'down')).toBeNull();
+  expect(workroomKeyChoosesExit(['❯ [1] Approve Once', '[2] No, exit'],'2')).toBe('No, exit');
+  expect(workroomKeyChoosesExit(['[1] Approve Once', '❯ [2] No, exit'],'enter')).toBe('No, exit');
+  expect(workroomKeyChoosesExit(['❯ [1] Approve Once', '[2] Cancel'],'1')).toBeNull();
   // Denying one permission is a normal answer; only leaving the CLI is refused.
   expect(workroomKeyChoosesExit(['Do you want to proceed?','  1. Yes','❯ 2. No, and tell Claude what to do differently (esc)'],'enter')).toBeNull();
 });

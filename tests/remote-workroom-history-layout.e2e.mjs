@@ -13,7 +13,9 @@
  *   - the document is no wider than the viewport, and nothing in the panel sticks out of it;
  *   - the project select ends inside the viewport and the panel;
  *   - every button (and the select and summary) is at least 44px tall on a phone width or a coarse pointer;
- *   - the refusal is fully readable (wraps, not clipped).
+ *   - the refusal is fully readable (wraps, not clipped);
+ *   - (2026-12-07) the rows sit under 「오늘」·「지난 7일」·「그 전」, and 「불러온 대화에서 찾기」 (16px, 44px on a phone) narrows the
+ *     loaded rows without a read, says 「불러온 목록에 맞는 대화가 없습니다.」 when nothing matches, and gives every row back when cleared.
  *
  * Widths are compared with the device width, not innerWidth (Chromium's mobile emulation widens innerWidth to fit
  * overflowing content). A control another element covers is reported, then pressed through the DOM to keep measuring.
@@ -49,9 +51,11 @@ const historyProjects = [
 ];
 const terminalProjects = [{targetId: ALLOWED, projectTargetId: ALLOWED, label: historyProjects[0].label, scope: 'main', branch: 'main', locked: false, worktreeCapable: true}];
 const now = '2026-10-16T01:00:00.000Z';
+// Day groups (2026-12-07): one row today, one three days ago, the rest long ago.
+const today = new Date(Date.now() - 60_000).toISOString(), threeDaysAgo = new Date(Date.now() - 3 * 86_400_000).toISOString();
 const rows = [
-  {id: 'conv_long_title_00001', title: '휴대폰에서이어열기한워크룸대화의제목이아주길어서한줄에들어가지않는경우에도페이지가옆으로넓어지면안됩니다확인용제목입니다아주길게', agent: 'claude', state: 'ended', resumable: true, updatedAt: now, revision: 3},
-  {id: 'conv_url_title_000002', title: 'https://github.com/example-org-account/ExampleRepo_ab/blob/13641e76f0c3/src/HistoryPanel.tsx', agent: 'codex', state: 'detached', resumable: true, updatedAt: now, revision: 1},
+  {id: 'conv_long_title_00001', title: '휴대폰에서이어열기한워크룸대화의제목이아주길어서한줄에들어가지않는경우에도페이지가옆으로넓어지면안됩니다확인용제목입니다아주길게', agent: 'claude', state: 'ended', resumable: true, updatedAt: today, revision: 3},
+  {id: 'conv_url_title_000002', title: 'https://github.com/example-org-account/ExampleRepo_ab/blob/13641e76f0c3/src/HistoryPanel.tsx', agent: 'codex', state: 'detached', resumable: true, updatedAt: threeDaysAgo, revision: 1},
   {id: 'conv_running_0000003', title: '실행 중인 대화', agent: 'codex', state: 'running', resumable: false, updatedAt: now, revision: 2},
   {id: 'conv_pending_0000004', title: '결과를 확인해야 하는 대화 · 이전에 이어 열기를 보냈습니다', agent: 'claude', state: 'ended', resumable: true, updatedAt: now, revision: 5},
 ];
@@ -71,6 +75,7 @@ const terminal=async request=>{
  return {};
 };
 const history=async request=>{
+ window.historyReads=(window.historyReads||0)+1;
  const {action}=request.workspace;
  if(request.targetId!==${JSON.stringify(ALLOWED)})throw new Error(${JSON.stringify(GATEWAY_REFUSAL)});
  if(action==='history.list')return {kind:'workspace',action,history:{records:${JSON.stringify(rows)},nextBefore:'cursor_next_page_0001'}};
@@ -91,7 +96,7 @@ const measure = page => page.evaluate(() => {
   const select = panel.querySelector('[data-testid="remote-workroom-history-project"]');
   const p = rect(panel);
   const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-  const targets = [...panel.querySelectorAll('button, select, summary')].filter(shown).map(el => ({
+  const targets = [...panel.querySelectorAll('button, select, summary, input')].filter(shown).map(el => ({
     what: el.dataset.testid || el.tagName.toLowerCase() + ':' + (el.textContent || '').trim().slice(0, 16),
     height: Math.round(rect(el).height * 10) / 10, fontSize: parseFloat(getComputedStyle(el).fontSize),
   }));
@@ -146,7 +151,7 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
         if (phone) {
           const small = m.targets.filter(t => t.height < 44);
           check(small.length === 0, `${where} ${step}: tap targets under 44px: ${JSON.stringify(small)}`);
-          const tiny = m.targets.filter(t => t.what === 'remote-workroom-history-project' && t.fontSize < 16);
+          const tiny = m.targets.filter(t => (t.what === 'remote-workroom-history-project' || t.what === 'remote-workroom-history-filter') && t.fontSize < 16);
           check(tiny.length === 0, `${where} ${step}: the project select is ${JSON.stringify(tiny)} (16px like every phone control)`);
         }
       };
@@ -157,8 +162,32 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
       await page.getByTestId('remote-workroom-history-orphan-row').waitFor();
       const opened = await measure(page);
       verify(opened, 'opened');
-      for (const id of ['remote-workroom-history-load', 'remote-workroom-history-resume', 'remote-workroom-history-check', 'remote-workroom-history-pending-check', 'remote-workroom-history-pending-dismiss'])
+      for (const id of ['remote-workroom-history-load', 'remote-workroom-history-resume', 'remote-workroom-history-check', 'remote-workroom-history-pending-check', 'remote-workroom-history-pending-dismiss', 'remote-workroom-history-filter'])
         check(opened.targets.some(t => t.what === id), `${where}: ${id} is shown`);
+      // 2026-12-07: day groups and the filter over the loaded rows.
+      const heads = await page.getByTestId('remote-workroom-history-group').allInnerTexts();
+      check(JSON.stringify(heads.map(h => h.trim())) === JSON.stringify(['오늘', '지난 7일', '그 전']), `${where}: the day groups read ${JSON.stringify(heads)}`);
+      const grouped = await page.evaluate(() => [...document.querySelectorAll('[data-testid="remote-workroom-history-row"]')].map(li => li.closest('[data-group]')?.dataset.group));
+      check(JSON.stringify(grouped) === JSON.stringify(['today', 'week', 'earlier', 'earlier']), `${where}: the rows sit in ${JSON.stringify(grouped)}`);
+      const reads = await page.evaluate(() => window.historyReads);
+      const filter = page.getByTestId('remote-workroom-history-filter');
+      check((await filter.getAttribute('type')) === 'search', `${where}: the filter is not a search field`);
+      check(await page.getByLabel('불러온 대화에서 찾기').count() === 1, `${where}: the filter has no 「불러온 대화에서 찾기」 label`);
+      check(await panel.getByText('이미 불러온 목록에서만 찾습니다.').count() === 1, `${where}: the filter hint is missing`);
+      await filter.fill('이어열기한');
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid="remote-workroom-history-row"]').length === 1, null, {timeout: 3000}).catch(() => {});
+      check(await page.getByTestId('remote-workroom-history-row').count() === 1, `${where}: 「이어열기한」 leaves ${await page.getByTestId('remote-workroom-history-row').count()} rows`);
+      await filter.fill('claude');
+      check(await page.getByTestId('remote-workroom-history-row').count() === 2, `${where}: 「claude」 leaves ${await page.getByTestId('remote-workroom-history-row').count()} rows (two Claude conversations)`);
+      await filter.fill('맞는것이없는검색어');
+      const empty = page.getByTestId('remote-workroom-history-filter-empty');
+      check(await empty.count() === 1 && (await empty.innerText()).trim() === '불러온 목록에 맞는 대화가 없습니다.', `${where}: no 「불러온 목록에 맞는 대화가 없습니다.」 for a query with no match`);
+      check(await page.getByTestId('remote-workroom-history-group').count() === 0, `${where}: empty day groups are drawn`);
+      const filtered = await measure(page);
+      verify(filtered, 'filtered');
+      await filter.fill('');
+      check(await page.getByTestId('remote-workroom-history-row').count() === 4, `${where}: clearing the filter does not give every row back`);
+      check(await page.evaluate(() => window.historyReads) === reads, `${where}: filtering read from the Mac (${reads} → ${await page.evaluate(() => window.historyReads)})`);
       // 「이어 열기」 → its confirm, and a dismiss → the long warning with two buttons.
       await tap(page.getByTestId('remote-workroom-history-resume').first(), '이어 열기');
       await page.getByTestId('remote-workroom-history-confirm').waitFor();
@@ -169,7 +198,6 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
       // A project this device is not allowed to use: the Mac's refusal must be readable in full.
       await tap(page.getByTestId('remote-workroom-history-pending-dismiss-warning').getByRole('button', {name: '취소'}), '취소');
       await page.getByTestId('remote-workroom-history-project').selectOption(REFUSED);
-      await tap(page.getByTestId('remote-workroom-history-load'), '불러오기');
       const message = page.getByTestId('remote-workroom-history-message');
       await message.waitFor();
       check((await message.textContent()).includes(GATEWAY_REFUSAL), `${where}: the refusal is shown as said`);
@@ -195,7 +223,6 @@ for (const [engineName, engine] of [['chromium', chromium], ['webkit', webkit]])
         await page.getByTestId('remote-workroom-history-pending-dismiss-warning').waitFor();
         await shot('confirming');
         await page.getByTestId('remote-workroom-history-project').selectOption(REFUSED);
-        await page.getByTestId('remote-workroom-history-load').evaluate(el => el.click());
         await page.getByTestId('remote-workroom-history-message').waitFor();
         await shot('refused');
       }

@@ -46,7 +46,7 @@ describe('Hermes desktop project launch', () => {
   test('routes Hermes CLI through the selected Orca surface', () => {
     expect(appSource).toContain("agent: 'claude' | 'codex' | 'agy' | 'hermes' | 'agents' | 'terminal'");
     expect(appSource).toContain("if (terminalApp === 'orca')");
-    expect(appSource).toContain("const msg = await callOrca('hermes', item, context.worktreePath, isNew);");
+    expect(appSource).toContain("const msg = await callOrca('hermes', item, context.worktreePath, isNew, variant);");
     expect(apiSource).toContain("hermes: { agentName: 'hermes', label: 'Hermes' }");
     expect(rustSource).toContain('"hermes" => ("Hermes", "hermes")');
     expect(rustSource).toContain('"hermes" => agent_cmd("hermes", "")');
@@ -57,7 +57,7 @@ describe('Hermes desktop project launch', () => {
     expect(appSource).toContain("'/api/open-cmux-hermes'");
     expect(appSource).toContain("callCmux('open_cmux_hermes', '/api/open-cmux-hermes'");
     expect(apiSource).toContain('url.pathname === "/api/open-cmux-hermes"');
-    expect(apiSource).toContain("agentCli('hermes', false)");
+    expect(apiSource).toContain("agentCli('hermes', false, undefined, undefined, variant.args)");
     expect(rustSource).toContain('fn open_cmux_hermes(');
     for (const agent of ['hermes', 'codex', 'agy']) {
       expect(rustSource).toContain(`let agent_bin = resolve_agent_bin("${agent}");`);

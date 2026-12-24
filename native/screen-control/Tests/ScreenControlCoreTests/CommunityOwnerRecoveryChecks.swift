@@ -29,6 +29,46 @@ final class CommunityOwnerRecoveryChecks:XCTestCase {
         // The existing 9-capability software record remains valid; BIO setup is a management alternative to cap10.
         XCTAssertFalse(t.body.capabilities.contains(.ownerDelegation))
     }
+    func testOwnerPresenceTargetAcceptsBiometricSourceButAnOwnerPresenceSourceCannotClaimBIOApproval() throws {
+        let url=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path:"Fixtures/community-owner-recovery-v1.json")
+        let fixture=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:url)) as? [String:Any])
+        let at=(fixture["at"] as! NSNumber).int64Value,now=Date(timeIntervalSince1970:Double(at)/1000)
+        let issuer=P256.Signing.PrivateKey(),sourceKey=P256.Signing.PrivateKey()
+        let profile=(fixture["source"] as! [String:Any])["profileId"] as! String
+        let authority=try ScreenCommunityAuthority(origin:URL(string:"https://software-owner-review.workers.dev")!,issuer:issuer.publicKey,profileID:profile)
+        func service(_ kind:String,_ value:Any) throws -> ScreenCommunityEnvelope {
+            let bytes=try CommunityOwnerWire.value([2,kind,UUID().uuidString.lowercased(),at,value])
+            return ScreenCommunityEnvelope(payload:ScreenCommunityRequest.base64(bytes),signature:ScreenCommunityRequest.base64(try issuer.signature(for:Data("agentstoz.community-access.response/v2\0".utf8)+bytes).rawRepresentation))
+        }
+        func json(_ envelope:ScreenCommunityEnvelope) throws -> Any { try JSONSerialization.jsonObject(with:JSONEncoder().encode(envelope)) }
+        func evaluate(sourceOwner:Bool) throws -> CommunityDelegatedInputConfirmation {
+            var source=fixture["source"] as! [String:Any],target=fixture["target"] as! [String:Any]
+            source["biometricPublicKey"]=ScreenCommunityRequest.base64(sourceKey.publicKey.x963Representation)
+            if sourceOwner { source["version"]=2;source["authenticationPolicy"]="macos-owner-presence-v1" }
+            target["version"]=2;target["authenticationPolicy"]="macos-owner-presence-v1"
+            let sourceEnvelope=try service("authorization",source),targetEnvelope=try service("authorization",target)
+            let sourceAuthorization=try CommunityAccessReply.verify(sourceEnvelope,authority:authority,now:now).authorization(authority:authority,now:now)
+            let targetAuthorization=try CommunityAccessReply.verify(targetEnvelope,authority:authority,now:now).authorization(authority:authority,now:now)
+            let sourceDigest=try CommunityMobileControlPolicy.authorizationDigest(sourceAuthorization),targetDigest=try CommunityMobileControlPolicy.authorizationDigest(targetAuthorization)
+            let oldDelegation=try JSONDecoder().decode(ScreenCommunityEnvelope.self,from:JSONSerialization.data(withJSONObject:fixture["delegationEnvelope"]!))
+            let delegationFields=try JSONSerialization.jsonObject(with:ScreenCommunityRequest.decodeBase64(oldDelegation.payload,max:32000)) as! [Any]
+            let delegationEnvelope=try service("owner-delegation",delegationFields[4])
+            let delegation=try CommunityOwnerDelegation.verify(delegationEnvelope,authority:authority,own:targetAuthorization,now:now)
+            var record=fixture["record"] as! [String:Any],intent=record["intent"] as! [String:Any]
+            record["sourcePolicyDigest"]=sourceDigest;record["targetPolicyDigest"]=targetDigest
+            intent["sourcePolicyDigest"]=sourceDigest;intent["targetPolicyDigest"]=targetDigest;record["intent"]=intent
+            let oldApprove=try JSONDecoder().decode(ScreenCommunityEnvelope.self,from:JSONSerialization.data(withJSONObject:fixture["approve"]!))
+            var fields=try JSONSerialization.jsonObject(with:ScreenCommunityRequest.decodeBase64(oldApprove.payload,max:32000)) as! [Any]
+            fields[6]=[sourceAuthorization.body.communityId,record["requestId"]!,intent]
+            let approvalBytes=try CommunityOwnerWire.value(fields)
+            let approval=ScreenCommunityEnvelope(payload:ScreenCommunityRequest.base64(approvalBytes),signature:ScreenCommunityRequest.base64(try sourceKey.signature(for:Data("agentstoz.community-access.request/v2\0".utf8)+approvalBytes).rawRepresentation))
+            record["approval"]=["request":try json(approval),"source":try json(sourceEnvelope),"target":try json(targetEnvelope),"delegation":try json(delegationEnvelope)]
+            let checked=try CommunityOwnerRecord.verify(service("owner-recovery",record),authority:authority,communityId:targetAuthorization.body.communityId,now:now)
+            return try CommunityDelegatedInputConfirmation.verify(record:checked,authority:authority,currentTarget:targetAuthorization,currentSource:sourceAuthorization,currentDelegation:delegation,now:now)
+        }
+        XCTAssertEqual(try evaluate(sourceOwner:false).target.body.ownerVerificationPolicy,.macOSOwnerPresence)
+        XCTAssertThrowsError(try evaluate(sourceOwner:true),"An OS-owner-presence key must never be treated as a BIO-only approval actor")
+    }
     func testDifferentIssuerTargetCurrentPolicyAndExpiryCannotAuthorizeADelegatedEffect()throws {
         let (a,s,t,d,r,_,now)=try golden()
         let foreign=try ScreenCommunityAuthority(origin:a.origin,issuer:P256.Signing.PrivateKey().publicKey,profileID:a.profileID)

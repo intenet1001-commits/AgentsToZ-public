@@ -93,6 +93,30 @@ test('folder opening uses existing files and the exact installed bundle; unsuppo
   for (const platform of ['win32', 'linux']) expect(() => codexDesktopFolderOpenCommand(folderPath, platform)).toThrow('프로젝트 자동 등록');
 });
 
+test('manual registration on Windows requires a unique existing project before any side effect', async () => {
+  const windowsFolder = 'D:/window_product/AgentsToZ-OPS';
+  let state: unknown = { 'local-projects': {} };
+  const unexpected = async () => { throw new Error('unexpected automatic registration or launch'); };
+  const input = {
+    folderPath: windowsFolder,
+    read: () => state,
+    requireExistingRegistration: true,
+    registerBackend: unexpected,
+    openFolder: unexpected,
+    now: () => 0,
+    sleep: unexpected,
+  };
+  await expect(ensureCodexDesktopRegistration(input)).rejects.toMatchObject({
+    code: 'CODEX_PROJECT_REGISTRATION_UNSUPPORTED', message: expect.stringContaining('기존 폴더'),
+  });
+  state = null;
+  await expect(ensureCodexDesktopRegistration(input)).rejects.toMatchObject({ code: 'CODEX_PROJECT_REGISTRATION_UNVERIFIED' });
+  state = { 'local-projects': { ops: { rootPaths: ['d:/window_product/agentstoz-ops'] } } };
+  await expect(ensureCodexDesktopRegistration(input)).resolves.toEqual({
+    projectId: 'ops', hostId: 'local', folderPath: windowsFolder,
+  });
+});
+
 test('desktop and MCP callers warn about draft selection rather than reporting a linked conversation', () => {
   for (const projectApplied of [false, undefined, 'requested']) {
     expect(codexDesktopLaunchNotice({ projectApplied })).toMatchObject({ severity: 'warning' });
@@ -141,4 +165,26 @@ test('an encoding difference never resolves distinct labels, backing or extra pr
     state['selected-project'].projectId = 'decomposed';
     expect(resolveCodexDesktopRegistration(state, folderPath)).toEqual({ state: 'ambiguous' });
   }
+});
+
+test('manual Windows launch reads the migrated catalog without opening or creating a project', async () => {
+  const lookups: unknown[] = [];
+  let absent = false;
+  const input = {
+    folderPath: 'D:/work/AgentsToZ-OPS',
+    read: () => ({ 'app-server-projects-migration-by-host': { 'local:device': { projectsMigrated: true } } }),
+    requireExistingRegistration: true,
+    registerBackend: async (options?: { create: boolean }) => {
+      lookups.push(options);
+      if (absent) throw Object.assign(new Error('absent'), { kind: 'absent' });
+      return { backendRegistered: true as const, backendProjectId: 'ops-project' };
+    },
+    openFolder: async () => { throw new Error('Windows must not invoke the folder opener'); },
+    now: () => 0,
+    sleep: async () => {},
+  };
+  expect(await ensureCodexDesktopRegistration(input)).toMatchObject({ projectId: 'ops-project', folderPath: input.folderPath });
+  absent = true;
+  await expect(ensureCodexDesktopRegistration(input)).rejects.toMatchObject({ code: 'CODEX_PROJECT_REGISTRATION_UNSUPPORTED' });
+  expect(lookups).toEqual([{ create: false }, { create: false }]);
 });

@@ -115,7 +115,7 @@ describe('iPhone app: a scan from the workroom that cannot be used', () => {
   test('only a scan opened from the workroom that opened nothing raises the alert, with the reason', () => {
     const callback = home.slice(home.indexOf('.sheet(isPresented: $showScanner'), home.indexOf('.alert("이 QR로는 연결할 수 없습니다"'));
     expect(callback).toContain('let returnable = scanFromWorkroom');
-    expect(callback).toContain('if returnable, pairing == nil, browserAddress == nil, connectLink == nil {');
+    expect(callback).toContain('if returnable, pairing == nil, browserAddress == nil, connectLink == nil, pendingScreenInvite == nil, pendingCommunityPhoneInvite == nil {');
     expect(callback).toContain('rejectedScan = model.notice');
     expect(home).toContain('if scanAfterWorkroom { scanAfterWorkroom = false; scanFromWorkroom = true; showScanner = true }');
   });
@@ -138,7 +138,9 @@ describe('iPhone app: the Screen registration scanner skips a QR it cannot regis
   const scanner = readFileSync(join(app, 'QRScannerSheet.swift'), 'utf8');
   const section = readFileSync(join(app, 'ScreenMacsSection.swift'), 'utf8');
   test('the section filters with the same parser it registers with', () => {
-    expect(section).toContain('QRScannerSheet(accepts: { (try? RegistrationInvite(deviceRegistrationText: $0)) != nil },');
+    expect(section).toContain('return (try? RegistrationInvite(deviceRegistrationText: text)) != nil },');
+    // Other AgentsToZ QRs go to the home screen's review only when it passed one (one 「QR 스캔」, 2026-11-18).
+    expect(section).toContain('if otherQR != nil, !text.hasPrefix(RegistrationInvite.prefix) { return true }');
     expect(section).toContain('next = try RegistrationInvite(deviceRegistrationText: text)');
     expect(section).toContain('if case RegistrationError.wrongPurpose = error');
     expect(section).toContain('rejectedHint:');
@@ -172,14 +174,34 @@ describe('iPhone app: the Screen registration scanner skips a QR it cannot regis
     expect(scan).toContain('value.utf8.count <= 4096');
     expect(scan.indexOf('delivered = true')).toBeLessThan(scan.indexOf('scanner.stopScanning(); scanned(value)'));
   });
-  test('the workspace scanner keeps a screen-registration QR out of data onboarding and names the correct path', () => {
+  // 2026-11-09: the home scanner refused the Mac's Screen registration QR and told the person to go to 「Mac 화면」, though
+  // it already had the hand-off the iPhone Camera uses (`pendingScreenInvite`, after the scanner sheet has gone). It now
+  // hands that QR to the same registration: the same strict parser, the Mac's name, SAS and Face ID. Data onboarding
+  // still never reads it, and a QR this phone cannot register with (a Mac controller's) is still skipped.
+  test('the workspace scanner hands a screen-registration QR to 「Mac 화면」 and keeps it out of data onboarding', () => {
     expect(scanner).toContain('var accepts: ((String) -> Bool)? = nil');
     const home = readFileSync(join(app, 'RemoteHomeView.swift'), 'utf8');
     const workspaceScan = home.slice(home.indexOf('.sheet(isPresented: $showScanner'), home.indexOf('.alert("이 QR로는 연결할 수 없습니다"'));
-    expect(workspaceScan).toContain('QRScannerSheet(accepts: { !$0.hasPrefix(RegistrationInvite.prefix) }');
-    expect(workspaceScan).toContain('Mac 화면 등록용 QR입니다.');
-    expect(workspaceScan).toContain('화면 제어 등록은 「Mac 화면」에서 진행합니다.');
-    expect(section).toContain('QRScannerSheet(accepts: { (try? RegistrationInvite(deviceRegistrationText: $0)) != nil }');
+    expect(workspaceScan).toContain('QRScannerSheet(accepts: { !$0.hasPrefix(RegistrationInvite.prefix) || (try? RegistrationInvite(deviceRegistrationText: $0)) != nil },');
+    expect(workspaceScan).toContain('rejectedHint: ScreenMacsSection.scanRejectedHint,');
+    // Without a camera the home scanner offers the address field it names (2026-12-21).
+    expect(workspaceScan).toContain('manualEntry: { scanDelivered = true; scanFromWorkroom = false; showScanner = false; showConnectionOptions = true }) { value in');
+    expect(workspaceScan).not.toContain('Mac 화면 등록용 QR입니다.');
+    // The hand-off waits for the scanner sheet to go, then reaches the section's own registration.
+    expect(workspaceScan).toContain('if let invite = pendingScreenInvite { pendingScreenInvite = nil; screenInvite = invite }');
+    // A QR handed to the registration is not also reported as one that opened nothing.
+    expect(workspaceScan).toContain('if returnable, pairing == nil, browserAddress == nil, connectLink == nil, pendingScreenInvite == nil, pendingCommunityPhoneInvite == nil {');
+    const review = home.slice(home.indexOf('private func review('));
+    expect(review.indexOf('if value.hasPrefix(RegistrationInvite.prefix) {')).toBeLessThan(review.indexOf('LANPairing(scanned: value)'));
+    expect(review).toContain('if scanDelivered { pendingScreenInvite = value } else { screenInvite = value }');
+    expect(home).toContain('ScreenMacsSection(scannedInvite: $screenInvite, registrationOpen: $screenRegistrationOpen, otherQR: { pendingSectionScan = $0 })');
+    // Both scanners skip the same QRs with the same sentence, and the section reads the text again before it registers.
+    expect(section).toContain('return (try? RegistrationInvite(deviceRegistrationText: text)) != nil },');
+    // Other AgentsToZ QRs go to the home screen's review only when it passed one (one 「QR 스캔」, 2026-11-18).
+    expect(section).toContain('if otherQR != nil, !text.hasPrefix(RegistrationInvite.prefix) { return true }');
+    expect(section).toContain('rejectedHint: Self.scanRejectedHint) { text in');
+    expect(section).toContain('static let scanRejectedHint = "이 QR로는 등록할 수 없습니다. Mac \\(macQRPlace)로 띄운 QR을 비춰 주세요."');
+    expect(section).toContain('do { next = try RegistrationInvite(deviceRegistrationText: text) } catch {');
   });
 });
 
@@ -221,14 +243,14 @@ describe('iPhone app: the Mac screen registration QR opens the app from the Came
     expect(route).toContain('screenInvite = text');
     // Ending the workroom would destroy its page; the QR goes to the workspace's own 「Mac 화면」 instead.
     expect(route).not.toContain('.end(');
-    expect(home).toContain('}, screenInvite: $workroomScreenInvite)');
+    expect(home).toContain('}, screenInvite: $workroomScreenInvite, phoneInvite: $workroomPhoneInvite)');
   });
 
   test('coming back to the app does not cover a registration with the saved workspace', () => {
     expect(home).toContain('screenInvite != nil || pendingScreenInvite != nil || screenRegistrationOpen');
     const resume = home.slice(home.indexOf('private func resumeIfIdle()'), home.indexOf('/// A Mac-screen registration QR is on its way'));
     expect(resume).toContain('!screenRegistrationPending, let resumed = LANWorkroomSession.resumeSaved()');
-    expect(home).toContain('ScreenMacsSection(scannedInvite: $screenInvite, registrationOpen: $screenRegistrationOpen)');
+    expect(home).toContain('ScreenMacsSection(scannedInvite: $screenInvite, registrationOpen: $screenRegistrationOpen, otherQR: { pendingSectionScan = $0 })');
     // The section says so in the same step that opens or closes the sheet, not an update later.
     const present = section.slice(section.indexOf('private func presentRegistration('));
     expect(present).toContain('registering = open');
@@ -267,13 +289,17 @@ describe('iPhone app: the Mac screen registration QR opens the app from the Came
   });
 
   test('the Mac names both ways to scan, wrapped instead of cut off', () => {
-    const showing = macPanel.slice(macPanel.indexOf('case .showing(let invite, let until):'), macPanel.indexOf('if let image = Self.qrImage(invite.text)'));
-    expect(showing).toContain('카메라');
-    expect(showing).toContain('사용 가능한 데이터가 없음');
-    expect(showing.match(/\.fixedSize\(horizontal: false, vertical: true\)/g)?.length).toBe(2);
+    const start = macPanel.indexOf('case .showing(let invite, let until):');
+    const showing = macPanel.slice(start, macPanel.indexOf('if let image = Self.qrImage(service.communityInvite?.text ?? invite.text)', start));
+    const [legacy, community] = showing.split('} else {');
+    expect(legacy).toContain('카메라');
+    expect(legacy).toContain('사용 가능한 데이터가 없음');
+    expect(legacy?.match(/\.fixedSize\(horizontal: false, vertical: true\)/g)?.length).toBe(2);
+    expect(community).toMatch(/내 커뮤니티 등록 → 커뮤니티 등록 QR 스캔[^\n]*\n[^\n]*\.fixedSize\(horizontal: false, vertical: true\)/);
+    expect(community).not.toContain('카메라');
     // The button the Mac names is the one the app shows.
     const named = showing.match(/AgentsToZ 앱 홈의 「([^」]+)」/)?.[1];
-    expect(named).toBe('Mac 화면 등록 · QR 스캔');
+    expect(named).toBe('QR 스캔');
     expect(section).toContain(`Button("${named}", systemImage: "qrcode.viewfinder")`);
   });
 });

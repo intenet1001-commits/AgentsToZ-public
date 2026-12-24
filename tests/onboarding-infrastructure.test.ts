@@ -112,16 +112,8 @@ describe('onboarding infrastructure center', () => {
     expect(api).toContain("join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')");
   });
 
-  test('keeps SetupWizard on user-scoped Scoop and the native macOS Claude installer', () => {
+  test('keeps SetupWizard on the native macOS Claude installer', () => {
     const setup = source('src/SetupWizard.tsx');
-    const scoopSection = setup.slice(
-      setup.indexOf('① Scoop 패키지 매니저 설치 (없는 경우)'),
-      setup.indexOf('② Supabase CLI 설치 (Scoop)'),
-    );
-    expect(scoopSection).toContain('PowerShell을 <strong>일반 권한</strong>으로 열고 실행');
-    expect(scoopSection).toContain('관리자 권한 사용 안 함');
-    expect(scoopSection).not.toContain('PowerShell을 <strong>관리자 권한</strong>으로 열고 실행');
-
     const macWizard = setup.slice(
       setup.indexOf('function MacEnvWizard'),
       setup.indexOf('// ─── 통합 개발 환경 마법사'),
@@ -250,6 +242,17 @@ describe('onboarding infrastructure center', () => {
     const readme = source('README.md');
     expect(readme).toContain('Windows 네이티브 `claude --bg`를 우선');
     expect(readme).not.toContain('Windows에서 WSL의 `claude --bg`로 연결');
+  });
+
+  test('offers the Tailscale guide as a closed optional fold on installed Windows', () => {
+    const center = source('src/OnboardingInfrastructureCenter.tsx');
+    const start = center.indexOf("{isTauri() && detectedPlatform==='windows' && (");
+    const fold = center.slice(start, center.indexOf('</details>', start));
+    expect(start).toBeGreaterThan(0);
+    expect(fold).toContain('data-testid="onboarding-tailscale-optional"');
+    expect(fold).toContain('Tailscale (선택)');
+    expect(fold).toContain('<HelpdeskTailscaleSetup />');
+    expect(fold).not.toMatch(/<details[^>]*\bopen\b/);
   });
 
   test('uses one cached secret-free read-only diagnostics endpoint', () => {

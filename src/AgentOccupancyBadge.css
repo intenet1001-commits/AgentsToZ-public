@@ -1,0 +1,46 @@
+/* In the row's flow, never absolutely placed, so it cannot cover a tab, the + button or a page control. In the tab row
+   it takes the space after the strip; the strip measures what is left and folds extra tabs into its ›N menu. */
+.agent-occupancy-row {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+  max-width: 45%;
+  padding: 4px 8px;
+  box-sizing: border-box;
+}
+.workroom-browser-tab-row > .agent-occupancy-row {
+  margin-left: auto;
+  padding: 0 8px 0 6px;
+}
+.agent-occupancy-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 2px 9px 2px 8px;
+  border-radius: 999px;
+  background: var(--violet-soft);
+  color: var(--violet);
+  font: 650 11.5px/18px var(--font-sans);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-occupancy-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--violet);
+}
+/* Compact (built-in browser): the bot glyph in a 28x24 violet pill, the + button's footprint. The sentence stays in the
+   DOM for screen readers and the tooltip, clipped like .wb-sr-only. */
+.agent-occupancy-row[data-compact]{padding:0 6px 0 2px}
+.wb-tabs .agent-occupancy-row[data-compact]{align-self:center;margin-top:-2px;padding:0}
+.agent-occupancy-badge[data-compact]{position:relative;justify-content:center;width:28px;height:24px;padding:0;gap:0}
+.agent-occupancy-bot{flex:none}
+.agent-occupancy-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.agent-occupancy-text--hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

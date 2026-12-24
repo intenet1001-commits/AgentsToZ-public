@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
-import {lstat,open,realpath,readlink,mkdtemp,mkdir,writeFile,chmod,rm,utimes} from 'node:fs/promises';
+import {lstat,open,realpath,readlink,mkdtemp,mkdir,writeFile,chmod,rm,utimes,readdir} from 'node:fs/promises';
 import {isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {tmpdir} from 'node:os';
 import {parseGitWorktreePorcelain} from '../git-worktree-list';
@@ -16,6 +16,7 @@ import type {WorkroomActivityEntry} from './aiTerminalActivity';
 import {safeProjectStateText,sourceFreshness} from './projectStateBundle';
 import type {TargetBinding,ReadBudget,ReadSourceAdapter,SourceObservation,SectionId,ReadToolSourceAdapters,ReadToolSourceResult,ReadToolSourceAdapter} from './projectStateBundle';
 import {READ_TOOL_OPERATIONS,parseReadToolInput,readToolSection,type ReadToolOperation,type ResolvedReadToolInput} from './readToolBundle';
+import {macSafeGitCommand} from './macDeveloperToolsGuard';
 
 const GIT_OUTPUT_BYTES=128*1024;
 const SOURCE_BYTES=1024*1024;
@@ -47,20 +48,29 @@ const GIT_ARGS={
   untracked:['ls-files','--others','--exclude-standard','-z'],
   filters:['config','--includes','--name-only','--get-regexp','^[fF][iI][lL][tT][eE][rR]\\.'],
   worktrees:['-c','core.quotePath=false','worktree','list','--porcelain'],
+  mobileFiles:['ls-files','--stage','-z'],
+  mobileChanges:['-c','status.renames=true','status','--porcelain=v2','-z','--untracked-files=no','--ignore-submodules=all'],
+  mobileHead:['ls-tree','-rz','HEAD'],
+  mobileBlobSize:['cat-file','-s'],
+  mobileBlob:['cat-file','blob'],
 } as const;
 type GitRead=keyof typeof GIT_ARGS;
 interface GitResult {ok:boolean;bytes:Buffer;truncated:boolean;exitCode:number|null;notRepository?:boolean}
 interface IsolatedGitProbe {directory:string;objects:string;index:string}
 /** Fixed read argv only. Cancellation/output/timeout kill the child; resolve waits for close. */
-async function gitRead(root:string,operation:GitRead,signal:AbortSignal,deadline:number,probe?:IsolatedGitProbe):Promise<GitResult> {
+async function gitRead(root:string,operation:GitRead,signal:AbortSignal,deadline:number,probe?:IsolatedGitProbe,object?:string,executable='git'):Promise<GitResult> {
   check(signal,deadline);
-  if((operation==='status'||operation==='diff')&&!probe)throw new SourceReadError('GIT_ISOLATION_REQUIRED');
+  if((operation==='status'||operation==='diff'||operation.startsWith('mobile'))&&!probe)throw new SourceReadError('GIT_ISOLATION_REQUIRED');
+  if(object!==undefined&&(!['mobileBlob','mobileBlobSize'].includes(operation)||!/^[a-f0-9]{40}$/.test(object)))throw new SourceReadError('GIT_OBJECT_INVALID');
+  // Never the macOS stub without developer tools (it opens an installer window): unavailable instead.
+  const command=macSafeGitCommand({fallback:executable});
+  if(!command)throw new SourceReadError('GIT_UNAVAILABLE');
   return new Promise((done,reject)=>{
     const env:Record<string,string>={PATH:process.env.PATH??'/usr/bin:/bin',LC_ALL:'C',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null'};
     if(process.env.SystemRoot)env.SystemRoot=process.env.SystemRoot;
-    if(probe)Object.assign(env,{GIT_DIR:probe.directory,GIT_WORK_TREE:root,GIT_OBJECT_DIRECTORY:probe.objects,GIT_INDEX_FILE:probe.index,GIT_ATTR_NOSYSTEM:'1',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1'});
+    if(probe)Object.assign(env,{GIT_DIR:probe.directory,GIT_WORK_TREE:root,GIT_OBJECT_DIRECTORY:probe.objects,GIT_INDEX_FILE:probe.index,GIT_ATTR_NOSYSTEM:'1',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_CONFIG_COUNT:'0',GIT_ALLOW_PROTOCOL:''});
     let child:ReturnType<typeof spawn>;
-    try{child=spawn('git',['--no-optional-locks','-c','core.fsmonitor=false','-c','core.untrackedCache=false',...GIT_ARGS[operation]],{cwd:root,env,stdio:['ignore','pipe','pipe']});}
+    try{child=spawn(command,['--no-optional-locks','-c','core.fsmonitor=false','-c','core.untrackedCache=false',...GIT_ARGS[operation],...(object?[object]:[])],{cwd:root,env,stdio:['ignore','pipe','pipe']});}
     catch{reject(new SourceReadError('GIT_UNAVAILABLE'));return;}
     const chunks:Buffer[]=[],errors:Buffer[]=[];let total=0,truncated=false,aborted=false,timedOut=false,failed=false;
     const stop=()=>{try{child.kill('SIGKILL');}catch{}};
@@ -84,6 +94,117 @@ async function gitRead(root:string,operation:GitRead,signal:AbortSignal,deadline
         ...(operation==='location'?{notRepository:/not a git repository/.test(Buffer.concat(errors).toString('utf8'))}: {})});
     });
   });
+}
+
+/** A disposable Git checkout probe for one registered root. The callback never receives a path to the
+ * Git index or object store, and can only use the four fixed read operations and verified blob IDs. */
+export async function withMobileWorkroomGit<T>(root:string,signal:AbortSignal,read:(git:{
+  snapshot(kind:'mobileFiles'|'mobileChanges'|'mobileHead'):Promise<Buffer>;
+  blob(oid:string,max:number):Promise<Buffer|null>;
+})=>Promise<T>):Promise<T> {
+  const deadline=Date.now()+3500;
+  const git=(op:GitRead,probe?:IsolatedGitProbe,oid?:string)=>gitRead(root,op,signal,deadline,probe,oid,'/usr/bin/git');
+  const metadata=await inspectMobileGitMetadata(root,signal,deadline);
+  const location=await git('location');
+  const paths=location.bytes.toString('utf8').trimEnd().split('\n');
+  if(!location.ok||paths.length!==3||await realpath(paths[0]!)!==root)throw new SourceReadError('PROJECT_STATE_CHECKOUT_UNVERIFIED');
+  const common=await realpath(paths[1]!),gitDir=await realpath(paths[2]!);
+  if(common!==metadata.common||gitDir!==metadata.gitDir)throw new SourceReadError('PROJECT_STATE_CHECKOUT_UNVERIFIED');
+  const head=await git('head');
+  const oid=head.bytes.toString('ascii').trim();
+  if(!head.ok||!/^[a-f0-9]{40}$/.test(oid))throw new SourceReadError('PROJECT_STATE_CHECKOUT_UNVERIFIED');
+  const value=await withIsolatedGitProbe({root,gitDir,common,head:oid,signal,deadline},async probe=>{
+    const snapshot=async(kind:'mobileFiles'|'mobileChanges'|'mobileHead')=>{
+      const result=await git(kind,probe);
+      if(!result.ok)throw new SourceReadError('PROJECT_STATE_CHECKOUT_UNVERIFIED');
+      return result.bytes;
+    };
+    const blob=async(oid:string,max:number)=>{
+      const size=await git('mobileBlobSize',probe,oid);
+      const length=Number(size.bytes.toString('ascii').trim());
+      if(!size.ok||!Number.isSafeInteger(length)||length<0||length>max)return null;
+      const bytes=await git('mobileBlob',probe,oid);
+      return bytes.ok&&bytes.bytes.length===length?bytes.bytes:null;
+    };
+    return read({snapshot,blob});
+  });
+  if(value===undefined)throw new SourceReadError('PROJECT_STATE_CHECKOUT_UNVERIFIED');
+  const confirmed=await git('head');
+  const after=await inspectMobileGitMetadata(root,signal,deadline);
+  if(!confirmed.ok||!head.bytes.equals(confirmed.bytes)||after.proof!==metadata.proof)throw new SourceReadError('PROJECT_STATE_CHECKOUT_UNVERIFIED');
+  return value;
+}
+
+async function inspectMobileGitMetadata(root:string,signal:AbortSignal,deadline:number){
+  const refuse=()=>{throw new SourceReadError('PROJECT_STATE_CHECKOUT_UNVERIFIED');};
+  const stamp:string[]=[];
+  const validate=async(path:string,kind:'dir'|'file',optional=false)=>{
+    check(signal,deadline);
+    const st=await lstat(path).catch(error=>{if(optional&&(error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;});
+    if(!st)return false;
+    if(st.isSymbolicLink()||(kind==='dir'?!st.isDirectory():!st.isFile()||st.nlink!==1)||await realpath(path)!==path)return refuse();
+    stamp.push([path,st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs].join('\0'));
+    return true;
+  };
+  const text=async(path:string)=>{
+    const folder=resolve(path,'..');
+    const data=await new BoundedFiles(folder,localBudget(deadline,8192),signal).text(relative(folder,path),4096);
+    if(!data||!await validate(path,'file'))return refuse();
+    const value=data.text.trimEnd();
+    if(!value||/[\u0000-\u001f\u007f]/u.test(value))return refuse();
+    return value;
+  };
+  const marker=join(root,'.git'),entry=await lstat(marker);
+  let gitDir=marker,common=marker;
+  if(entry.isDirectory()){
+    if(!await validate(marker,'dir'))return refuse();
+  }else if(entry.isFile()&&!entry.isSymbolicLink()){
+    const link=await text(marker);
+    if(!link.startsWith('gitdir: '))return refuse();
+    gitDir=resolve(root,link.slice(8));
+    if(!await validate(gitDir,'dir'))return refuse();
+    const parent=resolve(gitDir,'..');
+    common=resolve(parent,'..');
+    if(parent!==join(common,'worktrees')||!await validate(parent,'dir')||!await validate(common,'dir')
+      ||await text(join(gitDir,'commondir'))!=='../..'||resolve(gitDir,await text(join(gitDir,'gitdir')))!==marker)return refuse();
+  }else return refuse();
+  for(const path of [join(gitDir,'HEAD'),join(gitDir,'index')])if(!await validate(path,'file'))return refuse();
+  for(const path of [join(common,'config'),join(common,'packed-refs'),join(gitDir,'config.worktree')])await validate(path,'file',true);
+  const refs=join(common,'refs');
+  if(await validate(refs,'dir',true)){
+    const todo=[refs];let count=0;
+    while(todo.length){
+      const directory=todo.pop()!;
+      for(const item of (await readdir(directory,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){
+        if(++count>1024)return refuse();
+        const path=join(directory,item.name);
+        if(!item.isDirectory()&&!item.isFile())return refuse();
+        await validate(path,item.isDirectory()?'dir':'file');
+        if(item.isDirectory())todo.push(path);
+      }
+    }
+  }
+  const objects=join(common,'objects');
+  if(!await validate(objects,'dir'))return refuse();
+  const walk=async(path:string,files:boolean)=>{
+    if(!await validate(path,'dir',true))return [];
+    const entries=(await readdir(path,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name));
+    if(entries.length>4096)return refuse();
+    for(const item of entries){
+      check(signal,deadline);
+      if(item.isSymbolicLink()||(!item.isDirectory()&&!item.isFile())||files&&!item.isFile()
+        ||path===join(objects,'info')&&['alternates','http-alternates'].includes(item.name))return refuse();
+    }
+    return entries;
+  };
+  // Object entries themselves cannot point outside the canonical object store via a symlink.
+  const entries=await walk(objects,false);
+  for(const item of entries){
+    const path=join(objects,item.name);
+    if(item.isDirectory()&&(/^[a-f0-9]{2}$/.test(item.name)||item.name==='pack'||item.name==='info'))await walk(path,true);
+    else return refuse();
+  }
+  return {common,gitDir,proof:hash(stamp.join('\n'))};
 }
 
 /** Async metadata/file reads preserve a slot until actual I/O settles. No Promise.race hides pending I/O. */

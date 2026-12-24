@@ -17,8 +17,10 @@ public enum ScreenLock {
     public static func states() -> AsyncStream<Bool> {
         AsyncStream(bufferingPolicy: .bufferingNewest(4)) { continuation in
             let center = DistributedNotificationCenter.default()
-            let observers = [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)].map { name, locked in
-                center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { _ in continuation.yield(locked) }
+            let observers = ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"].map { name in
+                center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { _ in
+                    if let locked = isLocked { continuation.yield(locked) }
+                }
             }
             let held = OSAllocatedUnfairLock(uncheckedState: observers)
             continuation.onTermination = { _ in

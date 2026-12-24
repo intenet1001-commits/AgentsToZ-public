@@ -65,8 +65,9 @@ test('desktop apps only recommend or turn off independently of the CLI mode, eve
   f.host.desktopMode=()=> 'off';f.mode('auto');
   expect(await f.controller.adjust(request('보안 검토'))).toEqual({mode:'off',status:'off'});
   expect(f.writes).toEqual([]);
-  f.host.desktopMode=()=> 'auto' as never;
-  await expect(f.controller.adjust(request('보안 검토'))).rejects.toThrow('추천 또는 OFF');
+  f.host.desktopMode=()=> 'auto';
+  expect(await f.controller.adjust(request('보안 검토'))).toMatchObject({status:'recommended'});
+  expect(f.writes).toEqual([]);
 });
 
 test('auto is ongoing authorization to re-evaluate a manual max choice', async () => {

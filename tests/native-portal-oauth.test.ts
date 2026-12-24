@@ -22,7 +22,7 @@ test('web OAuth still refuses custom callbacks without explicit native-state bin
 });
 test('native callback rejects foreign state, credentials, duplicate semantics and malformed code',()=>{
   expect(nativePortalOAuthResult({state:'foreign',code:'code'},state)).toBeNull();
-  for(const input of [{state,code:'code',access_token:'secret'},{state,code:'code',error:'cancel'},{state,code:'code#token'},{state,code:''}])expect(()=>nativePortalOAuthResult(input,state)).toThrow();
+  for(const input of [{state,code:'code',access_token:'secret'},{state,code:'code',error:'cancel'},{state,code:'code',error:'NATIVE_AUTH_USER_CANCELLED'},{state,code:'',error:'NATIVE_AUTH_USER_CANCELLED'},{state,code:'code#token'},{state,code:''}])expect(()=>nativePortalOAuthResult(input,state)).toThrow();
 });
 test('native OAuth exchanges exactly one matching code and leaves controller storage untouched',async()=>{
   const f=fixture((target,message)=>{
@@ -34,8 +34,25 @@ test('native OAuth exchanges exactly one matching code and leaves controller sto
   await signInWithNativePortalOAuth({client:f.client,supabaseUrl:origin,target:f.target});
   expect(f.exchanged).toEqual(['one-use-code']);
 });
-test('native cancellation never exchanges a code',async()=>{
-  const f=fixture((target,message)=>target.dispatchEvent(new CustomEvent('agentstoz-oauth-result',{detail:{state:message.state,error:'cancelled'}})));
-  await expect(signInWithNativePortalOAuth({client:f.client,supabaseUrl:origin,target:f.target})).rejects.toThrow('취소');
+test('closing the iPhone login window settles silently and permits an immediate retry',async()=>{
+  let attempts=0;
+  const f=fixture((target,message)=>{
+    const emit=(result:Record<string,string>)=>target.dispatchEvent(new CustomEvent('agentstoz-oauth-result',{detail:{state:message.state,...result}}));
+    if(++attempts===1){
+      emit({error:'NATIVE_AUTH_USER_CANCELLED'});
+      emit({code:'late-code-after-cancel'});
+      return;
+    }
+    emit({code:'retry-code'});
+  });
+  const login=()=>signInWithNativePortalOAuth({client:f.client,supabaseUrl:origin,target:f.target});
+  await expect(login()).resolves.toBeUndefined();
+  expect(f.exchanged).toEqual([]);
+  await expect(login()).resolves.toBeUndefined();
+  expect(f.exchanged).toEqual(['retry-code']);
+});
+test('an earlier native app still reports a combined cancellation or callback failure',async()=>{
+  const f=fixture((target,message)=>target.dispatchEvent(new CustomEvent('agentstoz-oauth-result',{detail:{state:message.state,error:'NATIVE_AUTH_CANCELLED_OR_INVALID'}})));
+  await expect(signInWithNativePortalOAuth({client:f.client,supabaseUrl:origin,target:f.target})).rejects.toThrow('완료되지 않았습니다');
   expect(f.exchanged).toEqual([]);
 });

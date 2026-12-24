@@ -62,16 +62,21 @@ describe('macOS direct distribution pipeline', () => {
     expect(() => parseAcceptedNotaryLog(JSON.stringify({ jobId: id, status: 'Accepted', issues: [{ severity: 'error' }] }), id)).toThrow();
   });
 
-  test('sequences app and DMG notarization without claiming installation or publication', async () => {
+  test.each([undefined, 'https://relay.example/functions/v1/screen-push'])('records the selected Screen relay (%s) in the notarization flow', async screenPushUrl => {
     const calls: string[] = [];
+    const screenPushConfigured = screenPushUrl !== undefined;
+    const base = {
+      mode: 'developer-id-base', result: 'signed-awaiting-notarization', appSigned: true,
+      notarized: false, installed: false, ready: false,
+      sourceSha: 'b'.repeat(40), bundleDigest: 'e'.repeat(64),
+      signingIdentity: identity.identity, screenPushConfigured,
+      appBundlePath: '/candidate/release/bundle/macos/AgentsToZ_byCS.app',
+    } as const;
     const deps: MacOSDirectDistributionDependencies = {
-      buildBase: async () => ({
-        mode: 'developer-id-base', result: 'signed-awaiting-notarization', appSigned: true,
-        notarized: false, installed: false, ready: false,
-        sourceSha: 'b'.repeat(40), bundleDigest: 'e'.repeat(64),
-        signingIdentity: identity.identity,
-        appBundlePath: '/candidate/release/bundle/macos/AgentsToZ_byCS.app',
-      }),
+      buildBase: async options => {
+        expect(options).toEqual({ screenPushUrl });
+        return base;
+      },
       resolveIdentity: async () => identity,
       revalidateSource: () => { calls.push('revalidate-source'); },
       preparePaths: () => ({
@@ -87,7 +92,12 @@ describe('macOS direct distribution pipeline', () => {
       hashFile: async () => 'd'.repeat(64),
       writeFinalReceipt: (_path, receipt) => { calls.push(`write-${receipt.result}`); },
     };
-    const receipt = await executeMacOSDirectDistributionForTest({ profile: 'agentstoz-release', version: '476.0.0' }, deps);
+    const options = { profile: 'agentstoz-release', version: '476.0.0', screenPushUrl };
+    await expect(executeMacOSDirectDistributionForTest(options, {
+      ...deps, buildBase: async () => ({ ...base, screenPushConfigured: !screenPushConfigured }),
+    })).rejects.toThrow('base Screen push configuration differs from the distribution request');
+    expect(calls).toEqual([]);
+    const receipt = await executeMacOSDirectDistributionForTest(options, deps);
     expect(calls).toEqual([
       'revalidate-source', 'package-app', 'notarize-app', 'staple-app', 'revalidate-source',
       'create-dmg', 'sign-dmg', 'notarize-dmg', 'staple-dmg', 'verify-mounted',
@@ -97,9 +107,10 @@ describe('macOS direct distribution pipeline', () => {
       schemaVersion: 1, mode: 'developer-id-base', result: 'notarized-dmg-awaiting-install-test',
       sourceSha: 'b'.repeat(40), version: '476.0.0', architecture: 'arm64',
       appNotarized: true, appStapled: true, dmgSigned: true, dmgNotarized: true,
-      dmgStapled: true, gatekeeperAssessed: true, installed: false, published: false, ready: false,
+      dmgStapled: true, screenPushConfigured, gatekeeperAssessed: true, installed: false, published: false, ready: false,
     });
     expect(receipt).not.toHaveProperty('profile');
+    expect(JSON.stringify(receipt)).not.toContain('relay.example');
   });
 
   test('stops before DMG creation when app notarization is uncertain', async () => {
@@ -107,7 +118,7 @@ describe('macOS direct distribution pipeline', () => {
     const deps: MacOSDirectDistributionDependencies = {
       buildBase: async () => ({
         mode: 'developer-id-base', result: 'signed-awaiting-notarization', appSigned: true,
-        notarized: false, installed: false, ready: false,
+        notarized: false, installed: false, ready: false, screenPushConfigured: false,
         sourceSha: 'b'.repeat(40), bundleDigest: 'e'.repeat(64),
         signingIdentity: identity.identity,
         appBundlePath: '/candidate/release/bundle/macos/AgentsToZ_byCS.app',
@@ -132,7 +143,7 @@ describe('macOS direct distribution pipeline', () => {
     const deps: MacOSDirectDistributionDependencies = {
       buildBase: async () => ({
         mode: 'developer-id-base', result: 'signed-awaiting-notarization', appSigned: true,
-        notarized: false, installed: false, ready: false, sourceSha: 'b'.repeat(40),
+        notarized: false, installed: false, ready: false, screenPushConfigured: false, sourceSha: 'b'.repeat(40),
         bundleDigest: 'e'.repeat(64), appBundlePath: '/candidate/release/bundle/macos/AgentsToZ_byCS.app',
         signingIdentity: { ...identity.identity, certificateFingerprint: 'B'.repeat(40) },
       }),

@@ -2,7 +2,7 @@
 // independently of the relay's reader in supabase/functions/screen-push/protocol.ts.
 import { PGlite } from '@electric-sql/pglite';
 import { createECDH } from 'node:crypto';
-import { SCREEN_PUSH_SQL } from '../src/screenPushSql';
+import { SCREEN_PUSH_SQL_STEPS } from '../src/screenPushSql';
 import { encodeFields, fromHex, hex, LABELS, sha256, type Bytes } from '../supabase/functions/screen-push/protocol';
 
 /** A database with the relay's SQL, `auth.role()` read from the `test.role` setting. */
@@ -10,7 +10,7 @@ export async function screenPushDatabase(): Promise<PGlite> {
   const db = new PGlite();
   await db.exec(`create role anon; create role authenticated; create role service_role;
     create schema auth; create function auth.role() returns text language sql as $$ select current_setting('test.role', true) $$;`);
-  await db.exec(SCREEN_PUSH_SQL);
+  for (const step of SCREEN_PUSH_SQL_STEPS) await db.exec(step.sql);
   return db;
 }
 
@@ -48,6 +48,12 @@ export const command = (o: { macFingerprint: Uint8Array; device: TestKey; action
 /** A weekly allowance alert as AgentsToZ Screen signs it (WeeklyUsageEvent in PushCommands.swift). Provider 1 claude, 2 codex, 3 agy. */
 export const weeklyUsage = (o: { mac: TestKey; macName: string; provider: number; mark: number; windowKey: string; observedAt: number; recipients: Uint8Array[]; issuedAt: number; nonce: Uint8Array }) =>
   encodeFields([text(LABELS.usage), o.mac.publicKey, text(o.macName), new Uint8Array([o.provider]), new Uint8Array([o.mark]), text(o.windowKey),
+    u64(o.observedAt), new Uint8Array(o.recipients.flatMap(r => [...r])), u64(o.issuedAt), o.nonce]);
+
+/** A Workroom notice as AgentsToZ Screen signs it (WorkroomActivityEvent in PushCommands.swift). Kind 1 needs-answer,
+ * 2 turn-finished, 3 turn-stalled, 4 exited; `session` is the 16-byte hash. */
+export const workroomActivity = (o: { mac: TestKey; macName: string; kind: number; session: Uint8Array; turn: number; label: string; observedAt: number; recipients: Uint8Array[]; issuedAt: number; nonce: Uint8Array }) =>
+  encodeFields([text(LABELS.workroom), o.mac.publicKey, text(o.macName), new Uint8Array([o.kind]), o.session, u64(o.turn), text(o.label),
     u64(o.observedAt), new Uint8Array(o.recipients.flatMap(r => [...r])), u64(o.issuedAt), o.nonce]);
 
 export async function result(mac: TestKey, commandID: Uint8Array, outcome: number): Promise<Bytes> {

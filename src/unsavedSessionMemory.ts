@@ -7,7 +7,7 @@ import {buildWorktreeContextCandidates,type WorktreeContextProject} from './work
 import type {ContextProjectNavigationCandidate} from './contextProjectNavigation';
 import {isCodexThreadWorkspace} from './agentWorkspacePath';
 import {contextSessionMemoryPath,contextSessionProjectPath,type ContextSession} from './contextSessionMemoryPath';
-import {memorySaveProblem,MEMORY_SAVE_PROBLEM_TEXT,type MemorySaveProblem} from './memorySaveProblem';
+import {memorySaveFailureCode,memorySaveProblem,memorySaveProblemText,MEMORY_SAVE_PROBLEM_TEXT,type MemorySaveProblem} from './memorySaveProblem';
 
 /**
  * Open sessions whose project memory has unsaved work, and 「모두 저장」 for them (VOC 2026-10-24).
@@ -37,7 +37,8 @@ export interface SaveTarget {folder:string;name:string;agent:MemoryAgent;
   /** Start a first memory when none exists — only for a registered project, and only from its own row. */
   allowStart?:boolean}
 export type SaveItemStatus='pending'|'saving'|'saved'|'skipped'|'failed'|'unknown'|'stopped';
-export interface SaveItem extends SaveTarget {status:SaveItemStatus;message?:string;problem?:MemorySaveProblem}
+/** `code`: the server's failure code, kept so an unexplained failure can be shown and traced (never its message). */
+export interface SaveItem extends SaveTarget {status:SaveItemStatus;message?:string;problem?:MemorySaveProblem;code?:string}
 export interface SaveRun {id:string;items:SaveItem[];running:boolean;finishedAt:number|null}
 export interface UnsavedSnapshot {unsaved:UnsavedProject[];checkedAt:number|null;run:SaveRun|null}
 
@@ -155,10 +156,17 @@ const savedMessage=(data:Record<string,any>)=>data.remoteBackedUp?'저장 완료
   :'저장 완료 · 로컬 기억을 갱신했습니다.';
 
 /** `current`: the project's memory is up to date afterwards, so it leaves the unsaved list. */
-async function saveOne(item:SaveItem):Promise<Pick<SaveItem,'status'|'message'|'problem'>&{current?:boolean}>{
+/** A failed save: its kind, and the server's code (a V2 save names it in its own failure record). */
+const failedSave=(data:Record<string,any>)=>{
+  const problem=memorySaveProblem(data),code=memorySaveFailureCode(data);
+  return {status:'failed' as const,problem,...(code?{code}:{}),message:memorySaveProblemText(problem,code)};
+};
+
+async function saveOne(item:SaveItem):Promise<Pick<SaveItem,'status'|'message'|'problem'|'code'>&{current?:boolean}>{
   let memory:FolderMemory;
   try{memory=await readFolderMemory(item.folder);}
-  catch{return {status:'failed',problem:'state',message:MEMORY_SAVE_PROBLEM_TEXT.state};}
+  // Nothing was sent: this window could not read the project's memory state (the local API, not the save, failed).
+  catch{return {status:'failed',problem:'state',code:'MEMORY_STATUS_UNREADABLE',message:memorySaveProblemText('state','MEMORY_STATUS_UNREADABLE')};}
   // Re-checked right before saving: an automatic checkpoint or another window may have saved it already.
   if(!memory.exists&&!item.allowStart)return {status:'skipped',message:'장기기억이 없어 건너뛰었습니다 · 프로젝트 화면에서 시작하세요.'};
   if(memory.exists&&!memory.needsRemember)return {status:'skipped',current:true,message:'새로 저장할 활동이 없습니다 · 이미 최신 장기기억입니다.'};
@@ -172,11 +180,10 @@ async function saveOne(item:SaveItem):Promise<Pick<SaveItem,'status'|'message'|'
   const {ok,data}=result;
   if(!ok){
     if(data.code==='MEMORY_SAVE_BUSY')return {status:'skipped',message:'다른 기억 저장이 진행 중이라 시작하지 않았습니다 · 잠시 후 다시 저장하세요.'};
-    const problem=memorySaveProblem(data);
-    return {status:'failed',problem,message:MEMORY_SAVE_PROBLEM_TEXT[problem]};
+    return failedSave(data);
   }
   // Older hosts answered success without localSaved; only an explicit false (or success:false) is a failed local save.
-  if(data.localSaved===false||data.localSaved!==true&&data.success===false){const problem=memorySaveProblem(data);return {status:'failed',problem,message:MEMORY_SAVE_PROBLEM_TEXT[problem]};}
+  if(data.localSaved===false||data.localSaved!==true&&data.success===false)return failedSave(data);
   return {status:'saved',current:true,message:savedMessage(data),...(data.backupError?{problem:'backup' as const}:{})};
 }
 

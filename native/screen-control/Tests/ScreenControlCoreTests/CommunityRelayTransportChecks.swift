@@ -4,6 +4,24 @@ import XCTest
 @testable import ScreenControlCore
 
 final class CommunityRelayTransportChecks: XCTestCase {
+    /// A handler called twice (URLSession's ping handler after a cancel) ends the wait once and never stops the process.
+    func testAWaitEndsOnceWhenItsHandlerIsCalledAgain() async throws {
+        var calls: [Bool] = []
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            let once = RelayResumeOnce(continuation)
+            calls.append(once.resume(nil))
+            calls.append(once.resume(TransportError.closed))
+            calls.append(once.resume(nil))
+        }
+        XCTAssertEqual(calls, [true, false, false])
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let once = RelayResumeOnce(continuation)
+                once.resume(TransportError.closed); once.resume(nil)
+            }
+            XCTFail("the first verdict, an error, is the one kept")
+        } catch { XCTAssertEqual(error as? TransportError, .closed) }
+    }
     func testEightMiBFrameFragmentsBelowJSONLimitAndReassemblesWithoutChangingBytes() throws {
         let payload = Data((0..<CommunityRelayFragment.maximumFrame).map { UInt8(truncatingIfNeeded: $0) })
         var receiver = CommunityRelayAssembly(); let channel = UUID()

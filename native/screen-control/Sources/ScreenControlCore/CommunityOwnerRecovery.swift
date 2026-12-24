@@ -100,7 +100,8 @@ public struct CommunityDelegatedInputConfirmation:Sendable {
         let source=try CommunityAccessReply.verify(approval.source,authority:authority,now:now).authorization(authority:authority,now:now)
         let target=try CommunityAccessReply.verify(approval.target,authority:authority,now:now).authorization(authority:authority,now:now)
         _=try CommunityDesktopScreenTrust.verified(authority:authority,controller:currentSource,receiver:currentTarget,now:now)
-        guard currentTarget.body.capabilities.contains(.receiveControl),source.body.deviceId != target.body.deviceId,
+        guard source.body.ownerVerificationPolicy == .biometric,currentSource.body.ownerVerificationPolicy == .biometric,
+              currentTarget.body.capabilities.contains(.receiveControl),source.body.deviceId != target.body.deviceId,
               try CommunityMobileControlPolicy.authorizationDigest(source)==b.sourcePolicyDigest,
               try CommunityMobileControlPolicy.authorizationDigest(target)==b.targetPolicyDigest,
               try CommunityMobileControlPolicy.authorizationDigest(currentSource)==b.sourcePolicyDigest,

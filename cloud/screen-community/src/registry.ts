@@ -4,6 +4,8 @@ import {type KeyObject} from 'node:crypto';
 import {type Envelope,type Request,type Member,type Grant,Fault,demand,uuid,name,grant,publicKey,checkProof,
   signed,codeHash,newCode,hash,fingerprint,seal,openSealed,memberFields,privateIPv4,readRequest,JOIN_TTL,RECEIPT_TTL,LEASE_TTL,MAX_MEMBERS} from './protocol';
 import type {RegistryStore} from './store';
+import {accessPlan} from './accessProtocol';
+import {LEGACY_ENTRY_REQUESTS_PER_COMMUNITY,enrollmentSetting,spendEnrollmentBudget} from './enrollmentGate';
 
 interface Community {id:string;profileId:string;name:string;revision:number;memberIds:string[]}
 interface Invite {id:string;communityId:string;expiresAt:number;usedBy:string|null;hash:string}
@@ -47,7 +49,10 @@ export class CommunityRegistry {
     demand(r.actor&&uuid(r.actor),'NOT_ENROLLED');const actor=this.store.get<Member>(`member:${r.actor}`);
     demand(actor&&actor.revokedAt===null,'NOT_ENROLLED');
     // Leaving only lowers this device's authority. It must remain possible without a biometric prompt.
-    checkProof(r,['approve','approve-entry','revoke','push-register','push-remove'].includes(r.op)?actor.viewerKey:actor.hostKey);
+    const biometric=['approve','approve-entry','revoke','push-register','push-remove'].includes(r.op);
+    const policy=this.store.get<{plan:unknown}>(`access-policy:${actor.enrollmentId}`);
+    if(biometric&&policy)demand(accessPlan(policy.plan).version===1,'BIOMETRIC_POLICY_REQUIRED');
+    checkProof(r,biometric?actor.viewerKey:actor.hostKey);
     return actor;
   }
   private community(id:unknown):Community{
@@ -165,10 +170,13 @@ export class CommunityRegistry {
         }else{
           c=this.community(a[6]);
           // A public community ID may stage a request, never authorize it. Bound queue/rate prevent push flooding.
-          const bucket=`entry-rate:${c.id}:${Math.floor(now/60_000)}`;
-          const n=this.store.get<number>(bucket)??0;demand(n<6,'RATE_LIMITED');this.store.put(bucket,n+1,now+120_000);
+          // Invite-only closes this public path too; a `join` with an admin's code is already invited.
+          demand(enrollmentSetting(this.store,c.id).mode==='open','ENROLLMENT_INVITE_REQUIRED');
           const existing=(this.store.get<string[]>(`pending-list:${c.id}`)??[]).map(id=>this.store.get<Pending>(`pending:${id}`))
             .find(p=>p&&p.expiresAt>now&&!p.enrollmentId&&p.deviceId===a[1]&&p.hostKey===a[3]&&p.viewerKey===a[4]);
+          // Each new entry is announced to every admin and this list rotates, so new ones keep the old six a minute for the
+          // whole community; a re-sent entry announces nothing and spends only its own key's turn.
+          spendEnrollmentBudget(this.store,'entry-rate',c.id,a[3] as string,now,{fresh:!existing,ceiling:LEGACY_ENTRY_REQUESTS_PER_COMMUNITY});
           if(existing){hostKey=a[3];return this.record(r,hostKey,this.pendingReply(r,existing),existing.id);}
         }
         demand(c.profileId===a[0],'OTHER_COMMUNITY');

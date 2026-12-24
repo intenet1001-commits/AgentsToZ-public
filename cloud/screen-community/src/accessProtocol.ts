@@ -5,17 +5,20 @@ import {b64,demand,publicKey,uuid,integer,name,Fault} from './protocol';
 export const ACCESS_REQUEST_DOMAIN=Buffer.from('agentstoz.community-access.request/v2\0');
 export const ACCESS_RESPONSE_DOMAIN=Buffer.from('agentstoz.community-access.response/v2\0');
 export const ACCESS_NOTICE_DOMAIN=Buffer.from('agentstoz.community-access.notice/v2\0');
+/** A desktop's own owner proof for joining with a backend ticket (Revision 6): its biometric key over this domain + the fields below. */
+export const AUTO_JOIN_DOMAIN=Buffer.from('agentstoz.community-access.auto-join/v1\0');
 export const ACCESS_IDLE_MS=60*60_000,ACCESS_LEASE_MS=90_000,ACCESS_PLAN_MS=10*60_000;
 export const CAPABILITIES=['screen.view','screen.control','screen.receive.view','screen.receive.control',
   'agent.communicate','teams.run','computer-use.agent-settings','computer-use.browser','screen.desktop-trust','screen.owner-delegation'] as const;
 export type Capability=typeof CAPABILITIES[number];
 export type DeviceKind='desktop'|'mobile';
-export const ACCESS_OPERATIONS=['owner-delegation-set','owner-recovery-request','owner-recovery-poll','owner-recovery-publish','owner-recovery-list','owner-recovery-approve','owner-recovery-result','owner-recovery-status','screen-safety-subscribe','receiver-safety-poll','screen-safety-stop','screen-safety-result','receiver-safety-event','screen-safety-state','prepare','recover-registration','status','receipt','list','review','approve','review-management','approve-management','authorization','directory','session-open','session-status','activity','session-close','relay-ticket','receiver-status','receiver-directory','receiver-ticket','receiver-session','component-status','component-directory','component-ticket','component-session'] as const;
+export const ACCESS_OPERATIONS=['owner-delegation-set','owner-recovery-request','owner-recovery-poll','owner-recovery-publish','owner-recovery-list','owner-recovery-approve','owner-recovery-result','owner-recovery-status','screen-safety-subscribe','receiver-safety-poll','screen-safety-stop','screen-safety-result','receiver-safety-event','screen-safety-state','workroom-push-subscribe','workroom-push-status','workroom-push-targets','workroom-push-publish','prepare','recover-registration','status','receipt','list','review','approve','review-management','approve-management','authorization','directory','session-open','session-status','activity','session-close','relay-ticket','receiver-status','receiver-directory','receiver-ticket','receiver-session','component-status','component-directory','component-ticket','component-session','auto-join','join-notices','join-revoke','enrollment-mode','enrollment-invite','phone-invite-status','invite-approve'] as const;
 export type AccessOperation=typeof ACCESS_OPERATIONS[number];
 export interface AccessEnvelope {payload:string;signature:string}
 export interface AccessRequest {op:AccessOperation;id:string;at:number;nonce:string;actor:string|null;args:unknown[];bytes:Buffer;signature:Buffer}
-export interface AccessPlan {version:1;profileId:string;deviceId:string;name:string;kind:DeviceKind;hostKey:string;biometricKey:string;operationKey:string;controlKey:string|null;agentDeviceId:string|null;capabilities:Capability[]}
-export interface AccessAuthorization {version:1;communityId:string;profileId:string;enrollmentId:string;deviceId:string;deviceKind:DeviceKind;
+export const MACOS_OWNER_PRESENCE_POLICY='macos-owner-presence-v1' as const;
+export interface AccessPlan {version:1|2;authenticationPolicy?:typeof MACOS_OWNER_PRESENCE_POLICY;profileId:string;deviceId:string;name:string;kind:DeviceKind;hostKey:string;biometricKey:string;operationKey:string;controlKey:string|null;agentDeviceId:string|null;capabilities:Capability[]}
+export interface AccessAuthorization {version:1|2;authenticationPolicy?:typeof MACOS_OWNER_PRESENCE_POLICY;communityId:string;profileId:string;enrollmentId:string;deviceId:string;deviceKind:DeviceKind;
   name:string;hostPublicKey:string;publicKey:string;biometricPublicKey:string;controlKey:string|null;agentDeviceId:string|null;capabilities:Capability[];revision:number;keyEpoch:number;issuedAt:number;expiresAt:number}
 export interface AccessUseSession {version:1;communityId:string;enrollmentId:string;sessionId:string;publicKey:string;capabilities:Capability[];
   revision:number;sequence:number;lastHumanAt:number;idleExpiresAt:number;issuedAt:number;expiresAt:number}
@@ -46,8 +49,10 @@ export function capabilities(value:unknown,kind?:DeviceKind):Capability[]{
   return [...result];
 }
 export function accessPlan(value:unknown):AccessPlan{
-  exact(value,['version','profileId','deviceId','name','kind','hostKey','biometricKey','operationKey','controlKey','agentDeviceId','capabilities']);
-  demand(value.version===1&&uuid(value.profileId)&&uuid(value.deviceId)&&name(value.name)&&(value.kind==='desktop'||value.kind==='mobile'));
+  const version=value!==null&&typeof value==='object'&&!Array.isArray(value)?(value as Record<string,unknown>).version:undefined;
+  exact(value,['version','profileId','deviceId','name','kind','hostKey','biometricKey','operationKey','controlKey','agentDeviceId','capabilities',...(version===2?['authenticationPolicy']:[])]);
+  demand((value.version===1||value.version===2)&&uuid(value.profileId)&&uuid(value.deviceId)&&name(value.name)&&(value.kind==='desktop'||value.kind==='mobile'));
+  demand(value.version!==2||value.kind==='desktop'&&value.authenticationPolicy===MACOS_OWNER_PRESENCE_POLICY,'INVALID_AUTHENTICATION_POLICY');
   publicKey(value.hostKey);publicKey(value.biometricKey);publicKey(value.operationKey);
   const caps=capabilities(value.capabilities,value.kind);
   demand(value.controlKey===null||typeof value.controlKey==='string');if(value.controlKey!==null)publicKey(value.controlKey);
@@ -58,17 +63,21 @@ export function accessPlan(value:unknown):AccessPlan{
   demand(value.kind!=='desktop'||!caps.some(c=>c==='agent.communicate'||c==='teams.run')||value.agentDeviceId!==null,'AGENT_DEVICE_ID_REQUIRED');
   const keys=[value.hostKey,value.biometricKey,value.operationKey,...(value.controlKey===null?[]:[value.controlKey])];
   demand(new Set(keys).size===keys.length,'KEYS_MUST_DIFFER');
-  return {version:1,profileId:value.profileId,deviceId:value.deviceId,name:value.name,kind:value.kind,
+  // The legacy wire key name is retained. V2 binds an OS-owner-verification key, not a BIO claim.
+  return {version:value.version,...(value.version===2?{authenticationPolicy:MACOS_OWNER_PRESENCE_POLICY}:{}),profileId:value.profileId,deviceId:value.deviceId,name:value.name,kind:value.kind,
     hostKey:value.hostKey as string,biometricKey:value.biometricKey as string,operationKey:value.operationKey as string,controlKey:value.controlKey as string|null,agentDeviceId:value.agentDeviceId as string|null,capabilities:caps};
 }
 export function accessPlanBytes(value:AccessPlan):Buffer{
-  return Buffer.from(JSON.stringify([value.version,value.profileId,value.deviceId,value.name,value.kind,value.hostKey,value.biometricKey,value.operationKey,value.controlKey,value.agentDeviceId,value.capabilities]));
+  const values:unknown[]=[value.version,value.profileId,value.deviceId,value.name,value.kind,value.hostKey,value.biometricKey,value.operationKey,value.controlKey,value.agentDeviceId,value.capabilities];
+  if(value.version===2){demand(value.kind==='desktop'&&value.authenticationPolicy===MACOS_OWNER_PRESENCE_POLICY,'INVALID_AUTHENTICATION_POLICY');values.push(value.authenticationPolicy);}
+  else demand(value.version===1&&value.authenticationPolicy===undefined,'INVALID_AUTHENTICATION_POLICY');
+  return Buffer.from(JSON.stringify(values));
 }
 export function readAccessRequest(value:unknown,now:number):AccessRequest{
   exact(value,['payload','signature']);const bytes=b64(value.payload,32_000),signature=b64(value.signature,86);demand(bytes.length<=24_000&&signature.length===64);
   let fields:unknown;try{fields=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{throw new Fault('INVALID_REQUEST');}
   demand(Array.isArray(fields)&&fields.length===7&&fields[0]===2&&ACCESS_OPERATIONS.includes(fields[1])&&uuid(fields[2])&&integer(fields[3])
-    &&Math.abs(now-fields[3])<=60_000&&b64(fields[4],43).length===32&&(fields[5]===null||uuid(fields[5]))&&Array.isArray(fields[6])&&fields[6].length<=(fields[1]==='approve-management'?6:5));
+    &&Math.abs(now-fields[3])<=60_000&&b64(fields[4],43).length===32&&(fields[5]===null||uuid(fields[5]))&&Array.isArray(fields[6])&&fields[6].length<=(fields[1]==='approve-management'||fields[1]==='receiver-safety-poll'?6:5));
   return {op:fields[1],id:fields[2],at:fields[3],nonce:fields[4],actor:fields[5],args:fields[6],bytes,signature};
 }
 export function checkAccessProof(r:AccessRequest,key:string):void{
@@ -96,4 +105,14 @@ export function accessNoticeSigned(planId:string,communityId:string,profileId:st
   demand(uuid(planId)&&uuid(communityId)&&uuid(profileId)&&/^[0-9a-f]{64}$/.test(digest)&&integer(at)&&integer(expiresAt)&&expiresAt>at&&expiresAt<=at+ACCESS_PLAN_MS);
   const bytes=Buffer.from(JSON.stringify([2,'access-enrollment-notice',planId,at,communityId,profileId,digest,expiresAt]));
   return {payload:bytes.toString('base64url'),signature:sign('sha256',Buffer.concat([ACCESS_NOTICE_DOMAIN,bytes]),{key:key.export({format:'pem',type:'pkcs8'}),dsaEncoding:'ieee-p1363'}).toString('base64url')};
+}
+
+/** What a joining desktop's biometric key signs: the request it rides in, the community profile, the plan digest and the ticket. */
+export function autoJoinOwnerBytes(requestId:string,nonce:string,profileId:string,digest:string,ticketId:string):Buffer{
+  demand(uuid(requestId)&&uuid(profileId)&&uuid(ticketId)&&/^[0-9a-f]{64}$/.test(digest)&&typeof nonce==='string');
+  return Buffer.from(JSON.stringify([1,requestId,nonce,profileId,digest,ticketId]));
+}
+export function checkAutoJoinOwner(bytes:Buffer,signature:unknown,key:string):void{
+  demand(typeof signature==='string','INVALID_OWNER_PROOF');const raw=b64(signature,86);demand(raw.length===64,'INVALID_OWNER_PROOF');
+  demand(verify('sha256',Buffer.concat([AUTO_JOIN_DOMAIN,bytes]),{key:publicKey(key).export({format:'pem',type:'spki'}),dsaEncoding:'ieee-p1363'},raw),'INVALID_OWNER_PROOF');
 }

@@ -91,13 +91,17 @@ describe('one source for the phone\'s own network', () => {
   test('the portal reads the network through the shared hook and labels', () => {
     const portal = readFileSync(new URL('../src/remote-control-portal-main.tsx', import.meta.url), 'utf8');
     expect(portal).toContain('const phoneOnline = usePhoneOnline();');
-    expect(portal).toContain('connectionStateLabel(status.state, phoneOnline, status.relayUnreachable, hostSilent(status.hostLastSeenAt))');
+    expect(portal).toContain("connectionStateLabel(status.state, phoneOnline, status.relayUnreachable, hostSilent(status.hostLastSeenAt), screenAttention[selectedHostId ?? ''])");
+    // The chip's words moved to src/remoteConnectionState.ts (2026-12-07) — the same rules, read there.
+    const chip = readFileSync(new URL('../src/remoteConnectionState.ts', import.meta.url), 'utf8');
+    expect(portal).toContain("import {connectionStateLabel,connectionStateTone,controllerStateLabels} from './remoteConnectionState';");
     // A relay this phone cannot reach while navigator says online: not 「연결됨」.
-    expect(portal).toContain('if (relayUnreachable && state === \'online\') return relayUnreachableLabel();');
+    expect(chip).toContain('if (relayUnreachable && state === \'online\') return relayUnreachableLabel();');
     // The liveness line drops the green check when the Mac's state is unknown from here — and when the Mac has gone
-    // quiet (2026-10-16 audit), which is said only after this phone's own two cases.
-    expect(portal).toContain('{macReach ? <WifiOff aria-hidden="true" /> : hostSilent(status.hostLastSeenAt) ? <CircleAlert aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}');
-    const label = portal.slice(portal.indexOf('function connectionStateLabel('), portal.indexOf('function connectionStateTone('));
+    // quiet (2026-10-16 audit), which is said only after this phone's own two cases. A Screen-registered Mac waiting for Face ID
+    // shows a lock instead of the silent-Mac alert: its stamp froze on this phone's refused reads (review 2026-12-08).
+    expect(portal).toContain('{macReach ? <WifiOff aria-hidden="true" /> : selectedReauth ? <LockKeyhole aria-hidden="true" /> : hostSilent(status.hostLastSeenAt) ? <CircleAlert aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}');
+    const label = chip.slice(chip.indexOf('function connectionStateLabel('), chip.indexOf('function connectionStateTone('));
     expect(label.indexOf('relayUnreachableLabel()')).toBeLessThan(label.indexOf("'Mac 응답 없음'"));
     const css = readFileSync(new URL('../src/remote-control-portal.css', import.meta.url), 'utf8');
     expect(css).toContain('.remote-toolbar div[data-reach="phone-offline"], .remote-toolbar div[data-reach="relay-unreachable"], .remote-toolbar div[data-reach="mac-silent"] { color: var(--warn); }');
@@ -114,7 +118,8 @@ describe('one source for the phone\'s own network', () => {
     // A closed Mac's tab stays 「종료됨」 while offline, like its title and dot.
     expect(portal).toContain("{!phoneOnline && host.status.state !== 'closed' ? (");
     expect(portal).toContain('data-testid="remote-phone-offline"');
-    expect(portal).toContain('{!macReach && hostSilentLong(status.hostLastSeenAt) && (');
+    // (Not while a Screen-registered Mac waits for Face ID: its stamp froze on this phone's refused reads, and its card says why.)
+    expect(portal).toContain('{!macReach && !selectedReauth && hostSilentLong(status.hostLastSeenAt) && (');
     const hook = readFileSync(new URL('../src/usePhoneOnline.ts', import.meta.url), 'utf8');
     expect(hook).toContain("window.addEventListener('online', onChange)");
     expect(hook).toContain("window.addEventListener('offline', onChange)");

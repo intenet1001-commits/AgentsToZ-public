@@ -667,7 +667,8 @@ describe('Codex runtime executable identity', () => {
       process.execPath,
       [INSPECTION_TREE_FIXTURE, 'hang-with-descendant'],
       {
-        timeoutMs: 100,
+        // Leave enough startup time for the fixture to create its descendant under load.
+        timeoutMs: 1_000,
         maxOutputBytes: 4_096,
         env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' },
       },

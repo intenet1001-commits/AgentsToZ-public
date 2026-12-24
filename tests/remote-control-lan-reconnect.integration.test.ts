@@ -13,7 +13,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { networkInterfaces } from 'node:os';
-import { RemoteControlLanServer, isPrivateRemoteControlIpv4 } from '../src/remoteControlLanServer';
+import { RemoteControlLanServer, isPrivateRemoteControlIpv4, remoteTerminalLanControllerId } from '../src/remoteControlLanServer';
 import {
   REMOTE_CONTROL_MAX_SESSIONS,
   REMOTE_CONTROL_PROTOCOL_VERSION,
@@ -590,6 +590,71 @@ scenario('an away phone does not lock the operator out', () => {
     }
   }, 30_000);
 
+  test('a full record of phones that have not come back after a restart still admits a fresh QR', async () => {
+    // A restart brings the recorded phones back detached. The core only retires a session whose
+    // transport reports it away, and a restored session had no predicate at all, so it counted as
+    // present: eight recorded phones refused every new scan with SESSION_LIMIT — after the
+    // single-use QR token was already spent — until one of them happened to reconnect.
+    const startedAt = Date.now();
+    const recorded = Array.from({ length: REMOTE_CONTROL_MAX_SESSIONS }, (_, index) => ({
+      sessionToken: String.fromCharCode(65 + index).repeat(43),
+      // Index 0 has been idle longest.
+      createdAt: startedAt - 3_600_000,
+      lastActiveAt: startedAt - (REMOTE_CONTROL_MAX_SESSIONS - index) * 60_000,
+      pairedAt: new Date(startedAt - 3_600_000).toISOString(),
+    }));
+    let persisted: any = undefined;
+    const server = new RemoteControlLanServer({
+      bindAddress: address!,
+      hostName: 'Test Mac',
+      gateway,
+      restore: { sessions: recorded as never },
+      onRecordChanged: value => { persisted = value ? { ...value, sessions: value.sessions.map(s => ({ ...s })) } : null; },
+    });
+    const started = server.start();
+    const sockets: WebSocket[] = [];
+    try {
+      expect(started.status.sessions).toHaveLength(REMOTE_CONTROL_MAX_SESSIONS);
+      expect(started.status.sessions.every(session => !session.connected)).toBe(true);
+
+      const origin = new URL(started.pairing.pairingUrl).origin;
+      const phone = await connect(origin);
+      sockets.push(phone.socket);
+      phone.socket.send(JSON.stringify({
+        type: 'controller.pair',
+        protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION,
+        token: tokenFrom(started.pairing.pairingUrl),
+      }));
+      const ready = await phone.next();
+      expect(ready.type).toBe('session.ready');
+
+      // The longest-idle recorded phone gave up its slot; its row and its record went with it,
+      // so the operator is not shown — and a later restart does not revive — a dead phone.
+      const after = server.status();
+      expect(after.sessions).toHaveLength(REMOTE_CONTROL_MAX_SESSIONS);
+      expect(after.sessions.filter(session => session.connected)).toHaveLength(1);
+      const tokens = persisted.sessions.map((entry: any) => entry.sessionToken);
+      expect(tokens).toHaveLength(REMOTE_CONTROL_MAX_SESSIONS);
+      expect(tokens).not.toContain(recorded[0]!.sessionToken);
+      expect(tokens).toContain(ready.sessionToken);
+      for (const kept of recorded.slice(1)) expect(tokens).toContain(kept.sessionToken);
+
+      // A recorded phone that does come back is unaffected by having been marked away.
+      const returning = await connect(origin);
+      sockets.push(returning.socket);
+      returning.socket.send(JSON.stringify({
+        type: 'session.restore',
+        protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION,
+        sessionToken: recorded[7]!.sessionToken,
+      }));
+      expect((await returning.next()).type).toBe('session.restored');
+      expect(server.status().sessions.filter(session => session.connected)).toHaveLength(2);
+    } finally {
+      for (const socket of sockets) { try { socket.close(); } catch { /* already closed */ } }
+      server.stop();
+    }
+  }, 20_000);
+
   test('eight phones that are actually connected still refuse a ninth', async () => {
     // The limit is a limit on connections, not a suggestion: nothing here is idle to retire.
     const server = new RemoteControlLanServer({ bindAddress: address!, hostName: 'Test Mac', gateway });
@@ -686,6 +751,71 @@ scenario('a phone can end its own session', () => {
       expect((await returning.next()).type).toBe('error');
       await closed(returning.socket);
     } finally {
+      server.stop();
+    }
+  }, 20_000);
+});
+
+// T14 (2026-11-30): the Mac's per-device 「연결 해제」 (QrRemoteControlDialog) ends exactly that phone. Its next request is refused
+// with a 1008 close; the other paired phone keeps working on the same connection.
+scenario('revoking one paired phone leaves the others connected', () => {
+  test("the revoked phone's next request gets 1008, the other phone's request is answered", async () => {
+    const gatewayWithProject: RemoteControlGateway = { listRegisteredProjects: () => [project as never], executeRegisteredProjectAction: () => undefined };
+    const server = new RemoteControlLanServer({ bindAddress: address!, hostName: 'Test Mac', gateway: gatewayWithProject });
+    let pairing = server.start().pairing;
+    const origin = new URL(pairing.pairingUrl).origin;
+    const sockets: WebSocket[] = [];
+    try {
+      const pair = async () => {
+        const phone = await connect(origin);
+        sockets.push(phone.socket);
+        phone.socket.send(JSON.stringify({ type: 'controller.pair', protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION, token: tokenFrom(pairing.pairingUrl) }));
+        const ready = await phone.next();
+        expect(ready.type).toBe('session.ready');
+        pairing = server.rotatePairing();
+        return { ...phone, sessionToken: ready.sessionToken as string };
+      };
+      const a = await pair(), b = await pair();
+      const listed = server.status().sessions;
+      expect(listed).toHaveLength(2);
+      // Phone a by its own identity (its pairing's controller id), not by where it sits in the list.
+      const aEntry = listed.find(session => session.controllerId === remoteTerminalLanControllerId(a.sessionToken));
+      expect(aEntry?.connected).toBe(true);
+      expect(listed.find(session => session.controllerId === remoteTerminalLanControllerId(b.sessionToken))?.id).not.toBe(aEntry!.id);
+      const aId = aEntry!.id;
+
+      const aClosed = new Promise<number>(resolve => a.socket.addEventListener('close', event => resolve((event as CloseEvent).code), { once: true }));
+      server.revokeSession(aId);
+      // The live socket is told this is an explicit end (session.closed), not a drop: the phone forgets its token.
+      expect(await a.next()).toMatchObject({ type: 'session.closed' });
+      await aClosed;
+      expect(server.status().sessions).toHaveLength(1);
+
+      // The revoked phone's next request with its old token is refused, never run.
+      const again = await connect(origin);
+      sockets.push(again.socket);
+      again.socket.send(JSON.stringify({ type: 'action.request', protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION, sessionToken: a.sessionToken,
+        actionId: '33333333-3333-4333-8333-333333333333', action: 'projects.list' }));
+      expect(await again.next()).toMatchObject({ type: 'action.result', ok: false, error: { code: 'INVALID_SESSION_TOKEN' } });
+      // An older page's reconnect (the bearer token, session.restore) is refused with an error frame and a 1008 close: the
+      // session is over, not paused. A current page reconnects by proof (session.resume) and gets session.resume.unknown —
+      // that path is tests/remote-control-lan-host-binding.test.ts 「a session the Mac ended」.
+      const back = await connect(origin);
+      sockets.push(back.socket);
+      const backClosed = new Promise<number>(resolve => back.socket.addEventListener('close', event => resolve((event as CloseEvent).code), { once: true }));
+      back.socket.send(JSON.stringify({ type: 'session.restore', protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION, sessionToken: a.sessionToken }));
+      expect((await back.next()).type).toBe('error');
+      expect(await backClosed).toBe(1008);
+
+      // The other phone was not touched: still connected, and its request is answered.
+      expect(server.status().sessions.filter(session => session.connected)).toHaveLength(1);
+      b.socket.send(JSON.stringify({ type: 'action.request', protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION, sessionToken: b.sessionToken,
+        actionId: '44444444-4444-4444-8444-444444444444', action: 'projects.list' }));
+      const answer = await b.next();
+      expect(answer).toMatchObject({ type: 'action.result', ok: true });
+      expect(answer.projects).toHaveLength(1);
+    } finally {
+      for (const socket of sockets) { try { socket.close(); } catch { /* already closed */ } }
       server.stop();
     }
   }, 20_000);

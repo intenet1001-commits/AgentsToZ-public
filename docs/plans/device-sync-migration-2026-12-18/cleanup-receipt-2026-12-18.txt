@@ -1,0 +1,19 @@
+# Disk cleanup receipt — 2026-12-18 (owner instruction: 불필요한 임시파일 지우고 진행)
+free before: 45 GiB
+deleted   14G  /Users/gwanli/Library/Caches/atz-work-1212/clones  — 12-12 campaign scratch clones; 4 unique commits archived first as refs/archive/atz-work-1212/* in the main repo
+deleted  3.2G  /Users/gwanli/cargo-targets/portmanager-devid  — Rust build output, last used 2026-11-18 (rebuildable)
+deleted  1.2G  /Users/gwanli/cargo-targets/shadowloop  — Rust build output, last used 2026-11-29 (rebuildable)
+deleted   72K  /Users/gwanli/cargo-targets/desk-c-automations-20261206  — empty/old build dir
+deleted  160K  /Users/gwanli/cargo-targets/device-transplant-20261206  — empty/old build dir
+deleted    0B  /Users/gwanli/cargo-targets/kept  — empty dir
+deleted  123M  /Users/gwanli/.hermes/cache/scratch/datasync-review  — this session's read-only snapshot export + lane scratch (reports kept in evidence/)
+deleted   12K  /Users/gwanli/product_2026/AgentsToZ_byCS/docs/plans/device-sync-migration-2026-12-18/evidence/LANE_BRIEF.md  — lane working file (facts already in PLAN.md)
+deleted  8.0K  /Users/gwanli/product_2026/AgentsToZ_byCS/docs/plans/device-sync-migration-2026-12-18/evidence/L4-notes-scratch.md  — lane working file (facts already in PLAN.md)
+deleted   28K  /Users/gwanli/product_2026/AgentsToZ_byCS/docs/plans/device-sync-migration-2026-12-18/evidence/_L5_contract_grep.json  — lane working file (facts already in PLAN.md)
+deleted   16K  /Users/gwanli/product_2026/AgentsToZ_byCS/docs/plans/device-sync-migration-2026-12-18/evidence/L3-migration.evidence.md  — lane working file (facts already in PLAN.md)
+cleaned  1.2G  ~/.npm/_cacache  — npm download cache (running npx MCPs in ~/.npm/_npx untouched)
+cleaned  brew  — ==> This operation has freed approximately 771.3MB of disk space.
+free after: 61 GiB (freed ≈ 15 GiB)
+kept on purpose: CoreSimulator devices 59G, iOS DeviceSupport 9.8G (WDA test running), ~/.cache/huggingface 14G + whisper 2.1G (models), ms-playwright 2.5G (tests), cargo-targets/portmanager 19G (next DMG build), atz-work-1212 rest ~4G (another session's notes/backups), AgentsToZ app data & backups
+untouched processes from another session: pid 56158 bun tests/fixtures/ops-surface-api.ts (since 12-15), pid 81579 log stream altool (since 12-17)
+cleaned   23G  ~/.cache/uv  — uv package cache (uv cache clean)

@@ -27,6 +27,42 @@ async function post(baseUrl: string, path: string, body: unknown) {
   return { response, body: await response.json() as any };
 }
 
+function git(cwd: string, ...args: string[]): string {
+  const result = Bun.spawnSync(["git", "-c", "user.name=Lease Tests", "-c", "user.email=lease@example.invalid", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`);
+  return result.stdout.toString().trim();
+}
+
+function gitRef(cwd: string, ref: string): string | null {
+  const result = Bun.spawnSync(["git", "rev-parse", "--verify", "--quiet", ref], { cwd, stdout: "pipe", stderr: "pipe" });
+  return result.exitCode === 0 ? result.stdout.toString().trim() : null;
+}
+
+function readFetchHead(project: string): string | null {
+  const path = join(project, ".git", "FETCH_HEAD");
+  return existsSync(path) ? readFileSync(path, "utf8") : null;
+}
+
+/** A local bare origin with one branch the project has not fetched yet. */
+function withLocalOrigin(home: string, project: string) {
+  const bare = join(home, "origin.git");
+  git(home, "init", "-q", "--bare", bare);
+  writeFileSync(join(project, "README.md"), "lease fixture\n");
+  git(project, "add", "README.md");
+  git(project, "commit", "-qm", "initial");
+  git(project, "remote", "add", "origin", bare);
+  git(project, "push", "-q", "origin", "HEAD:refs/heads/main");
+  git(project, "fetch", "-q", "origin");
+  const fetchHeadBefore = readFetchHead(project);
+  // Made on the origin only, so only a real fetch can bring it into refs/remotes.
+  git(project, "commit", "-q", "--allow-empty", "-m", "later");
+  const laterCommit = git(project, "rev-parse", "HEAD");
+  git(project, "push", "-q", "origin", "HEAD:refs/heads/fetched-later");
+  git(project, "update-ref", "-d", "refs/remotes/origin/fetched-later");
+  git(project, "reset", "-q", "--hard", "HEAD~1");
+  return { fetchHeadBefore, laterCommit };
+}
+
 async function fixture(initialized = true) {
   // macOS의 /var 는 /private/var 심볼릭 링크다. 서버는 프로젝트 루트를 정규화해
   // 돌려주므로, 기대값도 같은 정규화를 거친 경로여야 플랫폼과 무관하게 성립한다.
@@ -81,8 +117,14 @@ describe("project-memory thread HTTP API", () => {
     expect(status.body.code).toBe('PROJECT_MEMORY_THREAD_NOT_BOUND');
   }, 20_000);
 
-  test("shared workspace authority blocks writers while leaving local-only worktree inventory readable", async () => {
-    const { baseUrl, project, appData } = await fixture(false);
+  // 2026-12-06: the remote refresh no longer turns the whole list into a 409. The handler
+  // leases only `git fetch --prune origin` (one short try). While another job holds the
+  // lease the fetch is skipped — remote refs and FETCH_HEAD stay untouched — and the local
+  // list still comes back with remoteRefreshState 'skipped' and the holder's sentence.
+  // Writers keep refusing with 409 exactly as before.
+  test("shared workspace authority blocks writers while the worktree list stays readable and skips its fetch", async () => {
+    const { baseUrl, project, appData, home } = await fixture(false);
+    const origin = withLocalOrigin(home, project);
     const lease = await acquireWorkspaceLease({ workspacePath: project, appDataDir: appData });
     try {
       const readOnly = await post(baseUrl, "/api/list-git-worktrees", {
@@ -96,12 +138,19 @@ describe("project-memory thread HTTP API", () => {
         folderPath: project,
         fetchRemote: true,
       });
-      expect(refreshing.response.status).toBe(409);
-      expect(refreshing.body).toMatchObject({
-        success: false,
-        ok: false,
-        code: "WORKSPACE_LEASE_BUSY",
-      });
+      expect(refreshing.response.status).toBe(200);
+      expect(refreshing.body.success).toBe(true);
+      expect(refreshing.body.worktrees.length).toBeGreaterThan(0);
+      for (const row of refreshing.body.worktrees) {
+        expect(row.remoteRefreshState).toBe("skipped");
+        expect(row.remoteRefreshError).toBeUndefined();
+        // The lease is held by this test process, so the sentence names its PID.
+        expect(row.remoteRefreshNote).toContain(`PID ${process.pid}`);
+        expect(row.remoteRefreshNote).not.toContain("다른 에이전트");
+      }
+      // The fetch did not run: no new remote ref, FETCH_HEAD unchanged.
+      expect(gitRef(project, "refs/remotes/origin/fetched-later")).toBeNull();
+      expect(readFetchHead(project)).toBe(origin.fetchHeadBefore);
 
       const start = await post(baseUrl, "/api/project-memory/thread/start", {
         ...route,
@@ -113,6 +162,13 @@ describe("project-memory thread HTTP API", () => {
     } finally {
       expect(lease.release()).toBe(true);
     }
+
+    // Once the lease is free the same request fetches, which proves the fixture would
+    // have shown a fetch above.
+    const fetched = await post(baseUrl, "/api/list-git-worktrees", { folderPath: project, fetchRemote: true });
+    expect(fetched.response.status).toBe(200);
+    expect(fetched.body.worktrees[0].remoteRefreshState).toBe("fetched");
+    expect(gitRef(project, "refs/remotes/origin/fetched-later")).toBe(origin.laterCommit);
 
     const projectRoot = dirname(project);
     const rootLease = await acquireWorkspaceLease({ workspacePath: projectRoot, appDataDir: appData });
@@ -129,6 +185,28 @@ describe("project-memory thread HTTP API", () => {
     } finally {
       expect(rootLease.release()).toBe(true);
     }
+  }, 20_000);
+
+  test("a lock left by a dead process stays a recovery error on the list path, not a skip", async () => {
+    const { baseUrl, project, appData, home } = await fixture(false);
+    const origin = withLocalOrigin(home, project);
+    const moduleUrl = new URL("../src/workspaceLease.ts", import.meta.url).href;
+    // A manual owner that exits without releasing: the lease is never reclaimed automatically.
+    const child = Bun.spawnSync([process.execPath, "-e", `
+      import { acquireWorkspaceLease } from ${JSON.stringify(moduleUrl)};
+      await acquireWorkspaceLease({ workspacePath: process.env.WORKSPACE_PATH, appDataDir: process.env.APP_DATA_DIR, deadOwnerRecoveryClass: "manual" });
+      process.exit(0);
+    `], { env: { ...process.env, WORKSPACE_PATH: project, APP_DATA_DIR: appData }, stdout: "pipe", stderr: "pipe" });
+    expect(child.exitCode).toBe(0);
+
+    const refreshing = await post(baseUrl, "/api/list-git-worktrees", { folderPath: project, fetchRemote: true });
+    expect(refreshing.response.status).toBe(200);
+    const row = refreshing.body.worktrees[0];
+    expect(row.remoteRefreshState).not.toBe("skipped");
+    expect(row.remoteRefreshErrorCode).toBe("WORKSPACE_LEASE_RECOVERY_REQUIRED");
+    expect(row.remoteRefreshError).toContain("잠금 복구");
+    expect(gitRef(project, "refs/remotes/origin/fetched-later")).toBeNull();
+    expect(readFetchHead(project)).toBe(origin.fetchHeadBefore);
   }, 20_000);
 
   test("rejects query/body workspace target disagreement before any mapped mutation", async () => {

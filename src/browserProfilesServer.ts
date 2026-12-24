@@ -147,7 +147,7 @@ export function buildPreferredBrowserLaunch(input: BrowserHost & { browser: unkn
   switch (input.browser) {
     case 'ego-lite':
       if (platform !== 'darwin') throw new Error('Ego Lite 연결은 현재 macOS에서 지원합니다. 앱 설정에서 Chrome 또는 시스템 기본 브라우저를 선택해주세요.');
-      return { command: '/usr/bin/open', args: ['-a', 'ego lite', url.href] };
+      return { command: '/usr/bin/open', args: ['-b', 'com.citrolabs.ego.lite', url.href] };
     case 'system':
       return platform === 'darwin'
         ? { command: '/usr/bin/open', args: [url.href] }
@@ -159,5 +159,78 @@ export function buildPreferredBrowserLaunch(input: BrowserHost & { browser: unkn
         ? { command: '/usr/bin/open', args: ['-a', 'Google Chrome', url.href] }
         : { command: chromeExecutable(input), args: [url.href] };
     default: throw new Error('지원하지 않는 브라우저입니다.');
+  }
+}
+
+/** Where each supported browser keeps its named profiles on macOS, by the bundle ID already verified for launch. */
+const macProfileData:Record<string,readonly string[]>={
+  'com.google.Chrome':['Google','Chrome'],'com.citrolabs.ego.lite':['Citro Labs','ego lite'],
+  'com.naver.Whale':['Naver','Whale'],'com.microsoft.edgemac':['Microsoft Edge'],'at.studio.AsideBrowser':['Aside'],
+};
+export type NamedBrowserProfile={state:'found';directory:string}|{state:'missing'|'ambiguous'|'unsupported'};
+function macBrowserData(bundleId:string,homeDir:string){
+  const location=Object.hasOwn(macProfileData,bundleId)?macProfileData[bundleId]:undefined;
+  return location&&join(homeDir,'Library','Application Support',...location);
+}
+function localStateProfiles(root:string):Record<string,unknown>|undefined{
+  try{
+    const profile=JSON.parse(readFileSync(join(root,'Local State'),'utf8'))?.profile;
+    return profile&&typeof profile==='object'&&!Array.isArray(profile)?profile:undefined;
+  }catch{return;}
+}
+/** Match a spoken profile name exactly, ignoring spaces and case. Never fall back to another profile. */
+export function findNamedBrowserProfile(bundleId:string,spoken:string,homeDir=homedir()):NamedBrowserProfile{
+  const root=macBrowserData(bundleId,homeDir);
+  if(!root)return {state:'unsupported'};
+  const key=(name:unknown)=>typeof name==='string'?name.normalize('NFC').toLowerCase().replace(/\s+/gu,''):'';
+  const cache=localStateProfiles(root)?.info_cache;
+  if(!cache||typeof cache!=='object'||Array.isArray(cache)||!key(spoken))return {state:'missing'};
+  const matches=Object.entries(cache as Record<string,unknown>).filter(([directory,value])=>
+    isSafeBrowserProfileDirectory(directory)&&existsSync(join(root,directory))&&
+    value!==null&&typeof value==='object'&&key((value as Record<string,unknown>).name)===key(spoken));
+  return matches.length===1?{state:'found',directory:matches[0]![0]}:{state:matches.length?'ambiguous':'missing'};
+}
+/** The profile whose window the browser activated last, as the browser last wrote it down. */
+export function lastUsedBrowserProfile(bundleId:string,homeDir=homedir()):string|undefined{
+  const root=macBrowserData(bundleId,homeDir);
+  if(!root)return;
+  try{
+    const profiles=localStateProfiles(root);
+    // Chromium leaves the key out while only the first profile has ever been used.
+    return profiles&&(typeof profiles.last_used==='string'&&profiles.last_used||'Default');
+  }catch{return;}
+}
+// Chromium batches this file: a change reaches the disk at most 10 s later.
+const PROFILE_WRITE_MS=11_000;
+/** The browser's windows by number only, never a title. `front` is its frontmost window on screen. */
+export type BrowserWindows={front?:number;all:readonly number[]};
+/**
+ * A browser in front says nothing about which profile it shows, and a record that already named the requested
+ * profile says nothing about this request. Call this once the browser is in front. It needs both:
+ * - a window this request brought up: one that did not exist before, or, when another profile was current,
+ *   a different window in front;
+ * - the requested profile in the browser's record: replacing another profile, or, when it was already there,
+ *   still there one whole write interval after that window appeared. A window of another profile would have
+ *   changed it by then. The file's time proves nothing: any other setting rewrites the same file.
+ * `endsAt` is the latest time an answer is still of use; without proof by then the answer is no.
+ */
+export async function confirmBrowserProfile(directory:string,before:{directory?:string;windows?:BrowserWindows},
+  read:()=>string|undefined,windows:()=>Promise<BrowserWindows|undefined>,allowed:()=>boolean,endsAt=Infinity,
+  clock={now:()=>Date.now(),wait:(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))}):Promise<boolean>{
+  const same=before.directory===undefined||before.directory===directory;
+  let shown=false,settled=clock.now()+PROFILE_WRITE_MS;
+  for(;;){
+    if(!allowed())return false;
+    if(!shown&&before.windows){
+      const front=(await windows())?.front;
+      shown=front!==undefined&&(!before.windows.all.includes(front)||!same&&front!==before.windows.front);
+      if(shown)settled=clock.now()+PROFILE_WRITE_MS;
+    }
+    // Reading the windows takes time, so the limit is checked again before any yes.
+    const now=clock.now();
+    if(now>=endsAt)return false;
+    if(shown&&(!same||now>=settled)&&read()===directory)return allowed();
+    if(now>=settled)return false;
+    await clock.wait(250);
   }
 }

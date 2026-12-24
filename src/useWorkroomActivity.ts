@@ -7,6 +7,7 @@ import {AI_TERMINAL_PREFIX} from './aiTerminalProtocol';
 import {terminalLocalRequest} from './aiTerminalClient';
 import {isDeployedWeb, isTauri} from './lib/env';
 import {createWorkroomActivityStore, workroomActivityTransport, type WorkroomActivitySnapshot, type WorkroomActivityStore} from './workroomActivityStore';
+import {recordWorkroomTurnActivity} from './workroomTurnLog';
 
 let shared: WorkroomActivityStore | null = null;
 /** The window's store (created on first use). Tests may replace it before mounting. */
@@ -15,6 +16,9 @@ export function workroomActivityStore(): WorkroomActivityStore {
     request: body => terminalLocalRequest(AI_TERMINAL_PREFIX, body),
     // The app's proxy holds a long-poll; the local web build polls without holding (browser connection limit).
     ...workroomActivityTransport(isTauri()),
+    // The turn timeline (src/workroomTurnTimeline.ts) keeps the transitions this page already carries — no request of its own.
+    // A reset page carries a snapshot only: what led to it was not seen, and the recorder marks that hole.
+    onPage: page => recordWorkroomTurnActivity([...page.sessions, ...page.events], Date.now(), undefined, page.reset),
     onVisibility: listener => {
       if (typeof document === 'undefined') return () => {};
       document.addEventListener('visibilitychange', listener);

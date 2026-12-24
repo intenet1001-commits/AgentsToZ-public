@@ -4,7 +4,8 @@ import {resolve} from 'node:path';
 const root = resolve(import.meta.dir, '../../..');
 const selected = Bun.spawnSync(['xcode-select', '-p'], {stdout:'pipe',stderr:'pipe'});
 const developerDir = process.env.DEVELOPER_DIR ?? new TextDecoder().decode(selected.stdout).trim();
-const xcode = developerDir.endsWith('/Contents/Developer') && existsSync(resolve(developerDir,'Applications/Simulator.app'));
+// A full Xcode can supply both SDKs and simctl without a Simulator.app at this location.
+const xcode = developerDir.endsWith('/Contents/Developer') && existsSync(resolve(developerDir,'usr/bin/xcodebuild'));
 const sdk = xcode ? Bun.spawnSync(['xcrun','--sdk','iphoneos','--show-sdk-path'],{stdout:'pipe',stderr:'pipe'}) : null;
 const project = resolve(root,'mobile/ios/AgentsToZMobile.xcodeproj/project.pbxproj');
 const icon = resolve(root,'mobile/ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png');

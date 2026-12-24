@@ -75,7 +75,8 @@ describe('agent runtime API server wiring', () => {
     expect(strictLoader).toContain('throw error;');
     expect(strictLoader).toContain('normalizePortsPayload(JSON.parse(raw))');
     expect(strictLoader).not.toContain('console.error');
-    expect(strictLoader).toContain('discoverRegisteredGitWorktrees(cursor, registeredRows)');
+    // Still only the registered rows; a project's saved conversations may narrow it to one project family (bd570cda7).
+    expect(strictLoader).toContain('discoverRegisteredGitWorktrees(cursor, registeredRows, projectFamilyId)');
     expect(strictLoader).toContain('agentRuntimeRegistrationAuthoritySignature()');
     expect(strictLoader).toContain('buildAgentRuntimeTargetInventory({');
     expect(strictLoader).toContain('targets: inventory.targets.map(({ cwd: _cwd, ...target }) => {');
@@ -149,7 +150,8 @@ describe('agent runtime API server wiring', () => {
     expect(bootstrap).toContain('dangerousModeEnabled: AGENT_RUNTIME_DANGEROUS_MODE_ENABLED');
     expect(bootstrap.match(/acquireWorkspaceLease: acquireAgentRuntimeWorkspaceLeaseForTarget/g))
       .toHaveLength(2);
-    expect(apiSource).toContain('acquireManagedWorkspaceLease(target.cwd)');
+    // 2026-12-06: same manual lease as before; the purpose names the holder in a busy refusal (display only).
+    expect(apiSource).toContain("acquireManagedWorkspaceLease(target.cwd, 'manual', { purpose: `agent runtime ${target.targetId}` })");
     expect(bootstrap).toContain('spawn: agentRuntimeGuardLaunchers!.spawnCodex,');
     expect(bootstrap).not.toContain('await killProcessTree(pid');
     expect(bootstrap).not.toContain('confirmProcessTreeTerminated:');
@@ -214,8 +216,8 @@ describe('agent runtime API server wiring', () => {
 
   test('settles Claude and runtime independently and releases ownership only after complete shutdown', () => {
     const shutdown = sourceSection(
-      'function shutdownRemoteControlApi(exitCode: number): Promise<void> {',
-      "process.once('SIGINT', () => {",
+      'function shutdownRemoteControlApi(exitCode: number, reason: string): Promise<void> {',
+      'installLocalApiShutdownSignals({',
     );
     expect(shutdown).toContain('if (remoteControlApiShutdown) return remoteControlApiShutdown;');
     expect(shutdown).toContain('await settleLocalApiShutdown([');
@@ -227,7 +229,7 @@ describe('agent runtime API server wiring', () => {
     const runtimeSuccess = sourceSection(
       runtimeSuccessMarker,
       '    } else {\n      // Do not close the journal or release the supervisor lease',
-      sourceIndex('function shutdownRemoteControlApi(exitCode: number): Promise<void> {'),
+      sourceIndex('function shutdownRemoteControlApi(exitCode: number, reason: string): Promise<void> {'),
     );
     const closeJournal = runtimeSuccess.indexOf('agentRuntimeJournal?.close()');
     const closeConversationJournal = runtimeSuccess.indexOf('agentRuntimeConversationJournal?.close()');
@@ -240,7 +242,7 @@ describe('agent runtime API server wiring', () => {
     const runtimeIncomplete = sourceSection(
       '    } else {\n      // Do not close the journal or release the supervisor lease',
       '    process.exit(exitCode);',
-      sourceIndex('function shutdownRemoteControlApi(exitCode: number): Promise<void> {'),
+      sourceIndex('function shutdownRemoteControlApi(exitCode: number, reason: string): Promise<void> {'),
     );
     expect(runtimeIncomplete).not.toContain('agentRuntimeJournal?.close()');
     expect(runtimeIncomplete).not.toContain('agentRuntimeSupervisorRelease?.()');
@@ -256,7 +258,7 @@ describe('agent runtime API server wiring', () => {
 
   test('lets the Bun sidecar drain Agent Runtime before using a bounded hard kill', () => {
     const start = tauriSource.indexOf(
-      'fn terminate_local_api_sidecar(child: &mut Child) -> Result<(), String> {',
+      'fn terminate_local_api_sidecar(child: &mut LocalApiChild) -> Result<(), String> {',
     );
     const end = tauriSource.indexOf('fn shutdown_local_api_sidecar(', start);
     expect(start).toBeGreaterThanOrEqual(0);

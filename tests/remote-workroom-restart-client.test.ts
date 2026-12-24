@@ -20,7 +20,7 @@ import {
   hideRemoteRestartOffer, listRemoteRestart, remoteRestartBatchSummary, remoteRestartOfferHidden, remoteRestartRunnableRows, resumeRemoteRestartRows,
 } from '../src/remoteWorkroomRestartClient';
 import { RemoteRestartBannerView, RemoteWorkroomRestartBanner } from '../src/RemoteWorkroomRestartBanner';
-import { remoteHistoryWhyPhrase, remoteRestartCollapsedLabel, restartRowLabeler, REMOTE_RESTART_GRANT_SENTENCE, REMOTE_RESTART_READ_SENTENCE } from '../src/workroomRestartText';
+import { remoteHistoryWhyPhrase, remoteRestartCollapsedLabel, restartRowLabeler, REMOTE_RESTART_GRANT_SENTENCE, REMOTE_RESTART_READ_SENTENCE, REMOTE_RESTART_GRANT_SCREEN_SENTENCE, REMOTE_RESTART_READ_SCREEN_SENTENCE } from '../src/workroomRestartText';
 import { RemoteWorkroomHistoryPanel } from '../src/RemoteWorkroomHistoryPanel';
 import { terminalRelayHarness } from './fixtures/terminalRelayHarness';
 import type { RemoteControlGateway } from '../src/remoteControlCore';
@@ -201,6 +201,18 @@ describe('phone restart banner', () => {
     const html = renderToStaticMarkup(createElement(RemoteRestartBannerView, props(offer)));
     expect(count(html, 'remote-workroom-restart-dismiss')).toBe(0);
     expect(count(html, 'remote-workroom-restart-hide')).toBe(1);
+  });
+  // iPhone 13, TestFlight 4187 (2026-12-12): a Screen-registered Mac was told to allow a grant it never offers such a device.
+  test('a Screen-registered Mac: the missing grants are named as not offered there, never as a Mac setting to allow', () => {
+    const read = renderToStaticMarkup(createElement(RemoteRestartBannerView, { ...props(offerOf([], { unlisted: 3, complete: false, closable: false })), screenRegistered: true }));
+    expect(read).toContain(REMOTE_RESTART_READ_SCREEN_SENTENCE);
+    expect(read).not.toContain(REMOTE_RESTART_READ_SENTENCE);
+    const grant = renderToStaticMarkup(createElement(RemoteRestartBannerView, { ...props(offerOf([row({ availability: 'grant' })])), screenRegistered: true }));
+    expect(grant).toContain(REMOTE_RESTART_GRANT_SCREEN_SENTENCE);
+    expect(grant).not.toContain(REMOTE_RESTART_GRANT_SENTENCE);
+    for (const html of [read, grant]) expect(html).not.toContain('외부 인터넷 QR 원격제어에서');
+    const portal = readFileSync(join(import.meta.dir, '..', 'src', 'remote-control-portal-main.tsx'), 'utf8');
+    expect(portal).toContain('restartBanner={<RemoteWorkroomRestartBanner screenRegistered={!!selectedScreenDirect}');
   });
   test('review: without the read grant, how many and which permission — no rows, no titles, hide on this phone', () => {
     const offer = offerOf([], { unlisted: 3, complete: false, closable: false });

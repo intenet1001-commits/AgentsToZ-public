@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {AiTerminalService,type AiTerminalDependencies} from '../src/aiTerminalService';
 import {normalizeAiTerminalResponse,type AiTerminalRequest} from '../src/aiTerminalProtocol';
 import {AiTerminalScreen} from '../src/aiTerminalScreen';
-import {workroomReadableLayout} from '../src/workroomReadableScreen';
+import {keepWorkroomReadablePosition,workroomReadableLayout,workroomReadablePositionsFor} from '../src/workroomReadableScreen';
 
 const write=(terminal:Terminal,text:string)=>new Promise<void>(resolve=>terminal.write(text,resolve));
 const visibleRows=(terminal:Terminal)=>Array.from({length:terminal.rows},(_,row)=>terminal.buffer.active.getLine(terminal.buffer.active.baseY+row)?.translateToString(true)??'');
@@ -17,6 +17,25 @@ const denseGrid=()=>{
 };
 
 describe('remote readable output preserves structure without changing the host terminal',()=>{
+ test('reading positions are bounded and identical session IDs remain isolated by the connection',()=>{
+  const one={},two={};
+  const first=workroomReadablePositionsFor(one),second=workroomReadablePositionsFor(two);
+  keepWorkroomReadablePosition(first,'same-session:all',0);
+  keepWorkroomReadablePosition(first,'same-session:last',95);
+  keepWorkroomReadablePosition(second,'same-session:all',50);
+  expect(workroomReadablePositionsFor(one)).toBe(first);
+  expect(first.get('same-session:all')).toBe(0);
+  expect(first.get('same-session:last')).toBe(95);
+  expect(second.get('same-session:all')).toBe(50);
+  expect(second.has('same-session:last')).toBe(false);
+  keepWorkroomReadablePosition(first,'same-session:all',null);
+  expect(first.has('same-session:all')).toBe(false);
+  for(let i=0;i<40;i++)keepWorkroomReadablePosition(first,`session-${i}:all`,i);
+  expect(first.size).toBe(32);
+  expect(first.has('same-session:last')).toBe(false);
+  expect(first.get('session-39:all')).toBe(39);
+ });
+
  test('normal prose and isolated box characters still flow; parsed box rows and alternate buffers keep columns',()=>{
   for(const text of ['한글 설명 '.repeat(40),'README: use │ only as an example','single corner ╭ is prose'])expect(workroomReadableLayout([text],false)).toBe('flow');
   expect(workroomReadableLayout(['╭────────────╮','│ ready      │','╰────────────╯'],false)).toBe('grid');

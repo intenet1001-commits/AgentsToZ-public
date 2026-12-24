@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   WhatISaidPromptOriginRegistry,
+  isAgentsToZMachinePrompt,
   whatISaidPromptFingerprint,
 } from '../src/whatISaidPromptOriginRegistry';
+import { effortHelperJobInstruction } from '../src/computerUseEffortHelper';
 
 const roots: string[] = [];
 const apiSource = readFileSync(new URL('../api-server.ts', import.meta.url), 'utf8');
@@ -23,6 +25,21 @@ afterEach(() => {
 });
 
 describe('What-I-said explicit prompt origin', () => {
+  test('prompts AgentsToZ writes itself are 아젠투지 전달, never 직접 입력 (2026-12-12 device check)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agentstoz-prompt-origin-'));
+    roots.push(root);
+    const registry = new WhatISaidPromptOriginRegistry(root);
+    const helper = effortHelperJobInstruction(`ej_${'a'.repeat(32)}`);
+    // No registry evidence at all, delivered as an ordinary user message: still AgentsToZ's own text.
+    expect(registry.classify(helper, '2026-12-12T03:23:00Z', 'user-message')).toBe('agentstoz');
+    expect(registry.classify(`  [AgentsToZ 팀 작전 · 팀원 m1]\n일`, '2026-12-12T03:23:00Z', 'user-message')).toBe('agentstoz');
+    expect(isAgentsToZMachinePrompt('[AgentsToZ AI 대직 · ShadowLoop]\n문의')).toBe(true);
+    // A person mentioning the mark mid-sentence, or an unknown mark, is not AgentsToZ's text.
+    expect(isAgentsToZMachinePrompt('이거 [AgentsToZ 에포트 도우미] 왜 떠?')).toBe(false);
+    expect(isAgentsToZMachinePrompt('[AgentsToZ 아무거나] 해줘')).toBe(false);
+    expect(registry.classify('[AgentsToZ 아무거나] 해줘', '2026-12-12T03:23:00Z', 'user-message')).toBe('unknown');
+  });
+
   test('stores only a fingerprint and requires delivery evidence for general user messages', () => {
     const root = mkdtempSync(join(tmpdir(), 'agentstoz-prompt-origin-'));
     roots.push(root);

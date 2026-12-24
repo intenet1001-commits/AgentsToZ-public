@@ -2,7 +2,8 @@ import {expect, test} from 'bun:test';
 import {mkdtempSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createTeamOrcaCheckout, createTeamOrcaCheckoutJournal, type TeamOrcaCheckoutDeps, type TeamOrcaCheckoutGit,
+import {TeamOrcaCliFailure} from '../src/teamExternalHost';
+import {createTeamOrcaCheckout, createTeamOrcaCheckoutJournal, TeamOrcaCheckoutError, type TeamOrcaCheckoutDeps, type TeamOrcaCheckoutGit,
   type TeamOrcaCheckoutInput, type TeamOrcaCheckoutRecord} from '../src/teamOrcaCheckout';
 
 const copy = <T>(value: T): T => structuredClone(value);
@@ -134,4 +135,51 @@ test('input cannot inject CLI flags, arbitrary refs, commands, setup hooks or a 
     const fake = fixture(); await expect(fake.create({...input(), ...changed} as TeamOrcaCheckoutInput)).rejects.toMatchObject({code: 'ORCA_TEAM_CHECKOUT_INPUT_INVALID'});
     expect(fake.calls).toHaveLength(0); expect(fake.records.size).toBe(0);
   }
+});
+
+test('Orca refusing an unadded repository is a definite failure: nothing made, a person-readable reason, never asked again', async () => {
+  const fake = fixture(); const calls: string[][] = [];
+  fake.deps.runOrca = async (_cli, argv) => {
+    calls.push([...argv]);
+    if (argv[0] === 'repo') return {ok: true, result: {repos: [{id: 'r1', path: '/repo/other'}]}};
+    throw new TeamOrcaCliFailure('Orca 실행 결과를 확인하지 못했습니다.', 'refused', 'repo_not_found', 'no project has this id');
+  };
+  const error = await fake.create(input()).catch(cause => cause);
+  expect(error).toBeInstanceOf(TeamOrcaCheckoutError);
+  expect(error).toMatchObject({code: 'ORCA_TEAM_CHECKOUT_REPO_NOT_ADDED', checkout: {created: 'none'}});
+  expect(error.message).toContain('orca repo add --path "/repo/primary"');
+  expect(error.message).not.toContain('ORCA_TEAM_CHECKOUT');
+  expect(fake.records.get('team_123456789abc:m1')).toMatchObject({state: 'refused', reason: 'ORCA_TEAM_CHECKOUT_REPO_NOT_ADDED', orcaCode: 'repo_not_found'});
+  // A replay answers the same without a second create.
+  await expect(fake.create(input())).rejects.toMatchObject({code: 'ORCA_TEAM_CHECKOUT_REPO_NOT_ADDED', checkout: {created: 'none'}});
+  expect(calls.filter(call => call[0] === 'worktree')).toHaveLength(1);
+});
+
+test('any other Orca refusal is definite only while Git shows nothing new; an unreadable answer needs the repo missing from Orca', async () => {
+  const refused = fixture();
+  refused.deps.runOrca = async (_cli, argv) => { if (argv[0] === 'repo') return {ok: true, result: {repos: [{path: '/repo/primary/'}]}}; return {ok: false, error: {code: 'invalid_argument', message: 'bad base'}}; };
+  await expect(refused.create(input())).rejects.toMatchObject({code: 'ORCA_TEAM_CHECKOUT_REFUSED', checkout: {created: 'none'}});
+  // Orca said no but a new branch appeared: that is not 「nothing made」.
+  const changed = fixture(); let reads = 0;
+  changed.deps.inspectGit = async () => ++reads === 1 ? copy(changed.before) : {...copy(changed.before), branches: ['main', 'atz-team_123456789abc-m1']};
+  changed.deps.runOrca = async (_cli, argv) => { if (argv[0] === 'repo') throw new Error('down'); throw new TeamOrcaCliFailure('x', 'refused', 'internal_error'); };
+  await expect(changed.create(input())).rejects.toMatchObject({code: 'ORCA_TEAM_CHECKOUT_UNKNOWN', checkout: {created: 'unknown'}});
+  // Unreadable with the repository listed, or a timeout: unknown.
+  for (const [kind, repos] of [['unreadable', [{path: '/repo/primary'}]], ['timeout', []]] as const) {
+    const fake = fixture();
+    fake.deps.runOrca = async (_cli, argv) => { if (argv[0] === 'repo') return {ok: true, result: {repos}}; throw new TeamOrcaCliFailure('x', kind); };
+    const error = await fake.create(input()).catch(cause => cause);
+    expect(error).toMatchObject({code: 'ORCA_TEAM_CHECKOUT_UNKNOWN', checkout: {created: 'unknown'}});
+    expect(error.message).toContain('atz-team_123456789abc-m1');
+  }
+  // Unreadable and the repository is not in Orca: nothing could have been made there.
+  const missing = fixture();
+  missing.deps.runOrca = async (_cli, argv) => { if (argv[0] === 'repo') return {ok: true, result: {repos: []}}; throw new TeamOrcaCliFailure('x', 'unreadable'); };
+  await expect(missing.create(input())).rejects.toMatchObject({code: 'ORCA_TEAM_CHECKOUT_REPO_NOT_ADDED'});
+});
+
+test('an uncertain result carries the checkout Orca named, so the team records that path and not its planned one', async () => {
+  const fake = fixture(); fake.deps.inspectGit = async (_primary, path) => path === '/repo/primary' ? copy(fake.before) : {...fake.after(), head: 'c'.repeat(40)};
+  await expect(fake.create(input())).rejects.toMatchObject({code: 'ORCA_TEAM_CHECKOUT_UNKNOWN',
+    checkout: {created: 'unknown', path: '/orca/workspaces/actual-member', branch: 'atz-team_123456789abc-m1'}});
 });

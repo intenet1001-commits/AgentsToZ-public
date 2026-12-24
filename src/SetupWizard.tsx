@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
+import brandMarkUrl from './assets/brand-mark.png';
 import {terminalLocalRequest} from './aiTerminalClient';
 import {PLATFORM_CLI_PATH} from './platformCliProtocol';
 import {SupabaseSetupAccountPicker} from './SupabaseSetupAccountPicker';
 import { isAuthRequiredError } from './lib/supabaseClient';
 import {
-  Check, Copy, ChevronRight, Terminal, Database, Server,
+  Check, Copy, ChevronRight, Terminal, Database,
   Globe, ArrowRight, ExternalLink, Laptop, Plus, RefreshCw, Monitor, Zap,
   ClipboardPaste, Link2, ShieldCheck,
 } from 'lucide-react';
 import { createDesktopDeviceInvite, parseOnboardingHandoff } from './onboardingHandoff';
+import { deviceNameClash } from './deviceName';
 import { SCHEMA_TABLE_COUNT, migrationSqlForAllowedEmails, portalSqlForAllowedEmails } from './schemaSql';
 import { isDeployedWeb, isTauri } from './lib/env';
 import {
@@ -19,7 +21,6 @@ import {
   APP_LOGIN_ACCOUNT_STEPS,
   APP_LOGIN_ACCOUNT_TITLE,
   DEPLOYED_WEB_LOGIN_NOTE,
-  DESKTOP_NO_LOGIN_NOTE,
   IPHONE_APP_NEXT_NOTE,
   IPHONE_APP_NEXT_STEPS,
   IPHONE_APP_NEXT_TITLE,
@@ -33,6 +34,8 @@ import { onboardingEntryState, resolveOnboardingMode, type OnboardingWizardMode 
 import OnboardingFirstProject, {type ControlCenterChoice, type FirstProjectChoice} from './OnboardingFirstProject';
 import OnboardingInfrastructureCenter from './OnboardingInfrastructureCenter';
 import { writeOnboardingClipboard } from './onboardingClipboard';
+import { openPreferredBrowser } from './openPreferredBrowser';
+import { resolvePortalOAuthRedirect, resolvePortalSetupOrigin } from './portalOAuthRedirect';
 import {OPEN_HELPDESK_EVENT,isMacHelpdeskSurface} from './helpdeskKnowledge';
 import { buildOnboardingAgentPrompt } from './onboardingInfrastructure';
 import {
@@ -42,7 +45,7 @@ import {
 } from './selfHosting';
 
 interface SetupWizardProps {
-  initialPage?: 'choose' | 'infrastructure';
+  initialPage?: 'choose' | 'infrastructure' | 'portal';
   onComplete: (config: {
     supabaseUrl: string;
     supabaseAnonKey: string;
@@ -70,7 +73,7 @@ const VERCEL_IMPORT_URL = buildVercelImportUrl(REPO_URL);
 const SELF_HOSTING_AGENT_PROMPT = buildSelfHostingAgentPrompt(REPO_URL);
 
 const PORTAL_BROWSER_ASSIST_PROMPT = `AgentsToZ_byCS 첫 기기의 개인 웹 포털 배포와 Google OAuth 설정을 브라우저에서 함께 진행해줘.
-이것은 「웹앱으로도 쓰기 (선택)」 경로야. Mac 앱과 iPhone 앱(QR + 이메일 코드 로그인)에는 Google OAuth·Redirect URL·Vercel이 필요 없으니, 내가 브라우저용 웹앱을 원하는지 먼저 확인해줘.
+이것은 「웹앱으로도 쓰기 (선택)」 경로야. Mac 앱과 iPhone 앱(QR + 이메일 코드 로그인)에는 Google OAuth·Redirect URL·Vercel이 필요 없으니, 같은 저장소를 쓰는 보조 웹앱을 내가 선택한 경우에 진행해줘.
 
 반드시 이 저장소의 onboarding 스킬과 Playwright 브라우저 자동화 지침을 먼저 읽고 따라줘.
 1. 먼저 GET http://127.0.0.1:3001/api/onboarding/status 로 로컬 기기 상태를 확인해. 응답에는 비밀값이 없으며, registered가 아니면 포털 배포 전에 첫 기기 설정을 마무리해줘.
@@ -79,7 +82,7 @@ const PORTAL_BROWSER_ASSIST_PROMPT = `AgentsToZ_byCS 첫 기기의 개인 웹 �
 4. Supabase Dashboard, Google Cloud Console, Vercel 순서로 진행해. 계정 로그인·2단계 인증·Google Client Secret 입력은 내가 브라우저에서 직접 하게 멈춰줘. 비밀번호, 쿠키, 토큰, Client Secret을 읽거나 채팅/로그/스크린샷에 남기지 마.
 5. 프로젝트 생성, OAuth client 생성, 환경 변수 변경, production 배포처럼 계정 상태를 바꾸는 마지막 클릭 직전에는 무엇이 바뀌는지 한 문장으로 알리고 내 확인을 받아.
 6. Vercel은 fork 없이 현재 공개 clone을 CLI로 내 계정에 배포할 수 있다. 원작자의 Vercel 프로젝트나 URL은 사용·수정하지 말고, 로그인한 계정과 대상 프로젝트를 배포 직전에 확인해. GitHub fork는 자동 업데이트가 필요할 때만 선택으로 제안해.
-7. 배포가 끝나면 production URL을 Supabase Redirect URLs에 추가하고, 포털에서 Google 로그인과 portmgr_is_member() 허용을 확인해.
+7. 배포 후 Google Web application에 포털의 정확한 origin을 등록하고, Supabase Redirect URLs에는 끝에 /가 있는 포털 홈 주소를 추가해. Google의 Authorized redirect URIs에는 Supabase /auth/v1/callback을 사용해. 사용자에게 공식 Google 인증을 넘기고, 같은 웹 포털로 복귀한 뒤 허용된 계정으로 실제 프로젝트가 조회되는지 확인해.
 8. 두 번째 Mac·Windows 연결은 개인 Vercel 배포가 없어도 현재 앱의 “다른 PC 연결 정보 만들기”로 가능하다는 점을 마지막에 확인해줘.
 
 화면 문구가 문서와 다르면 중단하지 말고 snapshot으로 현재 메뉴를 찾아 짧게 설명해줘.`;
@@ -90,6 +93,7 @@ interface OnboardingStatus extends OnboardingDiagnosis {
   deviceName?: string;
   hostname?: string;
   supabaseReachable?: boolean | null;
+  runtimeMode?: 'packaged' | 'remote' | 'source';
   lastSuccessfulPushAt?: string | null;
 }
 
@@ -169,13 +173,11 @@ const NUM_CIRCLE_CLASS = 'mt-0.5 flex h-[22px] w-[22px] shrink-0 items-center ju
 // Terminal surface is dark in both themes, so its text colours are literal (recipe from the brief).
 const TERM_CLASS = 'rounded-[10px] border border-[var(--line-2)] bg-[var(--term)] font-mono text-xs leading-[1.6] text-[#e7e5e4]';
 const TERM_MUTED = 'text-[#a8a29e]';
-const TERM_DIM = 'text-[#78716c]';
 const TERM_COPY_BUTTON_CLASS = `inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-white/15 bg-white/[.06] px-2.5 text-[11px] font-semibold text-white transition hover:bg-white/[.12] disabled:opacity-50 max-sm:min-h-11 max-sm:min-w-11 ${FOCUS_RING}`;
 const BANNER_BASE = 'rounded-[9px] px-3.5 py-3 text-xs leading-[1.55] [&_code]:break-all [&_code]:font-mono [&_a]:text-[var(--accent)] [&_a]:underline';
 const BANNER_INFO = `${BANNER_BASE} bg-[var(--info-soft)] text-[var(--ink)] [&_strong]:text-[var(--info)] [&_.font-semibold]:text-[var(--info)]`;
 const BANNER_WARN = `${BANNER_BASE} bg-[var(--warn-soft)] text-[var(--ink)] [&_strong]:text-[var(--warn)] [&_.font-semibold]:text-[var(--warn)]`;
 const BANNER_OK = `${BANNER_BASE} bg-[var(--ok-soft)] text-[var(--ink)] [&_strong]:text-[var(--ok)] [&_.font-semibold]:text-[var(--ok)]`;
-const BANNER_DANGER = `${BANNER_BASE} bg-[var(--danger-soft)] text-[var(--ink)] [&_strong]:text-[var(--danger)] [&_.font-semibold]:text-[var(--danger)]`;
 const BANNER_NEUTRAL = `${BANNER_BASE} border border-[var(--line)] bg-[var(--bg)] text-[var(--ink-2)]`;
 
 // ─── CLI Auto-fill Component ──────────────────────────────────────────────────
@@ -462,487 +464,21 @@ function StepDot({ num, active, done }: { num: number; active: boolean; done: bo
 // 정본은 src/schemaSql.ts (MIGRATION_SQL / PORTAL_SQL). 여기서 다시 정의하지 말 것 —
 // 프리픽스 없는 구버전 테이블을 만들면 앱의 Push/Pull이 전부 PGRST205로 실패한다.
 
-// ─── First-time Setup ──────────────────────────────────────────────────────────
-
-function AdvancedFirstSetupWizard({ onComplete, onBack }: { onComplete: SetupWizardProps['onComplete']; onBack: () => void }) {
-  const [step, setStep] = useState(0);
-  const [os, setOs] = useState<OS>('mac');
-  const [orgId, setOrgId] = useState('');
-  const [dbPassword, setDbPassword] = useState('');
-  const [refId, setRefId] = useState('');
-  const [supabaseUrl, setSupabaseUrl] = useState('');
-  const [supabaseAnonKey, setSupabaseAnonKey] = useState('');
-  const [allowedEmail, setAllowedEmail] = useState('');
-  const [deviceName, setDeviceName] = useState('');
-  const [testResult, setTestResult] = useState<'idle' | 'ok' | 'fail'>('idle');
-  const [authRequired, setAuthRequired] = useState(false);
-  const [anonAccessDetected, setAnonAccessDetected] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [localAdminReady, setLocalAdminReady] = useState(false);
-  const [localAdminBusy, setLocalAdminBusy] = useState(false);
-  const [localAdminError, setLocalAdminError] = useState('');
-  const [cliReady, setCliReady] = useState(false);
-
-  // 앱 진입 시 CLI 인증 여부 자동 확인 → 이미 준비된 경우 스킵 안내
-  useEffect(() => {
-    fetch('/api/supabase-cli/status').then(r => r.json()).then(d => {
-      if (d.installed && d.loggedIn) setCliReady(true);
-    }).catch(() => {});
-  }, []);
-
-  // refId → URL 자동 완성
-  React.useEffect(() => {
-    if (refId) setSupabaseUrl(`https://${refId}.supabase.co`);
-  }, [refId]);
-
-  async function testConnection() {
-    if (!supabaseUrl || !supabaseAnonKey) return;
-    setTesting(true); setTestResult('idle'); setAuthRequired(false); setAnonAccessDetected(false);
-    try {
-      const { createClient } = await import('@supabase/supabase-js');
-      const sb = createClient(supabaseUrl, supabaseAnonKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
-      const { error } = await sb.from('portmgr_ports').select('id').limit(1);
-      // RLS의 auth challenge는 URL/key 연결과 anon 차단이 모두 정상이라는 뜻이다.
-      // 다만 Push/Pull 준비 완료는 아니므로 JWT 로그인 단계를 별도로 안내한다.
-      const requiresAuth = !!error && isAuthRequiredError(error);
-      setAuthRequired(requiresAuth);
-      setAnonAccessDetected(!error);
-      setTestResult(requiresAuth ? 'ok' : 'fail');
-    } catch { setAuthRequired(false); setAnonAccessDetected(false); setTestResult('fail'); } finally { setTesting(false); }
-  }
-
-  async function configureLocalAdminAccess() {
-    if (!supabaseUrl || testResult !== 'ok') return;
-    setLocalAdminBusy(true);
-    setLocalAdminError('');
-    try {
-      await configureLocalAdminFromCli(supabaseUrl);
-      setLocalAdminReady(true);
-    } catch (error) {
-      setLocalAdminReady(false);
-      setLocalAdminError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setLocalAdminBusy(false);
-    }
-  }
-
-  const steps = [
-    { title: 'Supabase 가입' },
-    { title: 'CLI 설치 & 로그인' },
-    { title: '프로젝트 생성' },
-    { title: '프로젝트 연결' },
-    { title: '테이블 생성' },
-    { title: 'API Key 가져오기' },
-    { title: '연결 확인' },
-    { title: '이 기기 이름' },
-  ];
-
-  const cliInstall = os === 'mac'
-    ? 'brew install supabase/tap/supabase'
-    : `# 방법 1: Scoop (권장)
-scoop bucket add supabase https://github.com/supabase/scoop-bucket.git
-scoop install supabase
-
-# 방법 2: npm
-npm install -g supabase`;
-
-  const createProjectCmd = os === 'mac'
-    ? `# 1. Org ID 확인\nsupabase orgs list\n\n# 2. 프로젝트 생성\nsupabase projects create portmanagement \\\n  --org-id <YOUR_ORG_ID> \\\n  --db-password <원하는_비밀번호> \\\n  --region ap-northeast-1`
-    : `# 1. Org ID 확인\nsupabase orgs list\n\n# 2. 프로젝트 생성 (PowerShell — 백틱으로 줄 이음)\nsupabase projects create portmanagement \`\n  --org-id <YOUR_ORG_ID> \`\n  --db-password <원하는_비밀번호> \`\n  --region ap-northeast-1`;
-
-  const allowedEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(allowedEmail.trim());
-  const personalizedMigrationSql = allowedEmailValid
-    ? migrationSqlForAllowedEmails([allowedEmail])
-    : ALLOWED_LOGIN_EMAIL_REQUIRED_SQL_COMMENT;
-
-  const stepContent = [
-    // 0: 가입
-    <div key={0} className="space-y-4">
-      {cliReady && (
-        <InfoBox color="green">
-          <p className="font-semibold mb-1">✅ Supabase CLI 인증 확인됨</p>
-          <p className="text-xs text-[var(--ink-2)]">CLI가 이미 설치·로그인되어 있습니다. Step 1~2를 건너뛰고 <strong>Step 3 (프로젝트 생성)</strong>으로 바로 이동하거나, API Key 단계에서 자동 입력을 사용하세요.</p>
-        </InfoBox>
-      )}
-      <p className="text-[var(--ink-2)] text-sm">Supabase는 무료 PostgreSQL 호스팅으로, 여러 기기 간 데이터 동기화에 사용합니다.</p>
-      <InfoBox color="blue">
-        <p className="font-semibold mb-2">가입 방법</p>
-        <ol className="list-decimal list-inside space-y-1.5 text-sm">
-          <li><a href="https://supabase.com" target="_blank" rel="noreferrer" className="text-[var(--info)] underline">supabase.com</a> 접속</li>
-          <li><span className="font-medium text-[var(--ink)]">Start your project</span> 클릭</li>
-          <li>GitHub 계정으로 로그인 (권장) 또는 이메일</li>
-          <li>이메일 인증 완료</li>
-        </ol>
-      </InfoBox>
-      <InfoBox>
-        <p className="text-[var(--ink-2)] text-xs">💡 Free tier: 500MB DB, 월 50,000 API 요청 — 개인/소규모 팀에 충분합니다.</p>
-      </InfoBox>
-    </div>,
-
-    // 1: CLI 설치
-    <div key={1} className="space-y-4">
-      {cliReady ? (
-        <InfoBox color="green">
-          <p className="font-semibold">✅ 이미 설치·로그인됨 — 이 단계를 건너뛰어도 됩니다</p>
-        </InfoBox>
-      ) : (
-        <p className="text-[var(--ink-2)] text-sm">Supabase CLI로 프로젝트 생성부터 테이블 생성까지 모두 터미널에서 처리합니다.</p>
-      )}
-      <OsToggle os={os} onChange={setOs} />
-      {os === 'mac' && (
-        <>
-          <CodeBlock label="방법 1: Homebrew (권장)" code="brew install supabase/tap/supabase" />
-          <p className="text-[11px] text-[var(--ink-3)]">Homebrew를 쓰지 않는 경우에는 CPU 아키텍처별 공식 Supabase CLI 설치 문서를 따르세요. Intel 전용 압축 파일을 Apple Silicon에 안내하지 않습니다.</p>
-        </>
-      )}
-      {os === 'windows' && (
-        <>
-          <InfoBox color="blue">
-            <p className="text-xs font-semibold mb-2">① Scoop 패키지 매니저 설치 (없는 경우)</p>
-            <p className="text-xs text-[var(--ink-2)] mb-2">PowerShell을 <strong>일반 권한</strong>으로 열고 실행 (관리자 권한 사용 안 함):</p>
-            <div className={`${TERM_CLASS} flex items-center justify-between gap-3 px-3 py-2`}>
-              <span>Set-ExecutionPolicy RemoteSigned -Scope CurrentUser -Force; irm get.scoop.sh | iex</span>
-              <button onClick={() => void writeOnboardingClipboard('Set-ExecutionPolicy RemoteSigned -Scope CurrentUser -Force; irm get.scoop.sh | iex')} className={TERM_COPY_BUTTON_CLASS} aria-label="명령 복사"><Copy className="w-3 h-3" /></button>
-            </div>
-            <p className="text-[10px] text-[var(--info)] mt-1">설치 후 새 PowerShell 창을 열어야 <code>scoop</code>이 인식됩니다.</p>
-          </InfoBox>
-          <CodeBlock label="② Supabase CLI 설치 (Scoop)" code={`scoop bucket add supabase https://github.com/supabase/scoop-bucket.git\nscoop install supabase`} />
-          <InfoBox color="amber">
-            <p className="text-xs">⚠️ 설치 후 반드시 <strong>새 PowerShell 창</strong>을 열어야 명령이 인식됩니다. 수동 ZIP 설치는 시스템 폴더에 복사하지 말고 Supabase의 공식 설치 문서를 따르세요.</p>
-          </InfoBox>
-        </>
-      )}
-      <CodeBlock label="버전 확인" code="supabase --version" comment="1.x 이상이면 정상" />
-      <CodeBlock label="로그인 (브라우저 인증)" code="supabase login" comment="브라우저가 자동으로 열립니다 — Supabase 계정으로 로그인 후 터미널로 돌아오세요" />
-      <div className={`${BANNER_WARN} space-y-2`}>
-        <p className="font-semibold text-[var(--warn)]">브라우저가 안 열리거나 인증이 안 될 때</p>
-        <CodeBlock code="supabase login --no-browser" label="→ 대신 이 명령 실행 (URL을 직접 복사해서 브라우저에 붙여넣기)" />
-        <p className="text-[11px] text-[var(--ink-3)]">그래도 안 되면 터미널을 완전히 닫고 새로 열어 다시 시도하세요.</p>
-      </div>
-    </div>,
-
-    // 2: 프로젝트 생성
-    <div key={2} className="space-y-4">
-      <p className="text-[var(--ink-2)] text-sm">CLI로 Supabase 프로젝트를 생성합니다. 아래 순서대로 진행하세요.</p>
-      <OsToggle os={os} onChange={setOs} />
-
-      {/* Step 2-1: Org ID 확인 */}
-      <div className={SUBCARD_CLASS}>
-        <p className="text-xs font-bold text-[var(--ink)]">① 내 Org ID 확인 (터미널에서 실행)</p>
-        <CodeBlock code="supabase orgs list" />
-        <div className={`${TERM_CLASS} space-y-0.5 p-2.5 text-[11px] ${TERM_MUTED}`}>
-          <p className={TERM_DIM}># 출력 예시:</p>
-          <p><span className="text-[#86efac]">ID</span>{'                    '}NAME</p>
-          <p><span className="text-[#fde68a]">abcdefg1234567</span>{'    '}My Org</p>
-          <p className={`${TERM_DIM} mt-1`}># ↑ 이 노란색 값이 Org ID 입니다</p>
-        </div>
-        <div>
-          <label className={`${LABEL_CLASS} mb-1`}>Org ID 입력 (위 결과에서 복사)</label>
-          <input value={orgId} onChange={e => setOrgId(e.target.value)} placeholder="예: abcdefg1234567"
-            className={INPUT_MONO_CLASS} />
-        </div>
-      </div>
-
-      {/* Step 2-2: DB Password */}
-      <div className={SUBCARD_CLASS}>
-        <p className="text-xs font-bold text-[var(--ink)]">② DB 비밀번호 설정</p>
-        <p className="text-[11px] text-[var(--ink-3)]">이 비밀번호는 Supabase 데이터베이스 전용입니다. 다음 단계(연결 시)에서 한 번 더 입력하니 메모해두세요.</p>
-        <input value={dbPassword} onChange={e => setDbPassword(e.target.value)} type="password" placeholder="영문+숫자+특수문자 조합 권장"
-          className={INPUT_CLASS} />
-      </div>
-
-      {/* Step 2-3: 완성된 명령어 */}
-      {orgId && dbPassword && (
-        <div className="space-y-2">
-          <p className="text-xs font-bold text-[var(--ink)]">③ 아래 명령어 복사해서 실행</p>
-          <CodeBlock code={`supabase projects create portmanagement --org-id ${orgId} --db-password "${dbPassword}" --region ap-northeast-1`} />
-        </div>
-      )}
-      {(!orgId || !dbPassword) && (
-        <p className="text-[11px] text-[var(--ink-3)]">① ②를 모두 입력하면 실행 명령어가 자동 완성됩니다.</p>
-      )}
-
-      <InfoBox color="amber">
-        <p className="text-xs">실행 결과 마지막 줄에 <code className="text-[var(--warn)]">Project Ref: xxxxxxxxxxxxxxx</code> 형태로 출력됩니다. 이 값을 <strong>복사해두세요</strong> — 다음 단계에서 필요합니다.</p>
-        <p className="text-[11px] text-[var(--ink-2)] mt-1">💡 무료 계정은 프로젝트를 최대 2개까지 만들 수 있습니다.</p>
-      </InfoBox>
-    </div>,
-
-    // 3: 프로젝트 연결
-    <div key={3} className="space-y-4">
-      <p className="text-[var(--ink-2)] text-sm">이전 단계에서 생성한 프로젝트를 이 앱 폴더에 연결합니다.</p>
-
-      <div className={SUBCARD_CLASS}>
-        <p className="text-xs font-bold text-[var(--ink)]">Project Ref 입력</p>
-        <p className="text-[11px] text-[var(--ink-3)]">
-          이전 단계 <code className="text-[var(--violet)]">supabase projects create</code> 실행 결과 맨 아래에 나온 값입니다.
-        </p>
-        <div className={`${TERM_CLASS} space-y-0.5 p-2.5 text-[11px] ${TERM_MUTED}`}>
-          <p className={TERM_DIM}># 이전 단계 출력 예시:</p>
-          <p>Created a new project <span className="text-white">portmanagement</span> in region <span className="text-white">ap-northeast-1</span></p>
-          <p>Project Ref: <span className="text-[#fde68a]">abcdefghijklmno</span></p>
-          <p className={TERM_DIM}># ↑ 이 값을 아래에 붙여넣으세요</p>
-        </div>
-        <input value={refId} onChange={e => setRefId(e.target.value)} placeholder="예: abcdefghijklmno (15자리)"
-          className={INPUT_MONO_CLASS} />
-      </div>
-
-      {refId && (
-        <>
-          <CodeBlock
-            label="연결 명령 실행"
-            code={`supabase link --project-ref ${refId}`}
-            comment={`DB 비밀번호 입력 요청 시 → 이전 단계에서 설정한 "${dbPassword ? '••••••••' : '<DB 비밀번호>'}" 입력`}
-          />
-          <InfoBox color="green">
-            <p className="text-xs">연결 성공 시 Project URL이 자동 설정됩니다: <code className="text-[var(--ink)]">https://{refId}.supabase.co</code></p>
-          </InfoBox>
-          <div className={`${BANNER_DANGER} space-y-1`}>
-            <p className="text-[var(--danger)] font-semibold">연결 실패 시</p>
-            <p>• <strong>Error: Invalid DB password</strong> → DB 비밀번호를 다시 확인하세요 (이전 단계 Step 2에서 설정한 것)</p>
-            <p>• <strong>Error: Project not found</strong> → Project Ref가 정확한지 확인하세요 (15자리)</p>
-          </div>
-        </>
-      )}
-      {!refId && <InfoBox color="amber"><p className="text-xs">위에서 Project Ref를 먼저 입력하면 연결 명령어가 자동 완성됩니다.</p></InfoBox>}
-    </div>,
-
-    // 4: 테이블 생성
-    <div key={4} className="space-y-4">
-      <p className="text-[var(--ink-2)] text-sm">앱에서 사용할 데이터베이스 테이블을 만드는 단계입니다. 아래 3단계를 순서대로 진행하세요.</p>
-      <OsToggle os={os} onChange={setOs} />
-      <div className={OK_CARD_CLASS}>
-        <AllowedLoginEmailField value={allowedEmail} onChange={setAllowedEmail} />
-      </div>
-      <AppLoginAccountCard />
-
-      {/* 4-1 */}
-      <div className={SUBCARD_CLASS}>
-        <p className="text-xs font-bold text-[var(--ink)]">① 마이그레이션 파일 생성</p>
-        <p className="text-[11px] text-[var(--ink-3)]">portmanagement 폴더 안에 SQL 파일이 자동으로 만들어집니다.</p>
-        <CodeBlock code="supabase migration new init_portmanagement" />
-        <p className="text-[11px] text-[var(--ink-3)]">
-          생성 위치: <code className="text-[var(--ink-2)]">supabase/migrations/[숫자]_init_portmanagement.sql</code>
-        </p>
-      </div>
-
-      {/* 4-2 */}
-      <div className={SUBCARD_CLASS}>
-        <p className="text-xs font-bold text-[var(--ink)]">② 생성된 파일에 SQL 붙여넣기</p>
-        <p className="text-[11px] text-[var(--ink-3)]">방금 만들어진 .sql 파일을 열고, 아래 SQL을 전체 선택 후 붙여넣기 하세요.</p>
-        {os === 'windows' && (
-          <div className="space-y-1">
-            <p className="text-[11px] text-[var(--ink-3)]">파일 열기 (PowerShell에서 실행):</p>
-            <div className={`${TERM_CLASS} flex items-center justify-between gap-3 px-3 py-2`}>
-              <span>{'notepad (Get-ChildItem supabase\\migrations\\*.sql | Select-Object -Last 1).FullName'}</span>
-              <button onClick={() => void writeOnboardingClipboard('notepad (Get-ChildItem supabase\\migrations\\*.sql | Select-Object -Last 1).FullName')} className={TERM_COPY_BUTTON_CLASS} aria-label="명령 복사"><Copy className="w-3 h-3" /></button>
-            </div>
-          </div>
-        )}
-        {os === 'mac' && (
-          <div className="space-y-1">
-            <p className="text-[11px] text-[var(--ink-3)]">파일 열기 (터미널에서 실행):</p>
-            <CodeBlock code={'open supabase/migrations/$(ls supabase/migrations/ | tail -1)'} />
-          </div>
-        )}
-        <CodeBlock label="SQL 내용 (전체 복사 후 파일에 붙여넣기)" code={personalizedMigrationSql} />
-        <p className="text-[11px] text-[var(--ink-3)]">붙여넣기 후 저장(<kbd className="rounded bg-[var(--sunken)] px-1 font-mono text-[var(--ink)]">{os === 'mac' ? 'Cmd+S' : 'Ctrl+S'}</kbd>)하세요.</p>
-      </div>
-
-      {/* 4-3 */}
-      <div className={SUBCARD_CLASS}>
-        <p className="text-xs font-bold text-[var(--ink)]">③ DB에 적용</p>
-        <CodeBlock code="supabase db push" comment="완료 시 'Finished supabase db push.' 출력" />
-        <div className={`${BANNER_DANGER} space-y-1`}>
-          <p className="text-[var(--danger)] font-semibold">실패할 때</p>
-          <p>• <strong>already exists</strong> → 테이블이 이미 있는 것 — 다음 단계로 진행해도 됩니다</p>
-          <p>• <strong>password authentication failed</strong> → Step 3(연결) 단계로 돌아가서 다시 link</p>
-          <p>• <strong>기타 SQL 에러</strong> → SQL 파일 내용을 다시 붙여넣기 후 재시도</p>
-        </div>
-      </div>
-    </div>,
-
-    // 5: API Key
-    <div key={5} className="space-y-4">
-      <p className="text-[var(--ink-2)] text-sm">CLI로 API 키를 가져옵니다.</p>
-      <CliAutoFill onFill={(url, key) => { setSupabaseUrl(url); setSupabaseAnonKey(key); if (!refId) { const m = url.match(/https:\/\/(.+)\.supabase\.co/); if (m) setRefId(m[1]!); } }} />
-      {refId
-        ? <CodeBlock label="(참고) 수동 조회 명령" code={`supabase projects api-keys --project-ref ${refId}`} />
-        : <InfoBox color="amber"><p className="text-xs">이전 단계에서 Project Ref를 입력하거나 위 자동 입력을 사용하세요.</p></InfoBox>
-      }
-      <div className={`${TERM_CLASS} space-y-1 p-3`}>
-        <p className={TERM_DIM}>출력 예시:</p>
-        <p><span className="text-[#c4b5fd]">anon</span>     <span className="text-white">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...</span> <span className="text-[#86efac]">← 이것 복사</span></p>
-        <p><span className="text-[#fca5a5]">service_role</span> <span className={TERM_DIM}>eyJhbGc... ← 사용하지 말 것</span></p>
-      </div>
-      <div className="space-y-3">
-        <div>
-          <label className={`${LABEL_CLASS} mb-1`}>Project URL <span className="text-[var(--ink-3)]">(자동 입력됨)</span></label>
-          <input type="text" value={supabaseUrl} onChange={e => setSupabaseUrl(e.target.value)}
-            placeholder="https://xxx.supabase.co"
-            className={INPUT_MONO_CLASS} />
-        </div>
-        <div>
-          <label className={`${LABEL_CLASS} mb-1`}>Anon Key <span className="text-[var(--ink-3)]">(service_role 아님)</span></label>
-          <input type="password" value={supabaseAnonKey} onChange={e => setSupabaseAnonKey(e.target.value)}
-            placeholder="eyJ..."
-            className={INPUT_MONO_CLASS} />
-        </div>
-      </div>
-    </div>,
-
-    // 6: 연결 확인
-    <div key={6} className="space-y-4">
-      <p className="text-[var(--ink-2)] text-sm">입력한 URL과 Key로 DB 연결을 확인합니다.</p>
-      <div className={`${CARD_CLASS} space-y-2 text-[13px]`}>
-        <div className="flex justify-between">
-          <span className="text-[var(--ink-3)]">Project URL</span>
-          <span className="text-[var(--ink)] font-mono text-xs truncate max-w-48">{supabaseUrl || '—'}</span>
-        </div>
-        <div className="flex justify-between">
-          <span className="text-[var(--ink-3)]">Anon Key</span>
-          <span className="text-[var(--ink)] font-mono text-xs">{supabaseAnonKey ? supabaseAnonKey.slice(0, 16) + '…' : '—'}</span>
-        </div>
-      </div>
-      <button onClick={testConnection} disabled={!supabaseUrl || !supabaseAnonKey || testing}
-        className={TEST_BUTTON_CLASS(testResult)}>
-        {testing ? <RefreshCw className="w-4 h-4 animate-spin" /> : testResult === 'ok' ? <Check className="w-4 h-4" /> : <Database className="w-4 h-4" />}
-        {testing ? '연결 확인 중…' : authRequired ? '✅ URL/Key와 RLS 보호까지 정상입니다' : testResult === 'ok' ? '✅ 연결 성공! 다음 단계로 진행하세요' : testResult === 'fail' ? '❌ 연결 실패 — URL/Key 재확인' : '연결 테스트'}
-      </button>
-      {authRequired && isDeployedWeb() && (
-        <InfoBox color="blue">
-          <p className="text-xs font-semibold">웹앱에서는 Google 로그인 단계가 남았습니다</p>
-          <p className="text-xs text-[var(--ink-2)] mt-1">
-            {DEPLOYED_WEB_LOGIN_NOTE} 이 경우 「웹앱으로도 쓰기 (선택)」의 Google Provider·Redirect URLs 설정이 먼저 필요하며, anon key만으로는 RLS를 통과하지 않습니다.
-          </p>
-        </InfoBox>
-      )}
-      {testResult === 'fail' && (
-        <>
-          <InfoBox color="amber">
-            {anonAccessDetected ? (
-              <p className="text-xs">익명 SELECT가 허용되어 있습니다. canonical migration/RLS를 다시 적용한 뒤 재검사하세요. 이 상태에서는 동기화를 시작하면 안 됩니다.</p>
-            ) : (
-              <p className="text-xs space-y-1">
-                <span className="block">• URL 형식: <code>https://[ref].supabase.co</code></span>
-                <span className="block">• anon key 사용 여부 확인 (service_role 아님)</span>
-                <span className="block">• <code>supabase db push</code>가 완료됐는지 확인</span>
-              </p>
-            )}
-          </InfoBox>
-          <button
-            onClick={async () => {
-              const debug = {
-                timestamp: new Date().toISOString(),
-                platform: navigator.platform,
-                userAgent: navigator.userAgent,
-                urlPrefix: supabaseUrl.slice(0, 40),
-                keyPrefix: supabaseAnonKey.slice(0, 20) + '...',
-                keyLength: supabaseAnonKey.length,
-              };
-              try { if (!(await writeOnboardingClipboard(JSON.stringify(debug, null, 2)))) throw new Error('clipboard_unavailable'); }
-              catch {}
-            }}
-            className={`${MUTED_LINK_CLASS} w-full justify-center py-1.5`}
-          >
-            🛠 디버그 정보 복사 (에러 공유용)
-          </button>
-        </>
-      )}
-      {isTauri() && testResult === 'ok' && (
-        <div className={VIOLET_CARD_CLASS}>
-          <p className="text-[13px] font-bold text-[var(--violet)]">로컬 관리자 연결 확인</p>
-          <p className="text-xs leading-relaxed text-[var(--ink-2)]">이미 로그인한 Supabase CLI에서 이 프로젝트의 관리자 키를 받아 이 PC의 0600 파일에만 저장합니다.</p>
-          <button onClick={() => void configureLocalAdminAccess()} disabled={localAdminBusy} className={LOCAL_ADMIN_BUTTON_CLASS(localAdminReady)}>
-            {localAdminBusy ? 'Supabase CLI 확인 중…' : localAdminReady ? '✓ 로컬 관리자 연결 완료' : 'Supabase CLI에서 자동 연결'}
-          </button>
-          {localAdminError && <p className="text-xs text-[var(--danger)]">{localAdminError}<br /><code className="text-[var(--ink-2)]">supabase login</code> 후 다시 시도하세요.</p>}
-        </div>
-      )}
-    </div>,
-
-    // 7: 기기 이름
-    <div key={7} className="space-y-4">
-      <p className="text-[var(--ink-2)]">마지막으로 이 기기의 이름을 입력하세요.</p>
-      <p className="text-[var(--ink-3)] text-sm">여러 기기를 사용할 때 구분하는 데 쓰입니다.</p>
-      <OsToggle os={os} onChange={setOs} />
-      <input type="text" value={deviceName} onChange={e => setDeviceName(e.target.value)}
-        placeholder={os === 'mac' ? '예: MyMacPro, 회사맥북, 집맥미니' : '예: 회사PC, 집데스크탑, 노트북'}
-        className={INPUT_CLASS}
-        autoFocus />
-      <div className="grid grid-cols-3 gap-2">
-        {(os === 'mac'
-          ? ['MyMacPro', '회사맥북', '집맥북', '맥미니', '맥스튜디오', '맥북에어']
-          : ['회사PC', '집데스크탑', '노트북', '사무실PC', '게이밍PC', '미니PC']
-        ).map(n => (
-          <button key={n} onClick={() => setDeviceName(n)}
-            className={CHIP_TOGGLE_CLASS(deviceName === n)}>
-            {n}
-          </button>
-        ))}
-      </div>
-      {deviceName && testResult === 'ok' && (
-        <InfoBox color="green">
-          <p className="font-semibold mb-1">✅ URL/Key와 RLS 보호 검증 완료</p>
-          <p className="text-xs text-[var(--ink-2)]">기기: <span className="text-[var(--ink)]">{deviceName}</span> · Supabase: {supabaseUrl.split('.')[0]?.replace('https://', '')}…</p>
-        </InfoBox>
-      )}
-      <InfoBox color="amber">
-        <p className="text-xs">{isTauri()
-          ? DESKTOP_NO_LOGIN_NOTE
-          : isDeployedWeb()
-            ? DEPLOYED_WEB_LOGIN_NOTE
-            : <>이 PC의 로컬 웹(<code>http://127.0.0.1:9000/portal.html</code>)은 Google 로그인 대신 이 PC의 로컬 연결을 사용합니다.</>}</p>
-      </InfoBox>
-      <IphoneAppNextStep />
-      <WebAppOptionalDetails />
-    </div>,
-  ];
-
-  const canNext = [
-    true,                          // 0: 가입
-    true,                          // 1: CLI
-    !!orgId && !!dbPassword,       // 2: 프로젝트 생성
-    !!refId,                       // 3: 프로젝트 연결
-    allowedEmailValid,             // 4: 테이블 + 서버 owner
-    !!supabaseUrl && !!supabaseAnonKey, // 5: API Key
-    testResult === 'ok' && (!isTauri() || localAdminReady), // 6: 연결 + 데스크톱 로컬 관리자
-    !!deviceName,                  // 7: 기기 이름
-  ];
-
-  return (
-    <WizardLayout
-      title="초기 설정"
-      progressColor="blue"
-      steps={steps}
-      step={step}
-      setStep={setStep}
-      canNext={canNext}
-      onBack={onBack}
-      onComplete={() => onComplete({ supabaseUrl, supabaseAnonKey, deviceName, setupKind: 'first', localAdminReady: !isTauri() || localAdminReady })}
-      canComplete={!!deviceName && testResult === 'ok' && (!isTauri() || localAdminReady)}
-    >
-      {stepContent[step]}
-    </WizardLayout>
-  );
-}
-
 // ─── Recommended First Device Wizard ─────────────────────────────────────────
 
 /**
  * 첫 기기의 DB/RLS 준비에는 CLI, Rust, GitHub, Vercel이 필요 없다.
  * 데스크톱 앱은 마지막에 로컬 관리자 키를 안전하게 가져오기 위해 Supabase CLI 로그인만
- * 한 번 확인한다. 프로젝트 생성·migration 전체 CLI 흐름은 고급 경로로 둔다.
+ * 한 번 확인한다. 이 화면이 Windows를 포함한 모든 플랫폼의 수동 첫 기기 경로다
+ * (자동 저장소 준비는 Mac 헬프데스크에만 있다).
  */
 export function FirstSetupWizard({
   onComplete,
   onBack,
-  onAdvanced,
   onOpenPortal,
 }: {
   onComplete: SetupWizardProps['onComplete'];
   onBack: () => void;
-  onAdvanced: () => void;
   /** 「웹앱으로도 쓰기 (선택)」에서 개인 웹 포털 마법사로 이동. */
   onOpenPortal?: () => void;
 }) {
@@ -1135,7 +671,6 @@ export function FirstSetupWizard({
       onBack={onBack}
       onComplete={() => onComplete({ supabaseUrl, supabaseAnonKey, deviceName: deviceName.trim(), setupKind: 'first', localAdminReady: !isTauri() || localAdminReady })}
       canComplete={testResult === 'ok' && !!deviceName.trim() && (!isTauri() || localAdminReady)}
-      footerAside={<button type="button" onClick={onAdvanced} className={LINK_BUTTON_CLASS}>CLI로 프로젝트 생성부터 진행</button>}
     >
       {stepContent[step]}
     </WizardLayout>
@@ -1434,6 +969,7 @@ function AdditionalDeviceInviteWizard({ onBack }: { onBack: () => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [deviceName, setDeviceName] = useState('');
+  const [inviteClashShown, setInviteClashShown] = useState(false);
   const [copied, setCopied] = useState(false);
   const [inviteFallback, setInviteFallback] = useState('');
   const [portal, setPortal] = useState<Record<string, unknown>>({});
@@ -1465,9 +1001,13 @@ function AdditionalDeviceInviteWizard({ onBack }: { onBack: () => void }) {
     && typeof portal.supabaseAnonKey === 'string'
   );
 
-  async function copyInvite() {
+  // The new PC's first name, chosen here: the same name as this device (spacing and case ignored) is confirmed before the
+  // invite is copied. A warning only — the new PC can still be named anything (src/deviceName.ts `deviceNameClash`).
+  const inviteNameClash = deviceName.trim() ? deviceNameClash(deviceName, [typeof portal.deviceName === 'string' ? portal.deviceName : null]) : null;
+  async function copyInvite(acceptClash = false) {
     setError('');
     setInviteFallback('');
+    if (inviteNameClash && !acceptClash) { setInviteClashShown(true); return; }
     try {
       if (!hasConfirmedIdentity || !hasConnection) {
         throw new Error('이 앱의 첫 기기 등록과 Supabase 연결을 먼저 완료하세요.');
@@ -1515,13 +1055,17 @@ function AdditionalDeviceInviteWizard({ onBack }: { onBack: () => void }) {
               새 PC에서 사용할 이름
               <input
                 value={deviceName}
-                onChange={event => setDeviceName(event.target.value)}
+                onChange={event => { setDeviceName(event.target.value); setInviteClashShown(false); }}
                 onKeyDown={event => { if (event.key === 'Enter') void copyInvite(); }}
                 placeholder="예: 회사 Windows, 집 MacBook"
                 autoFocus
                 className={`${INPUT_CLASS} font-normal`}
               />
             </label>
+            {inviteClashShown && inviteNameClash && <div role="alertdialog" aria-label="같은 이름의 기기 확인" data-testid="onboarding-invite-name-clash" className={BANNER_WARN}>
+              <p className="m-0 text-xs">{inviteNameClash.message}</p>
+              <button type="button" data-testid="onboarding-invite-name-clash-copy" onClick={() => void copyInvite(true)} className="mt-2 rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-semibold">그래도 이 이름으로 복사</button>
+            </div>}
             <button
               onClick={() => void copyInvite()}
               disabled={!hasConfirmedIdentity || !hasConnection || !deviceName.trim()}
@@ -1941,11 +1485,20 @@ function DevEnvWizard({ defaultOs, onBack }: { defaultOs: OS; onBack: () => void
   );
 }
 
-function PortalVercelWizard({ onBack, onClose }: { onBack: () => void; onClose: () => void }) {
+function PortalVercelWizard({ onBack, onClose, canAutoDeploy }: { onBack: () => void; onClose: () => void; canAutoDeploy: boolean }) {
   const [step, setStep] = useState(0);
+  const [existingPortalGuide, setExistingPortalGuide] = useState(false);
   const [os, setOs] = useState<OS>('mac');
   const [copied, setCopied] = useState<Record<string, boolean>>({});
   const [copyFailure, setCopyFailure] = useState('');
+  const [browserOpenFailed, setBrowserOpenFailed] = useState(false);
+  function openPortalGuideLink(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (isDeployedWeb()) return;
+    event.preventDefault();
+    setBrowserOpenFailed(false);
+    void openPreferredBrowser(event.currentTarget.href, undefined, false, 'system')
+      .catch(() => setBrowserOpenFailed(true));
+  }
   const [allowedEmail, setAllowedEmail] = useState('');
   const allowedEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(allowedEmail.trim());
   const personalizedPortalSql = allowedEmailValid
@@ -1970,6 +1523,22 @@ function PortalVercelWizard({ onBack, onClose }: { onBack: () => void; onClose: 
   const [deployLog, setDeployLog] = useState<string[]>([]);
   const [deployUrl, setDeployUrl] = useState<string | null>(null);
   const [deployProjectRef, setDeployProjectRef] = useState<string | null>(null);
+  const [existingPortalUrl, setExistingPortalUrl] = useState('');
+  const [savedProjectRef, setSavedProjectRef] = useState<string | null>(null);
+  const supabaseProjectRef = deployProjectRef && /^[a-z0-9]{20}$/.test(deployProjectRef) ? deployProjectRef : savedProjectRef;
+  const supabaseDashboard = supabaseProjectRef ? `https://supabase.com/dashboard/project/${supabaseProjectRef}/auth` : null;
+  const googleCallback = supabaseProjectRef ? `https://${supabaseProjectRef}.supabase.co/auth/v1/callback` : null;
+  useEffect(() => {
+    let active = true;
+    void loadLocalPortalConfig().then(config => {
+      if (!active || typeof config.supabaseUrl !== 'string') return;
+      const match = /^https:\/\/([a-z0-9]{20})\.supabase\.co\/?$/.exec(config.supabaseUrl);
+      setSavedProjectRef(match?.[1] ?? null);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const webOrigin = resolvePortalSetupOrigin(existingPortalUrl || deployUrl || '');
+  const webReturnUrl = webOrigin ? resolvePortalOAuthRedirect(webOrigin, '/', false) : null;
   const [deployExitCode, setDeployExitCode] = useState<number | null>(null);
   const [showManualFallback, setShowManualFallback] = useState(false);
   const [vercelUser, setVercelUser] = useState<string | null>(null);
@@ -2047,15 +1616,18 @@ vercel deploy --prod`;
     { title: 'Supabase 데이터 준비' },
     { title: 'Google OAuth 준비' },
     { title: 'Vercel 프로젝트·배포' },
-    { title: 'Redirect URL·로그인 확인' },
+    { title: '웹 주소 연결·로그인 확인' },
   ];
 
   const stepContent = [
     /* 0: Outcome boundary */
     <div key={0} className="space-y-5">
       <InfoBox color="blue">
-        <strong>이 단계는 데스크톱 앱 설치가 아니라 선택형 개인 웹 포털 생성입니다.</strong> 「웹앱으로도 쓰기 (선택)」 경로로, 대부분은 필요 없습니다. 휴대폰은 iPhone 앱(원격제어 → 앱으로 원격제어 QR + 이메일 코드)으로 연결되므로, iPhone 앱 대신 브라우저에서 내 포털을 열 때만 진행하세요. Vercel이 연결한 GitHub·GitLab·Bitbucket 계정에 공개 소스 사본을 만들고 본인 Vercel 프로젝트로 배포합니다. 내 PC에는 clone하지 않으며 원작자의 개인 Vercel·Supabase도 사용하거나 변경하지 않습니다. 브라우저 개인 포털은 Google OAuth 세션의 authenticated JWT로 접근하고, 데스크톱 앱은 localhost sidecar 연결을 사용합니다.
+        <strong>이 단계는 데스크톱 앱 설치가 아니라 선택형 개인 웹 포털 생성입니다.</strong> 「웹앱으로도 쓰기 (선택)」에서 Mac·iPhone과 함께 브라우저에서도 작업 공간을 열 수 있습니다. Vercel이 연결한 GitHub·GitLab·Bitbucket 계정에 공개 소스 사본을 만들고 본인 Vercel 프로젝트로 배포합니다. 브라우저 개인 포털은 Google 로그인으로 열 수 있습니다.
       </InfoBox>
+      <button type="button" className={SECONDARY_WIDE_CLASS} onClick={() => setExistingPortalGuide(true)}>
+        배포된 Vercel 주소 연결하기 <ChevronRight className="h-4 w-4" />
+      </button>
       <div data-testid="setup-vercel-deploy-boundary" className="grid gap-3 sm:grid-cols-3">
         <div className={CARD_CLASS}>
           <p className="text-xs font-bold text-[var(--ok)]">만드는 것</p>
@@ -2071,8 +1643,12 @@ vercel deploy --prod`;
         </div>
       </div>
       <div className={BANNER_WARN}>
-        <strong className="text-[var(--warn)]">Mac 앱과 iPhone 앱만 쓸 거라면 여기서 돌아가도 됩니다.</strong> 개인 포털을 선택해도 Supabase와 Google OAuth를 먼저 준비한 뒤 마지막에 Vercel 프로젝트를 만듭니다.
+        <strong className="text-[var(--warn)]">Mac 앱과 iPhone 앱만 쓸 거라면 여기서 돌아가도 됩니다.</strong> 보조 웹앱에서는 Vercel 배포 주소를 Google과 Supabase에 연결한 뒤 실제 로그인까지 확인합니다.
       </div>
+      <details className={CARD_CLASS}>
+        <summary className="cursor-pointer text-sm font-medium">웹 포털의 접근 권한</summary>
+        <p className="mt-2 text-xs text-[var(--ink-2)]">Supabase는 Google OAuth 세션의 authenticated JWT와 등록한 이메일을 확인해 포털 접근을 허용합니다. 데스크톱 앱은 이 Mac의 로컬 서비스에서 데이터 연결을 관리합니다.</p>
+      </details>
       <div className={VIOLET_CARD_CLASS}>
         <p className="text-[13px] font-bold text-[var(--violet)]">전체 과정을 AI와 한 단계씩 진행</p>
         <p className="text-xs leading-relaxed text-[var(--ink-2)]">계정 생성·배포 직전에는 확인을 받고, 로그인·2단계 인증·secret 입력은 사용자가 직접 합니다.</p>
@@ -2142,7 +1718,7 @@ vercel deploy --prod`;
     /* 2: Google OAuth */
     <div key={2} className="space-y-5">
       <InfoBox color="blue">
-        Google 로그인은 Vercel 환경 변수가 아니라 <strong>Supabase Auth</strong>에서 설정합니다.
+        Google 로그인 클라이언트는 <strong>Supabase Auth → Google Provider</strong>에서 연결합니다.
         웹 포털이나 iPhone 앱에서 Google 로그인을 선택할 때 필요한 설정입니다. iPhone의 기본 이메일 코드 로그인에는 Google OAuth가 필요하지 않습니다. 프로젝트 작업용 Google Workspace 계정을 연결해도 이 설정이 자동 완료되지는 않습니다.
       </InfoBox>
       <ol className="space-y-4 text-sm text-[var(--ink-2)]">
@@ -2150,7 +1726,7 @@ vercel deploy --prod`;
           <span className={NUM_CIRCLE_CLASS}>1</span>
           <div className="space-y-1.5">
             <p className="font-medium">Google Cloud Console에서 OAuth 클라이언트 만들기</p>
-            <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener"
+            <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener"
               className={SECONDARY_BUTTON_CLASS}>
               <ExternalLink className="w-3 h-3" /> console.cloud.google.com/apis/credentials
             </a>
@@ -2176,7 +1752,7 @@ vercel deploy --prod`;
                 <code className="block font-mono text-[var(--ok)]">https://&lt;project-ref&gt;.supabase.co/auth/v1/callback</code>
                 <p className="text-[10px] text-[var(--ink-3)]">정확한 URL은 Supabase Dashboard → Authentication → Providers → Google에서 확인합니다.</p>
               </div>
-              <p className="text-[10px] text-[var(--ink-3)]">Vercel 포털 URL은 Google이 아니라 Supabase Dashboard → Authentication → URL Configuration의 Redirect URLs에 추가합니다.</p>
+              <p className="text-[10px] text-[var(--ink-3)]">배포 뒤 포털의 origin을 이 Google 클라이언트의 Authorized JavaScript origins에 추가합니다. 포털 홈 복귀 주소는 Supabase의 Redirect URLs에 넣습니다.</p>
             </div>
           </div>
         </li>
@@ -2186,7 +1762,7 @@ vercel deploy --prod`;
             <p className="font-medium">Client ID와 Client Secret을 Supabase에 저장</p>
             <p className="text-xs text-[var(--ink-3)] mt-1">
               Supabase Dashboard → <strong>Authentication → Providers → Google</strong>에서 Google을 활성화하고
-              Client ID와 Client Secret을 입력합니다. Vercel 환경 변수에 Google Client ID를 추가하지 마세요.
+              Client ID와 Client Secret을 직접 입력합니다. Audience가 Testing이면 실제 로그인할 이메일이 테스트 사용자에 포함되어 있는지 확인합니다.
             </p>
           </div>
         </li>
@@ -2195,8 +1771,9 @@ vercel deploy --prod`;
 
     /* 3: Vercel deploy */
     <div key={3} className="space-y-4">
+      {canAutoDeploy && <>
       <div>
-        <p className="text-[10.5px] font-bold uppercase tracking-[.06em] text-[var(--accent)]">방법 A · 설치된 앱에서 자동 배포</p>
+        <p className="text-[10.5px] font-bold uppercase tracking-[.06em] text-[var(--accent)]">현재 소스 폴더에서 CLI로 자동 배포</p>
         <p className="mt-1 text-xs leading-5 text-[var(--ink-2)]">이미 첫 기기 Supabase 연결을 끝낸 사용자에게 가장 짧은 경로입니다. GitHub Fork나 내 PC의 추가 clone은 필요 없습니다.</p>
       </div>
       <InfoBox color="blue">
@@ -2288,7 +1865,7 @@ vercel deploy --prod`;
         </div>
       )}
 
-      {/* 수동 배포 fallback (접힘) */}
+      {/* 수동 배포 가이드 */}
       <button
         onClick={() => setShowManualFallback(s => !s)}
         className={`${MUTED_LINK_CLASS} w-full justify-center`}
@@ -2316,9 +1893,9 @@ vercel deploy --prod`;
         </div>
       )}
 
+      </>}
       <div className={`${CARD_CLASS} space-y-3`}>
         <div>
-          <p className={OVERLINE_CLASS}>방법 B · 앱 자동 배포를 쓸 수 없을 때</p>
           <p className="mt-1 text-sm font-semibold text-[var(--ink)]">Deploy with Vercel로 내 개인 포털 프로젝트 만들기</p>
           <p className="mt-1 text-xs leading-5 text-[var(--ink-2)]">Vercel이 연결된 GitHub·GitLab·Bitbucket 계정에 공개 소스 사본과 새 Vercel 프로젝트를 만듭니다. 데스크톱 앱 설치나 내 PC clone 과정은 아닙니다. 생성 뒤 Production 환경 변수 2개를 직접 넣어 재배포하세요.</p>
         </div>
@@ -2343,40 +1920,56 @@ vercel deploy --prod`;
       </div>
     </div>,
 
-    /* 4: Connect device */
+    /* 4: Verify the deployed portal */
     <div key={4} className="space-y-4">
-      <InfoBox color="green">
-        배포 주소가 생겼다면 Supabase Redirect URLs에 연결하고 실제 Google 로그인까지 확인해야 완료입니다.
+      <InfoBox color="blue">
+        배포 주소를 입력한 뒤 안내에 따라 Supabase와 Google 설정을 확인하세요. 포털에서 Google 로그인 후 프로젝트 목록이 열리면 연결을 확인한 것입니다.
       </InfoBox>
+      <label className="block text-sm">
+        사용할 포털의 배포 주소
+        <input type="text" inputMode="url" className={INPUT_CLASS} value={existingPortalUrl} placeholder={deployUrl ?? 'my-portal.vercel.app'} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={event => setExistingPortalUrl(event.target.value)} />
+      </label>
+      {existingPortalUrl && !webOrigin && <p role="alert" className="text-xs text-[var(--warn)]">Vercel 배포 도메인, HTTPS 포털 홈 주소 또는 브라우저의 워크룸 주소를 입력하세요. 물음표나 # 뒤에 붙은 값은 주소에서 빼세요.</p>}
+      {browserOpenFailed && <p role="alert" className="text-sm text-[var(--warn)]">기본 브라우저를 열지 못했습니다. 브라우저 설정을 확인한 뒤 링크를 다시 누르세요.</p>}
       <ol className="space-y-4 text-sm text-[var(--ink-2)]">
         <li className="flex gap-3">
           <span className={NUM_CIRCLE_CLASS}>1</span>
           <div>
             <p className="font-medium">배포 주소를 Supabase Redirect URLs에 추가</p>
-            <p className="text-xs text-[var(--ink-3)] mt-1">Supabase Dashboard → Authentication → URL Configuration에서 발급된 <code>https://….vercel.app/**</code> 주소를 허용합니다.</p>
+            <p className="text-xs text-[var(--ink-3)] mt-1">Supabase Dashboard → Authentication → URL Configuration에서 정확한 포털 홈 주소를 추가합니다.
+              {' '}<code>{webReturnUrl ?? 'https://….vercel.app/'}</code></p>
+            {webReturnUrl && <button type="button" className={LINK_BUTTON_CLASS} onClick={() => copy('webReturnUrl', webReturnUrl)}>{copied.webReturnUrl ? '복사됨' : 'Supabase 웹 복귀 주소 복사'}</button>}
+            {supabaseDashboard && <a href={`${supabaseDashboard}/url-configuration`} target="_blank" rel="noreferrer" className={LINK_BUTTON_CLASS} onClick={openPortalGuideLink}>이 Supabase의 URL 설정 열기 <ExternalLink className="h-3 w-3" /></a>}
           </div>
         </li>
         <li className="flex gap-3">
           <span className={NUM_CIRCLE_CLASS}>2</span>
           <div>
-            <p className="font-medium">배포된 URL에서 Google 로그인 확인</p>
-            <p className="text-xs text-[var(--ink-3)] mt-1">허용 이메일로 로그인해 포털 화면이 열리고 실제 데이터를 읽는지 확인합니다.</p>
+            <p className="font-medium">Google의 승인된 JavaScript 원본에 배포 주소 추가</p>
+            <p className="text-xs text-[var(--ink-3)] mt-1"><code>{webOrigin ?? 'https://….vercel.app'}</code></p>
+            {webOrigin && <button type="button" className={LINK_BUTTON_CLASS} onClick={() => copy('webOrigin', webOrigin)}>{copied.webOrigin ? '복사됨' : 'Google 원본 주소 복사'}</button>}
+            {googleCallback && <p className="mt-1 text-xs text-[var(--ink-3)]">Google의 승인된 리디렉션 URI에는 <code>{googleCallback}</code>를 입력하세요.</p>}
+            {googleCallback && <button type="button" className={LINK_BUTTON_CLASS} onClick={() => copy('googleCallback', googleCallback)}>{copied.googleCallback ? '복사됨' : 'Google에 넣을 Supabase 콜백 복사'}</button>}
+            <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer" className={LINK_BUTTON_CLASS} onClick={openPortalGuideLink}>Google 웹 클라이언트 열기 <ExternalLink className="h-3 w-3" /></a>
+            {supabaseDashboard && <a href={`${supabaseDashboard}/providers`} target="_blank" rel="noreferrer" className={LINK_BUTTON_CLASS} onClick={openPortalGuideLink}>이 Supabase의 Google 공급자 열기 <ExternalLink className="h-3 w-3" /></a>}
           </div>
         </li>
         <li className="flex gap-3">
           <span className={NUM_CIRCLE_CLASS}>3</span>
+          <div>
+            <p className="font-medium">배포된 URL에서 Google 로그인 확인</p>
+            <p className="text-xs text-[var(--ink-3)] mt-1">허용한 이메일로 로그인하세요. 같은 주소로 돌아오면 「프로젝트·폴더」에서 동기화한 기기를 선택하고 목록이 열리는지 확인합니다.</p>
+            {webReturnUrl && <a href={webReturnUrl} target="_blank" rel="noreferrer" className={LINK_BUTTON_CLASS} onClick={openPortalGuideLink}>이 포털에서 로그인 확인 <ExternalLink className="h-3 w-3" /></a>}
+          </div>
+        </li>
+        <li className="flex gap-3">
+          <span className={NUM_CIRCLE_CLASS}>4</span>
           <div>
             <p className="font-medium">선택: 로컬 데이터와 왕복 확인</p>
             <p className="text-xs text-[var(--ink-3)] mt-1">로컬 앱에서 올리기(Push)한 뒤 개인 포털에서 받기(Pull)해 같은 항목이 보이는지 확인합니다. 추가 PC 연결에는 이 포털이 필수가 아닙니다.</p>
           </div>
         </li>
       </ol>
-      <div className="pt-2">
-        <button onClick={onClose}
-          className={PRIMARY_CTA_CLASS}>
-          완료 <Check className="w-4 h-4" />
-        </button>
-      </div>
     </div>,
   ];
 
@@ -2384,15 +1977,16 @@ vercel deploy --prod`;
 
   return (
     <WizardLayout
-      title="개인 웹 포털 만들기"
+      title={existingPortalGuide ? '개인 웹 포털' : '개인 웹 포털 만들기'}
       progressColor="blue"
-      steps={steps}
-      step={step}
+      steps={existingPortalGuide ? steps.slice(-1) : steps}
+      step={existingPortalGuide ? 0 : step}
       setStep={setStep}
       canNext={canNext}
-      onBack={onBack}
+      onBack={existingPortalGuide ? () => setExistingPortalGuide(false) : onBack}
       onComplete={onClose}
       canComplete={true}
+      completeLabel="안내 닫기"
     >
       {copyFailure && (
         <div className={`mb-4 ${BANNER_WARN}`} role="alert">
@@ -2400,7 +1994,7 @@ vercel deploy --prod`;
           <textarea readOnly value={copyFailure} onFocus={event => event.currentTarget.select()} aria-label="직접 복사할 온보딩 내용" className={TEXTAREA_CLASS} />
         </div>
       )}
-      {stepContent[step]}
+      {stepContent[existingPortalGuide ? steps.length - 1 : step]}
     </WizardLayout>
   );
 }
@@ -2408,15 +2002,15 @@ vercel deploy --prod`;
 // ─── Shared Wizard Layout ──────────────────────────────────────────────────────
 
 function WizardLayout({
-  title, progressColor, steps, step, setStep, canNext, onBack, onComplete, canComplete, children, footerAside,
+  title, progressColor, steps, step, setStep, canNext, onBack, onComplete, canComplete, completeLabel, children,
 }: {
   title: string; progressColor: 'blue' | 'emerald'; steps: { title: string }[];
   step: number; setStep: (n: number) => void; canNext: boolean[];
   onBack: () => void; onComplete: () => void | Promise<void>; canComplete: boolean; children: React.ReactNode;
-  /** Optional link/action rendered in the footer between ← 이전 and 다음 (e.g. the CLI path). */
-  footerAside?: React.ReactNode;
+  completeLabel?: string;
 }) {
   const isLast = step === steps.length - 1;
+  const hasMultipleSteps = steps.length > 1;
   const [completionBusy, setCompletionBusy] = useState(false);
   const [completionError, setCompletionError] = useState('');
 
@@ -2443,41 +2037,45 @@ function WizardLayout({
               <div className={OVERLINE_CLASS}>{title}</div>
               <h2 className="mt-1 text-[22px] font-extrabold tracking-[-0.02em] text-[var(--ink)]">{steps[step]?.title}</h2>
             </div>
-            <span className="font-mono text-xs text-[var(--ink-3)]">{step + 1} / {steps.length}</span>
+            {hasMultipleSteps && <span className="font-mono text-xs text-[var(--ink-3)]">{step + 1} / {steps.length}</span>}
           </div>
-          {/* progressColor is kept for callers; every path now paints the single accent. */}
-          <div className="mt-4 h-[3px] overflow-hidden rounded-sm bg-[var(--sunken)]" data-progress-color={progressColor} role="progressbar" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={step + 1}>
-            <div className="h-full bg-[var(--accent)] transition-all duration-300" style={{ width: `${((step + 1) / steps.length) * 100}%` }} />
-          </div>
-          {/* Step list — done steps stay clickable, exactly like the old sidebar. */}
-          <ol className="mb-5 mt-3 flex flex-wrap gap-1.5" aria-label="단계">
-            {steps.map((s, i) => (
-              <li key={i}>
-                <button type="button" onClick={() => (i < step) ? setStep(i) : undefined} aria-current={i === step ? 'step' : undefined}
-                  className={`${BUTTON_BASE} h-[26px] rounded-md border-0 pl-0.5 pr-2.5 text-[11.5px] ${
-                    i === step ? 'bg-[var(--raised)] font-bold text-[var(--ink)]' : i < step ? 'cursor-pointer text-[var(--ink-2)] hover:bg-[var(--raised)] hover:text-[var(--ink)]' : 'cursor-default text-[var(--ink-3)]'
-                  }`}>
-                  <StepDot num={i + 1} active={i === step} done={i < step} />
-                  <span className="leading-tight">{s.title}</span>
-                </button>
-              </li>
-            ))}
-          </ol>
-          <div className="pb-6">{children}</div>
+          {hasMultipleSteps && (
+            <>
+              <div className="mt-4 h-[3px] overflow-hidden rounded-sm bg-[var(--sunken)]" data-progress-color={progressColor} role="progressbar" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={step + 1}>
+                <div className="h-full bg-[var(--accent)] transition-all duration-300" style={{ width: `${((step + 1) / steps.length) * 100}%` }} />
+              </div>
+              <ol className="mb-5 mt-3 flex flex-wrap gap-1.5" aria-label="단계">
+                {steps.map((s, i) => (
+                  <li key={i}>
+                    <button type="button" onClick={() => (i < step) ? setStep(i) : undefined} aria-current={i === step ? 'step' : undefined}
+                      className={`${BUTTON_BASE} h-[26px] rounded-md border-0 pl-0.5 pr-2.5 text-[11.5px] ${
+                        i === step ? 'bg-[var(--raised)] font-bold text-[var(--ink)]' : i < step ? 'cursor-pointer text-[var(--ink-2)] hover:bg-[var(--raised)] hover:text-[var(--ink)]' : 'cursor-default text-[var(--ink-3)]'
+                      }`}>
+                      <StepDot num={i + 1} active={i === step} done={i < step} />
+                      <span className="leading-tight">{s.title}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+          <div className={hasMultipleSteps ? 'pb-6' : 'pt-5 pb-6'}>{children}</div>
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-[var(--line)] bg-[var(--bg)] px-5 py-3 md:px-11 md:py-3.5">
-        <button onClick={() => step > 0 ? setStep(step - 1) : undefined} disabled={step === 0}
-          className={GHOST_BUTTON_CLASS}>
-          ← 이전
-        </button>
+        {hasMultipleSteps && (
+          <button onClick={() => step > 0 ? setStep(step - 1) : undefined} disabled={step === 0}
+            className={GHOST_BUTTON_CLASS}>
+            ← 이전
+          </button>
+        )}
         {completionError && <p className="max-w-xs text-xs text-[var(--danger)]">{completionError}</p>}
         <div className="ml-auto flex items-center gap-4">
-          {footerAside}
           {isLast ? (
             <button onClick={() => void handleComplete()} disabled={!canComplete || completionBusy}
               className={NEXT_BUTTON_CLASS}>
-              {completionBusy ? (isDeployedWeb() ? 'Google 로그인 대기 중…' : '연결 설정 중…') : '완료 및 동기화'} <Check className="w-4 h-4" />
+              {completeLabel ?? (completionBusy ? (isDeployedWeb() ? 'Google 로그인 대기 중…' : '연결 설정 중…') : '완료 및 동기화')}
+              {!completeLabel && <Check className="w-4 h-4" />}
             </button>
           ) : (
             <button onClick={() => setStep(step + 1)} disabled={!canNext[step]}
@@ -2549,11 +2147,11 @@ export default function SetupWizard({ onComplete, onSkip, onStartProject, onStar
   const retryStatus = () => { setStatusChecking(true); setStatusAttempt(attempt => attempt + 1); };
 
   /* 시작 경로 rail — the same actions as the three choice cards, reachable from every page. */
-  const optionalModes: Mode[] = ['portal', 'dev_env', 'windows_env', 'mac_env', 'terminal_tools', 'one_click'];
+  const optionalModes: Mode[] = ['portal', 'dev_env', 'terminal_tools'];
   const railPaths: { id: string; label: string; active: boolean; disabled?: boolean; onSelect: () => void }[] = [
     { id: 'connections', label: '내 기기와 연결', active: mode === 'infrastructure', onSelect: () => setMode('infrastructure') },
     { id: 'local', label: isRegisteredDevice ? '기존 환경 이어쓰기' : '로컬로 바로 시작', active: mode === 'existing', onSelect: () => isRegisteredDevice ? setMode('existing') : onSkip() },
-    { id: 'first', label: isRegisteredDevice ? '현재 연결 점검' : isPendingAdditionalDevice ? '중단된 등록 이어가기' : '첫 기기 · 동기화 설정', active: mode === 'first' || mode === 'first_cli', disabled: setupUnavailable, onSelect: () => setMode(isRegisteredDevice ? 'infrastructure' : isPendingAdditionalDevice ? 'additional' : 'first') },
+    { id: 'first', label: isRegisteredDevice ? '현재 연결 점검' : isPendingAdditionalDevice ? '중단된 등록 이어가기' : '첫 기기 · 동기화 설정', active: mode === 'first', disabled: setupUnavailable, onSelect: () => setMode(isRegisteredDevice ? 'infrastructure' : isPendingAdditionalDevice ? 'additional' : 'first') },
     {
       id: 'additional',
       label: isRegisteredDevice ? '다른 PC 연결 정보 만들기' : '두 번째·추가 기기 연결',
@@ -2581,7 +2179,7 @@ export default function SetupWizard({ onComplete, onSkip, onStartProject, onStar
         {/* Step rail — md and up; the mobile title bar below takes over on narrow screens */}
         <aside className="hidden min-h-0 flex-col gap-1.5 overflow-y-auto border-r border-[var(--line)] bg-[var(--bg)] px-5 py-[22px] md:flex" aria-label="시작 경로">
           <div className="mb-[18px] flex items-center gap-2">
-            <span className="grid h-[22px] w-[22px] place-items-center rounded-[7px] bg-[var(--ink)] text-[10px] font-extrabold text-[var(--bg)]" aria-hidden="true">AZ</span>
+            <img className="h-[22px] w-[22px] rounded-[5px] object-cover" src={brandMarkUrl} alt="" aria-hidden="true" />
             <span className="text-[13px] font-bold text-[var(--ink)]" aria-hidden="true">초기 설정</span>
           </div>
           <div className={`${OVERLINE_CLASS} pb-1.5`}>시작 경로</div>
@@ -2613,7 +2211,7 @@ export default function SetupWizard({ onComplete, onSkip, onStartProject, onStar
               title="닫기 (건너뛰기)">
               <span aria-hidden="true" className="h-3 w-3 rounded-full bg-[var(--danger)] transition-opacity group-hover:opacity-80" />
             </button>
-            <span className="grid h-[22px] w-[22px] place-items-center rounded-[7px] bg-[var(--ink)] text-[10px] font-extrabold text-[var(--bg)]" aria-hidden="true">AZ</span>
+            <img className="h-[22px] w-[22px] rounded-[5px] object-cover" src={brandMarkUrl} alt="" aria-hidden="true" />
             <span className="text-[13px] font-bold text-[var(--ink)]" aria-hidden="true">초기 설정</span>
           </div>
           <button onClick={onSkip} className={GHOST_BUTTON_CLASS}>
@@ -2742,7 +2340,7 @@ export default function SetupWizard({ onComplete, onSkip, onStartProject, onStar
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className={OVERLINE_CLASS}>선택 · iPhone 앱 대신 브라우저에서 쓸 때만</p>
+                        <p className={OVERLINE_CLASS}>선택 · 브라우저에서도 작업 공간 열기</p>
                         <p className="mt-1 text-[13px] font-bold text-[var(--ink)]">내 계정에 개인 웹 포털 만들기</p>
                         <p className="mt-1 text-xs leading-5 text-[var(--ink-2)]">대부분은 필요 없습니다. 휴대폰은 iPhone 앱이 「원격제어 → 앱으로 원격제어」 QR과 이메일 코드로 연결합니다. 웹앱은 Vercel이 연결한 Git 제공자 계정에 공개 소스 사본과 새 웹 주소를 만들고 Google 로그인을 씁니다. 데스크톱 앱 설치나 내 PC의 GitHub clone 과정은 아닙니다.</p>
                         <p className="mt-1 text-xs text-[var(--ink-3)]">Vercel 가입 → 내 주소 받기 → Supabase Redirect URLs에 붙여넣기</p>
@@ -2750,7 +2348,6 @@ export default function SetupWizard({ onComplete, onSkip, onStartProject, onStar
                       <ChevronRight className="mt-2 h-4 w-4 shrink-0 text-[var(--ink-3)] transition-transform group-hover:translate-x-1" />
                     </div>
                   </button>
-                  {!isRegisteredDevice && !isPendingAdditionalDevice && <button disabled={setupUnavailable} onClick={() => setMode('one_click')} className={`${OPTION_CARD_CLASS} disabled:opacity-50`}><p className="text-[13px] font-bold text-[var(--ink)]">기존 Supabase CLI 빠른 연결</p><p className={`mt-0.5 ${HELP_CLASS}`}>이미 CLI 로그인과 프로젝트가 준비된 경우</p></button>}
                   <button onClick={() => setMode('infrastructure')} className={OPTION_CARD_CLASS}><p className="text-[13px] font-bold text-[var(--ink)]">설치·연결 현황판</p><p className={`mt-0.5 ${HELP_CLASS}`}>필수·선택 도구와 AI 복붙 안내</p></button>
                   <button onClick={() => setMode('dev_env')} className={OPTION_CARD_CLASS}><p className="text-[13px] font-bold text-[var(--ink)]">개발 환경 설정</p><p className={`mt-0.5 ${HELP_CLASS}`}>Bun·Git·Claude Code 등 개발 도구</p></button>
                   <button onClick={() => setMode('terminal_tools')} className={OPTION_CARD_CLASS}><p className="text-[13px] font-bold text-[var(--ink)]">터미널 도구 가이드</p><p className={`mt-0.5 ${HELP_CLASS}`}>tmux·cmux는 사용할 때만 설치</p></button>
@@ -2799,566 +2396,14 @@ export default function SetupWizard({ onComplete, onSkip, onStartProject, onStar
               initialScenario="first"
             />
           )}
-          {mode === 'first' && <FirstSetupWizard onComplete={onComplete} onBack={() => setMode('choose')} onAdvanced={() => setMode('first_cli')} onOpenPortal={() => setMode('portal')} />}
-          {mode === 'first_cli' && <AdvancedFirstSetupWizard onComplete={onComplete} onBack={() => setMode('first')} />}
+          {mode === 'first' && <FirstSetupWizard onComplete={onComplete} onBack={() => setMode('choose')} onOpenPortal={() => setMode('portal')} />}
           {mode === 'additional' && <AdditionalDeviceWizard onComplete={onComplete} onBack={() => setMode('choose')} />}
           {mode === 'pair_device' && <AdditionalDeviceInviteWizard onBack={() => setMode('choose')} />}
-          {mode === 'portal' && <PortalVercelWizard onBack={() => setMode('choose')} onClose={onSkip} />}
+          {mode === 'portal' && <PortalVercelWizard canAutoDeploy={onboardingStatus?.runtimeMode === 'source'} onBack={() => setMode('choose')} onClose={onSkip} />}
           {mode === 'dev_env' && (
             <DevEnvWizard defaultOs={detectedOs ?? 'mac'} onBack={() => setMode('choose')} />
           )}
-          {/* Legacy direct entry (kept for backward compat) */}
-          {mode === 'windows_env' && <WindowsEnvWizard onBack={() => setMode('choose')} />}
-          {mode === 'mac_env' && <MacEnvWizard onBack={() => setMode('choose')} />}
           {mode === 'terminal_tools' && <TerminalToolsWizard onBack={() => setMode('choose')} />}
-          {mode === 'one_click' && <OneClickWizard onBack={() => setMode('choose')} onComplete={onComplete} />}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── One-Click Install Wizard ────────────────────────────────────────────────
-
-type StepStatus = 'pending' | 'running' | 'done' | 'error' | 'skip';
-
-interface InstallStep {
-  id: string;
-  label: string;
-  desc: string;
-  status: StepStatus;
-  detail?: string;
-  action?: () => Promise<void>;
-  browserAction?: () => Promise<void>;
-  needsBrowser?: boolean;
-  pollEndpoint?: string;
-  pollKey?: string; // 'loggedIn'
-  /** GitHub/Vercel do not block a local or Supabase-only setup. */
-  optional?: boolean;
-}
-
-function StepRow({ step, onAction, onPoll, onSkip }: { step: InstallStep; onAction: () => void; onPoll: () => void; onSkip: () => void }) {
-  const icon = {
-    pending: <div className="h-5 w-5 rounded-full border-2 border-[var(--line-2)]" />,
-    running: <RefreshCw className="h-5 w-5 animate-spin text-[var(--info)]" />,
-    done:    <Check className="h-5 w-5 text-[var(--ok)]" />,
-    error:   <span className="flex h-5 w-5 items-center justify-center text-xs font-bold text-[var(--danger)]">✗</span>,
-    skip:    <Check className="h-5 w-5 text-[var(--ink-3)]" />,
-  }[step.status];
-
-  return (
-    <div className={`flex items-start gap-3 rounded-[10px] border p-3 transition ${
-      step.status === 'done' || step.status === 'skip' ? 'border-[var(--line)] bg-[var(--bg)] opacity-70' :
-      step.status === 'running' ? 'border-[rgb(var(--info-rgb)_/_.3)] bg-[var(--info-soft)]' :
-      step.status === 'error' ? 'border-[rgb(var(--danger-rgb)_/_.3)] bg-[var(--danger-soft)]' :
-      'border-[var(--line)] bg-[var(--bg)]'
-    }`}>
-      <div className="mt-0.5 shrink-0">{icon}</div>
-      <div className="flex-1 min-w-0">
-        <p className="text-[13px] font-bold text-[var(--ink)]">{step.label}</p>
-        <p className={HELP_CLASS}>{step.desc}</p>
-        {step.detail && (
-        <div className="flex items-start gap-1.5 mt-0.5">
-          <p className={`text-xs flex-1 ${step.status === 'error' ? 'text-[var(--warn)]' : 'text-[var(--ink-2)]'}`}>{step.detail}</p>
-          {step.status === 'error' && step.detail?.includes(':') && (
-            <button
-              onClick={() => void writeOnboardingClipboard(step.detail?.split(':').slice(1).join(':').trim() ?? '')}
-              className={`${BUTTON_BASE} h-6 shrink-0 rounded-md border border-[var(--line)] px-1.5 text-[10px] text-[var(--ink-3)] hover:border-[var(--line-2)] hover:text-[var(--ink)]`}
-              title="명령어 복사">
-              복사
-            </button>
-          )}
-        </div>
-      )}
-      </div>
-      <div className="shrink-0 flex gap-2">
-        {(step.status === 'pending' || step.status === 'error') && step.browserAction && (
-          <button onClick={onAction}
-            className={PRIMARY_BUTTON_CLASS}>
-            브라우저 열기
-          </button>
-        )}
-        {step.status === 'running' && step.pollEndpoint && (
-          <button onClick={onPoll}
-            className={SECONDARY_BUTTON_CLASS}>
-            완료 확인
-          </button>
-        )}
-        {step.optional && (step.status === 'pending' || step.status === 'error') && (
-          <button onClick={onSkip}
-            className={SECONDARY_BUTTON_CLASS}>
-            건너뛰기
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function OneClickWizard({ onBack, onComplete }: { onBack: () => void; onComplete: SetupWizardProps['onComplete'] }) {
-  const autoOs: OS = /Win/.test(navigator.platform ?? '') ? 'windows' : 'mac';
-  const [os, setOs] = React.useState<OS>(autoOs);
-  const isWin = os === 'windows';
-
-  // OS별 설치 명령 헬퍼
-  const cmd = {
-    supabaseCli: isWin
-      ? 'scoop bucket add supabase https://github.com/supabase/scoop-bucket.git\nscoop install supabase'
-      : 'brew install supabase/tap/supabase',
-    githubCli: isWin ? 'winget install GitHub.cli' : 'brew install gh',
-    vercelCli: 'npm install -g vercel',
-    supabaseLogin: isWin ? 'supabase login' : 'supabase login',
-    githubLogin: 'gh auth login --web',
-    vercelLogin: 'vercel login',
-  };
-
-  const [steps, setSteps] = React.useState<InstallStep[]>([
-    {
-      id: 'supabase_login',
-      label: '① Supabase 로그인',
-      desc: '브라우저에서 Supabase 계정으로 로그인 (CLI 자동 인증)',
-      status: 'pending',
-      pollEndpoint: '/api/supabase-cli/status',
-      pollKey: 'loggedIn',
-    },
-    {
-      id: 'select_project',
-      label: '② 프로젝트 선택',
-      desc: '로그인 후 사용할 Supabase 프로젝트를 선택합니다',
-      status: 'pending',
-    },
-    {
-      id: 'fetch_credentials',
-      label: '③ Supabase 연결 정보 가져오기',
-      desc: 'CLI로 프로젝트 URL / Anon Key를 자동으로 가져옵니다 (수동 입력 불필요)',
-      status: 'pending',
-    },
-    {
-      id: 'create_tables',
-      label: '④ 테이블 자동 생성',
-      desc: `Supabase CLI로 필요한 ${SCHEMA_TABLE_COUNT}개 테이블과 RLS 정책을 생성합니다`,
-      status: 'pending',
-    },
-    {
-      id: 'github_cli',
-      label: '⑤ GitHub 계정 연결 (선택)',
-      desc: '포크·푸시·GitHub Actions를 쓸 때만 GitHub CLI에 로그인합니다',
-      status: 'pending',
-      pollEndpoint: '/api/github-cli/status',
-      pollKey: 'loggedIn',
-      optional: true,
-    },
-    {
-      id: 'vercel_cli',
-      label: '⑥ Vercel 계정 연결 (선택)',
-      desc: '북마크 포털을 웹에 배포할 때만 Vercel CLI에 로그인합니다',
-      status: 'pending',
-      pollEndpoint: '/api/vercel-cli/status',
-      pollKey: 'loggedIn',
-      optional: true,
-    },
-    {
-      id: 'finish_setup',
-      label: '⑦ 로컬 설정 완료',
-      desc: 'CLI 토큰은 이 기기에만 보관하고 설치 설정을 완료합니다',
-      status: 'pending',
-    },
-  ]);
-
-  const [sbUrl, setSbUrl] = React.useState('');
-  const [sbKey, setSbKey] = React.useState('');
-  const [allowedEmail, setAllowedEmail] = React.useState('');
-  const [deviceName, setDeviceName] = React.useState('');
-  const [activeStep, setActiveStep] = React.useState<string | null>(null);
-  const [allDone, setAllDone] = React.useState(false);
-  const [projects, setProjects] = React.useState<{ref: string; name: string; region: string}[]>([]);
-  const [selectedRef, setSelectedRef] = React.useState('');
-
-  // 기존 portal.json에서 Supabase URL/Key/기기명 자동 로드
-  React.useEffect(() => {
-    fetch('/api/portal').then(r => r.json()).then((d: any) => {
-      if (d.supabaseUrl) setSbUrl(d.supabaseUrl);
-      if (d.supabaseAnonKey) setSbKey(d.supabaseAnonKey);
-      if (d.deviceName) setDeviceName(d.deviceName);
-      // 기존 URL/키가 있으면 자동 가져오기 단계만 완료로 표시한다.
-      // CLI 로그인·프로젝트 선택은 테이블 설치가 필요할 때 별도로 확인해야 한다.
-      if (d.supabaseUrl && d.supabaseAnonKey) {
-        setSteps(prev => prev.map(s => s.id === 'fetch_credentials'
-          ? { ...s, status: 'done' as const, detail: `${d.supabaseUrl.replace('https://', '').slice(0, 30)}… (기존 설정)` }
-          : s
-        ));
-      }
-    }).catch(() => {});
-  }, []);
-
-  function updateStep(id: string, patch: Partial<InstallStep>) {
-    setSteps(prev => prev.map(s => s.id === id ? { ...s, ...patch } : s));
-  }
-
-  function skipStep(id: string) {
-    const step = steps.find(s => s.id === id);
-    if (!step?.optional) return;
-    updateStep(id, { status: 'skip', detail: '선택 기능 — 나중에 설정에서 연결할 수 있습니다' });
-  }
-
-  async function runStep(id: string) {
-    setActiveStep(id);
-    updateStep(id, { status: 'running', detail: undefined });
-
-    try {
-      if (id === 'supabase_login') {
-        const statusRes = await fetch('/api/supabase-cli/status');
-        const statusData = await statusRes.json() as any;
-        if (statusData.loggedIn) {
-          // 이미 로그인 → 프로젝트 목록 자동 로드
-          setProjects(statusData.projects ?? []);
-          updateStep(id, { status: 'done', detail: `이미 로그인됨 (${statusData.projects?.length ?? 0}개 프로젝트)` });
-          return;
-        }
-        if (!statusData.installed) {
-          updateStep(id, { status: 'error', detail: `CLI 먼저 설치: ${cmd.supabaseCli}` });
-          return;
-        }
-        await fetch('/api/supabase-login', { method: 'POST' });
-        updateStep(id, { status: 'running', detail: '터미널에서 Supabase 로그인 완료 후 "완료 확인" 클릭' });
-        return;
-      }
-
-      if (id === 'select_project') {
-        // 프로젝트 목록 로드 (없으면 다시 조회)
-        let pList = projects;
-        if (projects.length === 0) {
-          const statusRes = await fetch('/api/supabase-cli/status');
-          const statusData = await statusRes.json() as any;
-          pList = statusData.projects ?? [];
-          setProjects(pList);
-        }
-        // 프로젝트가 1개면 자동 선택
-        if (pList.length === 1 && !selectedRef) {
-          setSelectedRef(pList[0]!.ref);
-          updateStep(id, { status: 'done', detail: `자동 선택: ${pList[0]!.name}` });
-        } else if (selectedRef) {
-          const proj = pList.find(p => p.ref === selectedRef);
-          updateStep(id, { status: 'done', detail: `선택됨: ${proj?.name ?? selectedRef}` });
-        } else {
-          updateStep(id, { status: 'running', detail: '아래 드롭다운에서 프로젝트를 선택하세요' });
-        }
-        return;
-      }
-
-      if (id === 'fetch_credentials') {
-        if (!selectedRef) {
-          updateStep(id, { status: 'error', detail: '② 프로젝트를 먼저 선택하세요' }); return;
-        }
-        const res = await fetch(`/api/supabase-cli/apikeys?ref=${selectedRef}`);
-        const data = await res.json() as any;
-        if (data.error) throw new Error(data.error);
-        setSbUrl(data.projectUrl);
-        setSbKey(data.anonKey);
-        // portal.json에 자동 저장
-        const portalRes = await fetch('/api/portal');
-        const portalData = await portalRes.json() as any;
-        await fetch('/api/portal', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...portalData, supabaseUrl: data.projectUrl, supabaseAnonKey: data.anonKey, deviceName: deviceName || portalData.deviceName }),
-        });
-        updateStep(id, { status: 'done', detail: `URL/Key 자동 획득: ${data.projectUrl?.slice(0, 30)}…` });
-        return;
-      }
-
-      if (id === 'create_tables') {
-        if (!selectedRef) {
-          updateStep(id, { status: 'error', detail: '② 프로젝트를 먼저 선택하세요' }); return;
-        }
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(allowedEmail.trim())) {
-          updateStep(id, { status: 'error', detail: '서버 RLS에 등록할 올바른 로그인 허용 이메일을 입력하세요' }); return;
-        }
-        updateStep(id, { status: 'running', detail: 'CLI로 테이블 생성 중…' });
-        // 1. 프로젝트 링크
-        const linkRes = await fetch('/api/supabase-cli/link', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ref: selectedRef }),
-        });
-        const linkData = await linkRes.json() as any;
-        if (linkData.error && !linkData.error.includes('already')) {
-          // 링크 실패해도 create-tables 시도 (이미 링크된 경우 등)
-        }
-        // 2. 테이블 자동 생성
-        const tableRes = await fetch('/api/supabase-cli/create-tables', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ref: selectedRef, allowedEmails: [allowedEmail] }),
-        });
-        const tableData = await tableRes.json() as any;
-        if (tableData.error) throw new Error(tableData.error);
-        updateStep(id, { status: 'done', detail: tableData.message ?? `${SCHEMA_TABLE_COUNT}개 테이블 생성 완료` });
-        return;
-      }
-
-      if (id === 'github_cli') {
-        const statusRes = await fetch('/api/github-cli/status');
-        const statusData = await statusRes.json();
-        if (statusData.installed && statusData.loggedIn) {
-          updateStep(id, { status: 'done', detail: `로그인됨 (${statusData.user})` }); return;
-        }
-        if (!statusData.installed) {
-          updateStep(id, {
-            status: 'error',
-            detail: `${isWin ? 'PowerShell 관리자 권한으로' : '터미널에서'} 설치: ${cmd.githubCli}`,
-          }); return;
-        }
-        await fetch('/api/github-cli/login', { method: 'POST' });
-        updateStep(id, { status: 'running', detail: `브라우저에서 GitHub 로그인 완료 후 "완료 확인" 클릭` });
-        return;
-      }
-
-      if (id === 'vercel_cli') {
-        const statusRes = await fetch('/api/vercel-cli/status');
-        const statusData = await statusRes.json();
-        if (statusData.installed && statusData.loggedIn) {
-          updateStep(id, { status: 'done', detail: `로그인됨 (${statusData.user})` }); return;
-        }
-        if (!statusData.installed) {
-          updateStep(id, { status: 'error', detail: `터미널에서 설치: ${cmd.vercelCli}` }); return;
-        }
-        await fetch('/api/vercel-cli/login', { method: 'POST' });
-        updateStep(id, { status: 'running', detail: '브라우저에서 Vercel 로그인 완료 후 "완료 확인" 클릭' });
-        return;
-      }
-
-      // init_tables는 새 흐름에서 create_tables로 대체됨 (fallback 유지)
-
-      if (id === 'finish_setup') {
-        if (!sbUrl || !sbKey) {
-          updateStep(id, { status: 'error', detail: '③ Supabase 연결 정보를 먼저 가져오세요' });
-          return;
-        }
-        if (!deviceName.trim()) {
-          updateStep(id, { status: 'error', detail: '이 기기 이름을 먼저 입력하세요' });
-          return;
-        }
-
-        // 공개 연결 설정만 portal.json에 저장합니다. CLI 토큰은 읽거나 전송하지 않습니다.
-        const portalRes = await fetch('/api/portal');
-        const portalData = portalRes.ok ? await portalRes.json() as any : {};
-        // device_id는 기기별 동기화의 소유 키다. 이전 설정이 있으면 유지하고,
-        // 새 설정은 PortalManager와 같은 UUID 형식으로 만든다.
-        const deviceId = typeof portalData.deviceId === 'string' && portalData.deviceId
-          ? portalData.deviceId
-          : crypto.randomUUID();
-        const saveRes = await fetch('/api/portal', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...portalData,
-            supabaseUrl: sbUrl,
-            supabaseAnonKey: sbKey,
-            deviceName: deviceName.trim(),
-            deviceId,
-          }),
-        });
-        if (!saveRes.ok) throw new Error('로컬 설정을 저장하지 못했습니다');
-
-        updateStep(id, { status: 'running', detail: isDeployedWeb() ? 'Google 로그인과 DB 접근 권한 확인 중…' : '로컬 앱 원격 연결 확인 중…' });
-        if (isTauri()) {
-          await configureLocalAdminFromCli(sbUrl);
-        }
-        await onComplete({
-          supabaseUrl: sbUrl,
-          supabaseAnonKey: sbKey,
-          deviceName: deviceName.trim(),
-          deviceId,
-          setupKind: 'first',
-          localAdminReady: true,
-        });
-        updateStep(id, { status: 'done', detail: isDeployedWeb() ? 'Google 로그인 · DB 권한 · 로컬 설정 완료' : '로그인 없는 앱 연결 · 로컬 설정 완료' });
-        setAllDone(true);
-        return;
-      }
-    } catch (e: any) {
-      updateStep(id, { status: 'error', detail: e.message });
-    } finally {
-      setActiveStep(null);
-    }
-  }
-
-  async function pollStep(id: string) {
-    const step = steps.find(s => s.id === id);
-    if (!step?.pollEndpoint) return;
-    updateStep(id, { detail: '확인 중…' });
-
-    // 특수 처리
-    if (id === 'supabase_login') { await pollSupabaseLogin(); return; }
-    if (id === 'select_project') { await runStep('select_project'); return; }
-    if (id === 'create_tables') { await runStep('create_tables'); return; }
-    if (id === 'init_tables') { await runStep('create_tables'); return; }
-
-    try {
-      const res = await fetch(step.pollEndpoint);
-      const data = await res.json();
-      const loggedIn = data.loggedIn === true;
-      if (loggedIn) {
-        updateStep(id, { status: 'done', detail: data.user ? `로그인됨 (${data.user})` : '완료' });
-      } else {
-        updateStep(id, { detail: '아직 로그인이 확인되지 않았습니다. 브라우저 인증을 완료해주세요.' });
-      }
-    } catch { updateStep(id, { detail: '확인 실패 — 다시 시도해주세요' }); }
-  }
-
-  // pollStep에서 supabase_login 특수 처리
-  async function pollSupabaseLogin() {
-    updateStep('supabase_login', { detail: '로그인 확인 중…' });
-    try {
-      const res = await fetch('/api/supabase-cli/status');
-      const data = await res.json() as any;
-      if (data.loggedIn) {
-        setProjects(data.projects ?? []);
-        updateStep('supabase_login', { status: 'done', detail: `로그인됨 (${data.projects?.length ?? 0}개 프로젝트 발견)` });
-        // 프로젝트 1개면 자동 선택
-        if (data.projects?.length === 1) {
-          setSelectedRef(data.projects[0].ref);
-          updateStep('select_project', { status: 'done', detail: `자동 선택: ${data.projects[0].name}` });
-        }
-      } else {
-        updateStep('supabase_login', { detail: data.state === 'unknown' ? '현재 연결 상태를 확인하지 못했습니다. 기존 로그인을 유지하고 다시 확인하세요.' : '아직 로그인이 완료되지 않았습니다. 공식 로그인 화면을 확인해주세요.' });
-      }
-    } catch { updateStep('supabase_login', { detail: '확인 실패 — 다시 시도해주세요' }); }
-  }
-
-  const doneCount = steps.filter(s => s.status === 'done' || s.status === 'skip').length;
-  const nextPending = steps.find(s => s.status === 'pending' || s.status === 'error');
-
-  return (
-    <div className="h-full flex flex-col p-4 sm:p-8 overflow-y-auto">
-      <button onClick={onBack} className={`${BACK_BUTTON_CLASS} mb-6`}>
-        ← 돌아가기
-      </button>
-
-      <div className="max-w-xl w-full mx-auto space-y-5">
-        <div>
-          <div className="flex items-center justify-between">
-            <h2 className={PAGE_TITLE_CLASS}>
-              <Zap className="w-5 h-5 text-[var(--accent)]" />
-              Supabase 동기화 빠른 설정
-            </h2>
-            {/* OS 선택 토글 */}
-            <div className={SEGMENT_TRACK_CLASS} role="group" aria-label="운영체제">
-              <button onClick={() => setOs('mac')}
-                className={SEGMENT_ITEM_CLASS(os === 'mac')}>
-                🍎 Mac
-              </button>
-              <button onClick={() => setOs('windows')}
-                className={SEGMENT_ITEM_CLASS(os === 'windows')}>
-                🪟 Windows
-              </button>
-            </div>
-          </div>
-          <p className="text-[var(--ink-3)] text-sm mt-1">
-            이미 만든 Supabase 프로젝트를 이 기기에 연결합니다. GitHub와 Vercel은 필요할 때만 연결하세요.
-            <span className="text-[var(--warn)] ml-1">{os === 'mac' ? '🍎 macOS' : '🪟 Windows'} 가이드</span>가 적용됩니다.
-          </p>
-          <div className="flex items-center gap-2 mt-2">
-            <div className="h-[3px] flex-1 overflow-hidden rounded-sm bg-[var(--sunken)]">
-              <div className="h-full bg-[var(--accent)] transition-all" style={{ width: `${(doneCount / steps.length) * 100}%` }} />
-            </div>
-            <span className="text-xs text-[var(--ink-3)]">{doneCount}/{steps.length}</span>
-          </div>
-        </div>
-
-        {/* ② 프로젝트 선택 드롭다운 — 로그인 후 프로젝트 목록이 있을 때 표시 */}
-        {projects.length > 0 && steps.find(s => s.id === 'select_project')?.status !== 'done' && (
-          <div className={INFO_CARD_CLASS}>
-            <p className="text-[13px] font-bold text-[var(--info)]">② Supabase 프로젝트 선택</p>
-            <select
-              value={selectedRef}
-              onChange={e => setSelectedRef(e.target.value)}
-              className={INPUT_CLASS}
-            >
-              <option value="">프로젝트를 선택하세요</option>
-              {projects.map(p => (
-                <option key={p.ref} value={p.ref}>{p.name} ({p.region})</option>
-              ))}
-            </select>
-            <input value={deviceName} onChange={e => setDeviceName(e.target.value)}
-              className={INPUT_CLASS}
-              placeholder="이 기기 이름 (예: 내 맥북 프로)" />
-            <button
-              onClick={async () => {
-                if (!selectedRef) return;
-                const proj = projects.find(p => p.ref === selectedRef);
-                updateStep('select_project', { status: 'done', detail: `선택됨: ${proj?.name}` });
-                // 즉시 다음 단계(fetch_credentials) 자동 실행
-                await runStep('fetch_credentials');
-              }}
-              disabled={!selectedRef}
-              className={PRIMARY_CTA_CLASS}
-            >
-              이 프로젝트 선택 →
-            </button>
-          </div>
-        )}
-
-        {/* 서버 RLS owner 입력 — 이 DB 목록이 포털 회원 권한의 단일 정본이다. */}
-        {steps.find(s => s.id === 'select_project')?.status === 'done' &&
-         steps.find(s => s.id === 'create_tables')?.status !== 'done' && (
-          <div className={OK_CARD_CLASS}>
-            <AllowedLoginEmailField value={allowedEmail} onChange={setAllowedEmail} />
-            <p className="text-[11px] text-[var(--ink-3)]">이 Supabase 목록이 회원 권한의 단일 정본입니다.</p>
-            <AppLoginAccountCard />
-          </div>
-        )}
-
-        {/* 기기 이름 입력 (별도 상태) */}
-        {steps.find(s => s.id === 'select_project')?.status === 'done' &&
-         steps.find(s => s.id === 'finish_setup')?.status !== 'done' && !deviceName && (
-          <div className={BANNER_WARN}>
-            <p className="text-xs text-[var(--warn)] mb-2">이 기기 이름을 입력하세요 (최종 저장에 필요)</p>
-            <div className="flex gap-2">
-              <input value={deviceName} onChange={e => setDeviceName(e.target.value)}
-                className={INPUT_CLASS}
-                placeholder="예: 내 맥북 프로" />
-            </div>
-          </div>
-        )}
-
-        {/* 스텝 목록 */}
-        <div className="space-y-2">
-          {steps.map(step => (
-            <StepRow
-              key={step.id}
-              step={step}
-              onAction={() => runStep(step.id)}
-              onPoll={() => pollStep(step.id)}
-              onSkip={() => skipStep(step.id)}
-            />
-          ))}
-        </div>
-
-        {/* 다음 단계 실행 버튼 */}
-        {!allDone && nextPending && (
-          <button
-            onClick={() => runStep(nextPending.id)}
-            disabled={activeStep !== null}
-            className={PRIMARY_CTA_CLASS}
-          >
-            {activeStep ? <><RefreshCw className="w-4 h-4 animate-spin" /> 진행 중…</> : <>▶ {nextPending.label} 시작</>}
-          </button>
-        )}
-
-        {allDone && (
-          <div className={`${OK_CARD_CLASS} text-center`}>
-            <p className="text-2xl">🎉</p>
-            <p className="text-base font-bold text-[var(--ok)]">설치 완료!</p>
-            <p className="text-sm text-[var(--ink-2)]">로컬 설정이 완료되었습니다. CLI 로그인 토큰은 이 기기에만 유지됩니다.</p>
-          </div>
-        )}
-        {allDone && <IphoneAppNextStep />}
-
-        <div className="text-xs text-[var(--ink-3)] space-y-1">
-          <p>• Supabase CLI가 없으면 자동으로 설치 명령을 알려드립니다</p>
-          <p>• GitHub / Vercel 로그인은 선택입니다 — 쓰는 경우 브라우저에서 처리됩니다 (토큰 직접 입력 불필요)</p>
-          <p>• CLI 로그인 토큰은 Supabase에 업로드하거나 새 기기로 복원하지 않습니다</p>
-          <p>• 이미 완료된 단계는 자동으로 건너뜁니다</p>
         </div>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import {GENERIC_AGENT_CLI_IDS} from '../src/genericAgentCli';
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +15,7 @@ import {
   AGENTSTOZ_USE_MCP_TOOLS,
   agentsToZUseMcpActionForTool,
   agentsToZUseMcpTimeoutMs,
+  agentsToZUseUnconfirmedOptions,
   handleAgentsToZUseMcpRequest,
   resolveAgentsToZUseMcpEndpoint,
 } from "../agentstoz-use-mcp-server";
@@ -284,6 +286,8 @@ describe("AgentsToZ USE action contract", () => {
     const prompt = agentsToZUseControlPromptLines({ controllerPortId: "controller-id" }).join("\n");
     expect(prompt).toContain("agentstoz_use_list_projects");
     expect(prompt).toContain("agentstoz_use_open_code_app");
+    expect(prompt).toContain("surface=paseo-app for Paseo chat and surface=orca-chat for Orca chat");
+    expect(prompt).toContain("On data.retryChat, call agentstoz_use_reopen_paseo_chat");
     expect(prompt).toContain("agentstoz_use_list_workroom_sessions");
     expect(prompt).toContain("agentstoz_use_read_workroom_session");
     expect(prompt).toContain("agentstoz_use_start_workroom_session");
@@ -783,6 +787,15 @@ describe("AgentsToZ USE local action API", () => {
     expect(noBinding.response.status).toBe(409);
     expect(noBinding.body.code).toBe("AGENTSTOZ_USE_BUZZ_DEV_NOT_CONNECTED");
 
+    const paseoWithoutProfile = await post(baseUrl, {
+      action: "paseo-launch",
+      controllerPortId: "controller-id",
+      portId: "study-id",
+      paseoLaunch: { operation: "list" },
+    });
+    expect(paseoWithoutProfile.response.status).toBe(403);
+    expect(paseoWithoutProfile.body.code).toBe("PASEO_LAUNCH_UNAUTHORIZED");
+
     const denied = await post(baseUrl, {
       action: "list-projects",
       controllerPortId: "controller-id",
@@ -811,6 +824,7 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
     expect(AGENTSTOZ_USE_MCP_INSTRUCTIONS).toContain("agentstoz_use_resolve_target");
     expect(AGENTSTOZ_USE_MCP_INSTRUCTIONS).toContain("agentstoz_use_list_workspace_roots");
     expect(AGENTSTOZ_USE_MCP_INSTRUCTIONS).toContain("agentstoz_use_create_control_center");
+    expect(AGENTSTOZ_USE_MCP_INSTRUCTIONS).toContain("explicitly selected remote Paseo workspace");
   });
 
   test("teaches cross-agent orchestration, blocking dialogs and resolve_target misses", () => {
@@ -841,6 +855,8 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
 
   test("exposes only the bounded tools and maps IDs server-side", async () => {
     expect(AGENTSTOZ_USE_MCP_TOOLS.map(tool => tool.name)).toEqual([
+      'agentstoz_use_account_vault',
+      'agentstoz_use_ceo_profile',
       'agentstoz_use_status_sdk_project',
       'agentstoz_use_prepare_sdk_project',
       'agentstoz_use_recommend_sdk_project',
@@ -881,14 +897,28 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
       "agentstoz_use_close_dialogue",
       "agentstoz_use_computer",
       "agentstoz_use_computer_session",
+      "agentstoz_use_live_hands",
+      "agentstoz_use_hands",
+      "agentstoz_use_desktop_effort",
       "agentstoz_use_list_ops_devices",
       "agentstoz_use_submit_ops_request",
       "agentstoz_use_get_ops_request_result",
       "agentstoz_use_wait_ops_request",
       "agentstoz_use_complete_ops_request",
+      // 1.83.0: one question to every community OPS, one derived request per device.
+      "agentstoz_use_ask_community_ops",
+      "agentstoz_use_wait_community_ops",
+      // 1.84.0: split one tester profile across community Macs, then read each device's verdicts.
+      "agentstoz_use_run_tester_shards",
+      "agentstoz_use_wait_tester_shards",
+      "agentstoz_use_start_ops_thread",
+      "agentstoz_use_get_ops_request_threads",
       "agentstoz_use_publish_workroom_thread",
       "agentstoz_use_workroom_browser",
+      "agentstoz_use_workroom_browser_guide",
       "agentstoz_use_read_workroom_thread",
+      // 1.157.0: this conversation's IDs as a card, and pasted IDs resolved into what can be done.
+      "agentstoz_use_session_card",
       "agentstoz_use_get_tester_sets",
       "agentstoz_use_get_tester",
       "agentstoz_use_plan_tester_setup",
@@ -912,14 +942,21 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
       "agentstoz_use_list_tester_results",
       "agentstoz_use_get_control_profile",
       "agentstoz_use_recall_user_profile",
+      "agentstoz_use_update_user_profile",
       "agentstoz_use_recall_user_memory",
       "agentstoz_use_list_user_memory_history",
       "agentstoz_use_recall_control_context",
       "agentstoz_use_list_control_memory_candidates",
       "agentstoz_use_propose_control_memory",
       "agentstoz_use_list_projects",
+      "agentstoz_use_managed_sessions",
+      "agentstoz_use_managed_session_action",
+      "agentstoz_use_managed_session_message",
+      "agentstoz_use_managed_session_followup",
       "agentstoz_use_resolve_target",
       "agentstoz_use_service_operation",
+      "agentstoz_use_mobile_confirmation",
+      "agentstoz_use_web_search",
       "agentstoz_use_read_reference",
       "agentstoz_use_list_workspace_roots",
       "agentstoz_use_create_project",
@@ -927,8 +964,15 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
       "agentstoz_use_create_control_center",
       "agentstoz_use_connect_buzz_channel",
       "agentstoz_use_create_github_repository",
+      "agentstoz_use_helpdesk_tool_setup",
+      // 1.111.0: keep one WebDriverAgent alive for a USB iPhone (status/start/stop).
+      "agentstoz_use_ios_automation",
       "agentstoz_use_platform_cli",
       "agentstoz_use_project_status",
+      // 1.83.0: read-only local git view of a registered project.
+      "agentstoz_use_read_project_git",
+      // 1.136.0: read-only preview of what a device backup would carry; the backup itself runs on the app screen.
+      "agentstoz_use_device_backup_preview",
       "agentstoz_use_list_workroom_sessions",
       "agentstoz_use_read_workroom_session",
       "agentstoz_use_list_workroom_accounts",
@@ -945,9 +989,12 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
       "agentstoz_use_create_team",
       "agentstoz_use_team_remote_devices",
       "agentstoz_use_team_remote_projects",
+      "agentstoz_use_find_project_devices",
       "agentstoz_use_read_team",
       "agentstoz_use_wait_team",
       "agentstoz_use_team_member",
+      // 1.157.0: a member or leader messages another one without ending its task.
+      "agentstoz_use_team_message",
       "agentstoz_use_report_team_task",
       "agentstoz_use_confirm_team_member",
       "agentstoz_use_close_team",
@@ -959,7 +1006,9 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
       "agentstoz_use_link_mission_utterance",
       "agentstoz_use_record_mission_project_result",
       "agentstoz_use_open_dashboard",
+      "agentstoz_use_paseo_launch",
       "agentstoz_use_open_code_app",
+      "agentstoz_use_reopen_paseo_chat",
       "agentstoz_use_open_buzz_dev",
     ]);
     const historyAction = agentsToZUseMcpActionForTool('agentstoz_use_list_user_memory_history', {
@@ -1015,6 +1064,15 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
       portId: "study-id",
     });
     expect(agentsToZUseMcpActionForTool('agentstoz_use_resolve_target',{targetAlias:'아젠투지총괄'},'controller-id')).toEqual({action:'resolve-target',controllerPortId:'controller-id',targetAlias:'아젠투지총괄'});
+    // A bot thread without a name carries its thread; the control parser keeps only checked fields (src/threadProjectTarget.ts).
+    const thread={cwd:'/Users/someone/project',platform:'telegram',chatId:'-1001',threadId:'7'};
+    expect(agentsToZUseMcpActionForTool('agentstoz_use_resolve_target',{thread},'controller-id')).toEqual({action:'resolve-target',controllerPortId:'controller-id',thread});
+    expect(parseAgentsToZUseActionRequest({action:'resolve-target',controllerPortId:'controller-id',thread})).toMatchObject({action:'resolve-target',thread});
+    expect(parseAgentsToZUseActionRequest({action:'resolve-target',controllerPortId:'controller-id',thread})).not.toHaveProperty('targetAlias');
+    for(const bad of [{cwd:'relative'},{platform:'telegram'},{threadId:'7'},{cwd:'/x',extra:1},[],'text',{}]){
+      expect(()=>parseAgentsToZUseActionRequest({action:'resolve-target',controllerPortId:'controller-id',thread:bad})).toThrow();
+    }
+    expect(()=>parseAgentsToZUseActionRequest({action:'resolve-target',controllerPortId:'controller-id'})).toThrow('대상 호칭');
     expect(agentsToZUseMcpActionForTool("agentstoz_use_read_workroom_session", {
       portId: "study-id",
       sessionId: "session_12345678",
@@ -1039,10 +1097,11 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
       }, "controller-id")).toMatchObject({ action: "start-workroom-session", agent, ...(agent === "hermes" ? {hermesVariant: "default"} : {}) });
     }
     expect((AGENTSTOZ_USE_MCP_TOOLS.find(tool => tool.name === "agentstoz_use_start_workroom_session")!
-      .inputSchema.properties as any).agent.enum).toEqual(["codex", "claude", "hermes", "agy"]);
+      // A Workroom start may also name a generic agent CLI on this Mac (src/genericAgentCli.ts); the app open keeps the four.
+      .inputSchema.properties as any).agent.enum).toEqual(["codex", "claude", "hermes", "agy", ...GENERIC_AGENT_CLI_IDS]);
     const openCodeAppProperties = AGENTSTOZ_USE_MCP_TOOLS.find(tool => tool.name === "agentstoz_use_open_code_app")!.inputSchema.properties as any;
     expect(openCodeAppProperties.agent.enum).toEqual(["codex", "claude", "hermes", "agy"]);
-    expect(openCodeAppProperties.surface.enum).toEqual(["app", "orca-floating", "orca-worktree"]);
+    expect(openCodeAppProperties.surface.enum).toEqual(["app", "paseo-app", "orca-chat", "orca-floating", "orca-worktree"]);
     expect(openCodeAppProperties.mode.enum).toEqual(["reopen", "prepare", "new"]);
     expect(openCodeAppProperties.task.type).toBe("string");
     expect(agentsToZUseMcpActionForTool("agentstoz_use_open_code_app", {
@@ -1050,6 +1109,15 @@ describe("AgentsToZ USE Codex MCP bridge", () => {
     }, "controller-id")).toEqual({
       action: "open-code-app", controllerPortId: "controller-id", portId: "study-id", agent: "agy", surface: "app", task: "로그인 화면 확인",
     });
+    for (const [surface, chatKind] of [["paseo-app", "paseo"], ["orca-chat", "structured"]]) {
+      const action = agentsToZUseMcpActionForTool("agentstoz_use_open_code_app", {
+        portId: "study-id", agent: "claude", surface, task: "첫 메시지",
+      }, "controller-id");
+      expect(action).toMatchObject({action: "open-code-app", portId: "study-id", surface, task: "첫 메시지"});
+      expect(agentsToZUseUnconfirmedOptions(action, {surface, chatKind, taskApplied: "initial-prompt", sessionId: "abc"})).toEqual([]);
+      expect(agentsToZUseUnconfirmedOptions(action, {surface, chatKind, taskApplied: "initial-prompt"})).toEqual(["sessionId"]);
+      expect(agentsToZUseUnconfirmedOptions(action, {surface: "orca-worktree", taskApplied: "initial-prompt"})).toContain("surface");
+    }
     expect(agentsToZUseMcpActionForTool("agentstoz_use_read_mission", {
       missionId: "mission_12345678", afterEventId: "event_00000000-0000-4000-8000-000000000000", eventLimit: 25,
     }, "controller-id")).toEqual({

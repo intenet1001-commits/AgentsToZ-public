@@ -21,7 +21,7 @@ export function remoteWorkroomFontFloor(viewportWidth: number): number {
 export const WORKROOM_FONT_DEFAULT = 13;
 
 const FONT_KEY = 'portmanager-workroom-font-size';
-/** Remote (phone·portal) screens keep their own size, saved only when the user presses A−/A+. */
+/** Remote (phone·portal) screens keep their own size until the user resets it. */
 const REMOTE_FONT_KEY = 'portmanager-workroom-remote-font-size';
 const WIDE_KEY = 'portmanager-workroom-wide';
 
@@ -58,7 +58,7 @@ export function writeWorkroomWide(storage: PreferenceStorage, wide: boolean): vo
 }
 
 /** `window.localStorage` itself can throw on access in a locked-down WebView. */
-export function workroomPreferenceStorage(): PreferenceStorage {
+export function workroomPreferenceStorage(): Storage | null {
   try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
 }
 
@@ -76,6 +76,10 @@ export function readWorkroomRemoteFontSize(storage: PreferenceStorage): number |
 
 export function writeWorkroomRemoteFontSize(storage: PreferenceStorage, size: number): void {
   write(storage, REMOTE_FONT_KEY, String(size));
+}
+
+export function clearWorkroomRemoteFontSize(storage: Pick<Storage, 'removeItem'> | null | undefined): void {
+  try { storage?.removeItem(REMOTE_FONT_KEY); } catch { /* Private browsing refuses the write. */ }
 }
 
 /** Starting size: a remote screen uses its own saved choice, else the size for its width. */

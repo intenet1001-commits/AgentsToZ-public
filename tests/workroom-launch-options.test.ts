@@ -9,7 +9,12 @@ test('both project-card entry paths forward the same desktop permission preferen
   const app=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
   // A 「Hermes · Claude」/「Hermes · Codex」 variant may follow (src/hermesVariants.ts); the preference stays ahead of it.
   expect(app).toContain('projectWorkroomLauncher.current!.open(targetId, agent, bypassPermissions, variant)');
+  // …and the launcher's transport carries that variant to the host: localAiTerminalTransport drops it (until 2026-12-06).
+  expect(app).toContain('new ProjectWorkroomLauncher(localAiTerminalStart)');
   expect(app).toContain('agent, cols: 100, rows: 28, prompt, bypassPermissions}, variant)');
+  // Both reach the launch through src/projectTargetOpen.ts, which App hands this window's preference (M4, 2026-12-05).
+  expect(app).toContain('const {targetId, label} = await resolveProjectLaunchTarget(project, worktree);');
+  expect(app).toContain('openProjectTarget({targetId, label, agent, variant, bypassPermissions, prompt}, projectTargetOpenDeps)');
   // Directory/visibility props may precede the permission preference. Check the
   // actual opening tag so a JSX prop reorder cannot masquerade as lost authority.
   const panel=app.match(/<AiTerminalPanel\b[\s\S]*?\/>/)?.[0]??'';

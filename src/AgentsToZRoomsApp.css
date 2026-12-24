@@ -1,0 +1,249 @@
+/* 「아젠투지 대화」 window. Tokens only (src/appearanceTokens.css); no color literals. */
+.rooms-app {
+  display:grid; grid-template-columns:minmax(200px,252px) minmax(0,1fr);
+  height:100vh; height:100dvh; overflow:hidden;
+  background:var(--bg); color:var(--ink); font-family:var(--font-sans); font-size:14px;
+}
+.rooms-app button { font:inherit; color:inherit; }
+.rooms-app button:focus-visible,.rooms-app textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+.rooms-list { display:flex; flex-direction:column; min-height:0; overflow:auto; background:var(--surface); border-right:1px solid var(--line); padding:12px 8px; gap:4px; }
+.rooms-list__head { padding:4px 8px 8px; }
+.rooms-list__head h1 { margin:0; font-size:15px; font-weight:650; }
+.rooms-list__items { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
+.rooms-list__section { margin:12px 8px 4px; font-size:12px; color:var(--text-muted); }
+.rooms-list__add { margin-top:auto; justify-content:center; }
+
+.rooms-item { display:flex; align-items:center; gap:8px; width:100%; min-height:44px; padding:6px 8px; border:0; border-radius:8px; background:transparent; text-align:left; cursor:pointer; }
+.rooms-item:hover { background:var(--hover); }
+.rooms-item[aria-current="page"] { background:var(--selected); }
+.rooms-item__icon { flex:none; color:var(--text-muted); }
+.rooms-item__body { display:flex; flex-direction:column; min-width:0; flex:1; }
+.rooms-item__name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:550; }
+.rooms-item__meta { display:flex; flex-wrap:wrap; gap:6px; font-size:12px; color:var(--text-muted); }
+.rooms-item[data-status="left"] .rooms-item__name { color:var(--text-muted); }
+
+.rooms-badge { display:inline-block; padding:0 6px; border:1px solid var(--line); border-radius:999px; font-size:11px; line-height:18px; color:var(--text-muted); margin-left:6px; }
+.rooms-item__meta .rooms-badge { margin-left:0; }
+.rooms-item[data-status="preparing"] .rooms-badge { color:var(--info); border-color:var(--info); }
+/* Same name as another room (src/deviceNameKey.ts): a warning, never a merge. Declared after the status colour so it wins. */
+.rooms-item .rooms-badge.rooms-badge--warn, .rooms-badge--warn { color:var(--warn); border-color:var(--warn); }
+.rooms-chip { flex:none; min-width:20px; padding:0 6px; border-radius:999px; font-size:11px; line-height:20px; text-align:center; background:var(--raised); color:var(--text-secondary); }
+.rooms-chip--unread { background:var(--accent); color:var(--text-on-accent); }
+.rooms-chip--new { color:var(--ok); border:1px solid var(--ok); background:transparent; }
+
+.rooms-view { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.rooms-view__banner { margin:8px 16px 0; }
+.rooms-pane { display:flex; flex-direction:column; flex:1; min-height:0; }
+.rooms-pane--center { align-items:center; justify-content:center; gap:12px; padding:24px; text-align:center; }
+.rooms-room-status-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; }
+.rooms-room-status-actions > .rooms-button--primary { color:var(--text-on-accent); }
+.rooms-pane__head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:14px 16px 10px; border-bottom:1px solid var(--line); }
+.rooms-pane__head h2 { margin:0; font-size:16px; font-weight:650; }
+.rooms-pane__sub { margin:2px 0 0; font-size:12px; color:var(--text-muted); }
+.rooms-pane__body { padding:16px; overflow:auto; }
+.rooms-ceo-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; margin-bottom:12px; }
+.rooms-self-receiving { min-block-size:0; margin:8px 16px 0; }
+.rooms-self-receiving[open] { max-block-size:min(50dvh, 360px); overflow:auto; }
+.rooms-self-receiving summary { position:sticky; inset-block-start:0; cursor:pointer; background:var(--bg); }
+.rooms-self-receiving summary:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.rooms-self-receiving__body { padding:2px; }
+.rooms-self-receiving[open] + .rooms-timeline-frame { min-block-size:36px; }
+.rooms-prose p { margin:0 0 12px; line-height:1.55; max-width:62ch; }
+
+.rooms-note { margin:10px 16px 0; padding:10px 12px; border-radius:8px; background:var(--raised); color:var(--text-secondary); line-height:1.5; }
+.rooms-note[data-status="preparing"] { border-left:3px solid var(--info); }
+.rooms-note[data-status="twin"] { border-left:3px solid var(--warn); }
+/* A Windows PC's steps to take OPS work (2026-12-06): under its note, the same surface, existing tokens only. */
+.rooms-steps { margin:8px 16px 0; padding:10px 12px; border-radius:8px; background:var(--raised); color:var(--text-secondary); line-height:1.5; }
+.rooms-steps__title { margin:0 0 4px; font-weight:600; color:var(--ink); }
+.rooms-steps ol { margin:0; padding-left:20px; }
+.rooms-steps li + li { margin-top:2px; }
+.rooms-steps__legend { margin:6px 0 0; font-size:12px; }
+.rooms-hint { margin:0; font-size:13px; color:var(--text-muted); line-height:1.5; }
+.rooms-hint--error { color:var(--danger); }
+.rooms-view__error { padding:0 16px 6px; }
+
+.rooms-timeline-frame { display:flex; flex:1; min-height:0; position:relative; }
+.rooms-timeline { list-style:none; margin:0; padding:12px 16px; flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:14px; }
+.rooms-timeline:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.rooms-timeline-jump { position:absolute; inset-inline-end:16px; bottom:12px; }
+.rooms-row { display:flex; flex-direction:column; gap:6px; }
+.rooms-bubble { align-self:flex-start; max-width:min(78%,640px); padding:8px 12px; border-radius:12px; background:var(--surface); border:1px solid var(--line); }
+.rooms-bubble--mine { align-self:flex-end; background:var(--raised); }
+.rooms-bubble--ai { border:1px dashed var(--line); }
+.rooms-sender { margin:0 0 4px; font-size:11px; color:var(--text-secondary); }
+.rooms-bubble time { display:block; margin-top:4px; font-size:11px; color:var(--text-faint); text-align:right; }
+.rooms-bubble__from { margin:0 0 2px; font-size:12px; color:var(--text-muted); }
+.rooms-text { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.5; }
+.rooms-chat--mine { align-items:flex-end; }
+
+/* P1: a device room is a 1:1 conversation with its bot — status line, bot bubble, confirm card, 「자세히」. */
+.rooms-bubble--bot { align-self:flex-start; background:var(--surface); border-color:var(--line); }
+.rooms-bubble--mine .rooms-link { display:block; margin-top:4px; }
+.rooms-status { align-self:flex-start; margin:0; font-size:13px; }
+.rooms-status__progress { align-self:flex-start; margin:0; font-size:13px; color:var(--text-secondary); max-width:min(86%,720px); }
+.rooms-confirm { align-self:flex-start; max-width:min(86%,720px); padding:10px 12px; border-radius:10px; border:1px solid var(--warn); background:var(--raised); display:flex; flex-direction:column; gap:6px; }
+.rooms-confirm p { margin:0; line-height:1.5; }
+.rooms-details summary { cursor:pointer; font-size:12px; color:var(--text-muted); }
+.rooms-details[open] { display:flex; flex-direction:column; gap:4px; }
+.rooms-avatar { position:relative; flex:none; display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; border-radius:50%;
+  font-size:12px; font-weight:650; color:var(--text-on-accent); background:var(--accent); }
+.rooms-avatar--1 { background:var(--ok); } .rooms-avatar--2 { background:var(--info); } .rooms-avatar--3 { background:var(--warn); }
+.rooms-avatar--4 { background:var(--text-secondary); }
+.rooms-dot { position:absolute; right:-2px; bottom:-2px; width:10px; height:10px; border-radius:50%; border:2px solid var(--surface); background:var(--text-faint); }
+.rooms-dot--idle { background:var(--ok); } .rooms-dot--working { background:var(--info); } .rooms-dot--attention { background:var(--warn); }
+.rooms-item[data-activity="attention"] [data-testid="rooms-item-activity"] { color:var(--warn); }
+.rooms-reply { align-self:flex-start; max-width:min(86%,720px); padding:8px 12px; border-left:3px solid var(--line); display:flex; flex-direction:column; gap:4px; }
+.rooms-row[data-tone="ok"] .rooms-reply { border-left-color:var(--ok); }
+.rooms-row[data-tone="warn"] .rooms-reply { border-left-color:var(--warn); }
+.rooms-row[data-tone="danger"] .rooms-reply { border-left-color:var(--danger); }
+.rooms-row[data-tone="pending"] .rooms-reply { border-left-color:var(--info); }
+.rooms-reply p { margin:0; line-height:1.5; }
+.rooms-reply__label { font-weight:600; }
+.rooms-reply__meta,.rooms-reply__note,.rooms-reply__evidence { font-size:13px; color:var(--text-secondary); }
+.rooms-reply__result { padding:6px 0; }
+.rooms-reply__id { font-size:11px; color:var(--text-faint); font-family:var(--font-mono); overflow-wrap:anywhere; }
+.rooms-reply__actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+/* A task's 업무 스레드 (src/OpsRoomThreads.tsx): the project Workroom that carries on the room's instruction. */
+.rooms-threads { display:flex; flex-direction:column; gap:8px; margin-top:6px; }
+.rooms-thread { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--sunken); }
+.rooms-thread__head { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; }
+.rooms-thread__messages { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.rooms-thread__messages > li { display:flex; flex-direction:column; gap:2px; }
+.rooms-thread__messages > li[data-kind="question"] .rooms-thread__kind { color:var(--warn); }
+.rooms-thread__messages > li[data-kind="result"] .rooms-thread__kind { color:var(--ok); }
+.rooms-thread__kind { font-size:12px; font-weight:600; color:var(--text-secondary); }
+.rooms-thread__reply { display:flex; flex-direction:column; gap:6px; }
+.rooms-thread__reply textarea { width:100%; min-height:48px; resize:vertical; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); font:inherit; line-height:1.5; box-sizing:border-box; }
+.rooms-tone--ok { color:var(--ok); }
+.rooms-tone--warn { color:var(--warn); }
+.rooms-tone--danger { color:var(--danger); }
+.rooms-tone--pending { color:var(--info); }
+.rooms-tone--muted { color:var(--text-muted); }
+
+.rooms-fanout__devices { list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
+.rooms-fanout__devices > li { padding-top:8px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:4px; align-items:flex-start; }
+.rooms-fanout__skipped { font-size:13px; color:var(--text-secondary); }
+.rooms-fanout__skipped ul { margin:2px 0 0; padding-left:18px; }
+.rooms-fanout__skip-ask { margin-left:8px; }
+
+.rooms-button { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:6px 12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); cursor:pointer; }
+.rooms-button:hover:not(:disabled) { background:var(--hover); }
+.rooms-button:disabled { opacity:.5; cursor:default; }
+.rooms-button--primary { background:var(--accent); border-color:var(--accent); color:var(--text-on-accent); }
+.rooms-button--primary:hover:not(:disabled) { background:var(--accent); filter:brightness(1.08); }
+.rooms-link { padding:0; border:0; background:none; color:var(--accent); cursor:pointer; font-size:12px; }
+
+.rooms-hall-compose { border-top:1px solid var(--line); padding:8px 16px 0; }
+.rooms-composer { display:flex; flex-direction:column; gap:6px; padding:10px 16px 14px; border-top:1px solid var(--line); }
+.rooms-hall-compose .rooms-composer { padding:8px 0 14px; border-top:0; }
+.rooms-composer textarea { width:100%; min-height:64px; max-height:40vh; resize:vertical; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--sunken); color:var(--ink); font:inherit; line-height:1.5; box-sizing:border-box; }
+.rooms-composer__bar { display:flex; align-items:center; justify-content:flex-end; gap:10px; }
+.rooms-composer__bytes { font-size:12px; color:var(--text-muted); margin-right:auto; }
+.rooms-composer__bytes--over { color:var(--danger); }
+.rooms-composer__hint { font-size:12px; color:var(--text-faint); }
+.rooms-composer--closed { margin:0; color:var(--text-muted); font-size:13px; line-height:1.5; }
+
+/* Phone-width web build: the list above the room. */
+@media (max-width:640px) {
+  .rooms-app { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+  .rooms-list { max-height:38vh; border-right:0; border-bottom:1px solid var(--line); padding-left:max(8px,env(safe-area-inset-left)); padding-right:max(8px,env(safe-area-inset-right)); }
+  .rooms-bubble,.rooms-reply { max-width:100%; }
+}
+@media (max-width:640px),(pointer:coarse) { .rooms-composer textarea,.rooms-thread__reply textarea { font-size:16px; } }
+
+.rooms-pending { border-bottom:1px solid var(--line); background:var(--surface); padding:8px 16px; }
+.rooms-pending__head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.rooms-pending__head h3 { margin:0; font-size:14px; font-weight:650; }
+.rooms-pending__body { display:flex; flex-direction:column; gap:6px; max-height:30vh; overflow:auto; padding:4px; margin:0 -4px; }
+.rooms-pending__device { display:flex; flex-direction:column; gap:6px; }
+.rooms-pending button { min-height:44px; }
+.rooms-pending__device button { align-self:flex-start; }
+
+.rooms-pending__full summary { color:var(--accent); cursor:pointer; }
+.rooms-announcements {
+  padding: 0.5rem 1rem;
+}
+
+.rooms-announcements__body {
+  display: grid;
+  gap: 0.75rem;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-top: 0.75rem;
+}
+
+.rooms-announcements__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+/* This Mac's own room: its answers sit on the right, like 「mine」 (P1). Last so the tone borders above do not win. */
+.rooms-row .rooms-status--mine { align-self:flex-end; text-align:right; }
+.rooms-row .rooms-reply--mine { align-self:flex-end; border-left:0; padding-right:0; text-align:right; }
+
+/* 전체방 (P2): who the draft goes to, the mention being typed, and 질문/작업. */
+.rooms-composer__route { margin:4px 0 0; font-size:12px; color:var(--text-secondary); }
+.rooms-composer__route--error { color:var(--warn); }
+.rooms-mentions { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.rooms-mention { border:1px solid var(--line); cursor:pointer; line-height:24px; padding:0 10px; }
+.rooms-mention:hover { background:var(--hover); }
+.rooms-mode { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-right:auto; }
+.rooms-mode button { border:0; background:transparent; padding:4px 10px; font-size:12px; cursor:pointer; color:var(--text-secondary); }
+.rooms-mode button[aria-checked="true"] { background:var(--selected); color:var(--ink); font-weight:600; }
+
+/* 「앞 대화 이어서」 (P4): a quiet switch at the start of the device room's bar. */
+.rooms-carry { display:inline-flex; align-items:center; gap:6px; margin-right:auto; font-size:12px; color:var(--text-secondary); cursor:pointer; }
+
+/* 「자리·선임」 (src/CommunitySeatsPane.tsx) */
+.rooms-seats { display:flex; flex-direction:column; gap:14px; padding:14px 16px; overflow:auto; }
+.rooms-seats h3 { margin:0 0 4px; font-size:13px; }
+.rooms-seats__senior { margin:0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--raised); font-size:13px; }
+.rooms-seats__proposal { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:10px; border:1px solid var(--info); border-radius:8px; font-size:13px; }
+.rooms-seats__proposal ul, .rooms-seats__retired ul { margin:0; padding-left:18px; }
+.rooms-seats__table { width:100%; border-collapse:collapse; font-size:13px; }
+.rooms-seats__table th, .rooms-seats__table td { padding:6px 4px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
+.rooms-seats__table th { color:var(--text-muted); font-weight:500; }
+.rooms-seats__alias { width:9em; margin-left:6px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--sunken); color:var(--ink); font:inherit; }
+.rooms-seats__actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.rooms-seats select, .rooms-seats__add input { padding:4px 6px; border:1px solid var(--line); border-radius:6px; background:var(--sunken); color:var(--ink); font:inherit; }
+.rooms-seats__add { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; font-size:12px; color:var(--text-secondary); }
+.rooms-seats__add label { display:flex; flex-direction:column; gap:2px; }
+.rooms-seats__add input { width:6em; }
+.rooms-seats__candidates ol { margin:4px 0 8px; padding-left:20px; display:flex; flex-direction:column; gap:4px; font-size:13px; }
+.rooms-seats__candidates li { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.rooms-seats__candidates > .rooms-button { margin:0 6px 6px 0; }
+.rooms-seats__retired { font-size:12px; color:var(--text-secondary); }
+@media (max-width:640px), (pointer:coarse) { .rooms-seats select, .rooms-seats__add input, .rooms-seats__alias { font-size:16px; } }
+
+.rooms-local-bots { margin:0 2px 6px 16px; padding-inline-start:8px; border-inline-start:1px solid var(--line); }
+
+/* 「확인 필요」 (src/agentstozNeedsMe.ts): what waits for the person. Opening only; the rows act in their own rooms. */
+.rooms-item--needs { margin-bottom:4px; }
+.rooms-item--needs[data-count]:not([data-count="0"]) .rooms-item__icon { color:var(--warn); }
+.rooms-chip--needs { background:var(--warn); color:var(--text-on-accent); }
+.rooms-needs { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; }
+.rooms-needs__item { display:flex; align-items:flex-start; gap:10px; padding:10px 12px; border-radius:10px; border:1px solid var(--line); border-left:3px solid var(--warn); background:var(--raised); }
+.rooms-needs__icon { flex:none; margin-top:2px; color:var(--warn); }
+.rooms-needs__body { display:flex; flex-direction:column; gap:4px; min-width:0; flex:1; }
+.rooms-needs__body p { margin:0; line-height:1.5; }
+.rooms-needs__title { font-weight:600; }
+.rooms-needs__quote { color:var(--text-secondary); overflow-wrap:anywhere; }
+.rooms-needs__detail { font-size:13px; color:var(--text-secondary); }
+.rooms-needs__time { font-size:12px; color:var(--text-muted); }
+.rooms-needs__item > .rooms-button { flex:none; align-self:center; }
+.rooms-row--focus { outline:2px solid var(--warn); outline-offset:4px; border-radius:10px; }
+@media (max-width:640px) {
+  .rooms-needs__item { flex-wrap:wrap; }
+  .rooms-needs__item > .rooms-button { align-self:flex-start; }
+}
+
+/* 진행 단계 (src/requestLadder.ts): the phone draws the same ladder. Tokens only. */
+.rooms-ladder { align-self:flex-start; display:flex; flex-wrap:wrap; gap:4px 6px; margin:0; padding:0; list-style:none; max-width:min(86%,720px); }
+.rooms-ladder li { display:inline-flex; align-items:baseline; gap:4px; padding:2px 8px; border:1px solid var(--line); border-radius:999px; font-size:12px; color:var(--text-muted); background:var(--sunken); }
+.rooms-ladder li[data-state="done"] { color:var(--text-secondary); background:var(--surface); }
+.rooms-ladder li[data-state="current"] { color:var(--ink); border-color:var(--accent); font-weight:700; }
+.rooms-ladder li[data-state="current"][data-step="needs-person"], .rooms-ladder li[data-state="current"][data-step="unknown"] { border-color:var(--warn); }
+.rooms-ladder time { font-size:11px; font-weight:500; color:var(--text-faint); }

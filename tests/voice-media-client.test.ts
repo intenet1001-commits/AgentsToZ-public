@@ -24,8 +24,8 @@ beforeEach(()=>{
   for(const name of globals)saved[name]=Object.getOwnPropertyDescriptor(globalThis,name);
   saved.mediaDevices=Object.getOwnPropertyDescriptor(navigator,'mediaDevices');
   const target=new EventTarget();
-  Object.defineProperty(globalThis,'window',{value:Object.assign(target,{agentstozNativeWorkroom:false}),configurable:true,writable:true});
-  Object.defineProperty(globalThis,'document',{value:{hidden:false,addEventListener(){},removeEventListener(){},createElement:()=>({autoplay:false,muted:false,srcObject:null,setAttribute(){},pause(){},remove(){},play:async()=>{}})},configurable:true,writable:true});
+  Object.defineProperty(globalThis,'window',{value:Object.assign(target,{agentstozNativeWorkroom:false,location:new URL('http://localhost/')}),configurable:true,writable:true});
+  Object.defineProperty(globalThis,'document',{value:Object.assign(new EventTarget(),{hidden:false,createElement:()=>({autoplay:false,muted:false,srcObject:null,setAttribute(){},pause(){},remove(){},play:async()=>{}})}),configurable:true,writable:true});
   Object.defineProperty(globalThis,'isSecureContext',{value:true,configurable:true,writable:true});
   Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>({getTracks:()=>[{label:'fixture mic',onended:null,stop(){}}]})},configurable:true});
   class Channel {readyState='open';onmessage:unknown=null;onclose:null|(()=>void)=null;addEventListener(){}removeEventListener(){}send(){}close(){this.readyState='closed';}}
@@ -73,6 +73,45 @@ function transport(options:{provider?:'openai'|'gemini';connectDelay?:number;app
 async function until(check:()=>boolean,what:string,ms=3000){for(const deadline=Date.now()+ms;Date.now()<deadline;await Bun.sleep(5))if(check())return;throw new Error('timed out waiting for '+what);}
 const frame={inputBuffer:{getChannelData:()=>new Float32Array(2048).fill(0.1)}};
 
+test('the macOS voice dock keeps the same microphone while Helpdesk covers it and stops when the host declines',async()=>{
+  const platform=Object.getOwnPropertyDescriptor(navigator,'platform');
+  Object.defineProperty(navigator,'platform',{value:'MacIntel',configurable:true});
+  let checks=0,covered=true;
+  Object.assign(window,{
+    location:new URL('http://localhost/?voice-popout=1'),
+    __TAURI_INTERNALS__:{invoke:async(command:string)=>{
+      expect(command).toBe('voice_dock_is_covered_by_helpdesk');
+      checks++;
+      return covered;
+    }},
+  });
+  const client=new VoiceMediaClient(),wire=transport();
+  const changeVisibility=(hidden:boolean)=>{
+    Object.assign(document,{hidden});
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  try{
+    await client.start('voice-owner',{kind:'ops'},'conversation',wire.send);
+    const sessionId=client.snapshot().session?.id;
+    expect(client.snapshot().microphone).toBe(true);
+    changeVisibility(true);
+    await until(()=>checks===1,'covered dock check');
+    expect(client.snapshot().session?.id).toBe(sessionId);
+    expect(client.snapshot().microphone).toBe(true);
+    expect(wire.stops()).toHaveLength(0);
+    changeVisibility(false);
+    covered=false;
+    changeVisibility(true);
+    await until(()=>client.snapshot().phase==='ended','background stop');
+    expect(client.snapshot().microphone).toBe(false);
+    expect(wire.stops()).toHaveLength(1);
+  }finally{
+    await client.stop();
+    if(platform)Object.defineProperty(navigator,'platform',platform);
+    else Reflect.deleteProperty(navigator,'platform');
+  }
+});
+
 test('a typed route response from an ended voice session cannot change its replacement session',async()=>{
   const client=new VoiceMediaClient(),old=transport(),next=transport();
   let reply!:(value:VoiceResponse)=>void;
@@ -85,6 +124,248 @@ test('a typed route response from an ended voice session cannot change its repla
   expect(client.snapshot().owner).toBe('new');
   expect(client.snapshot().session?.label).not.toBe('OLD');
   expect(client.snapshot().captions).toEqual([]);
+  await client.stop();
+});
+
+test('typed Hands shows the exact local exchange immediately, once, without bilingual translation',async()=>{
+  const client=new VoiceMediaClient(),wire=transport();
+  const text='가람에게 카톡보내 확인이라고',handsNotice='핸즈 · 「가람」에게 보낼 「확인  했어요!」 내용을 확인하세요.';
+  const replies:VoiceResponse[]=[];
+  const send:typeof wire.send=async request=>{
+    const reply=await wire.send(request);
+    return request.action==='say'&&request.text===text?{...reply,handsNotice,handsKakao:'review' as const}:reply;
+  };
+  const onHands=(reply:VoiceResponse)=>{replies.push(reply);};
+  try{
+    await client.start('hands',{kind:'ops'},'conversation',send,false,'openai',true);
+    client.setCaptionMode('bilingual');
+    await Promise.all([client.sendText(text,[],undefined,onHands,true),client.sendText(text,[],undefined,onHands,true)]);
+    expect(wire.of('say')).toHaveLength(1);
+    expect(wire.of('caption')).toHaveLength(0);
+    expect(wire.of('say')[0]?.handsOnly).toBe(true);
+    expect(replies).toEqual([expect.objectContaining({handsNotice,handsKakao:'review'})]);
+    expect(client.snapshot().session?.notice).toBe(handsNotice);
+    expect(client.snapshot().captions).toEqual([
+      expect.objectContaining({role:'user',text,translation:null,state:'original'}),
+      expect.objectContaining({role:'assistant',text:handsNotice,translation:null,state:'original'}),
+    ]);
+    await client.sendText(text,[],undefined,onHands,true);
+    expect(new Set(client.snapshot().captions.map(line=>line.id)).size).toBe(4);
+    expect(wire.of('caption')).toHaveLength(0);
+    await client.sendText('오늘 일정 알려줘',[],undefined,onHands);
+    expect(replies).toHaveLength(2);
+    expect(wire.of('caption').map(r=>r.text)).toEqual(['오늘 일정 알려줘']);
+  }finally{await client.stop();}
+});
+
+test('a state poll started earlier cannot erase the local Hands reply, even with text-only captions off',async()=>{
+  const client=new VoiceMediaClient({conversationMs:60_000,dictationMs:60_000,initialPollMs:1}),wire=transport();
+  const delayed=Promise.withResolvers<void>(),handsNotice='핸즈 · 메모장이 열렸습니다.';
+  const send:typeof wire.send=async request=>{
+    const reply=await wire.send(request);
+    if(request.action==='state')await delayed.promise;
+    return request.action==='say'?{...reply,handsNotice}:reply;
+  };
+  try{
+    await client.start('hands',{kind:'ops'},'conversation',send,false,'openai',true);
+    client.setCaptionMode('off');
+    await until(()=>wire.of('state').length>0,'the original state read');
+    await client.sendText('메모장 열어');
+    delayed.resolve();await Bun.sleep(0);
+    expect(client.snapshot().session?.notice).toBe(handsNotice);
+    expect(client.snapshot().captions.map(line=>line.text)).toEqual(['메모장 열어',handsNotice]);
+  }finally{delayed.resolve();await client.stop();}
+});
+
+test.each(['stop','switch','switch back','wrong target'] as const)('a stale Hands response after %s has no caption, callback or translation',async change=>{
+  const client=new VoiceMediaClient(),wire=transport();
+  const delayed=Promise.withResolvers<void>();
+  const handsNotice='핸즈 · 이전 대화의 응답';
+  const room={kind:'workroom' as const,targetId:'target_vibe2_fixture',sessionId:'ai_vibe2_fixture'};
+  let callbacks=0;
+  const send:typeof wire.send=async request=>{
+    const reply=await wire.send(request);
+    if(request.action!=='say')return reply;
+    await delayed.promise;
+    if(change==='wrong target')reply.session!.activeTarget={...room,label:'vibe2',agent:'claude'};
+    return {...reply,handsNotice};
+  };
+  try{
+    await client.start('hands',{kind:'ops'},'conversation',send,false,'openai',true);
+    const pending=client.sendText('가람',[],undefined,()=>{callbacks++;});
+    if(change==='stop'){
+      await client.stop();
+      await client.start('replacement',{kind:'ops'},'conversation',send,false,'openai',true);
+    }else if(change!=='wrong target'){
+      await client.switchPartner(room);
+      if(change==='switch back')await client.switchPartner({kind:'ops'});
+    }
+    delayed.resolve();
+    await pending;
+    expect(callbacks).toBe(0);
+    expect(client.snapshot().session?.notice).not.toBe(handsNotice);
+    expect(client.snapshot().captions).toEqual([]);
+    expect(wire.of('caption')).toHaveLength(0);
+  }finally{delayed.resolve();await client.stop();}
+});
+
+test('a routed call with a dropped result keeps the original ID and refuses changed input until its receipt',async()=>{
+  const client=new VoiceMediaClient(),wire=transport();
+  const send:typeof wire.send=async request=>{
+    const response=await wire.send(request);
+    if(request.action==='say'&&wire.of('say').length===1)throw new TypeError('Load failed');
+    if(request.action==='say'&&wire.of('say').length===2)throw Object.assign(Error('휴대폰이 오프라인입니다.'),{code:'REMOTE_CONTROL_PHONE_OFFLINE'});
+    return response;
+  };
+  await client.start('voice-owner',{kind:'ops'},'conversation',send);
+  const words='상태 알려 줘',refs=['project_reference'],route='target_project';
+  await expect(client.sendText(words,refs,route)).rejects.toThrow('원래 요청');
+  await expect(client.sendText('다른 입력',refs,route)).rejects.toThrow('먼저 확인');
+  await expect(client.sendText(words,refs,'different_project')).rejects.toThrow('먼저 확인');
+  await expect(client.sendText(words)).rejects.toThrow('먼저 확인');
+  expect(wire.of('say')).toHaveLength(1);
+  await expect(client.sendText(words,refs,route)).rejects.toThrow('오프라인');
+  await client.sendText(words,refs,route);
+  const exact=(request:VoiceRequest&{at:number})=>{const {at,...body}=request;return body;};
+  expect(wire.of('say').slice(1).map(exact)).toEqual([exact(wire.of('say')[0]!),exact(wire.of('say')[0]!)]);
+  expect(client.snapshot().captions.filter(line=>line.text===words)).toHaveLength(1);
+  await client.sendText(words,refs,route);
+  expect(wire.of('say')[3]?.requestId).not.toBe(wire.of('say')[0]?.requestId);
+  await client.stop();
+});
+
+test.each([
+  {kind:'plain',refs:[],route:undefined},
+  {kind:'reference',refs:['project_reference'],route:undefined},
+  {kind:'route',refs:[],route:'target_project'},
+])('$kind Live text keeps the accepted request through a missing reply and starts a new one after confirmation',async({refs,route})=>{
+  const client=new VoiceMediaClient(),wire=transport(),accepted=new Set<string>();
+  const send:typeof wire.send=async request=>{
+    const response=await wire.send(request);
+    if(request.action==='say'){
+      accepted.add(request.requestId);
+      if(wire.of('say').length===1)throw new TypeError('Load failed');
+      if(wire.of('say').length===2)return {};
+    }
+    return response;
+  };
+  await client.start('voice-owner',{kind:'ops'},'conversation',send);
+  try{
+    await expect(client.sendText('확인 요청',refs,route)).rejects.toThrow('원래 요청');
+    await expect(client.sendText('다른 지시')).rejects.toThrow('먼저 확인');
+    await expect(client.sendText('확인 요청',refs,route)).rejects.toThrow('원래 요청');
+    expect(client.snapshot().captions).toHaveLength(0);
+    await client.sendText('확인 요청',refs,route);
+    expect(accepted.size).toBe(1);
+    expect(client.snapshot().captions).toHaveLength(1);
+    await client.sendText('확인 요청',refs,route);
+    expect(accepted.size).toBe(2);
+    expect(client.snapshot().captions).toHaveLength(2);
+  }finally{await client.stop();}
+});
+
+test('concurrent retries share the text attempt and preserve the original workroom destination',async()=>{
+  const client=new VoiceMediaClient(),wire=transport();
+  let release!:()=>void;
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const send:typeof wire.send=async request=>{
+    const response=await wire.send(request);
+    if(request.action==='say'&&wire.of('say').length===1)throw new TypeError('Load failed');
+    if(request.action==='say')await held;
+    return response;
+  };
+  const room={kind:'workroom' as const,targetId:'target_vibe2_fixture',sessionId:'ai_vibe2_fixture'};
+  await client.start('owner',{kind:'ops'},'conversation',send);
+  try{
+    await client.switchPartner(room);
+    await expect(client.sendText('확인')).rejects.toThrow('원래 요청');
+    await client.switchPartner({kind:'ops'});
+    await expect(client.sendText('확인')).rejects.toThrow('먼저 확인');
+    expect(wire.of('say')).toHaveLength(1);
+    await client.switchPartner(room);
+    const first=client.sendText('확인'),second=client.sendText('확인');
+    release();
+    await Promise.all([first,second]);
+    const requests=wire.of('say');
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.requestId).toBe(requests[1]!.requestId);
+    expect(client.snapshot().captions).toHaveLength(1);
+  }finally{release();await client.stop();}
+});
+
+test('an old Mac receives a referenced message once when the plain-text fallback reply is lost',async()=>{
+  const client=new VoiceMediaClient(),wire=transport({olderMac:true}),accepted=new Set<string>();
+  const send:typeof wire.send=async request=>{
+    const response=await wire.send(request);
+    if(request.action==='say'){
+      accepted.add(request.requestId);
+      if(wire.of('say').length===2)throw new TypeError('Load failed');
+    }
+    return response;
+  };
+  await client.start('voice-owner',{kind:'ops'},'conversation',send);
+  try{
+    await expect(client.sendText('#테스트 확인',['project_reference'])).rejects.toThrow('원래 요청');
+    await client.sendText('#테스트 확인',['project_reference']);
+    const [rejected,first,retry]=wire.of('say');
+    expect(wire.of('say')).toHaveLength(3);
+    expect(rejected!.references).toEqual(['project_reference']);
+    expect(first!.requestId).not.toBe(rejected!.requestId);
+    expect(first!.references).toBeUndefined();
+    expect(retry).toMatchObject({requestId:first!.requestId,text:'#테스트 확인'});
+    expect(retry!.references).toBeUndefined();
+    expect(accepted.size).toBe(1);
+    expect(client.snapshot().captions).toHaveLength(1);
+  }finally{await client.stop();}
+});
+
+test('a delayed legacy reference refusal cannot deliver the fallback to a different workroom',async()=>{
+  const client=new VoiceMediaClient(),wire=transport();
+  let release!:()=>void;
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const send:typeof wire.send=async request=>{
+    const response=await wire.send(request);
+    if(request.action==='say'&&request.references){
+      await held;
+      throw Error('지원하지 않는 음성 요청입니다.');
+    }
+    return response;
+  };
+  await client.start('owner',{kind:'ops'},'conversation',send);
+  try{
+    const pending=client.sendText('#테스트 확인',['project_reference']);
+    await client.switchPartner({kind:'workroom',targetId:'target_vibe2_fixture',sessionId:'ai_vibe2_fixture'});
+    release();
+    await expect(pending).rejects.toThrow('대화 상대가 바뀌어');
+    expect(wire.of('say')).toHaveLength(1);
+    expect(client.snapshot().captions).toHaveLength(0);
+  }finally{release();await client.stop();}
+});
+
+test.each([undefined,'target_project'])('unconfirmed Live text (route %s) cannot carry its receipt into a replacement conversation',async route=>{
+  const client=new VoiceMediaClient(),wire=transport();
+  let acknowledgeStop!:()=>void;
+  const send:typeof wire.send=async request=>{
+    const response=await wire.send(request);
+    if(request.action==='say'&&wire.of('say').length===1)throw new TypeError('Load failed');
+    if(request.action==='stop'&&wire.of('stop').length===1)await new Promise<void>(resolve=>{acknowledgeStop=resolve;});
+    return response;
+  };
+  const words='상태 알려 줘';
+  await client.start('previous',{kind:'ops'},'conversation',send);
+  await expect(client.sendText(words,[],route)).rejects.toThrow('원래 요청');
+  const closing=client.stop();
+  await until(()=>!!acknowledgeStop,'old session stop pending');
+  try{
+    await expect(client.sendText(words,[],route)).rejects.toThrow('연결된 뒤');
+    await expect(client.start('replacement',{kind:'ops'},'conversation',send)).rejects.toThrow('종료');
+    expect(wire.of('say')).toHaveLength(1);
+  }finally{acknowledgeStop();await closing;}
+  await client.start('replacement',{kind:'ops'},'conversation',send);
+  await client.sendText(words,[],route);
+  expect(wire.of('say')).toHaveLength(2);
+  expect(wire.of('say')[1]!.requestId).not.toBe(wire.of('say')[0]!.requestId);
+  expect(client.snapshot().owner).toBe('replacement');
   await client.stop();
 });
 
@@ -430,11 +711,57 @@ test('an unacknowledged local stop is bounded and a late reply cannot change the
  old.ack();await Bun.sleep(0);expect(client.snapshot().owner).toBe('new');expect(client.snapshot().phase).toBe('listening');expect(replacement.connectionState).toBe('connected');await client.stop();
 });
 
-test('starting another local session releases the previous closing peer without closing its replacement',async()=>{
- const client=new VoiceMediaClient(),old=localDesktopHost(transport(),true);
- await client.start('old',{kind:'ops'},'conversation',localVoiceTransport);const peer=lastPeer!;const stopping=client.stop();await until(old.ready,'old stop request');
- localDesktopHost(transport());await client.start('replacement',{kind:'ops'},'conversation',localVoiceTransport);const replacement=lastPeer!;await stopping;
- expect(peer.connectionState).toBe('closed');expect(replacement.connectionState).toBe('connected');old.ack();await Bun.sleep(0);expect(client.snapshot().owner).toBe('replacement');expect(replacement.connectionState).toBe('connected');await client.stop();
+test('a new local session waits for the previous explicit stop acknowledgement',async()=>{
+ const client=new VoiceMediaClient(),wire=transport(),old=localDesktopHost(wire,true);
+ await client.start('old',{kind:'ops'},'conversation',localVoiceTransport);const peer=lastPeer!;
+ const stopping=client.stop();await until(old.ready,'old stop request');
+ try{await expect(client.start('replacement',{kind:'ops'},'conversation',localVoiceTransport)).rejects.toThrow('종료');}
+ finally{old.ack();await stopping;}
+ expect(wire.of('prepare')).toHaveLength(1);expect(peer.connectionState).toBe('closed');
+ localDesktopHost(transport());await client.start('replacement',{kind:'ops'},'conversation',localVoiceTransport);
+ expect(client.snapshot().owner).toBe('replacement');expect(lastPeer!.connectionState).toBe('connected');await client.stop();
+});
+
+for(const textOnly of [true,false])test(`remote ${textOnly?'text':'voice'} start cannot overtake a pending stop`,async()=>{
+ const client=new VoiceMediaClient(),wire=transport();let release!:()=>void;
+ const send:typeof wire.send=async request=>{if(request.action==='stop')await new Promise<void>(resolve=>{release=resolve;});return wire.send(request);};
+ await client.start('old',{kind:'ops'},'conversation',send,false,'openai',textOnly);
+ const closing=client.stop();let duplicateFinished=false;
+ const duplicate=client.stop().then(()=>{duplicateFinished=true;});
+ try{
+  await expect(client.start('new',{kind:'ops'},'conversation',wire.send,false,'openai',textOnly)).rejects.toThrow('종료');
+  expect(client.snapshot().phase).toBe('stopping');expect(wire.of('prepare')).toHaveLength(1);expect(duplicateFinished).toBe(false);
+ }finally{release();await Promise.all([closing,duplicate]);}
+ expect(duplicateFinished).toBe(true);expect(wire.of('stop')).toHaveLength(1);
+ await client.start('new',{kind:'ops'},'conversation',wire.send,false,'openai',textOnly);
+ expect(wire.of('prepare')).toHaveLength(2);expect(client.snapshot().owner).toBe('new');await client.stop();
+});
+
+test('stopping during prepare waits for that exact returned session and closes it once',async()=>{
+ const client=new VoiceMediaClient(),wire=transport();let prepared!:()=>void,ack!:()=>void;
+ const send:typeof wire.send=async request=>{
+  const result=await wire.send(request);
+  if(request.action==='prepare')await new Promise<void>(resolve=>{prepared=resolve;});
+  if(request.action==='stop')await new Promise<void>(resolve=>{ack=resolve;});
+  return result;
+ };
+ const opening=client.start('old',{kind:'ops'},'conversation',send,false,'openai',true);
+ await until(()=>!!prepared,'prepare pending');const stopping=client.stop();
+ await expect(client.start('new',{kind:'ops'},'conversation',wire.send)).rejects.toThrow('종료');
+ prepared();await until(()=>!!ack,'cancelled session stop');
+ expect(wire.of('stop').map(request=>request.sessionId)).toEqual(['voice_client_fixture']);
+ expect(wire.of('connect')).toHaveLength(0);expect(client.snapshot().phase).toBe('stopping');
+ ack();await Promise.all([opening,stopping]);expect(client.snapshot().phase).toBe('ended');
+});
+
+test('remote stop timeout reports uncertainty and a late result cannot replace the new owner',async()=>{
+ const client=new VoiceMediaClient({conversationMs:60000,dictationMs:60000,localStopMs:20}),wire=transport();let acknowledge!:()=>void;
+ const send:typeof wire.send=async request=>{const reply=await wire.send(request);if(request.action==='stop')await new Promise<void>(resolve=>{acknowledge=resolve;});return reply;};
+ await client.start('old',{kind:'ops'},'conversation',send,false,'openai',true);
+ await client.stop();expect(client.snapshot().session?.notice).toContain('종료 확인은 받지 못했습니다');
+ expect(wire.of('prepare')).toHaveLength(1);expect(wire.of('stop')).toHaveLength(1);
+ await client.start('new',{kind:'ops'},'conversation',wire.send,false,'openai',true);
+ acknowledge();await Bun.sleep(0);expect(client.snapshot().phase).toBe('review');expect(client.snapshot().owner).toBe('new');await client.stop();
 });
 
 test('both microphone acquisitions ask for the same capture constraints and record only what the browser applied',async()=>{
@@ -500,6 +827,60 @@ test('text-only Gemini receives transcripts without AudioContext, capture or PCM
   await client.start('text-gemini',{kind:'ops'},'conversation',send,false,'gemini',true);
   await Bun.sleep(45);expect(client.snapshot().phase).toBe('review');expect(client.snapshot().captions.some(x=>x.text==='조용한 답변')).toBe(true);
   await client.sendText('텍스트 질문');expect(microphones).toBe(0);expect(host.requests.some(r=>r.action==='media.append')).toBe(false);
+ }finally{await client.stop();}
+});
+
+test.each(['openai','gemini'] as const)('text-only %s starts routine status reads after the connection is ready',async provider=>{
+ const host=transport({provider});
+ const client=new VoiceMediaClient({conversationMs:60_000,dictationMs:60_000,initialPollMs:5});
+ let connectEntered!:()=>void,releaseConnect!:()=>void;
+ const connecting=new Promise<void>(resolve=>{connectEntered=resolve;});
+ const held=new Promise<void>(resolve=>{releaseConnect=resolve;});
+ const send=async(request:VoiceRequest):Promise<VoiceResponse>=>{
+  if(request.action==='connect'||request.action==='media.connect'){
+   connectEntered();
+   await held;
+  }
+  return host.send(request);
+ };
+ const starting=client.start('text-ready',{kind:'ops'},'conversation',send,false,provider,true);
+ try{
+  await connecting;
+  await Bun.sleep(30);
+  expect(client.snapshot().phase).toBe('preparing');
+  expect(host.of('state')).toHaveLength(0);
+  releaseConnect();
+  await starting;
+  expect(client.snapshot().phase).toBe('review');
+  await until(()=>host.of('state').length>0,'the connected session status');
+ }finally{
+  releaseConnect();
+  await starting;
+  await client.stop();
+ }
+});
+
+test('text-only Gemini preserves the failed host notice after a media error without microphone access or replay',async()=>{
+ let microphones=0,failed=false;
+ const notice='Gemini Live 사용량 한도에 도달했습니다. 사용량을 확인한 뒤 다시 연결하세요.';
+ Object.defineProperty(globalThis,'AudioContext',{value:undefined,configurable:true});
+ Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{microphones++;throw Error('must not capture');}},configurable:true});
+ const wire=transport({provider:'gemini'}),client=new VoiceMediaClient();
+ const send=async(request:VoiceRequest):Promise<VoiceResponse>=>{
+  const result=await wire.send(request);
+  if(request.action==='media.read'){failed=true;throw Error('음성 연결이 만료되었거나 권한이 변경되었습니다. 다시 시작하세요.');}
+  if(failed&&['state','stop'].includes(request.action))return {session:{...result.session!,state:'failed',notice}};
+  return result;
+ };
+ try{
+  await client.start('text-gemini-failed',{kind:'ops'},'conversation',send,false,'gemini',true);
+  await until(()=>client.snapshot().phase==='failed','the original Gemini failure');
+  expect(client.snapshot()).toMatchObject({phase:'failed',textOnly:true,microphone:false,error:notice});
+  expect(client.snapshot().session).toMatchObject({state:'failed',notice});
+  await Bun.sleep(50);
+  expect(microphones).toBe(0);
+  for(const action of ['prepare','media.connect','media.read','state','stop'])expect(wire.of(action)).toHaveLength(1);
+  for(const action of ['media.append','media.end','say','submit'])expect(wire.of(action)).toHaveLength(0);
  }finally{await client.stop();}
 });
 

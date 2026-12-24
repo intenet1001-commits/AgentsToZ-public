@@ -5,8 +5,9 @@
 // type, it must equal Tests/StatusContract/status.json, the sample src-tauri/src/screen_helper.rs is tested against.
 // On a Mac, also the host's XCTest suites and the floating session bar (`checkSessionBar`: offscreen render + panel
 // contract); its PNGs go to tests/results/screen-session-bar/ (SCREEN_SESSION_BAR_EVIDENCE overrides).
+// The production Mac connection hub is also rendered offscreen with software-only actions; each run preserves fresh PNGs.
 import {deepStrictEqual, strictEqual} from 'node:assert';
-import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 
@@ -113,13 +114,28 @@ guard !FileManager.default.fileExists(atPath: own.path) else { exit(4) }
   // the session's input receiver, in memory; never a window, the keychain, capture, an input event or the screen port.
   // ViewerCommunityChecks and ViewerUITests: strict hint files and explicitly started, bounded enrollment discovery;
   // fake streams and offscreen views only, no Bonjour, Secure Enclave, keychain or desktop input.
+  // AgentsToZDeviceNameChecks: the registration name offered from the main app's portal.json deviceName (temp files only).
+  // ScreenStoreAccessGroupTests, ScreenCommunityTrustAnchorChecks, ViewerStoreAccessGroupChecks: every Screen and Viewer item
+  // names its own group, the read-only shared anchor reader, and Screen's anchor core against tests/fixtures/community-anchor-golden.json
+  // (queries and an in-memory keychain only).
+  // ScreenCommunityTrustResolutionChecks, ScreenViewerLaunchDecisionTests, ScreenCommunityRegistrationLifecycleTests,
+  // ViewerCommunityTrustLaunchChecks: the effective configuration (a seal reads nothing), which Viewer Screen opens, a runtime
+  // Screen's in-process open/close and a runtime Viewer's launch freeze (in-memory records, a temporary socket path only).
+  // ScreenCommunityAnchorConfirmationTests, ViewerAnchorPinChecks: Screen's own anchor confirmation and tombstone, and the
+  // Viewer's pin by proxy (Phase 1 C3·C4; in-memory records and stores, recorded prompts, never a real prompt or socket).
+  // ScreenWorkroomItemTests, ScreenWorkroomCLITests, ScreenWorkroomHostTests: the Screen-registered Workroom (docs/claude/
+  // screen-workroom.md C2): the three items, 「워크룸에도 쓰기」, every epoch raise, the live item, the remote-stop holder and
+  // both command-line entries against tests/fixtures/screen-workroom-direct-vectors.json (memory stores, temp folders only).
+  // ScreenReducingControlTests: the accessibility identifier values the lowering controls carry and the device checklist
+  // presses by (Screen automation phase 0; pure values, no window, nothing pressed).
   if (process.platform === 'darwin') {
     const host = Bun.spawnSync(['swift', 'test', '--package-path', packagePath, '--filter',
-      'CommunityPendingRegistrationPresentationChecks|CommunityOwnerRecoveryChecks|CommunityOwnerRecoveryHostTests|ViewerOwnerWorkflowChecks|CommunityDesktopTrustChecks|DesktopTrustHostTests|ScreenPersistentInputHoldTests|ViewerDesktopTrustChecks|ViewerFirstFrameDeadlineTests|CommunityScreenSafetyChecks|ScreenCommunitySafetyPollerTests|CommunityManagementChecks|CommunityRegistrationRecoveryChecks|CommunityAccessChecks|CommunityAccessRecoveryChecks|CommunityEnrollmentConfirmationTests|CommunityUseIdleDeadlineTests|CommunityMobileControlTests|CommunityMobileControlChoicesTests|CommunityMobileControlClientTests|CommunityMobileControlJournalTests|CommunityMobileControlSocketTests|CommunityScreenHandshakeChecks|CommunityRelayTransportChecks|CommunityRelaySocketChecks|CommunityScreenRelaySocketChecks|ViewerNoticeOverflowTests|LocalInputMonitorTests|ScreenControllerTests|WeeklyUsageOutboxTests|ControllerSessionTests|ScreenPowerTests|ControllerLogTests|ControllerStoreTests|PairingHostTests|ControllerSectionTests|ScreenSessionBarTests|ScreenCommunityRouteChecks|ScreenCommunityClientChecks|ScreenCommunityChecks|ViewerCommunityChecks|ViewerUITests'],
+      'WorkroomViewerIdentityChecks|CommunityKeyCreationContextChecks|CommunityOwnerVerificationPolicyChecks|CommunityPendingRegistrationPresentationChecks|CommunityOwnerRecoveryChecks|CommunityOwnerRecoveryHostTests|ViewerOwnerWorkflowChecks|CommunityDesktopTrustChecks|DesktopTrustHostTests|ScreenPersistentInputHoldTests|ViewerDesktopTrustChecks|ViewerFirstFrameDeadlineTests|ScreenDirectVideoTests|ScreenCursorShapeTests|ScreenCursorWatcherTests|ScreenFileTransferTests|ScreenFileReceiverTests|ScreenFilePullTests|ScreenLinkQualityTests|CommunityScreenSafetyChecks|ScreenCommunitySafetyPollerTests|CommunityManagementChecks|CommunityRegistrationRecoveryChecks|CommunityAccessChecks|CommunityLocalConsentChecks|CommunityAccessRecoveryChecks|CommunityEnrollmentConfirmationTests|CommunityUseIdleDeadlineTests|CommunityMobileControlTests|CommunityMobileControlChoicesTests|CommunityMobileControlClientTests|CommunityMobileControlJournalTests|CommunityMobileControlSocketTests|CommunityScreenHandshakeChecks|CommunityRelayTransportChecks|CommunityRelaySocketChecks|CommunityScreenRelaySocketChecks|CommunityScreenDiagnosticsChecks|CommunityApprovalGuideChecks|ViewerNoticeOverflowTests|LocalInputMonitorTests|ScreenControllerTests|CaptureStartupTests|WeeklyUsageOutboxTests|ControllerSessionTests|ScreenPowerTests|ControllerLogTests|ControllerStoreTests|PairingHostTests|ControllerSectionTests|ScreenSessionBarTests|ScreenCommunityRouteChecks|ScreenCommunityClientChecks|ScreenCommunityChecks|ViewerCommunityChecks|AgentsToZDeviceNameChecks|ViewerUITests|ScreenStoreAccessGroupTests|ScreenCommunityTrustAnchorChecks|ViewerStoreAccessGroupChecks|ScreenCommunityTrustResolutionChecks|ScreenViewerLaunchDecisionTests|ScreenCommunityRegistrationLifecycleTests|ViewerCommunityTrustLaunchChecks|ScreenCommunityAnchorConfirmationTests|ViewerAnchorPinChecks|ScreenWorkroomItemTests|ScreenWorkroomCLITests|ScreenWorkroomHostTests|ScreenReducingControlTests'],
       {stdout: 'pipe', stderr: 'pipe', timeout: 180_000});
     if (host.exitCode !== 0) throw Error('Native local-input ledger checks failed:\n' + host.stdout.toString() + host.stderr.toString());
     console.log(host.stdout.toString().trim());
     checkSessionBar();
+    checkMacConnectionHub();
   }
 
 } finally {
@@ -226,6 +242,23 @@ function checkSessionBar() {
     trustedOn.includes('!unifiedReceivingHeld') && trustedOn.includes('preparePersistentInputHold()') &&
     !/macHold\.(reset|resume)\(|broker\.hold\(false\)|authenticate\(/.test(trustedOn),
     'explicit trusted turn-on checks fresh receive authority and epoch, preserving receive and input holds without repeat authentication');
+  // Revision 5 (「Allow once at entry」): one OS owner confirmation keeps trusted receiving on until the person's own 끄기; it
+  // then turns itself on only through the same explicit lifecycle above, once per grant, never over a hold or in checks.
+  const allowAt = service.indexOf('public func allowTrustedReceiving()');
+  const allow = service.slice(allowAt, service.indexOf('private func startKeptTrustedReceivingIfDue(', allowAt));
+  const keptAt = service.indexOf('private func startKeptTrustedReceivingIfDue(');
+  const kept = service.slice(keptAt, service.indexOf('\n    }\n', service.indexOf('Task {', keptAt)));
+  expect(allowAt >= 0 && /if !keepsTrustedReceiving \{[\s\S]*authenticate\([\s\S]*policy: ScreenAuthentication\.turningOn\)/.test(allow) &&
+    allow.includes('try store.saveTrustedReceiveConsent(since)') && allow.includes('turnOnFromTrustedCommunity()') &&
+    allow.split('authenticate(').length === 2 && !/macHold\.(reset|resume)\(|broker\.hold\(false\)/.test(allow),
+    'allowing once asks the owner only while not yet allowed, stores the consent and turns on through the trusted lifecycle');
+  expect(keptAt >= 0 && ['environment.resumesTrustedReceiving', 'keepsTrustedReceiving', '!trustedReceiveStale', 'canTurnOnFromTrustedCommunity',
+    'case .off = power', '!PowerHold.isHeld(at: environment.powerHoldURL)', 'grant != trustedAutoAttempt', 'trustedAutoAttempt = grant']
+    .every(part => kept.includes(part)) && !/authenticate\(|macHold\.(reset|resume)\(|broker\.hold\(false\)/.test(kept),
+    'kept receiving turns on by itself once per grant, never held, stopped, unreadable or in checks, and clears no hold');
+  expect(service.includes('if releasingKeepOn { releaseKeepOn(); releaseTrustedReceive() }') &&
+    service.includes('self?.stop(reason: nil, releasingKeepOn: false)'),
+    "the person's 끄기 and 「끄고 끝내기」 let the consent go; an update or restart keeps it");
 
   // Review F4: the bar's hardware rule is a second copy until ScreenInputOrigin.humanClick (wp-input-origin) replaces it.
   // Its constants are held to the Control bar's and, once ScreenInputOrigin.swift is in the package, to its constants.
@@ -254,4 +287,22 @@ function checkSessionBar() {
   }
   console.log('session bar: panel contract holds (level order, Spaces, captured, legacy tracked-hardware hand-back, ' +
     'trusted owner-confirmation recovery, accessibility press refused, persistent holds preserved, click rule equal to the Control bar\'s)');
+}
+
+/** The production Screen hub with software-only callbacks: identity selection, stale/disabled actions, eight
+ * light/dark layouts and SwiftUI hosting negotiation in a never-ordered window. No service/key/connection. */
+function checkMacConnectionHub() {
+  const evidenceRoot = resolve(process.env.SCREEN_MAC_CONNECTION_HUB_EVIDENCE ??
+    join(import.meta.dir, '..', 'tests', 'results', 'mac-connection-hub'));
+  mkdirSync(evidenceRoot, {recursive: true});
+  const evidence = mkdtempSync(join(evidenceRoot, 'render-'));
+  const render = join(temporary, 'mac-connection-hub-render');
+  const compile = Bun.spawnSync(['swiftc', '-swift-version', '6',
+    join(packagePath, 'Tests', 'ScreenConnectionHubRender', 'main.swift'),
+    join(packagePath, 'Sources', 'AgentsToZScreen', 'ScreenMacConnectionHub.swift'), '-o', render], {stderr: 'pipe'});
+  if (compile.exitCode !== 0) throw Error('Mac connection hub render compilation failed:\n' + compile.stderr.toString());
+  const run = Bun.spawnSync([render, evidence], {stdout: 'pipe', stderr: 'pipe', timeout: 60_000});
+  if (run.exitCode !== 0) throw Error('Mac connection hub render check failed:\n' + run.stdout.toString() + run.stderr.toString());
+  console.log(run.stdout.toString().trim());
+  console.log('Mac connection hub evidence: ' + evidence);
 }

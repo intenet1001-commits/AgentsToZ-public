@@ -1,0 +1,28 @@
+{
+  "rooms": [
+    {"room":"all","valid":true},
+    {"room":"self","valid":true},
+    {"room":"ceo","valid":true},
+    {"room":"bots","valid":true},
+    {"room":"bot-create","valid":true},
+    {"room":"bot_0123456789abcdef01234567","valid":true},
+    {"room":"bot_0123456789abcdef0123456","valid":false},
+    {"room":"bot_0123456789abcdef0123456A","valid":false},
+    {"room":"bot_../x","valid":false},
+    {"room":"device:dev3","valid":true},
+    {"room":"device:3f1c-AB_9","valid":true},
+    {"room":"device:30000000-0000-4000-8000-000000000001","valid":true},
+    {"room":"device:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","valid":true},
+    {"room":"device:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","valid":false},
+    {"room":"device:","valid":false},
+    {"room":"device:a/b","valid":false},
+    {"room":"device:../x","valid":false},
+    {"room":"device:a b","valid":false},
+    {"room":"device:a&x=1","valid":false},
+    {"room":"device:가","valid":false},
+    {"room":"DEVICE:x","valid":false},
+    {"room":"All","valid":false},
+    {"room":"x","valid":false},
+    {"room":"","valid":false}
+  ]
+}

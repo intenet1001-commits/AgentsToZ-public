@@ -3,24 +3,27 @@ import {mkdtempSync,readFileSync,rmSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {OpsRequestStore} from '../src/opsRequestStore';
-import {OpsRequestHost,opsRequestScope,opsRequestsAllowed,OPS_REQUESTS_OPT_IN_ENV} from '../src/opsRequestHost';
+import {OpsRequestHost,opsRequestScope,opsRequestsAllowed,OPS_REQUESTS_OPT_IN_ENV,OPS_REQUEST_QUEUED_BEHIND_ATTENTION} from '../src/opsRequestHost';
 import {createOpsRequestDispatch} from '../src/opsRequestDispatch';
 import {createCommunityControlExecutor} from '../src/agentDialogueControl';
-import {normalizeOpsReceipt,parseOpsRequest} from '../src/opsRequestProtocol';
+import {OPS_EXTERNAL_QUESTION_ACCESS,OPS_REQUEST_UNSUPPORTED_MESSAGE,normalizeOpsReceipt,parseOpsRequest} from '../src/opsRequestProtocol';
+import {OPS_ATTENTION_ABANDONED_MESSAGES,opsAttentionReason} from '../src/opsAttention';
+import {opsFanoutText} from '../src/opsRequestFanout';
 import {OPS_REQUEST_MCP_TOOLS,opsRequestMcpBody} from '../src/opsRequestMcp';
 import {AGENTSTOZ_USE_MCP_TOOLS} from '../agentstoz-use-mcp-server';
 import type {AiTerminalSummary} from '../src/aiTerminalProtocol';
+import {OPS_QUESTION_MCP_FAILURES,OpsQuestionMcpCheckError} from '../src/opsWorkerToolApproval';
 const roots:string[]=[];
 afterEach(()=>{for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});});
 const endpoint='10000000-0000-4000-8000-000000000001',peer='10000000-0000-4000-8000-000000000002';
 const origin={endpointId:peer,deviceId:'source-device',name:'1호 · Claude'};
 const provider={read:async()=>Buffer.alloc(32,8),create:async()=>Buffer.alloc(32,8)};
-function fixture(){
+function fixture(initialAgent: 'claude' | 'hermes' = 'claude'){
   const dir=mkdtempSync(join(tmpdir(),'atz-ops-request-'));roots.push(dir);
   const store=new OpsRequestStore(dir,provider);
   let now=1000,scope='profile-device-ops-binding',permitted=true,awaitingAnswer=false,exited=false,lastOutputAt:number|null|undefined;
-  const launches:{requestId:string;targetId:string;agent:string;prompt:string}[]=[];
-  const deps={store,binding:()=>({scope,targetId:'registered_ops',agent:'claude' as const}),peerActive:async()=>permitted,
+  const launches:{requestId:string;targetId:string;agent:string;prompt:string;access?:typeof OPS_EXTERNAL_QUESTION_ACCESS}[]=[];
+  const deps={store,binding:()=>({scope,targetId:'registered_ops',agent:initialAgent}),peerActive:async()=>permitted,
     start:async(input:typeof launches[number])=>{launches.push(input);return {id:'session_'+launches.length,targetId:input.targetId,agent:input.agent,state:'running',createdAt:new Date(now).toISOString(),exitCode:null,cols:100,rows:28} as AiTerminalSummary;},
     inspect:async()=>({state:exited?'exited' as const:'running' as const,awaitingAnswer,...(lastOutputAt===undefined?{}:{lastOutputAt})}),now:()=>now};
   const host=new OpsRequestHost(deps),requestId=crypto.randomUUID();
@@ -31,13 +34,29 @@ function fixture(){
 }
 function completion(prompt:string,requestId:string){return {requestId,capability:prompt.match(/capability=([a-f0-9]{64})/)![1]!,state:'completed',result:'등록 프로젝트 3개의 상태를 확인했습니다.',evidence:'실제 프로젝트 목록과 각 상태 응답 3건 확인.'};}
 
+// Tailscale design C5: the host tick ran every 3 s even right after a task was admitted.
+test('a newly queued submission pulls the host tick forward once; a repeat or a status read does not',async()=>{
+  const f=fixture();let wakes=0;
+  const host=new OpsRequestHost({...f.deps,queued:()=>{wakes+=1;}});
+  const receipt=await host.receive(f.request,origin);
+  expect(receipt.state).toBe('queued');expect(wakes).toBe(1);
+  await host.receive(f.request,origin);
+  await host.receive({kind:'ops-request',operation:'status',requestId:f.requestId},origin);
+  expect(wakes).toBe(1);
+  // A wake that throws is only a wake: the admission stands.
+  const throwing=new OpsRequestHost({...f.deps,queued:()=>{throw Error('loop gone');}});
+  const other={...f.request,requestId:crypto.randomUUID()};
+  expect((await throwing.receive(other,origin)).state).toBe('queued');
+  expect((await throwing.receive({kind:'ops-request',operation:'status',requestId:other.requestId},origin)).state).toBe('queued');
+});
+
 test('all MCP agents use the same tools and cannot choose the receiving AI or elevate permissions',()=>{
   for(const tool of OPS_REQUEST_MCP_TOOLS)expect(AGENTSTOZ_USE_MCP_TOOLS.some(t=>t.name===tool.name)).toBe(true);
   for(const caller of ['codex','claude','hermes','agy']){
     const body=opsRequestMcpBody('agentstoz_use_submit_ops_request',{endpointId:endpoint,requestId:crypto.randomUUID(),text:`${caller}에서 요청한 상태 조회`});
     expect(body.operation).toBe('submit');expect(body.agent).toBeUndefined();
   }
-  for(const extra of [{agent:'codex'},{bypassPermissions:true},{path:'/tmp'},{shell:'whoami'}])
+  for(const extra of [{agent:'codex'},{bypassPermissions:true},{path:'/tmp'},{shell:'whoami'},{access:OPS_EXTERNAL_QUESTION_ACCESS}])
     expect(()=>opsRequestMcpBody('agentstoz_use_submit_ops_request',{endpointId:endpoint,requestId:crypto.randomUUID(),text:'조회',...extra})).toThrow();
 });
 
@@ -111,10 +130,66 @@ test('OPS starts once per request, serializes tasks and reports approval screens
   await f.host.complete(completion(f.launches[0]!.prompt,f.requestId));f.advance();await f.host.tick();expect(f.launches).toHaveLength(2);
 });
 
+// 2026-12-06 (F4): the sender saw only 「시작 대기」 while an approval screen on the receiving Mac held the queue for hours.
+test('a task queued behind one waiting at an approval screen says why, and stops saying it once the queue moves',async()=>{
+  const f=fixture();const second={...f.request,requestId:crypto.randomUUID()};
+  await f.host.receive(f.request,origin);await f.host.receive(second,origin);
+  const status=(requestId:string)=>f.host.receive({kind:'ops-request',operation:'status',requestId},origin);
+  await f.host.tick();expect((await status(second.requestId)).message).toBeUndefined();
+  f.block();f.advance();await f.host.tick();expect((await status(f.requestId)).state).toBe('needs-attention');
+  await f.host.tick();
+  const waiting=await status(second.requestId);
+  expect([waiting.state,waiting.message]).toEqual(['queued',OPS_REQUEST_QUEUED_BEHIND_ATTENTION]);
+  expect(normalizeOpsReceipt(waiting).message).toBe('앞 작업이 그 Mac의 OPS 확인을 기다립니다. 앞 작업이 끝나면 이 작업이 이어서 시작됩니다.');
+  // Said once: later ticks write nothing more.
+  const at=waiting.updatedAt;f.advance();await f.host.tick();expect((await status(second.requestId)).updatedAt).toBe(at);
+  // The person answers: the task ahead runs again and the queued one no longer blames it.
+  f.unblock();f.output();f.advance();await f.host.tick();await f.host.tick();
+  expect((await status(f.requestId)).state).toBe('running');expect((await status(second.requestId)).message).toBeUndefined();
+  // Blocked again, then finished: the queued task starts with no leftover reason, and nothing ran twice.
+  f.block();f.advance();await f.host.tick();await f.host.tick();expect((await status(second.requestId)).message).toBe(OPS_REQUEST_QUEUED_BEHIND_ATTENTION);
+  f.unblock();await f.host.complete(completion(f.launches[0]!.prompt,f.requestId));f.advance();await f.host.tick();
+  const started=await status(second.requestId);
+  expect(['starting','running']).toContain(started.state);expect(started.message).toBeUndefined();expect(f.launches).toHaveLength(2);
+});
+
 test('a quiet or exited Workroom without a submitted result never becomes completed',async()=>{
   const f=fixture();await f.host.receive(f.request,origin);await f.host.tick();
   f.advance(60_000);await f.host.tick();expect((await f.host.receive(f.request,origin)).state).toBe('running');
   f.exit();await f.host.tick();expect((await f.host.receive(f.request,origin)).state).toBe('unknown');
+});
+
+test.each(['missing','exited'] as const)('a status read recognizes an unavailable original Workroom before the tick (%s)',async unavailable=>{
+  const f=fixture();
+  await f.host.receive(f.request,origin);await f.host.tick();
+  f.block();await f.host.tick();
+  const status={kind:'ops-request',operation:'status',requestId:f.requestId};
+  const waiting=await f.host.receive(status,origin);
+  expect(waiting.state).toBe('needs-attention');
+  let workerState:'running'|'exited'|'missing'|undefined;
+  const probes:{id:string;target:string}[]=[];
+  const reader=new OpsRequestHost({...f.deps,
+    workerState:(id,target)=>{probes.push({id,target});return workerState;},
+    inspect:async()=>{throw Error('status must not read a terminal screen');}});
+  expect(await reader.receive(status,origin)).toEqual(waiting);
+  workerState='running';
+  expect(await reader.receive(status,origin)).toEqual(waiting);
+  workerState=unavailable;
+  const unknown=await reader.receive(status,origin);
+  expect(unknown).toMatchObject({state:'unknown',requestId:f.requestId,sessionId:waiting.sessionId,
+    targetId:waiting.targetId,updatedAt:waiting.updatedAt});
+  expect(unknown.message).toContain('자동으로 다시 실행하지 않습니다');
+  expect(await reader.readReceivedReceipt(f.requestId,origin.deviceId)).toEqual(unknown);
+  expect(await reader.receive(f.request,origin)).toEqual(unknown);
+  expect(probes).toEqual(Array(5).fill({id:waiting.sessionId,target:waiting.targetId}));
+  await expect(reader.receive(status,{...origin,deviceId:'different-device'})).rejects.toThrow('찾지 못했습니다');
+  expect(probes).toHaveLength(5);
+  expect(await f.host.receive(status,origin)).toEqual(waiting);
+  expect(f.launches).toHaveLength(1);
+  const result=completion(f.launches[0]!.prompt,f.requestId);
+  await f.host.complete(result);
+  expect(await reader.receive(status,origin)).toMatchObject({state:'completed',result:result.result,evidence:result.evidence});
+  expect(probes).toHaveLength(5);
 });
 
 test('an ambiguous launch failure is unknown and is never retried',async()=>{
@@ -249,21 +324,41 @@ test('a worker that stops producing output without a result needs attention, the
   expect((await host.complete(completion(f.launches[0]!.prompt,f.requestId))).state).toBe('completed');
 });
 
-test('a worker waiting for a person at a trust, approval or y/n screen keeps holding the queue past the 60-minute bound',async()=>{
+// 2026-12-11 (cross-device P0 ⑤): an unanswered trust, approval or y/n screen used to hold the queue for good — a whole night
+// behind one prompt. It now gives the queue back after 30 minutes through the abandoned path, pressing no key and closing nothing.
+test('a worker waiting for a person at a trust, approval or y/n screen gives the queue back after 30 minutes without a key',async()=>{
   const f=fixture();let closed=0;const host=new OpsRequestHost({...f.deps,revision:()=>0,close:async()=>{closed++;}});
-  for(let i=0;i<4;i++)await host.receive({...f.request,requestId:crypto.randomUUID()},origin);
-  await host.receive(f.request,origin);f.block();
-  // The approval screen prints nothing; an unattended night must not stack one paid CLI per queued task.
-  for(let i=0;i<5;i++){await host.tick();f.advance(61*60_000);await host.tick();}
-  expect(f.launches).toHaveLength(1);expect(closed).toBe(0);
-  const waiting=(await f.store.list(null)).map(r=>r.receipt).filter(r=>r.state==='needs-attention');expect(waiting).toHaveLength(1);
-  // The person approves the next morning: the worker resumes and is still the only one.
-  f.advance(24*60*60_000);f.unblock();f.output();await host.tick();
-  expect((await f.store.list(null)).map(r=>r.receipt).filter(r=>r.state==='running')).toHaveLength(1);
-  // The tasks that waited past 24 hours expire unexecuted, the clean state the queue always had.
-  await host.complete(completion(f.launches[0]!.prompt,f.launches[0]!.prompt.match(/요청 ID: (\S+)/)![1]!));
-  for(let i=0;i<6;i++)await host.tick();
-  expect(f.launches).toHaveLength(1);expect((await host.receive(f.request,origin)).state).toBe('failed');
+  await host.receive(f.request,origin);for(let i=0;i<4;i++)await host.receive({...f.request,requestId:crypto.randomUUID()},origin);
+  f.block();await host.tick();await host.tick();expect(f.launches).toHaveLength(1);
+  // Under 30 minutes it still waits for the person and holds the queue.
+  f.advance(30*60_000-1);await host.tick();
+  expect((await host.receive(f.request,origin)).state).toBe('needs-attention');expect(f.launches).toHaveLength(1);
+  f.advance(1);await host.tick();
+  const given=await host.receive(f.request,origin);
+  expect(given.state).toBe('unknown');expect(given.message).toBe(OPS_ATTENTION_ABANDONED_MESSAGES.question);
+  expect(normalizeOpsReceipt(given).message).toContain('아무 키도 누르지 않았고');
+  expect(opsAttentionReason(given)).toBe('question');
+  expect((await f.store.list(null)).find(r=>r.receipt.requestId===f.requestId)?.abandoned).toBe(true);
+  // The next task starts; the unattended night is still bounded at two open abandoned CLIs, never one per task.
+  await host.tick();expect(f.launches).toHaveLength(2);
+  for(let i=0;i<6;i++){f.advance(31*60_000);await host.tick();}
+  expect(f.launches).toHaveLength(2);expect(closed).toBe(0);
+  // The abandoned worker still hands in a late result.
+  expect((await host.complete(completion(f.launches[0]!.prompt,f.requestId))).state).toBe('completed');
+});
+
+test('a person who answers a waiting screen restarts its 30-minute bound',async()=>{
+  const f=fixture();let revision=0;const host=new OpsRequestHost({...f.deps,revision:()=>revision,close:async()=>{}});
+  await host.receive(f.request,origin);f.block();await host.tick();await host.tick();
+  f.advance(25*60_000);await host.tick();
+  // The person answers, and the next screen waits again: the bound counts from the answer.
+  revision++;f.advance(3000);await host.tick();
+  f.advance(25*60_000);await host.tick();expect((await host.receive(f.request,origin)).state).toBe('needs-attention');
+  // A screen that stops waiting also starts it over.
+  f.unblock();f.output();f.advance(3000);await host.tick();expect((await host.receive(f.request,origin)).state).toBe('running');
+  f.block();f.advance(3000);await host.tick();f.advance(29*60_000);await host.tick();
+  expect((await host.receive(f.request,origin)).state).toBe('needs-attention');
+  f.advance(60_000);await host.tick();expect((await host.receive(f.request,origin)).state).toBe('unknown');
 });
 
 test('abandoned workers that stay open are bounded; one that exits or hands in a late result frees its place',async()=>{
@@ -382,6 +477,58 @@ test('only the installed app sidecar, or an explicit opt-in, receives and runs O
   expect(opsRequestsAllowed({bundledSidecar:false,env:{[OPS_REQUESTS_OPT_IN_ENV]:'1'}})).toBe(true);
   expect(opsRequestsAllowed({bundledSidecar:false,env:{[OPS_REQUESTS_OPT_IN_ENV]:'true'}})).toBe(false);
   const source=readFileSync(join(import.meta.dir,'..','api-server.ts'),'utf8');
-  expect(source.includes('if(OPS_REQUESTS_ENABLED)scheduleOpsRequests();')).toBe(true);
+  // The tick loop starts in one place, under the same gate; a wake before start does nothing (tests/wakeable-loop.test.ts).
+  expect(source.includes('if(OPS_REQUESTS_ENABLED)opsRequestLoop.start(3_000);')).toBe(true);
+  expect(source.match(/opsRequestLoop\.start\(/g)).toHaveLength(1);
+  expect(source.match(/opsRequestHost\.tick\(/g)).toHaveLength(1);
   expect(/opsRequest:async\(request,from\)=>\{if\(!OPS_REQUESTS_ENABLED\)/.test(source)).toBe(true);
+});
+
+test('an external question crosses the signed wire and cannot become an ordinary task on a retry', async () => {
+  const f = fixture();
+  const access = OPS_EXTERNAL_QUESTION_ACCESS;
+  const text = opsFanoutText('OPS 연결이 준비됐나요?');
+  let wire: Record<string, unknown> | undefined;
+  const execute = createCommunityControlExecutor({terminal: async () => ({}), workspace: async () => ({}),
+    projects: async () => ({projects: [], opsTargetId: 'registered_ops', deviceName: '2호'}),
+    opsRequest: (request, from) => f.host.receive(request, {...from, endpointId: from.endpointId!})});
+  const dispatch = createOpsRequestDispatch({host: f.host,
+    devices: async () => ({inside: true, devices: [{endpointId: endpoint, deviceId: 'receiver', displayName: '2호', kind: 'ops'}]}),
+    call: async (_endpoint, request) => {wire = request; return {ok: true, body: await execute(request,origin)};}});
+  const accepted = await dispatch.submitToDevice({operation: 'submit', endpointId: endpoint, requestId: f.requestId, text},
+    'receiver', undefined, undefined, access);
+  expect(wire).toMatchObject({kind: 'ops-request', operation: 'submit', access});
+  expect(normalizeOpsReceipt(accepted.receipt).state).toBe('queued');
+  await f.host.tick();
+  expect(f.launches[0]).toMatchObject({access});
+  expect(f.launches[0]!.prompt).toContain('파일, 계정, 프로젝트, 설정, 메시지 또는 권한을 변경하지 마세요.');
+  await expect(f.host.receive({...f.request,text}, origin)).rejects.toThrow('같은 요청 ID');
+  const unsupported = fixture('hermes');
+  await expect(unsupported.host.receive({...unsupported.request,text,access}, origin)).rejects.toThrow('Claude 또는 Codex');
+  expect(unsupported.launches).toHaveLength(0);
+  const olderReceiver = createOpsRequestDispatch({host: f.host,
+    devices: async () => ({inside: true, devices: [{endpointId: endpoint, deviceId: 'receiver', displayName: '2호', kind: 'ops'}]}),
+    call: async () => ({ok: false, error: OPS_REQUEST_UNSUPPORTED_MESSAGE})});
+  await expect(olderReceiver.submitToDevice({operation:'submit',endpointId:endpoint,requestId:f.requestId,text},'receiver',undefined,undefined,access))
+    .rejects.toMatchObject({code:'OPS_HOST_OUTDATED'});
+});
+
+test('an admitted question reports a known preflight refusal without retrying; other launch errors stay unknown', async () => {
+  const failures = [
+    {error: new OpsQuestionMcpCheckError('timeout'), state: 'failed', message: OPS_QUESTION_MCP_FAILURES.timeout},
+    {error: new Error('private launch detail'), state: 'unknown', message: 'OPS 시작 결과를 확인하지 못했습니다. 자동으로 다시 실행하지 않습니다.'},
+  ] as const;
+  for (const failure of failures) {
+    const f = fixture();
+    let attempts = 0;
+    f.deps.start = async () => { attempts++; throw failure.error; };
+    const request = {...f.request, access: OPS_EXTERNAL_QUESTION_ACCESS, text: opsFanoutText('OPS 연결 상태를 확인해 주세요.')};
+    expect((await f.host.receive(request, origin)).state).toBe('queued');
+    await f.host.tick();
+    const receipt = await f.host.readReceivedReceipt(f.requestId, origin.deviceId);
+    expect(receipt).toMatchObject({requestId: f.requestId, state: failure.state, message: failure.message, windowOpened: false});
+    expect((await f.host.receive(request, origin)).state).toBe(failure.state);
+    await f.host.tick();
+    expect(attempts).toBe(1);
+  }
 });

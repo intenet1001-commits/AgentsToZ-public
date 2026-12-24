@@ -26,6 +26,7 @@ import { RemoteControlRelayRpcError } from '../src/remoteControlRelayRpcClient';
 import { createTerminalRequester, terminalSubmissionGroup, HELD_PART_NOTICE, PARTIAL_SUBMISSION_NOTICE } from '../src/aiTerminalScheduling';
 import { sendRemoteVoc, VOC_HELD_ON_PHONE } from '../src/remoteVoc';
 import { phoneOfflineNotice, phoneOfflineRefusal } from '../src/phoneNetwork';
+import { createPageActivity, type PageActivity } from '../src/pageSuspension';
 import {
   decryptRemoteControlRelayEnvelope,
   deriveRemoteControlRelaySessionKey,
@@ -113,7 +114,7 @@ class Relay implements RemoteControlRelayControllerTransport {
   async revoke() {}
 }
 
-async function connectedPhone(options: { online?: () => boolean; clock?: { now: number } } = {}) {
+async function connectedPhone(options: { online?: () => boolean; clock?: { now: number }; page?: () => PageActivity } = {}) {
   const clock = options.clock ?? { now: start };
   const hostKeys = await generateRemoteControlRelayKeyPair();
   const hostPublicKey = await exportRemoteControlRelayPublicKey(hostKeys.publicKey);
@@ -127,6 +128,7 @@ async function connectedPhone(options: { online?: () => boolean; clock?: { now: 
     now: () => clock.now,
     sleep: async () => {},
     isOnline: options.online ?? (() => true),
+    pageActivity: options.page ?? (() => ({ hidden: false, hides: 0 })),
   });
   await controller.initialize();
   const peer = await importRemoteControlRelayPublicKey(relay.controllerPublicKey);
@@ -295,6 +297,8 @@ describe('a phone that reports no network', () => {
     const clock = { now: start };
     const { controller, relay } = await connectedPhone({ clock });
     relay.hostLastSeenAt = new Date(start).toISOString();
+    // S7: a poll within 5 s of the last status read reuses it; this one reads the stamp just set.
+    clock.now = start + 5_000;
     await controller.refresh();
     clock.now = start + REMOTE_CONTROL_HOST_SILENT_MS + 5 * 60_000;
     relay.network = 'down';
@@ -416,12 +420,16 @@ describe('a relay that answers is reachable, even when it refuses', () => {
     const clock = { now: start };
     const { controller, relay } = await connectedPhone({ clock });
     relay.hostLastSeenAt = new Date(start).toISOString();
+    // S7: a poll within 5 s of the last status read reuses it; this one reads the stamp just set.
+    clock.now = start + 5_000;
     await controller.refresh();
     relay.network = 'down';
     await controller.refresh().catch(() => undefined);
     expect(controller.status().relayUnreachable).toBe(true);
     relay.network = 'up';
     relay.refuse = 'status';
+    // ...and this one reads the status again, which the relay refuses.
+    clock.now = start + 10_000;
     await controller.refresh().catch(() => undefined);
     expect(controller.status().relayUnreachable).toBe(false);
     clock.now = start + REMOTE_CONTROL_HOST_SILENT_MS + 5 * 60_000;
@@ -610,5 +618,131 @@ describe('a workroom poll refused offline is not a tap (review 2026-10-10)', () 
     const input = await controller.sendTerminal({ operation: 'input', requestId: 'typed-input-1', sessionId: 'S1', data: 'x' } as any).catch(error => error);
     expect(input.message).toBe(phoneOfflineRefusal(false));
     expect(input.message).toContain('보내지 않았습니다');
+  });
+});
+
+// iPhone QA 2026-11-10 (L2): right after returning from the background, 3 openings in 10 showed 「휴대폰 네트워크를 확인하세요 ·
+// 릴레이에 닿지 않습니다」 with Wi‑Fi up (bg.log: the warning ~20 ms after return). iOS suspends a backgrounded page and an
+// in-flight fetch comes back as 「TypeError: Load failed」: that says the page was away, not that the network is down now.
+describe('a call the app going to the background cut off', () => {
+  const pageStub = () => {
+    const page = { hidden: false, hides: 0 };
+    return { page, read: () => ({ ...page }) };
+  };
+
+  test('a poll cut off on the way into the background does not call the relay unreachable, and the next poll decides', async () => {
+    const { page, read } = pageStub();
+    const { controller, relay } = await connectedPhone({ page: read });
+    const status = relay.status.bind(relay);
+    relay.status = async () => { page.hidden = true; page.hides += 1; throw loadFailed(); };
+    await controller.refresh().catch(() => undefined);
+    expect(controller.status()).toMatchObject({ state: 'online', relayUnreachable: false, error: null });
+    // Back in front, while the cut-off answer is still landing: hidden then, visible now — still excused.
+    page.hidden = false;
+    relay.status = async () => { page.hides += 1; throw loadFailed(); };
+    await controller.refresh().catch(() => undefined);
+    expect(controller.status()).toMatchObject({ relayUnreachable: false, error: null });
+    relay.status = status;
+    await controller.refresh();
+    expect(controller.status()).toMatchObject({ state: 'online', relayUnreachable: false, error: null });
+  });
+
+  test('a phone still waiting for the Mac\'s approval keeps that state through a cut-off poll, not 「연결 오류」', async () => {
+    const { page, read } = pageStub();
+    const hostPublicKey = await exportRemoteControlRelayPublicKey((await generateRemoteControlRelayKeyPair()).publicKey);
+    const relay = new Relay(hostPublicKey, await fingerprintRemoteControlRelayPublicKey(hostPublicKey));
+    const controller = new RemoteControlRelayController({
+      transport: relay,
+      pairingUrl: buildRemoteControlRelayPairingUrl('https://remote.example.test/remote/', {
+        schemaVersion: REMOTE_CONTROL_RELAY_SCHEMA_VERSION, hostId, pairingId, pairingSecret, hostPublicKey, expiresAt: pairingExpiresAt,
+      }),
+      controllerName: '내 iPhone', now: () => start, sleep: async () => {}, isOnline: () => true, pageActivity: read,
+    });
+    await controller.initialize();
+    expect(controller.status().state).toBe('approval-required');
+    const status = relay.status.bind(relay);
+    relay.status = async () => { page.hidden = true; page.hides += 1; throw loadFailed(); };
+    await controller.refresh().catch(() => undefined);
+    expect(controller.status()).toMatchObject({ state: 'approval-required', relayUnreachable: false, error: null });
+    // The same failure on a page that stayed in front is still an error, as before.
+    page.hidden = false;
+    relay.status = status;
+    relay.network = 'down';
+    await controller.refresh().catch(() => undefined);
+    expect(controller.status()).toMatchObject({ state: 'error', relayUnreachable: true });
+  });
+
+  test('a call that began while the page was hidden is excused too', async () => {
+    const { page, read } = pageStub();
+    const { controller, relay } = await connectedPhone({ page: read });
+    page.hidden = true; page.hides = 1;
+    relay.network = 'down';
+    await controller.refresh().catch(() => undefined);
+    expect(controller.status().relayUnreachable).toBe(false);
+    expect(controller.status().error ?? '').not.toContain('릴레이에 연결하지 못했습니다');
+  });
+
+  test('a page that stayed in front with the relay out of reach is still told so', async () => {
+    const { read } = pageStub();
+    const { controller, relay } = await connectedPhone({ page: read });
+    relay.network = 'down';
+    await controller.refresh().catch(() => undefined);
+    expect(controller.status().relayUnreachable).toBe(true);
+    expect(controller.status().error).toContain('릴레이에 연결하지 못했습니다');
+  });
+
+  test('a phone with no network is reported offline even when the page was backgrounded', async () => {
+    const { page, read } = pageStub();
+    let online = true;
+    const { controller, relay } = await connectedPhone({ page: read, online: () => online });
+    // The poll's first relay call fails as the phone loses its network: the status read, or (S7, within 5 s of the last
+    // status read) the receive alone.
+    const cutOff = async (): Promise<never> => { page.hidden = true; page.hides += 1; online = false; throw loadFailed(); };
+    relay.status = cutOff;
+    relay.receiveEnvelopes = cutOff;
+    await controller.refresh().catch(() => undefined);
+    expect(controller.status().relayUnreachable).toBe(true);
+    expect(controller.status().error).toBe(phoneOfflineNotice());
+  });
+
+  test('a request cut off the same way is still held and delivered once — the exactly-once lock is unchanged', async () => {
+    const { page, read } = pageStub();
+    const { controller, relay, seen } = await connectedPhone({ page: read });
+    const send = relay.sendEnvelope.bind(relay);
+    relay.sendEnvelope = async () => { relay.attempts += 1; page.hidden = true; page.hides += 1; throw loadFailed(); };
+    const failure = await controller.sendAction('start', CONTROL_ID).catch(error => error);
+    expect(failure.code).toBe(REMOTE_CONTROL_REQUEST_UNSENT);
+    const outbox = controller.snapshot()!.pendingOutbound!;
+    expect(outbox).not.toBeNull();
+    expect(controller.status()).toMatchObject({ unsentRequest: true, relayUnreachable: false });
+    page.hidden = false;
+    relay.sendEnvelope = send;
+    await controller.refresh();
+    expect(relay.accepted.get(outbox.messageId)).toEqual(outbox);
+    expect(relay.executed.get(outbox.messageId)).toBe(1);
+    expect(requestsOf(seen, 'action.request')).toHaveLength(1);
+    expect(controller.status()).toMatchObject({ busy: false, unsentRequest: false, relayUnreachable: false, error: null });
+  });
+});
+
+describe('the page activity read', () => {
+  test('counts each hide once, notices a hide whose event has not arrived yet, and counts pagehide', () => {
+    const listeners = new Map<string, Array<() => void>>();
+    const doc = { visibilityState: 'visible' as DocumentVisibilityState,
+      addEventListener: (type: string, listener: () => void) => { listeners.set(type, [...(listeners.get(type) ?? []), listener]); } };
+    const fire = (type: string) => { for (const listener of listeners.get(type) ?? []) listener(); };
+    const read = createPageActivity(doc as unknown as Parameters<typeof createPageActivity>[0]);
+    expect(read()).toEqual({ hidden: false, hides: 0 });
+    doc.visibilityState = 'hidden'; fire('visibilitychange');
+    expect(read()).toEqual({ hidden: true, hides: 1 });
+    doc.visibilityState = 'visible'; fire('visibilitychange');
+    expect(read()).toEqual({ hidden: false, hides: 1 });
+    doc.visibilityState = 'hidden';
+    expect(read()).toEqual({ hidden: true, hides: 2 });
+    fire('visibilitychange');
+    expect(read().hides).toBe(2);
+    doc.visibilityState = 'visible'; fire('visibilitychange'); fire('pagehide');
+    expect(read()).toEqual({ hidden: false, hides: 3 });
+    expect(createPageActivity(null)()).toEqual({ hidden: false, hides: 0 });
   });
 });

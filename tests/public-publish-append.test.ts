@@ -81,6 +81,9 @@ process.stdout.write(JSON.stringify({ viewerPermission: 'WRITE', visibility: pro
   return { source, published, remote, client, publicParent, sourceHead, run, network };
 }
 
+// These integration cases include local Git setup and one publisher subprocess.
+const APPEND_INTEGRATION_BUDGET_MS = 15_000;
+
 describe('opt-in public history continuation', () => {
   test('publishes one child of the observed public main and an existing clone can fast-forward pull', () => {
     const f = fixture(), index = readFileSync(join(f.source, '.git', 'index'));
@@ -100,7 +103,7 @@ describe('opt-in public history continuation', () => {
     expect(pushes.every(args => args.includes(`--force-with-lease=refs/heads/main:${f.publicParent}`))).toBe(true);
     expect(git(f.client, ['pull', '--ff-only'])).toContain('Fast-forward');
     expect(readFileSync(join(f.client, 'README.md'), 'utf8')).toBe('new sanitized public source\n');
-  });
+  }, APPEND_INTEGRATION_BUDGET_MS);
 
   test('append dry-run proves the same parent and leaves the remote unchanged', () => {
     const f = fixture();
@@ -110,7 +113,7 @@ describe('opt-in public history continuation', () => {
     expect(git(f.source, ['show', '-s', '--format=%P', candidate])).toBe(f.publicParent);
     expect(git(f.remote, ['rev-parse', 'refs/heads/main'])).toBe(f.publicParent);
     expect(f.network().filter(args => args[0] === 'push')).toEqual([]);
-  });
+  }, APPEND_INTEGRATION_BUDGET_MS);
 
   test('refuses a non-public target before fetching or creating a candidate', () => {
     const f = fixture();
@@ -119,7 +122,7 @@ describe('opt-in public history continuation', () => {
     expect(result.stderr.toString()).toContain('PUBLISH_REPOSITORY_NOT_PUBLIC');
     expect(f.network()).toEqual([]);
     expect(git(f.source, ['for-each-ref', '--format=%(refname)', 'refs/agentstoz/publication-candidates/'])).toBe('');
-  });
+  }, APPEND_INTEGRATION_BUDGET_MS);
 
   test('refuses FETCH_HEAD that does not prove the captured remote commit', () => {
     const f = fixture();
@@ -128,7 +131,7 @@ describe('opt-in public history continuation', () => {
     expect(result.stderr.toString()).toContain('PUBLISH_PUBLIC_PARENT_PROVENANCE');
     expect(git(f.source, ['for-each-ref', '--format=%(refname)', 'refs/agentstoz/publication-candidates/'])).toBe('');
     expect(f.network().filter(args => args[0] === 'push')).toEqual([]);
-  });
+  }, APPEND_INTEGRATION_BUDGET_MS);
 
   test('a concurrently advanced remote cannot get a new lease for an old-parent candidate', () => {
     const f = fixture();
@@ -141,5 +144,5 @@ describe('opt-in public history continuation', () => {
     expect(result.stderr.toString()).toContain('PUBLISH_PUBLIC_PARENT_CHANGED');
     expect(git(f.remote, ['rev-parse', 'refs/heads/main'])).toBe(advanced);
     expect(f.network().filter(args => args[0] === 'push')).toEqual([]);
-  });
+  }, APPEND_INTEGRATION_BUDGET_MS);
 });

@@ -13,6 +13,7 @@
  *   target ids or CLI account names.
  */
 import { projectCreationIntentFingerprint } from './projectLaunchIntent';
+import { normalizeWorkroomHistoryTurns, WORKROOM_HISTORY_TURNS_CURSOR, WORKROOM_HISTORY_TURNS_PHONE_FIT, type WorkroomHistoryTurns } from './workroomHistoryTurnsProtocol';
 export const WORKROOM_HISTORY_REMOTE_FEATURE = 'workroom-history-v1';
 export const REMOTE_HISTORY_SCOPES = ['history.read', 'history.resume'] as const;
 export type RemoteHistoryScope = typeof REMOTE_HISTORY_SCOPES[number];
@@ -26,7 +27,14 @@ export const REMOTE_HISTORY_SCOPE_LABELS: Record<RemoteHistoryScope, string> = {
  * Mac's strict request normaliser refuses both the actions and the flag, so a phone sends them only to a Mac that says so.
  */
 export const WORKROOM_RESTART_REMOTE_FEATURE = 'workroom-restart-v1';
-export const REMOTE_HISTORY_ACTIONS = ['history.list', 'history.resume.review', 'history.resume.execute', 'history.resume.status', 'history.restart', 'history.restart.dismiss'] as const;
+/**
+ * M5 (⑧ 지난 세션 다시 열기): the earlier turns of a saved conversation, and the recent ended conversations of every project
+ * this phone may use. A versioned action, no feature name: an older Mac's strict request check refuses it with
+ * 「모바일 작업 요청 형식이 올바르지 않습니다.」, which the phone recognises (src/remoteOlderHostRefusal.ts) and falls back
+ * on — today's per-project list, no 「기록 보기」 — without asking again. Reading only; `history.read`.
+ */
+export const REMOTE_HISTORY_TURNS_ACTION = 'history.turns.v1' as const;
+export const REMOTE_HISTORY_ACTIONS = ['history.list', 'history.resume.review', 'history.resume.execute', 'history.resume.status', 'history.restart', 'history.restart.dismiss', REMOTE_HISTORY_TURNS_ACTION] as const;
 export type RemoteHistoryAction = typeof REMOTE_HISTORY_ACTIONS[number];
 /** Rows per page. Bounded below the local page (50) so a page of 96-character Korean titles fits the 8,500-byte reply. */
 export const REMOTE_HISTORY_PAGE_LIMIT = 20;
@@ -56,6 +64,11 @@ export const REMOTE_RESTART_MAX_ROWS = 64;
 /** A phone that cannot see every row of the restart may hide it on itself, never close it for the Mac and other phones. */
 export const REMOTE_RESTART_PARTIAL_DISMISS = '이 안내에는 이 휴대폰에서 볼 수 없는 프로젝트의 작업 세션도 있어 Mac에서만 닫을 수 있습니다. 이 휴대폰에서는 숨길 수 있습니다.';
 export const REMOTE_HISTORY_COMMUNITY_REFUSAL = '대화 기록은 연결한 Mac에서만 볼 수 있습니다. 다른 기기의 기록은 그 기기에 직접 연결하세요.';
+/** `history.turns.v1 {}`: at most this many recent ended conversations, read from at most this many list pages. */
+export const REMOTE_HISTORY_RECENT_LIMIT = 8;
+export const REMOTE_HISTORY_RECENT_PAGES = 4;
+/** A recent row: the seven list keys and `project`, the phone's own control id (like a restart row). Nothing else. */
+export const REMOTE_HISTORY_RECENT_ROW_KEYS = ['id', 'project', 'title', 'agent', 'state', 'resumable', 'updatedAt', 'revision'] as const;
 
 export interface RemoteHistoryRequest {
   before?: string;
@@ -69,6 +82,8 @@ export interface RemoteHistoryRequest {
   detail?: true;
   offerId?: string;
   dismissRequestId?: string;
+  /** `history.turns.v1` only: the turns before this session (a resumed session's 「대화」). Never with `conversationId`. */
+  sessionId?: string;
 }
 export interface RemoteHistoryRow {
   id: string;
@@ -103,6 +118,20 @@ export interface RemoteRestartRow {
  * `more`: the Mac or this answer cut the list; the rest are in 「저장된 대화」.
  */
 export interface RemoteRestartOffer { offerId: string; revision: number; update: boolean; more: boolean; complete: boolean; closable: boolean; unlisted: number; rows: RemoteRestartRow[] }
+/** One recent ended conversation of any project this phone may use (`history.turns.v1 {}`). */
+export interface RemoteHistoryRecentRow {
+  id: string;
+  /** This phone's own control id of the conversation's project: 「기록 보기」 and 「이어 열기」 are sent through it. */
+  project: string;
+  title: string;
+  agent: 'codex' | 'claude' | 'hermes' | 'agy';
+  state: 'ended' | 'detached';
+  resumable: boolean;
+  updatedAt: string;
+  revision: number;
+}
+/** `history.turns.v1`: the recent rows (asked with no field), or one page of a conversation's turns (src/workroomHistoryTurnsProtocol.ts). */
+export type RemoteHistoryTurnsResult = { kind: 'recent'; rows: RemoteHistoryRecentRow[] } | WorkroomHistoryTurns;
 export type RemoteHistoryResumeState = 'completed' | 'unknown' | 'rejected' | 'not-recorded';
 export interface RemoteHistoryResult {
   records?: RemoteHistoryRow[];
@@ -111,6 +140,8 @@ export interface RemoteHistoryResult {
   resume?: { state: RemoteHistoryResumeState; sessionId?: string };
   /** `history.restart` / `history.restart.dismiss`: the current offer for this phone, or null. */
   restart?: RemoteRestartOffer | null;
+  /** `history.turns.v1` only. */
+  turns?: RemoteHistoryTurnsResult;
 }
 
 const opaque = (x: unknown): x is string => typeof x === 'string' && /^[A-Za-z0-9_-]{8,160}$/.test(x);
@@ -156,6 +187,7 @@ const REQUEST_FIELDS: Record<RemoteHistoryAction, readonly string[]> = {
   'history.resume.status': ['resumeRequestId'],
   'history.restart': [],
   'history.restart.dismiss': ['offerId', 'expectedRevision', 'dismissRequestId'],
+  [REMOTE_HISTORY_TURNS_ACTION]: ['conversationId', 'sessionId', 'before'],
 };
 export function normalizeRemoteHistoryRequest(action: RemoteHistoryAction, value: unknown): RemoteHistoryRequest {
   const fail = (): never => { throw new Error('대화 기록 요청 형식이 올바르지 않습니다.'); };
@@ -166,6 +198,14 @@ export function normalizeRemoteHistoryRequest(action: RemoteHistoryAction, value
     return { ...(r.before !== undefined ? { before: r.before } : {}), ...(r.detail ? { detail: true as const } : {}) };
   }
   if (action === 'history.restart') return {};
+  if (action === REMOTE_HISTORY_TURNS_ACTION) {
+    // Three modes: {} (recent), {conversationId, before?}, {sessionId, before?}. The cursor is two numbers, never an id.
+    if (r.conversationId === undefined && r.sessionId === undefined) { if (r.before !== undefined) return fail(); return {}; }
+    if ((r.conversationId === undefined) === (r.sessionId === undefined)) return fail();
+    const id = r.conversationId ?? r.sessionId;
+    if (!opaque(id) || r.before !== undefined && (typeof r.before !== 'string' || !WORKROOM_HISTORY_TURNS_CURSOR.test(r.before))) return fail();
+    return { ...(r.conversationId !== undefined ? { conversationId: id } : { sessionId: id }), ...(r.before !== undefined ? { before: r.before } : {}) };
+  }
   if (action === 'history.restart.dismiss') {
     if (!opaque(r.offerId) || !positive(r.expectedRevision) || !opaque(r.dismissRequestId)) return fail();
     return { offerId: r.offerId, expectedRevision: r.expectedRevision, dismissRequestId: r.dismissRequestId };
@@ -210,13 +250,35 @@ export function normalizeRemoteRestartOffer(value: unknown): RemoteRestartOffer 
   });
   return { ...o, rows };
 }
+/** The recent rows, strictly: closed keys, an ended state, at most eight, ids and the phone's control ids opaque. */
+function normalizeRecent(value: unknown): RemoteHistoryTurnsResult {
+  const fail = (): never => { throw new Error('대화 기록 응답을 확인하세요.'); };
+  const v = value as { kind: 'recent'; rows: unknown };
+  if (!plain(v) || Object.keys(v).length !== 2 || !Array.isArray(v.rows) || v.rows.length > REMOTE_HISTORY_RECENT_LIMIT) return fail();
+  const seen = new Set<string>();
+  const rows = (v.rows as unknown[]).map(item => {
+    const r = item as RemoteHistoryRecentRow;
+    if (!plain(r) || Object.keys(r).length !== REMOTE_HISTORY_RECENT_ROW_KEYS.length || Object.keys(r).some(k => !(REMOTE_HISTORY_RECENT_ROW_KEYS as readonly string[]).includes(k))
+      || !opaque(r.id) || seen.has(r.id) || !opaque(r.project) || !titleText(r.title) || !agentName(r.agent) || !['ended', 'detached'].includes(r.state)
+      || typeof r.resumable !== 'boolean' || !positive(r.revision) || !timeText(r.updatedAt)) return fail();
+    seen.add(r.id);
+    return { ...r };
+  });
+  return { kind: 'recent', rows };
+}
 export function normalizeRemoteHistoryResult(action: RemoteHistoryAction, value: unknown): RemoteHistoryResult {
   const fail = (): never => { throw new Error('대화 기록 응답을 확인하세요.'); };
   if (!isRemoteHistoryAction(action) || !plain(value)) return fail();
   const r = value as RemoteHistoryResult;
   const allowed = action === 'history.list' ? ['records', 'nextBefore'] : action === 'history.resume.review' ? ['review']
-    : isRemoteRestartAction(action) ? ['restart'] : ['resume'];
+    : isRemoteRestartAction(action) ? ['restart'] : action === REMOTE_HISTORY_TURNS_ACTION ? ['turns'] : ['resume'];
   if (Object.keys(r).some(k => !allowed.includes(k))) return fail();
+  if (action === REMOTE_HISTORY_TURNS_ACTION) {
+    const t = r.turns as { kind?: unknown } | undefined;
+    if (!plain(t) || new TextEncoder().encode(JSON.stringify(r)).length > REMOTE_HISTORY_RESULT_BYTES) return fail();
+    if (t.kind === 'recent') return { turns: normalizeRecent(t) };
+    try { return { turns: normalizeWorkroomHistoryTurns(t, WORKROOM_HISTORY_TURNS_PHONE_FIT) }; } catch { return fail(); }
+  }
   if (isRemoteRestartAction(action)) {
     if (r.restart === undefined) return fail();
     return { restart: r.restart === null ? null : normalizeRemoteRestartOffer(r.restart) };

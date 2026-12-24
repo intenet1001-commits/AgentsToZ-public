@@ -7,11 +7,12 @@ import {useAppLanguage} from './useAppLanguage';
 import {screenHelperLines} from './workModeScreenHelper';
 import {useScreenHelper} from './useScreenHelper';
 import {useViewerHelper,viewerHelperLines} from './useViewerHelper';
+import {createWorkModeClient,type WorkModeStatus} from './workModeClient';
+import {workModeLoginItemView} from './workModeLoginItem';
 import './WorkModeControl.css';
 
-/** Closed-lid work (Mac): `state` mirrors work_mode.rs — lowBattery means nearly empty, hot stops it for the session. */
-export interface WorkModeLid {supported:boolean;granted:boolean;state:'off'|'active'|'lowBattery'|'hot'|'external';error?:string|null}
-export interface WorkModeStatus {supported:boolean;revision:number;endsAt:number|null;keepDisplayOn:boolean;alwaysOn?:boolean;lid?:WorkModeLid}
+const workMode = createWorkModeClient((command,...args)=>invoke(command,args[0] ? {...args[0]} : undefined));
+export type {WorkModeLid,WorkModeLoginItem,WorkModeStatus} from './workModeClient';
 const presets=[30,60,120,240,480,1440];
 /** No end time: held until 「지금 퇴근」 or the app exits; never restored on restart. */
 const ALWAYS='always';
@@ -36,13 +37,14 @@ export function workModeRemaining(endsAt:number,now:number,lang:Lang='ko'){
  * Switching it on and adding a device stay in the helper, behind Touch ID.
  */
 function ScreenHelperPanel({copy}:{copy:ReturnType<typeof workModeCopy>}){
-  const {status,opening,statusFailed,note,error,open}=useScreenHelper(copy.screenUnverified);
+  const {status,opening,statusFailed,note,error,open,restart:reopen}=useScreenHelper(copy.screenUnverified);
   if(!status?.supported&&!(statusFailed&&!status))return null;
-  const {line,notes,canOpen}=status?screenHelperLines(status,copy):{line:copy.screenInstanceUnknown,notes:[],canOpen:false};
+  const {line,notes,canOpen,restart}=status?screenHelperLines(status,copy):{line:copy.screenInstanceUnknown,notes:[],canOpen:false,restart:null};
   return <div className="work-mode__screen" data-testid="work-mode-screen">
     <strong><MonitorSmartphone size={14} aria-hidden="true"/>{copy.screenHeading}</strong>
     <p className="work-mode__status" data-testid="work-mode-screen-status">{line}</p>
     {notes.map(text=><p key={text} className="work-mode__hint">{text}</p>)}
+    {restart&&<button type="button" data-testid="work-mode-screen-restart" disabled={opening||restart==='viewing'} onClick={()=>void reopen()}>{opening?copy.screenRestarting:copy.screenRestart}</button>}
     {canOpen&&<button type="button" data-testid="work-mode-screen-open" disabled={opening} onClick={()=>void open()}>{opening?copy.screenOpening:copy.screenOpen}</button>}
     {note&&<p className="work-mode__hint" role="status">{note}</p>}
     {error&&<p role="alert">{error}</p>}
@@ -75,6 +77,7 @@ export function WorkModeControl({compact=false}:{compact?:boolean}){
   const native=isTauri(),id=useId(),trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLElement>(null);
   const [status,setStatus]=useState<WorkModeStatus|null>(null),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[granting,setGranting]=useState(false),[error,setError]=useState('');
   const [minutes,setMinutes]=useState('60'),[display,setDisplay]=useState(false),[closedLid,setClosedLid]=useState(false),[now,setNow]=useState(Date.now());
+  const [loginBusy,setLoginBusy]=useState(false),[loginNote,setLoginNote]=useState('');
   const apply=useCallback((value:WorkModeStatus)=>{
     setStatus(current=>!current||value.revision>=current.revision?value:current);
     setNow(Date.now());
@@ -82,7 +85,7 @@ export function WorkModeControl({compact=false}:{compact?:boolean}){
   useEffect(()=>{
     if(!native)return;
     let stopped=false,off:(()=>void)|undefined;
-    const refresh=()=>{if(!document.hidden)void invoke<WorkModeStatus>('get_work_mode').then(s=>{if(!stopped)apply(s);}).catch(e=>{if(!stopped)setError(String(e));});};
+    const refresh=()=>{if(!document.hidden)void workMode.status().then(s=>{if(!stopped)apply(s);}).catch(e=>{if(!stopped)setError(String(e));});};
     // Subscribe before reading so a concurrent change in the other window cannot be missed.
     void listen<WorkModeStatus>('work-mode:changed',e=>{if(!stopped)apply(e.payload);})
       .then(unlisten=>{if(stopped){unlisten();return;}off=unlisten;refresh();})
@@ -94,7 +97,7 @@ export function WorkModeControl({compact=false}:{compact?:boolean}){
     if(!native||!status?.endsAt)return;
     const timer=window.setInterval(()=>{
       if(document.hidden)return;setNow(Date.now());
-      void invoke<WorkModeStatus>('get_work_mode').then(apply).catch(e=>setError(String(e)));
+      void workMode.status().then(apply).catch(e=>setError(String(e)));
     },30000);
     return()=>clearInterval(timer);
   },[native,status?.endsAt,apply]);
@@ -108,19 +111,31 @@ export function WorkModeControl({compact=false}:{compact?:boolean}){
   const alwaysOn=status?.alwaysOn===true,active=alwaysOn||!!status?.endsAt&&status.endsAt>now;
   const remaining=active&&!alwaysOn?workModeRemaining(status!.endsAt!,now,lang):'';
   const lid=status?.lid,lidOn=closedLid&&!!lid?.supported,needsGrant=lidOn&&!lid?.granted;
-  const lidText={active:copy.lidActive,lowBattery:copy.lidLowBattery,hot:copy.lidHot,external:copy.lidExternal,off:''}[lid?.state??'off'];
-  const screenOn=(status?.keepDisplayOn?` · ${copy.displayOn}`:'')+(active&&lidText?` · ${lidText}`:'');
+  // These are applied native session settings, not draft checkboxes or a live OS lock/lease-health probe.
+  const lidText={active:copy.lidActive,lowBattery:copy.lidLowBattery,hot:copy.lidHot,external:copy.lidExternal,
+    off:lid?.granted?copy.disabled:copy.lidOffNeedsGrant}[lid?.state??'off'];
   const change=async(value:number,always=false)=>{
     if(busy)return;setBusy(true);setError('');
     // closedLid is sent only when chosen, so the plain request keeps its original shape.
     const lidArg=lidOn&&(always||value>0)?{closedLid:true}:{};
-    try{const next=await invoke<WorkModeStatus>('set_work_mode',always?{minutes:0,keepDisplayOn:display,alwaysOn:true,...lidArg}:{minutes:value,keepDisplayOn:value>0&&display,...lidArg});apply(next);}
+    try{const next=await workMode.set(always?{minutes:0,keepDisplayOn:display,alwaysOn:true,...lidArg}:{minutes:value,keepDisplayOn:value>0&&display,...lidArg});apply(next);}
     catch(e){setError(String(e));}finally{setBusy(false);}
+  };
+  const login=workModeLoginItemView(status?.loginItem,copy);
+  /** 「자동으로 열기 켜기·끄기」 applies at once and is its own setting: it never starts or ends work mode. */
+  const changeLoginItem=async(enabled:boolean)=>{
+    if(loginBusy)return;setLoginBusy(true);setError('');setLoginNote('');
+    try{apply(await workMode.setLoginItem(enabled));}catch(e){setError(String(e));}finally{setLoginBusy(false);}
+  };
+  /** macOS does not say whether System Settings opened, so the note only says it was asked; focus reads the result. */
+  const openLoginItemSettings=async()=>{
+    if(loginBusy)return;setError('');
+    try{await workMode.openLoginItemSettings();setLoginNote(copy.loginItemRequested);}catch(e){setError(String(e));}
   };
   /** One macOS password sheet; its line is the localized prompt, the password never reaches the app. */
   const changeGrant=async(allow:boolean)=>{
     if(busy||granting)return;setGranting(true);setError('');
-    try{apply(await invoke<WorkModeStatus>('set_closed_lid_grant',{granted:allow,prompt:allow?copy.grantPrompt:copy.revokePrompt}));}
+    try{apply(await workMode.requestClosedLidGrant(allow,allow?copy.grantPrompt:copy.revokePrompt));}
     catch(e){setError(String(e));}finally{setGranting(false);}
   };
   return <div className={`work-mode${compact?' work-mode--compact':''}`} data-active={active}>
@@ -132,7 +147,25 @@ export function WorkModeControl({compact=false}:{compact?:boolean}){
     {open&&<section ref={panel} tabIndex={-1} id={id} className="work-mode__panel" aria-label={copy.panel} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();close();}}}>
       <div className="work-mode__heading"><strong>{copy.heading}</strong><button type="button" aria-label={copy.closePanel} onClick={close}><X size={15}/></button></div>
       <p>{copy.intro}</p>
-      <p className="work-mode__status" role="status">{!status?copy.checking:!status.supported?copy.unsupported:alwaysOn?`${copy.statusAlways}${screenOn}`:active?`${fill(copy.statusTimed,{time:remaining,end:new Date(status.endsAt!).toLocaleTimeString(appLocale(lang),{hour:'2-digit',minute:'2-digit'})})}${screenOn}`:copy.idle}</p>
+      <p className="work-mode__status" role="status">{!status?copy.checking:!status.supported?copy.unsupported:alwaysOn?copy.statusAlways:active?fill(copy.statusTimed,{time:remaining,end:new Date(status.endsAt!).toLocaleTimeString(appLocale(lang),{hour:'2-digit',minute:'2-digit'})}):copy.idle}</p>
+      {status?.supported&&<>
+        <dl aria-label={copy.appliedState} aria-live="polite" aria-atomic="true" style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,1.2fr)',gap:'6px 10px',margin:'10px 0',fontSize:12,lineHeight:1.5}}>
+          <dt>{copy.idleSleep}</dt><dd data-testid="work-mode-applied-idle" style={{margin:0,minWidth:0,overflowWrap:'anywhere'}}>{active?copy.enabled:copy.disabled}</dd>
+          <dt>{copy.displayHold}</dt><dd data-testid="work-mode-applied-display" style={{margin:0,minWidth:0,overflowWrap:'anywhere'}}>{active&&status.keepDisplayOn?copy.enabled:copy.disabled}</dd>
+          {lid?.supported&&<><dt>{copy.closedLidHold}</dt><dd data-testid="work-mode-applied-lid" style={{margin:0,minWidth:0,overflowWrap:'anywhere'}}>{lidText}</dd></>}
+          {login&&<><dt>{copy.loginItem}</dt><dd data-testid="work-mode-applied-login" style={{margin:0,minWidth:0,overflowWrap:'anywhere'}}>{login.value}</dd></>}
+        </dl>
+        {login&&<div className="work-mode__login" data-testid="work-mode-login">
+          <div className="work-mode__login-buttons">
+            <button type="button" data-testid="work-mode-login-toggle" disabled={loginBusy} onClick={()=>void changeLoginItem(login.action.enabled)}>{loginBusy?copy.applying:login.action.label}</button>
+            {login.approve&&<button type="button" data-testid="work-mode-login-approve" disabled={loginBusy} onClick={()=>void openLoginItemSettings()}>{login.approve}</button>}
+          </div>
+          {loginNote&&login.approve&&<p className="work-mode__hint" role="status">{loginNote}</p>}
+          {status.loginItem?.error&&<p role="alert">{status.loginItem.error}</p>}
+          <p className="work-mode__hint">{copy.loginItemHint}</p>
+        </div>}
+        <p className="work-mode__hint" data-testid="work-mode-lock-note">{copy.lockHint}</p>
+      </>}
       <div className="work-mode__presets" aria-label={copy.presets}>{presets.map(value=><button key={value} type="button" aria-pressed={minutes===String(value)} onClick={()=>setMinutes(String(value))}>{workModeDuration(value,lang)}</button>)}
         <button type="button" className="work-mode__always" aria-pressed={minutes===ALWAYS} onClick={()=>setMinutes(ALWAYS)}>{copy.always}</button></div>
       <form onSubmit={e=>{e.preventDefault();if(minutes===ALWAYS){void change(0,true);return;}const value=Number(minutes);if(Number.isInteger(value)&&value>=1&&value<=1440)void change(value);}}>

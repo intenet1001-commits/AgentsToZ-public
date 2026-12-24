@@ -5,7 +5,7 @@
  * reads a missing AI as 「목록 확인 불가」, never as an empty list or as some other account.
  */
 import {useEffect,useRef,useState} from 'react';
-import {CLI_ACCOUNT_AGENTS,normalizeCliAccountSelection,type CliAccountAgent} from './cliAccountProtocol';
+import {CLI_ACCOUNT_REMOTE_AGENTS,normalizeCliAccountSelection,type CliAccountAgent} from './cliAccountProtocol';
 
 /** Per AI, the accounts this host lists (ids and names only). An AI missing from the map is a list that could not be read. */
 export type TeamAccountChoices=Partial<Record<CliAccountAgent,readonly {id:string;label:string}[]>>;
@@ -14,7 +14,8 @@ export type TeamAccountLister=(agent:CliAccountAgent)=>Promise<unknown>;
 
 /** Reads every account-taking AI's list. The selection's own pick (that project's binding) is not kept: a new member does not inherit it. */
 export async function readTeamAccountChoices(list:TeamAccountLister):Promise<TeamAccountChoices>{
-  const lists=await Promise.all(CLI_ACCOUNT_AGENTS.map(async agent=>{
+  // A member's account is a Codex·Claude one (teamLaunchSupport); Antigravity accounts are chosen on this Mac's own screens.
+  const lists=await Promise.all(CLI_ACCOUNT_REMOTE_AGENTS.map(async agent=>{
     try{
       const selection=normalizeCliAccountSelection(await list(agent));
       return selection.agent===agent?[agent,selection.items.map(({id,label})=>({id,label}))] as const:null;

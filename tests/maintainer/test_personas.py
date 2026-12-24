@@ -28,7 +28,7 @@ OK = ["{python}", "-c", "pass"]
 
 def init_repo(root, ignore):
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    (root / ".gitignore").write_text(ignore)
+    (root / ".gitignore").write_text(ignore, encoding="utf-8")
     subprocess.run(["git", "-C", str(root), "add", ".gitignore"], check=True)
     subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                     "commit", "-qm", "Fixture"], check=True)
@@ -52,11 +52,11 @@ class PersonaCommandTests(unittest.TestCase):
     def manifest(self, checks):
         path = self.root / m.CONFIG
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"schemaVersion": 1, "profiles": {"quick": [checks[0]["id"]]}, "checks": checks}))
+        path.write_text(json.dumps({"schemaVersion": 1, "profiles": {"quick": [checks[0]["id"]]}, "checks": checks}), encoding="utf-8")
 
     def cli(self, *argv):
         return subprocess.run([sys.executable, "-B", str(SCRIPT), "personas", *argv, "--root", str(self.root)],
-                              capture_output=True, text=True, timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                              capture_output=True, text=True, encoding="utf-8", timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
 
     # --- no catalog -------------------------------------------------------------------------------
     def test_a_project_without_a_catalog_is_none_not_pass_and_not_broken(self):
@@ -169,13 +169,13 @@ class ExplorationBoundaryTests(unittest.TestCase):
             {"id": "newcomer", "goal": "처음 연결할 때 실패 원인을 이해한다",
              "tests": [{"argv": FAIL, "kind": "screen", "name": "first-run"}],
              "explore": {"successCriteria": ["실패 원인이 한 화면 안에 보인다"],
-                         "forbidden": ["실제 계정으로 로그인하지 않는다"], "surfaces": ["온보딩 첫 화면"]}}]}, ensure_ascii=False))
+                         "forbidden": ["실제 계정으로 로그인하지 않는다"], "surfaces": ["온보딩 첫 화면"]}}]}, ensure_ascii=False), encoding="utf-8")
 
     def tearDown(self):
         self.temp.cleanup()
 
     def findings(self, value, name="findings.json"):
-        (self.root / name).write_text(json.dumps(value, ensure_ascii=False))
+        (self.root / name).write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
         return name
 
     def test_an_exploration_record_cannot_make_a_persona_pass(self):
@@ -184,7 +184,7 @@ class ExplorationBoundaryTests(unittest.TestCase):
             "screenshot": "shots/1.png", "severity": "high"}]}))
         self.assertEqual(recorded["class"], m.EXPLORATION_CLASS)
         self.assertIsNone(recorded["verdict"])
-        stored = json.loads((self.root / recorded["recorded"]).read_text())
+        stored = json.loads((self.root / recorded["recorded"]).read_text(encoding="utf-8"))
         self.assertEqual(stored["class"], "exploratory/observed")
         self.assertFalse((self.root / m.HISTORY).exists(), "an observation is not a history row")
         result = m.run_personas(self.root)
@@ -225,7 +225,7 @@ class ExplorationBoundaryTests(unittest.TestCase):
         long = ["가" * 299] * 16
         (self.root / m.PERSONA_CATALOG).write_text(json.dumps({"schemaVersion": 1, "personas": [
             {"id": "newcomer", "goal": "나" * 500, "tests": [{"argv": OK, "kind": "contract", "name": f"t{i}"} for i in range(32)],
-             "explore": {"successCriteria": long, "forbidden": long, "surfaces": long}}]}, ensure_ascii=False))
+             "explore": {"successCriteria": long, "forbidden": long, "surfaces": long}}]}, ensure_ascii=False), encoding="utf-8")
         text = m.persona_brief(self.root, "newcomer")["brief"]
         self.assertLessEqual(len(text.encode("utf-8")), m.PERSONA_BRIEF_BYTES)
         self.assertIn("exploratory/observed", text.splitlines()[1])
@@ -236,17 +236,17 @@ class ExplorationBoundaryTests(unittest.TestCase):
 
     def test_the_brief_cli_answers_json(self):
         done = subprocess.run([sys.executable, "-B", str(SCRIPT), "personas", "brief", "newcomer", "--root", str(self.root), "--json"],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout)["class"], "exploratory/observed")
         unknown = subprocess.run([sys.executable, "-B", str(SCRIPT), "personas", "brief", "nobody", "--root", str(self.root), "--json"],
-                                 capture_output=True, text=True, timeout=30)
+                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(unknown.returncode, 2)
 
 
 class PersonaCapabilityTests(unittest.TestCase):
     def test_capabilities_announce_persona_support(self):
-        done = subprocess.run([sys.executable, "-B", str(SCRIPT), "capabilities"], capture_output=True, text=True, timeout=30)
+        done = subprocess.run([sys.executable, "-B", str(SCRIPT), "capabilities"], capture_output=True, text=True, encoding="utf-8", timeout=30)
         caps = json.loads(done.stdout)
         self.assertEqual(caps["personaSchemas"], [1])
         self.assertEqual(caps["personaEvidence"], ["contract", "screen"])

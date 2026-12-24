@@ -20,6 +20,8 @@
 
 import { statSync } from 'node:fs';
 import { win32 } from 'node:path';
+import { isMacDeveloperToolStub } from './macDeveloperToolsStub';
+import { macDeveloperTools } from './macDeveloperToolsGuard';
 
 /** Lowest interpreter the project tester supports. */
 export const MINIMUM_PYTHON = Object.freeze({ major: 3, minor: 9 });
@@ -84,7 +86,15 @@ export interface PythonProbe {
   sizeOf(path: string): number | null;
   /** Combined stdout+stderr of `<path> --version`, or null when it could not run. */
   version(path: string): string | null;
+  /**
+   * macOS: whether Apple's developer tools are installed. Without them /usr/bin/python3 is a stub that opens an
+   * installer window even for `--version`, so it is never run (src/macDeveloperToolsGuard.ts). Absent: present.
+   */
+  developerToolsPresent?(): boolean;
 }
+
+/** Why no interpreter was found: `mac-developer-tools` when the only candidate was the macOS stub, left unrun. */
+export type PythonUnavailableReason = 'mac-developer-tools' | null;
 
 /**
  * The one place that decides which interpreter the tester will run.
@@ -99,6 +109,16 @@ export function resolvePythonExecutable(
   platform: NodeJS.Platform = process.platform,
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): string | null {
+  return resolvePythonExecutableWithReason(probe, platform, environment).path;
+}
+
+/** {@link resolvePythonExecutable} plus why nothing was found, so the message can name the real fix. */
+export function resolvePythonExecutableWithReason(
+  probe: PythonProbe,
+  platform: NodeJS.Platform = process.platform,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): { path: string | null; reason: PythonUnavailableReason } {
+  let skippedMacStub = false;
   const candidates: string[] = [];
   for (const name of pythonCandidateNames(platform)) {
     const found = probe.which(name);
@@ -112,11 +132,15 @@ export function resolvePythonExecutable(
     if (seen.has(key)) continue;
     seen.add(key);
     if (isWindowsStoreAliasStub(candidate, probe.sizeOf(candidate))) continue;
+    if (isMacDeveloperToolStub(platform, candidate) && !(probe.developerToolsPresent?.() ?? true)) {
+      skippedMacStub = true;
+      continue;
+    }
     const output = probe.version(candidate);
     if (output === null) continue;
-    if (meetsMinimumPython(parsePythonVersion(output))) return candidate;
+    if (meetsMinimumPython(parsePythonVersion(output))) return { path: candidate, reason: null };
   }
-  return null;
+  return { path: null, reason: skippedMacStub ? 'mac-developer-tools' : null };
 }
 
 /**
@@ -142,6 +166,7 @@ function systemPythonProbe(): PythonProbe {
         return `${result.stdout?.toString() ?? ''}\n${result.stderr?.toString() ?? ''}`;
       } catch { return null; }
     },
+    developerToolsPresent: () => macDeveloperTools.present(),
   };
 }
 
@@ -158,7 +183,16 @@ export function cachedPythonResolver(resolve: () => string | null, now: () => nu
   };
 }
 
-const systemPython = cachedPythonResolver(() => resolvePythonExecutable(systemPythonProbe()));
+let systemPythonReason: PythonUnavailableReason = null;
+const systemPython = cachedPythonResolver(() => {
+  const found = resolvePythonExecutableWithReason(systemPythonProbe());
+  systemPythonReason = found.reason;
+  return found.path;
+});
 export function resolveSystemPython(): string | null {
   return systemPython();
+}
+/** Why the last {@link resolveSystemPython} found nothing (null when it found one or for no known reason). */
+export function systemPythonUnavailableReason(): PythonUnavailableReason {
+  return systemPython() === null ? systemPythonReason : null;
 }

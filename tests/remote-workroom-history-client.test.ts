@@ -236,10 +236,31 @@ describe('phone history panel: the resumed session is selected (H5)', () => {
       expect(selected).toBe(true); expect(lists).toBe(1);
       expect(applied).toEqual([{ targetId: CONTROL, sessionId: 'session-0001', agent: 'claude' }]);
     });
+    test('history only opens the listed session in the original project with the original agent', async () => {
+      const applied: unknown[] = [];
+      const wrongProject = { ...sessions[0]!, targetId: 'control_other_project' };
+      const wrongAgent = { ...sessions[0]!, agent: 'codex' as const };
+      const select = (listed: (typeof sessions[number] | typeof wrongAgent)[]) => selectResumedSessionOn({
+        hostId: HOST, currentHostId: () => HOST, sessionId: 'session-0001',
+        binding: { targetId: CONTROL, agent: 'claude' },
+        list: async () => listed, apply: entry => applied.push(entry),
+      });
+      expect(await select([wrongProject])).toBe(false);
+      expect(await select([wrongAgent])).toBe(false);
+      expect(await select([...sessions, ...sessions])).toBe(false);
+      expect(await select([wrongProject, ...sessions])).toBe(true);
+      expect(applied).toEqual([{ targetId: CONTROL, sessionId: 'session-0001', agent: 'claude' }]);
+    });
     test('the phone switched Macs while the list was on its way: nothing applied, the person is told to pick it', async () => {
       const applied: unknown[] = []; let current = HOST;
       const selected = await selectResumedSessionOn({ hostId: HOST, currentHostId: () => current, sessionId: 'session-0001',
         list: async () => { current = 'host-other-mac-01'; return sessions; }, apply: entry => applied.push(entry) });
+      expect(selected).toBe(false); expect(applied).toEqual([]);
+    });
+    test('the same Mac re-paired while the session list was on its way: no session is selected', async () => {
+      const applied: unknown[] = []; let pairingIsCurrent = true;
+      const selected = await selectResumedSessionOn({ hostId: HOST, currentHostId: () => HOST, isCurrent: () => pairingIsCurrent, sessionId: 'session-0001',
+        list: async () => { pairingIsCurrent = false; return sessions; }, apply: entry => applied.push(entry) });
       expect(selected).toBe(false); expect(applied).toEqual([]);
     });
     test('already switched when the result came back: the old Mac is not even listed', async () => {
@@ -261,6 +282,7 @@ describe('phone history panel: the resumed session is selected (H5)', () => {
       const body = portal.slice(start, end);
       expect(body).toContain('selectResumedSessionOn(');
       expect(body).toContain('currentHostId:()=>selectedHostIdRef.current');
+      expect(body).toContain('isCurrent,sessionId,binding');
       expect(body).toContain('hostId:selectedHostId');
       expect(body).not.toContain('resumedSessionEntry(');
     });

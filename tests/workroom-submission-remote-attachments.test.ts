@@ -39,10 +39,13 @@ function fixture(){
     fetchImpl:(async(url:string)=>{const path=decodeURIComponent(new URL(url).pathname.split('/portmgr-voc-transit/')[1]!);const body=objects.get(path);return body?new Response(body as BodyInit):new Response('',{status:404});}) as typeof fetch});
   let finish!:(code:number)=>void;let exit:()=>void=()=>{};let output:(data:Uint8Array)=>void=()=>{};
   const writes:string[]=[],spawned:string[][]=[];
+  // The installed Hermes 0.20.5 classic CLI's empty composer (K-1): a Hermes first request is typed once, never `-q`.
+  const hermesReady='\x1b[?2004h\x1b[2J\x1b[H ⚕ claude-opus-5-5 │ ctx -- │ 2s\r\n'+'─'.repeat(70)+'\r\n❯ \r\n'+'─'.repeat(70)+'\x1b[3;3H';
   const service=new AiTerminalService({submissions:()=>store,remoteAttachments:ledger,
     submissionAttachments:(paths,files=[])=>{if(paths.length)assertWorkroomImageAttachments(app,paths);if(files.length)assertWorkroomFileAttachments(files);},
     resolveTarget:async()=>({cwd:dir}),executable:()=>'/fixture/harmless',signalGroup:()=>{exit();finish(0);},
     spawn:(args,options)=>{spawned.push(args);const t=options.terminal as {exit():void;data(pty:unknown,data:Uint8Array):void};exit=t.exit;output=data=>t.data(null,data);
+      if(args.includes('chat'))setTimeout(()=>output(new TextEncoder().encode(hermesReady)),20);
       return{pid:999999998,exited:new Promise<number>(resolve=>{finish=resolve;}),kill:()=>{},terminal:{write:(text:string)=>{writes.push(text);return Buffer.byteLength(text);},resize:()=>{},close:()=>{exit();finish(0);}}};}});
   cleanups.push(()=>rmSync(dir,{recursive:true,force:true}),()=>store.close(),()=>service.shutdown(),()=>ledger.close());
   const authority=(owner=OWNER,targets=['fixture-project']):AiTerminalAuthority=>({owner,targets:new Set(targets),isActive:()=>true,deviceConsentActive:()=>true});
@@ -146,7 +149,9 @@ describe('a phone submission with attachment ids', () => {
     const {ids,images,files}=await f.attach([{bytes:PNG,kind:'image'},{bytes:PDF,kind:'file'}]);
     const receipt=await submitWorkroomDraft({id:'remote-launch-attach',text:'새 세션에서 봐 줘\r',attachments:ids,launch:{targetId:'fixture-project',agent:'hermes',cols:80,rows:24},request:r=>f.perform(r,f.authority()),prepared:()=>{}});
     expect(receipt.state).toBe('written');expect(receipt.sessionId).toBeTruthy();
-    const prompt=f.spawned.at(-1)!.at(-1)!;
+    // Hermes (K-1): never the one-shot `-q`; the first request with the host's attachment block is typed once.
+    expect(f.spawned.at(-1)).not.toContain('-q');
+    const prompt=typed(f.writes).replace(/\r$/,'').replace(/\r/g,'\n');
     expect(prompt).toBe(workroomAttachmentMessage('새 세션에서 봐 줘',images,files));
     f.advance(WORKROOM_ATTACH_TTL_MS+1);f.ledger.sweep();
     expect(existsSync(images[0]!)).toBe(true);

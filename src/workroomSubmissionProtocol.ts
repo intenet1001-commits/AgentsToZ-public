@@ -1,4 +1,7 @@
 import {sha256} from '@noble/hashes/sha2.js';
+import {isGenericAgentCliId, type GenericAgentCliId} from './genericAgentCli';
+
+const submissionAgent=(agent:unknown)=>['codex','claude','hermes','agy'].includes(agent as string)||isGenericAgentCliId(agent);
 
 export const WORKROOM_SUBMISSION_FEATURE='terminal-submission-v1';
 /** A new session's first request rides a submission: `launch` on begin/single, no sessionId on any phase. The receipt
@@ -9,7 +12,8 @@ export const WORKROOM_SUBMISSION_RECENT_FEATURE='terminal-submission-recent-v1';
 export const WORKROOM_SUBMISSION_RECENT_LIMIT=8;
 /** Host-only key scope of launch receipts; never a session id (those are UUIDs) and never on the wire. */
 export const WORKROOM_LAUNCH_SCOPE=':launch';
-export interface WorkroomSubmissionLaunch {targetId:string;agent:'codex'|'claude'|'hermes'|'agy';cols:number;rows:number;bypassPermissions?:boolean}
+/** A generic agent CLI (src/genericAgentCli.ts) launches only from this Mac: the terminal service refuses it for any remote authority. */
+export interface WorkroomSubmissionLaunch {targetId:string;agent:'codex'|'claude'|'hermes'|'agy'|GenericAgentCliId;cols:number;rows:number;bypassPermissions?:boolean}
 /** The host's answer to a status/later phase for an id it has never stored. Its first sentence is the stable part: a
  *  queued draft (src/workroomDraftQueue.ts) sends with its pre-assigned id only after a status check said exactly this. */
 export const WORKROOM_SUBMISSION_NOT_FOUND_PREFIX='같은 호스트 저장소의 제출 기록을 확인하지 못했습니다.';
@@ -54,7 +58,7 @@ function normalizeAttachments(value:unknown):string[]|null{
 function normalizeLaunch(value:unknown):WorkroomSubmissionLaunch|null{
  const l=value as WorkroomSubmissionLaunch;
  if(!l||typeof l!=='object'||Array.isArray(l)||Object.keys(l).some(k=>!['targetId','agent','cols','rows','bypassPermissions'].includes(k)))return null;
- if(!id(l.targetId)||!['codex','claude','hermes','agy'].includes(l.agent)||!integer(l.cols,20,300)||!integer(l.rows,5,150)||l.bypassPermissions!==undefined&&typeof l.bypassPermissions!=='boolean')return null;
+ if(!id(l.targetId)||!submissionAgent(l.agent)||!integer(l.cols,20,300)||!integer(l.rows,5,150)||l.bypassPermissions!==undefined&&typeof l.bypassPermissions!=='boolean')return null;
  return {targetId:l.targetId,agent:l.agent,cols:l.cols,rows:l.rows,...(l.bypassPermissions!==undefined?{bypassPermissions:l.bypassPermissions}:{})};
 }
 export function normalizeWorkroomSubmission(value:unknown):WorkroomSubmissionCommand {
@@ -82,6 +86,6 @@ export function normalizeSubmissionReceipt(value:unknown):WorkroomSubmissionRece
  const keys=r&&typeof r==='object'&&!Array.isArray(r)?Object.keys(r):[];
  if(!r||typeof r!=='object'||Array.isArray(r)||keys.length!==(r.sessionId===undefined?5:8)||keys.some(k=>!['id','storeId','epoch','revision','state','sessionId','targetId','agent'].includes(k)))throw Error('제출 영수증을 확인하지 못했습니다. 자동으로 다시 보내지 않습니다.');
  if(!id(r.id)||!id(r.storeId)||!id(r.epoch)||!integer(r.revision,0,Number.MAX_SAFE_INTEGER)||!['prepared','write_started','written','unknown','rejected','held'].includes(r.state)
-  ||r.sessionId!==undefined&&(!id(r.sessionId)||!id(r.targetId)||!['codex','claude','hermes','agy'].includes(r.agent!)))throw Error('제출 영수증을 확인하지 못했습니다. 자동으로 다시 보내지 않습니다.');
+  ||r.sessionId!==undefined&&(!id(r.sessionId)||!id(r.targetId)||!submissionAgent(r.agent)))throw Error('제출 영수증을 확인하지 못했습니다. 자동으로 다시 보내지 않습니다.');
  return {...r};
 }

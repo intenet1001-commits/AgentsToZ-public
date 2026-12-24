@@ -156,3 +156,118 @@ test('mode-v2 uses the same project grant, keeps legacy responses compatible and
  for(const workspace of [{action:'workroom.effort',mode:'auto'},{action:'workroom.effort',effortModes:true,mode:'other'},{action:'workroom.effort',effortModes:true,mode:'auto',set:true},{action:'memory.status',effortModes:true}])expect(()=>normalizeMobileWorkspaceRequest({...read,workspace})).toThrow();
  permitted=false;await expect(gateway({...read,workspace:{action:'workroom.effort',effortModes:true,mode:'auto'}},[],'phone')).rejects.toThrow('범위');
 });
+
+// ── 「어려운 작업은 '높음'보다 더 올리기」 on the wire (owner decision 2026-12-12) ──────────────────────────────────────
+// It rides `workroom.effort` behind its own opt-in flag, like effortModes/effortExtended: no new action, no capability-list
+// slot, no protocol version. A reader that does not send `effortRaise` is answered byte for byte as before.
+const raiseRead = {...read, workspace: {action: 'workroom.effort' as const, effortModes: true as const, effortExtended: true as const, effortRaise: true as const}};
+const raiseWrite = (raise: 'on' | 'off') => ({...read, workspace: {action: 'workroom.effort' as const, effortModes: true as const, effortRaise: true as const, raise}});
+
+test('「더 올리기」: the request accepts the write only with its flag and never beside another change', () => {
+  expect(normalizeMobileWorkspaceRequest(raiseRead)).toEqual(raiseRead);
+  expect(normalizeMobileWorkspaceRequest({...read, workspace: {action: 'workroom.effort', effortRaise: true}})).toEqual({...read, workspace: {action: 'workroom.effort', effortRaise: true}} as never);
+  expect(normalizeMobileWorkspaceRequest({...raiseRead, workspace: {...raiseRead.workspace, sessionId: 'session_1234', effortTransition: true}}).workspace).toMatchObject({effortRaise: true, effortTransition: true});
+  for (const raise of ['on', 'off'] as const) expect(normalizeMobileWorkspaceRequest(raiseWrite(raise))).toEqual(raiseWrite(raise));
+  for (const workspace of [
+    {action: 'workroom.effort', raise: 'on'},                                                  // no flag
+    {action: 'workroom.effort', effortRaise: false}, {action: 'workroom.effort', effortRaise: 'true'}, {action: 'workroom.effort', effortRaise: 1},
+    {action: 'workroom.effort', effortRaise: true, raise: true}, {action: 'workroom.effort', effortRaise: true, raise: 'auto'}, {action: 'workroom.effort', effortRaise: true, raise: null},
+    {action: 'workroom.effort', effortRaise: true, raise: 'on', set: true},                    // never beside another change
+    {action: 'workroom.effort', effortModes: true, effortRaise: true, raise: 'on', mode: 'auto'},
+    {action: 'workroom.effort', effortRaise: true, raise: 'off', sessionId: 'session_1234', effortTransition: true},  // a transition read is not a write
+    {action: 'workroom.status', sessionId: 'session_1234', effortRaise: true},                 // another action never takes the key
+    {action: 'memory.status', effortRaise: true}, {action: 'workroom.effort', effortRaise: true, raiseMode: 'on'},
+  ]) expect(() => normalizeMobileWorkspaceRequest({...read, workspace})).toThrow();
+  // The relay envelope carries it like every workspace request.
+  expect(normalizeRemoteTerminalRequest({type: 'terminal.request', sessionToken: 'a'.repeat(43), request: raiseWrite('off')}).request).toEqual(raiseWrite('off'));
+});
+
+test('「더 올리기」: the result may carry the option and a session’s raise, strictly', () => {
+  const ok = {kind: 'workspace', action: 'workroom.effort', effort: {auto: true, mode: 'auto', raise: {mode: 'on'},
+    session: {agent: 'claude', mode: 'auto', tier: 'high', reason: 'concurrency', level: 'xhigh', origin: 'launch', manual: false, raise: {reasons: ['concurrency', 'security'], level: 'xhigh', applied: true}}}};
+  expect(normalizeMobileWorkspaceResult(ok)).toEqual(ok as never);
+  for (const effort of [
+    {auto: true, raise: {mode: 'on', path: '/Users/x/Library/Application Support/workroom-effort-raise.json'}},
+    {auto: true, raise: {mode: 'on', unreadable: true}},
+    {auto: true, session: {agent: 'claude', manual: false, raise: {reasons: ['concurrency'], level: 'xhigh'}}},
+    {auto: true, raise: {mode: 'on'}, session: {agent: 'claude', manual: false, raise: {reasons: ['concurrency'], level: 'xhigh', want: 'max'}}},
+  ]) expect(() => normalizeMobileWorkspaceResult({kind: 'workspace', action: 'workroom.effort', effort})).toThrow();
+});
+
+test('「더 올리기」: a read is the screen’s own look, a change is something the person pressed — and is never another community Mac’s to make', async () => {
+  expect(isBackgroundTerminalRequest(raiseRead)).toBe(true);
+  expect(readOnlyTerminalProbe(raiseRead)).toBe(true);
+  for (const raise of ['on', 'off'] as const) {
+    expect(isBackgroundTerminalRequest(raiseWrite(raise))).toBe(false);
+    expect(readOnlyTerminalProbe(raiseWrite(raise))).toBe(false);
+  }
+  const calls: unknown[] = [];
+  const run = createCommunityControlExecutor({
+    terminal: async () => ({sessions: []}),
+    workspace: async body => { calls.push(body.workspace); return {kind: 'workspace', action: 'workroom.effort', effort: {auto: true, raise: {mode: 'on'}}}; },
+    projects: async () => ({projects: [], opsTargetId: null, deviceName: '3호'}),
+  });
+  expect(await run({kind: 'terminal', body: raiseRead})).toEqual({result: {kind: 'workspace', action: 'workroom.effort', effort: {auto: true, raise: {mode: 'on'}}}});
+  for (const raise of ['on', 'off'] as const) await expect(run({kind: 'terminal', body: raiseWrite(raise)})).rejects.toThrow(WORKROOM_EFFORT_COMMUNITY_REFUSAL);
+  expect(calls).toEqual([raiseRead.workspace]);
+});
+
+test('「더 올리기」: a phone holding the project reads and changes this Mac’s option through the same grant; nothing else moves', async () => {
+  const {createWorkroomEffortSetting} = await import('../src/workroomEffortSetting');
+  const {createWorkroomEffortRaiseSetting, WORKROOM_EFFORT_RAISE_SETTING_FILE} = await import('../src/workroomEffortRaiseSetting');
+  const {readFileSync, existsSync, writeFileSync} = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'effort-raise-wire-')); cleanups.push(() => rmSync(dir, {recursive: true, force: true}));
+  const setting = createWorkroomEffortSetting(dir), raise = createWorkroomEffortRaiseSetting(dir);
+  const service = new AiTerminalService({resolveTarget: async () => ({cwd: dir}), executable: () => null, effortAuto: setting, effortRaise: raise, activitySampler: false}); cleanups.push(() => service.shutdown());
+  let permitted = true;
+  const gateway = createMobileWorkspaceGateway({terminal: async () => ({}), active: () => true, resolve: async () => [{controlId: 'control_1234', runtimeTargetId: 'runtime_1234'}],
+    consent: async () => ({targetIds: new Set(permitted ? ['runtime_1234'] : []), workspaceScopes: [], isActive: () => true, requestOwner: 'phone_1234'}),
+    perform: async (request, targetId) => ({kind: 'workspace', action: 'workroom.effort', effort: service.workspaceEffort({targetId, ...(request.workspace.set !== undefined ? {set: request.workspace.set} : {}),
+      ...(request.workspace.mode !== undefined ? {mode: request.workspace.mode} : {}), ...(request.workspace.effortModes ? {effortModes: true as const} : {}), ...(request.workspace.effortExtended ? {effortExtended: true as const} : {}),
+      ...(request.workspace.effortRaise ? {effortRaise: true as const} : {}), ...(request.workspace.raise !== undefined ? {raise: request.workspace.raise} : {})})})});
+  const ask = async (request: typeof read) => ((await gateway({...request, requestId: crypto.randomUUID()}, [], 'phone')) as MobileWorkspaceResult).effort;
+  // The old reads, answered exactly as before the option existed.
+  expect(JSON.stringify(await ask(read))).toBe('{"auto":true}');
+  expect(JSON.stringify(await ask({...read, workspace: {action: 'workroom.effort', effortModes: true}} as never))).toBe('{"auto":true,"mode":"auto"}');
+  // With the flag: the default is on, and reading it wrote nothing.
+  expect(await ask(raiseRead)).toEqual({auto: true, mode: 'auto', raise: {mode: 'on'}});
+  expect(existsSync(join(dir, WORKROOM_EFFORT_RAISE_SETTING_FILE))).toBe(false);
+  expect(await ask(raiseWrite('off'))).toEqual({auto: true, mode: 'auto', raise: {mode: 'off'}});
+  expect(raise.read()).toEqual({mode: 'off', source: 'file'});
+  expect(JSON.parse(readFileSync(join(dir, WORKROOM_EFFORT_RAISE_SETTING_FILE), 'utf8'))).toMatchObject({version: 1, mode: 'off'});
+  expect(setting.getMode!()).toBe('auto');                                  // the mode did not move
+  // A mode write does not carry the flag, and its answer says nothing about the option.
+  expect(JSON.stringify(await ask({...read, workspace: {action: 'workroom.effort', effortModes: true, mode: 'recommend'}} as never))).toBe('{"auto":false,"mode":"recommend"}');
+  expect(raise.read()).toEqual({mode: 'off', source: 'file'});
+  // A damaged file is told as such; choosing again repairs it.
+  writeFileSync(join(dir, WORKROOM_EFFORT_RAISE_SETTING_FILE), 'damaged');
+  expect(await ask(raiseRead)).toEqual({auto: false, mode: 'recommend', raise: {mode: 'off', unreadable: true}});
+  expect(await ask(raiseWrite('on'))).toEqual({auto: false, mode: 'recommend', raise: {mode: 'on'}});
+  // The service itself refuses a write that did not come with the flag (defence in depth behind the normalizer).
+  expect(() => service.workspaceEffort({targetId: 'runtime_1234', raise: 'off'})).toThrow();
+  expect(raise.read()).toEqual({mode: 'on', source: 'file'});
+  // Without the project there is nothing to read or change.
+  permitted = false;
+  await expect(gateway(raiseWrite('off'), [], 'phone')).rejects.toThrow('범위');
+  expect(raise.read()).toEqual({mode: 'on', source: 'file'});
+});
+
+test('「더 올리기」: a host without the option answers without it and refuses the write; a failed write leaks no path', () => {
+  const none = new AiTerminalService({resolveTarget: async () => ({cwd: tmpdir()}), executable: () => null, headlessScreen: false, activitySampler: false, effortAuto: {get: () => true, set: value => value}});
+  cleanups.push(() => none.shutdown());
+  expect(none.workspaceEffort({targetId: 'project-effort-a', effortRaise: true})).toEqual({auto: true});
+  expect(() => none.workspaceEffort({targetId: 'project-effort-a', effortRaise: true, raise: 'off'})).toThrow('업데이트');
+  const failing = new AiTerminalService({resolveTarget: async () => ({cwd: tmpdir()}), executable: () => null, headlessScreen: false, activitySampler: false, effortAuto: {get: () => true, set: value => value},
+    effortRaise: {read: () => ({mode: 'on', source: 'default'}), get: () => true, setMode: () => { throw new Error("EACCES: open '/Users/private-owner/Library/Application Support/workroom-effort-raise.json'"); }}});
+  cleanups.push(() => failing.shutdown());
+  let message = '';
+  try { failing.workspaceEffort({targetId: 'project-effort-a', effortRaise: true, raise: 'off'}); } catch (error) { message = (error as Error).message; }
+  expect(message).toContain('저장하지 못했습니다');
+  expect(message).not.toContain('/Users/');
+  expect(message).not.toContain('EACCES');
+  // A store whose read throws is reported as unreadable and off, never as a guess.
+  const broken = new AiTerminalService({resolveTarget: async () => ({cwd: tmpdir()}), executable: () => null, headlessScreen: false, activitySampler: false, effortAuto: {get: () => true, set: value => value},
+    effortRaise: {read: () => { throw new Error('disk'); }, get: () => { throw new Error('disk'); }, setMode: () => ({mode: 'on', source: 'file'})}});
+  cleanups.push(() => broken.shutdown());
+  expect(broken.workspaceEffort({targetId: 'project-effort-a', effortRaise: true})).toEqual({auto: true, raise: {mode: 'off', unreadable: true}});
+});

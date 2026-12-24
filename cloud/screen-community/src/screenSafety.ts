@@ -1,7 +1,7 @@
 import {randomUUID,verify,sign,type KeyObject} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {b64,demand,uuid,integer,hash,publicKey,seal,openSealed,type Member} from './protocol';
-import {exact,checkAccessProof,accessSigned,type AccessAuthorization,type AccessEnvelope,type AccessPlan,type AccessRequest,type AccessUseSession} from './accessProtocol';
+import {exact,checkAccessProof,accessSigned,MACOS_OWNER_PRESENCE_POLICY,type AccessAuthorization,type AccessEnvelope,type AccessPlan,type AccessRequest,type AccessUseSession} from './accessProtocol';
 import type {RegistryStore} from './store';
 
 export const SAFETY_OPERATIONS=['screen-safety-subscribe','receiver-safety-poll','screen-safety-stop','screen-safety-result','receiver-safety-event','screen-safety-state'] as const;
@@ -18,16 +18,21 @@ export interface SafetyContext {
   liveSession(id:unknown,m:Member,p:Policy):Session;useSession(s:Session,now:number):AccessUseSession;
 }
 export interface SafetySubscription {token:string;environment:'sandbox'|'production';topic:string;generation:string;policyDigest:string;keyEpoch:number;revision:number}
-export interface SafetyWatcher {enrollmentId:string;deviceId:string;hostPublicKey:string;operationPublicKey:string;keyEpoch:number;revision:number;policyDigest:string;subscriptionGeneration:string;authorizationExpiresAt:number;administrator:true}
+export interface SafetyWatcher {enrollmentId:string;deviceId:string;hostPublicKey:string;operationPublicKey:string;keyEpoch:number;revision:number;policyDigest:string;subscriptionGeneration:string;authorizationExpiresAt:number;administrator:boolean}
 export interface SafetySnapshot {observationSequence:number;power:'on'|'waiting'|'off';held:boolean;session:null|{channelId:string;controllerEnrollmentId:string;since:number}}
-interface Receiver {activationId:string;policyDigest:string;keyEpoch:number;state:SafetySnapshot;lastPollAt:number}
+interface Receiver {activationId:string;policyDigest:string;keyEpoch:number;state:SafetySnapshot;lastPollAt:number;memberWatch?:boolean}
 interface StopRecord {commandId:string;sequence:number;acceptedAt:number;expiresAt:number;receiverPolicyDigest:string;subscriptionGeneration:string;authorization:AccessEnvelope;useSession:AccessEnvelope;request:AccessEnvelope;
   receiverEnrollmentId:string;activationId:string;ownerEnrollmentId:string;ownerKeyEpoch:number;ownerOperationKey:string;ownerPolicyDigest:string;action:'end'|'turnOff'|'revoke';result:AccessEnvelope|null}
 interface EventRecord {eventId:string;communityId:string;receiverEnrollmentId:string;receiverPolicyDigest:string;activationId:string;kind:'connection'|'enrollment'|'security';actorEnrollmentId:string|null;issuedAt:number;expiresAt:number}
 export interface SafetyNotification {eventKind:'connection'|'enrollment'|'security';eventId:string;communityId:string;recipientId:string;recipientKeyEpoch:number;subscriptionGeneration:string;token:string;environment:'sandbox'|'production';topic:string;expiresAt:number;notice:AccessEnvelope}
-export function safetyPolicyDigest(b:AccessAuthorization):string {return hash(Buffer.from(JSON.stringify([b.version,b.communityId,b.profileId,b.enrollmentId,b.deviceId,b.agentDeviceId,b.deviceKind,b.name,b.hostPublicKey,b.publicKey,b.biometricPublicKey,b.controlKey,b.capabilities,b.revision,b.keyEpoch])));}
+export function safetyPolicyDigest(b:AccessAuthorization):string {
+  const values:unknown[]=[b.version,b.communityId,b.profileId,b.enrollmentId,b.deviceId,b.agentDeviceId,b.deviceKind,b.name,b.hostPublicKey,b.publicKey,b.biometricPublicKey,b.controlKey,b.capabilities,b.revision,b.keyEpoch];
+  if(b.version===2){demand(b.deviceKind==='desktop'&&b.authenticationPolicy===MACOS_OWNER_PRESENCE_POLICY,'INVALID_AUTHENTICATION_POLICY');values.push(b.authenticationPolicy);}
+  else demand(b.version===1&&b.authenticationPolicy===undefined,'INVALID_AUTHENTICATION_POLICY');
+  return hash(Buffer.from(JSON.stringify(values)));
+}
 export function safetyWatcherHash(cid:string,receiver:string,activation:string,policy:string,watchers:readonly SafetyWatcher[]):string {
-  return hash(Buffer.concat([Buffer.from('agentstoz.community-screen-safety.watchers/v1\0'),Buffer.from(JSON.stringify([1,cid,receiver,activation,policy,watchers.map(w=>[w.enrollmentId,w.deviceId,w.hostPublicKey,w.operationPublicKey,w.keyEpoch,w.revision,w.policyDigest,w.subscriptionGeneration,true])]))]));
+  return hash(Buffer.concat([Buffer.from('agentstoz.community-screen-safety.watchers/v1\0'),Buffer.from(JSON.stringify([1,cid,receiver,activation,policy,watchers.map(w=>[w.enrollmentId,w.deviceId,w.hostPublicKey,w.operationPublicKey,w.keyEpoch,w.revision,w.policyDigest,w.subscriptionGeneration,w.administrator])]))]));
 }
 
 /** A separate common-only negative-control channel. It never creates a legacy phone, execution grant or human session. */
@@ -36,7 +41,7 @@ export class CommunityScreenSafety {
   private auth(m:Member):AccessAuthorization{return this.c.authorization(m,this.c.policy(m),this.c.now);}
   subscription(m:Member,watcher=false):SafetySubscription|undefined {
     try{
-      if(m.revokedAt!==null||!m.admin)return;
+      if(m.revokedAt!==null||(!watcher&&!m.admin))return;
       const a=this.auth(m);if(a.deviceKind!=='mobile'||watcher&&!a.capabilities.includes('screen.view'))return;
       const raw=this.c.store.get<string>('safety-subscription:'+m.enrollmentId);if(!raw)return;
       const s=openSealed<SafetySubscription>(raw,this.c.stateKey,'safety:'+m.enrollmentId);
@@ -44,17 +49,17 @@ export class CommunityScreenSafety {
       return s;
     }catch{return;}
   }
-  private watchers(community:Community):SafetyWatcher[]{
+  private watchers(community:Community,memberWatch:boolean):SafetyWatcher[]{
     if(!this.c.pushConfigured)return [];
     return community.memberIds.flatMap(id=>{
-      try {const m=this.c.member(id),s=this.subscription(m,true);if(!s)return [];const a=this.auth(m);
-        return [{enrollmentId:m.enrollmentId,deviceId:m.deviceId,hostPublicKey:m.hostKey,operationPublicKey:a.publicKey,keyEpoch:m.keyEpoch,revision:a.revision,policyDigest:s.policyDigest,subscriptionGeneration:s.generation,authorizationExpiresAt:a.expiresAt,administrator:true as const}];
+      try {const m=this.c.member(id),s=this.subscription(m,true);if(!s||(!memberWatch&&!m.admin))return [];const a=this.auth(m);
+        return [{enrollmentId:m.enrollmentId,deviceId:m.deviceId,hostPublicKey:m.hostKey,operationPublicKey:a.publicKey,keyEpoch:m.keyEpoch,revision:a.revision,policyDigest:s.policyDigest,subscriptionGeneration:s.generation,authorizationExpiresAt:a.expiresAt,administrator:m.admin}];
       }catch{return [];}
     }).sort((a,b)=>a.enrollmentId.localeCompare(b.enrollmentId)).slice(0,16);
   }
   private receiver(m:Member):AccessAuthorization {const a=this.auth(m);demand(a.deviceKind==='desktop'&&a.capabilities.includes('screen.receive.view'),'RECEIVER_REQUIRED');return a;}
   private mobile(r:AccessRequest,m:Member,p:Policy):Session {
-    demand(p.plan.kind==='mobile'&&m.admin&&p.plan.capabilities.includes('screen.view'),'SAFETY_WATCHER_REQUIRED');
+    demand(p.plan.kind==='mobile'&&p.plan.capabilities.includes('screen.view'),'SAFETY_WATCHER_REQUIRED');
     const use=this.c.liveSession(r.args[1],m,p);demand(use.capabilities.includes('screen.view'),'NOT_AUTHORIZED');checkAccessProof(r,use.publicKey);return use;
   }
   private getRecord(id:string):StopRecord|undefined {const raw=this.c.store.get<string>('safety-command:'+id);if(!raw)return;const record=openSealed<StopRecord>(raw,this.c.stateKey,'safety-command:'+id);return record.acceptedAt+7*86400_000>this.c.now?record:undefined;}
@@ -62,7 +67,7 @@ export class CommunityScreenSafety {
   private ids(receiver:string):string[]{return (this.c.store.get<string[]>('safety-command-index:'+receiver)??[]).filter(id=>this.getRecord(id)!==undefined);}
   private currentRecord(record:StopRecord,receiver:AccessAuthorization):boolean {
     try {const m=this.c.member(record.ownerEnrollmentId),s=this.subscription(m,true),a=this.auth(m),host=this.c.store.get<Receiver>('safety-receiver:'+receiver.enrollmentId);
-      return !!s&&m.communityId===receiver.communityId&&m.keyEpoch===record.ownerKeyEpoch&&a.publicKey===record.ownerOperationKey&&s.policyDigest===record.ownerPolicyDigest&&s.generation===record.subscriptionGeneration
+      return !!s&&(m.admin||(record.action==='end'&&host?.memberWatch===true))&&m.communityId===receiver.communityId&&m.keyEpoch===record.ownerKeyEpoch&&a.publicKey===record.ownerOperationKey&&s.policyDigest===record.ownerPolicyDigest&&s.generation===record.subscriptionGeneration
         &&record.receiverPolicyDigest===safetyPolicyDigest(receiver)&&host?.activationId===record.activationId;
     }catch{return false;}
   }
@@ -83,10 +88,10 @@ export class CommunityScreenSafety {
       let generation:string|null=null;
       if(a[1]===null)this.c.store.remove('safety-subscription:'+m.enrollmentId);
       else{
-        demand(m.admin,'ADMIN_REQUIRED');demand(observation.policyDigest===digest,'SUBSCRIPTION_POLICY_CHANGED');exact(a[1],['token','environment','topic']);const v=a[1];
+        demand(m.admin||p.plan.capabilities.includes('screen.view'),'SAFETY_WATCHER_REQUIRED');demand(observation.policyDigest===digest,'SUBSCRIPTION_POLICY_CHANGED');exact(a[1],['token','environment','topic']);const v=a[1];
         demand(typeof v.token==='string'&&/^[0-9a-f]{64,200}$/.test(v.token)&&v.token.length%2===0&&(v.environment==='sandbox'||v.environment==='production')&&typeof v.topic==='string'&&this.c.topics.includes(v.topic),'PUSH_NOT_CONFIGURED');
-        const prior=this.subscription(m);
-        const count=community.memberIds.filter(id=>{try{return !!this.subscription(this.c.member(id));}catch{return false;}}).length;
+        const prior=this.subscription(m,!m.admin);
+        const count=community.memberIds.filter(id=>{try{const member=this.c.member(id);return !!this.subscription(member,!member.admin);}catch{return false;}}).length;
         demand(!!prior||count<16,'SAFETY_SUBSCRIPTION_LIMIT');
         generation=prior&&prior.token===v.token&&prior.environment===v.environment&&prior.topic===v.topic?prior.generation:randomUUID();
         this.c.store.put('safety-subscription:'+m.enrollmentId,seal({token:v.token,environment:v.environment,topic:v.topic,generation,policyDigest:digest,keyEpoch:m.keyEpoch,revision:own.revision} satisfies SafetySubscription,this.c.stateKey,'safety:'+m.enrollmentId));
@@ -94,14 +99,15 @@ export class CommunityScreenSafety {
       this.c.store.put(sequenceKey,observation.sequence);
       kind='safety-subscribed';payload={version:1,communityId:community.id,enrollmentId:m.enrollmentId,subscriptionGeneration:generation,policyDigest:digest,keyEpoch:m.keyEpoch,revision:own.revision,issuedAt:now,expiresAt:now+90_000};
     }else if(r.op==='receiver-safety-poll'){
-      demand(a.length===5&&uuid(a[1])&&integer(a[2])&&Array.isArray(a[3])&&a[3].length<=16);key=m.hostKey;checkAccessProof(r,key);
-      const receiver=this.receiver(m),digest=safetyPolicyDigest(receiver),activation=a[1];const state=this.snapshot(a[4],community);
+      demand((a.length===5||(a.length===6&&a[5]===true))&&uuid(a[1])&&integer(a[2])&&Array.isArray(a[3])&&a[3].length<=16);key=m.hostKey;checkAccessProof(r,key);
+      // Legacy hosts accept administrator-only rounds. The signed opt-in keeps their wire behavior intact.
+      const receiver=this.receiver(m),digest=safetyPolicyDigest(receiver),activation=a[1],memberWatch=a[5]===true;const state=this.snapshot(a[4],community);
       const observationKey='safety-receiver-observation:'+m.enrollmentId,previousObservation=this.c.store.get<number>(observationKey)??0;
       demand(state.observationSequence>previousObservation,'SAFETY_POLL_STALE');
       this.c.store.put(observationKey,state.observationSequence);
       for(const result of a[3])this.acceptResult(result,m,community,activation);
-      this.c.store.put('safety-receiver:'+m.enrollmentId,{activationId:activation,policyDigest:digest,keyEpoch:m.keyEpoch,state,lastPollAt:now} satisfies Receiver);
-      const watchers=this.watchers(community),watcherIds=new Set(watchers.map(w=>w.enrollmentId)),all=this.ids(m.enrollmentId).map(id=>this.getRecord(id)!).filter(v=>!v.result&&v.expiresAt>now&&v.activationId===activation&&watcherIds.has(v.ownerEnrollmentId)&&this.currentRecord(v,receiver)).sort((x,y)=>x.sequence-y.sequence);
+      this.c.store.put('safety-receiver:'+m.enrollmentId,{activationId:activation,policyDigest:digest,keyEpoch:m.keyEpoch,state,lastPollAt:now,memberWatch} satisfies Receiver);
+      const watchers=this.watchers(community,memberWatch),watcherIds=new Set(watchers.map(w=>w.enrollmentId)),all=this.ids(m.enrollmentId).map(id=>this.getRecord(id)!).filter(v=>!v.result&&v.expiresAt>now&&v.activationId===activation&&watcherIds.has(v.ownerEnrollmentId)&&this.currentRecord(v,receiver)).sort((x,y)=>x.sequence-y.sequence);
       const rotated=[...all.filter(v=>v.sequence>(a[2] as number)),...all.filter(v=>v.sequence<=(a[2] as number))];
       const commands=rotated.slice(0,4).map(v=>({commandId:v.commandId,sequence:v.sequence,acceptedAt:v.acceptedAt,expiresAt:v.expiresAt,receiverPolicyDigest:v.receiverPolicyDigest,subscriptionGeneration:v.subscriptionGeneration,authorization:v.authorization,useSession:v.useSession,request:v.request}));
       kind='safety-round';payload={version:1,receiver,activationId:activation,pollRequestId:r.id,pollNonce:r.nonce,communityRevision:community.revision,watcherSetHash:safetyWatcherHash(community.id,m.enrollmentId,activation,digest,watchers),watchers,commands,nextSequence:commands.at(-1)?.sequence??a[2],issuedAt:now,expiresAt:now+90_000};
@@ -109,7 +115,8 @@ export class CommunityScreenSafety {
     }else if(r.op==='screen-safety-state'){
       demand(a.length===3&&uuid(a[2]));const use=this.mobile(r,m,p);key=use.publicKey;
       const target=this.c.member(a[2]);demand(target.communityId===community.id,'OTHER_COMMUNITY');const receiver=this.receiver(target),saved=this.c.store.get<Receiver>('safety-receiver:'+target.enrollmentId);
-      const matches=saved?.policyDigest===safetyPolicyDigest(receiver)&&saved.keyEpoch===target.keyEpoch;
+      const matches=saved?.policyDigest===safetyPolicyDigest(receiver)&&saved.keyEpoch===target.keyEpoch
+        &&(m.admin||(saved.memberWatch===true&&!!this.subscription(m,true)));
       kind='safety-state';payload={version:1,receiver,activationId:matches?saved.activationId:null,state:matches&&this.c.pushConfigured&&saved.lastPollAt>=now-90_000?saved.state:null,lastPollAt:matches?saved.lastPollAt:null,issuedAt:now,expiresAt:now+90_000};
     }else if(r.op==='screen-safety-stop'){
       demand(a.length===5&&uuid(a[2])&&uuid(a[3]));demand(r.at<=now+5_000,'INVALID_SAFETY_STOP_TIME');const use=this.mobile(r,m,p);key=use.publicKey;
@@ -118,6 +125,7 @@ export class CommunityScreenSafety {
       demand(host&&host.activationId===a[3]&&host.policyDigest===receiverDigest,'SAFETY_ACTIVATION_CHANGED');
       exact(a[4],['action','targetEnrollmentId','expectedSessionId']);const command=a[4];
       demand(command.action==='end'||command.action==='turnOff'||command.action==='revoke');
+      demand(m.admin||(command.action==='end'&&host.memberWatch===true),'ADMIN_REQUIRED');
       if(command.action==='end'){demand(command.targetEnrollmentId===null&&uuid(command.expectedSessionId));demand(host.lastPollAt>=now-90_000&&host.state.power==='on'&&!host.state.held&&host.state.session?.channelId===command.expectedSessionId,'STALE_SAFETY_SESSION');}
       if(command.action==='turnOff')demand(command.targetEnrollmentId===null&&command.expectedSessionId===null);
       if(command.action==='revoke'){
@@ -175,12 +183,20 @@ export class CommunityScreenSafety {
     const envelope={payload:value.payload as string,signature:value.signature as string};
     if(record.result)demand(record.result.payload===envelope.payload&&record.result.signature===envelope.signature,'SAFETY_RESULT_CONFLICT');else{record.result=envelope;this.putRecord(record);}
   }
+  private eventSubscription(m:Member,event:EventRecord):SafetySubscription|undefined {
+    if(!m.admin){
+      if(event.kind!=='connection')return;
+      const receiver=this.c.store.get<Receiver>('safety-receiver:'+event.receiverEnrollmentId);
+      if(!receiver?.memberWatch||receiver.activationId!==event.activationId||receiver.policyDigest!==event.receiverPolicyDigest)return;
+    }
+    return this.subscription(m,true);
+  }
   takeNotifications(limit=4):SafetyNotification[]{
     demand(integer(limit)&&limit<=4);const jobs:SafetyNotification[]=[];
     for(const id of (this.c.store.get<string[]>('safety-event-queue')??[]).slice(-128)){
       const event=this.c.store.get<EventRecord>('safety-event:'+id);if(!event||event.expiresAt<=this.c.now)continue;
       for(const m of this.c.community(event.communityId).memberIds.flatMap(id=>{try{return [this.c.member(id)];}catch{return [];}})){
-        if(jobs.length>=limit)return jobs;const subscription=this.subscription(m,true),claim='safety-event-claim:'+id+':'+m.enrollmentId;
+        if(jobs.length>=limit)return jobs;const subscription=this.eventSubscription(m,event),claim='safety-event-claim:'+id+':'+m.enrollmentId;
         if(!subscription||this.c.store.get(claim))continue;this.c.store.put(claim,true,event.expiresAt);
         const bytes=Buffer.from(JSON.stringify([1,'screen-safety-notice',id,this.c.now,event.communityId,m.profileId,event.receiverEnrollmentId,event.activationId,event.kind,event.actorEnrollmentId,event.expiresAt]));
         // The separate event domain is not an enrollment or execution capability.
@@ -192,11 +208,11 @@ export class CommunityScreenSafety {
   hasNotifications():boolean {
     for(const id of (this.c.store.get<string[]>('safety-event-queue')??[]).slice(-128)){
       const e=this.c.store.get<EventRecord>('safety-event:'+id);if(!e||e.expiresAt<=this.c.now)continue;
-      const c=this.c.community(e.communityId);if(c.memberIds.some(id=>{try{return !!this.subscription(this.c.member(id),true)&&!this.c.store.get('safety-event-claim:'+e.eventId+':'+id);}catch{return false;}}))return true;
+      const c=this.c.community(e.communityId);if(c.memberIds.some(id=>{try{return !!this.eventSubscription(this.c.member(id),e)&&!this.c.store.get('safety-event-claim:'+e.eventId+':'+id);}catch{return false;}}))return true;
     }return false;
   }
   notificationCurrent(job:SafetyNotification):boolean {
-    try{const event=this.c.store.get<EventRecord>('safety-event:'+job.eventId),m=this.c.member(job.recipientId),s=this.subscription(m,true),receiver=this.receiver(this.c.member(event?.receiverEnrollmentId));
+    try{const event=this.c.store.get<EventRecord>('safety-event:'+job.eventId),m=this.c.member(job.recipientId),s=event&&this.eventSubscription(m,event),receiver=this.receiver(this.c.member(event?.receiverEnrollmentId));
       return !!event&&event.expiresAt>this.c.now&&event.communityId===job.communityId&&event.receiverPolicyDigest===safetyPolicyDigest(receiver)&&m.keyEpoch===job.recipientKeyEpoch&&!!s&&s.generation===job.subscriptionGeneration&&s.token===job.token&&s.topic===job.topic&&s.environment===job.environment;
     }catch{return false;}
   }

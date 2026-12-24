@@ -22,6 +22,16 @@ describe("AI worktree launch context", () => {
       });
   });
 
+  test("an explicit main selection overrides a previously selected linked worktree", () => {
+    expect(resolveAgentLaunchContext("/repo/main", "/repo/main/", "/repo/task"))
+      .toEqual({
+        repositoryPath: "/repo/main",
+        workingPath: "/repo/main",
+        worktreePath: undefined,
+        isLinkedWorktree: false,
+      });
+  });
+
   test("honors a persisted worktree project entry without an explicit row path", () => {
     expect(resolveAgentLaunchContext("/repo/task", undefined, "/repo/task"))
       .toEqual({
@@ -30,6 +40,11 @@ describe("AI worktree launch context", () => {
         worktreePath: "/repo/task",
         isLinkedWorktree: true,
       });
+  });
+
+  test("an explicitly selected registered worktree keeps its worktree identity", () => {
+    expect(resolveAgentLaunchContext("/repo/task", "/repo/task/", "/repo/task"))
+      .toMatchObject({ workingPath: "/repo/task", worktreePath: "/repo/task", isLinkedWorktree: true });
   });
 
   test.each([

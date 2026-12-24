@@ -55,7 +55,7 @@ test('version seven jobs migrate without inventing causes or changing their reco
   db.run('DROP INDEX jobs_open_root');db.run("CREATE UNIQUE INDEX jobs_open_root ON save_jobs(memoryId) WHERE phase<>'local-saved'");db.run('PRAGMA user_version=7');
   const before=db.query('SELECT * FROM save_jobs').all();
   expect(f.store.failure(f.job.saveId)).toBeNull();
-  expect(db.query('PRAGMA user_version').get()).toEqual({user_version:11});
+  expect(db.query('PRAGMA user_version').get()).toEqual({user_version:12});
   expect(db.query('SELECT * FROM save_jobs').all()).toEqual(before);
   expect(db.query('SELECT * FROM save_failure_diagnostics').all()).toEqual([]);
   const bytes=readFileSync(f.store.path);

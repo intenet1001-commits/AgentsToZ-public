@@ -19,14 +19,20 @@
  * The opt-out is a file, not a setting, so it survives a corrupted config: create
  * `remote-control-lan.disabled` and startup refuses the record even if deleting it fails.
  *
- * ⚠️ Known limitation, not fixed here: the phone keeps its half of the token in web storage keyed
- * by origin, and the origin is `http://<private ip>:<port>`. A device that takes that address on
- * the same network inherits the origin and can serve a page that reads it. The token is useless
- * against the real Mac's core, but it is readable. Closing that needs host identity bound into the
- * pairing rather than the address, which is a protocol change, not a storage one.
+ * ⚠️ The origin is `http://<private ip>:<port>`, and a device that takes that address on the same
+ * network inherits it. A session an older client paired is still a bearer token (an earlier version
+ * of this note said such a token was useless against the real Mac; it was not). A session paired or
+ * upgraded by the current page carries a `binding`: the token then resumes nothing, and what is
+ * stored here is the Mac's half of a secret that never crosses the wire and changes on every
+ * reconnect (src/remoteControlLanBinding.ts, docs/claude/remote-lan.md).
+ *
+ * A record with a bound session is written as schema version 2. An older app does not read it and
+ * starts with LAN remote off, which costs one QR scan; reading it as version 1 would drop the
+ * binding and turn a token every listener has seen back into a credential.
  */
 import { join } from 'node:path';
 import { REMOTE_CONTROL_MAX_SESSIONS } from './remoteControlProtocol';
+import { normalizeRemoteControlLanSessionBinding, type RemoteControlLanSessionBinding } from './remoteControlLanBinding';
 import {
   pathEntryExists,
   readPrivateFileStrict,
@@ -35,6 +41,8 @@ import {
 } from './remoteControlHostVault';
 
 export const REMOTE_CONTROL_LAN_RECORD_VERSION = 1 as const;
+/** Written instead of 1 as soon as one session is bound to this Mac's identity. */
+export const REMOTE_CONTROL_LAN_BOUND_RECORD_VERSION = 2 as const;
 export const REMOTE_CONTROL_LAN_RECORD_FILENAME = 'remote-control-lan.json';
 export const REMOTE_CONTROL_LAN_DISABLED_FILENAME = 'remote-control-lan.disabled';
 
@@ -45,10 +53,13 @@ export interface RemoteControlLanSessionRecord {
   lastActiveAt: number;
   /** Display only. Lets the operator recognise the phone they approved. */
   pairedAt: string;
+  /** Present once the phone has proved itself with the identity-bound handshake. */
+  binding?: RemoteControlLanSessionBinding;
 }
 
 export interface RemoteControlLanRecord {
-  schemaVersion: typeof REMOTE_CONTROL_LAN_RECORD_VERSION;
+  /** 2 exactly when a session is bound. The writer sets it from the sessions, whatever the caller passed. */
+  schemaVersion: typeof REMOTE_CONTROL_LAN_RECORD_VERSION | typeof REMOTE_CONTROL_LAN_BOUND_RECORD_VERSION;
   /** The RFC1918 address the operator chose. Revalidated at startup; a Mac that moved networks
    * no longer has it, and claiming a listener on an address you do not hold is a dead QR. */
   bindAddress: string;
@@ -68,10 +79,16 @@ function timestamp(value: unknown): number | null {
  * Fail closed: anything unreadable returns null and the Mac starts off, which costs one QR scan.
  * A half-restored listener is worse — it would advertise sessions no phone agrees with.
  */
+function remoteControlLanRecordVersionFor(sessions: readonly { binding?: unknown }[]): RemoteControlLanRecord['schemaVersion'] {
+  return sessions.some(session => session.binding !== undefined)
+    ? REMOTE_CONTROL_LAN_BOUND_RECORD_VERSION
+    : REMOTE_CONTROL_LAN_RECORD_VERSION;
+}
+
 export function normalizeRemoteControlLanRecord(value: unknown): RemoteControlLanRecord | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (raw.schemaVersion !== REMOTE_CONTROL_LAN_RECORD_VERSION) return null;
+  if (raw.schemaVersion !== REMOTE_CONTROL_LAN_RECORD_VERSION && raw.schemaVersion !== REMOTE_CONTROL_LAN_BOUND_RECORD_VERSION) return null;
   const bindAddress = typeof raw.bindAddress === 'string' ? raw.bindAddress.trim() : '';
   if (!IPV4_RE.test(bindAddress)) return null;
   const port = raw.port;
@@ -88,10 +105,20 @@ export function normalizeRemoteControlLanRecord(value: unknown): RemoteControlLa
     const pairedAt = typeof session.pairedAt === 'string' ? session.pairedAt : '';
     if (!TOKEN_RE.test(sessionToken) || createdAt === null || lastActiveAt === null) return null;
     if (!pairedAt || !Number.isFinite(Date.parse(pairedAt))) return null;
-    sessions.push({ sessionToken, createdAt, lastActiveAt, pairedAt });
+    if (session.binding === undefined) { sessions.push({ sessionToken, createdAt, lastActiveAt, pairedAt }); continue; }
+    // A binding that does not parse is not dropped: without it the token would resume the session on its own.
+    const binding = normalizeRemoteControlLanSessionBinding(session.binding);
+    if (!binding) return null;
+    sessions.push({ sessionToken, createdAt, lastActiveAt, pairedAt, binding });
   }
   if (new Set(sessions.map(session => session.sessionToken)).size !== sessions.length) return null;
-  return { schemaVersion: REMOTE_CONTROL_LAN_RECORD_VERSION, bindAddress, port, sessions };
+  if (new Set(sessions.flatMap(session => session.binding ? [session.binding.handle] : [])).size
+    !== sessions.filter(session => session.binding).length) return null;
+  const schemaVersion = remoteControlLanRecordVersionFor(sessions);
+  // The version says whether bindings are present, and a file where the two disagree was not written by this app:
+  // version 1 with a binding is what an app that drops bindings would be handed, and it must not exist.
+  if (raw.schemaVersion !== schemaVersion) return null;
+  return { schemaVersion, bindAddress, port, sessions };
 }
 
 export function remoteControlLanRecordPath(appDataDir: string): string {
@@ -131,7 +158,12 @@ export function readRemoteControlLanRecord(appDataDir: string): RemoteControlLan
 }
 
 export function writeRemoteControlLanRecord(appDataDir: string, record: RemoteControlLanRecord): void {
-  const normalized = normalizeRemoteControlLanRecord(record);
+  // The version follows the sessions: an app from before bindings reads only version 1, so a record with a bound
+  // session must not be one it accepts — it would rewrite the session without its binding, as a bearer token again.
+  const normalized = normalizeRemoteControlLanRecord({
+    ...record,
+    schemaVersion: Array.isArray(record?.sessions) ? remoteControlLanRecordVersionFor(record.sessions) : record?.schemaVersion,
+  });
   if (!normalized) throw new Error('REMOTE_CONTROL_LAN_RECORD_INVALID');
   writePrivateFileAtomically(
     appDataDir,

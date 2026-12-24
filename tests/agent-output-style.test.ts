@@ -11,6 +11,7 @@ import {
 } from '../src/agentOutputStyle';
 import { installDeviceSharedOutputStyle } from '../src/agentOutputStyleInstaller';
 import { MODEL_EFFORT_ADVICE_POLICY } from '../src/modelEffortAdvicePolicy';
+import { AGENT_PLANNING_POLICY } from '../src/agentPlanningPolicy';
 
 test('shared output prompt carries the exact cross-agent language contract', () => {
   expect(SHARED_OUTPUT_STYLE_PROMPT).toContain('English translation:');
@@ -60,6 +61,7 @@ test('device installer writes every supported global surface and preserves exist
     for (const result of first) {
       expect(readFileSync(result.path, 'utf8').split(MODEL_EFFORT_ADVICE_POLICY.trimEnd())).toHaveLength(2);
       const instructions=readFileSync(result.path,'utf8');
+      expect(instructions.split(AGENT_PLANNING_POLICY)).toHaveLength(2);
       expect(instructions).toContain('then the configured persona set');
       expect(instructions).toContain('No separate');
       expect(instructions).toContain('personas propose');
@@ -123,3 +125,5 @@ test('device installer updates a symlink target without replacing the link', () 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('all supported global adapters receive projectless profile recall and conversational confirmation policy',()=>{const block=withSharedOutputStyle('Existing user instruction');expect(block).toContain('Confirmed personal preferences');expect(block).toContain('omit portId for global-only rules');expect(block).toContain('This-session exceptions never overwrite');expect(block).toContain('community sharing is not available');expect(block).toContain('Existing user instruction');});

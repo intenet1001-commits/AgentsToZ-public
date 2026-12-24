@@ -1,4 +1,4 @@
-export type TerminalApp = 'internal' | 'cmux' | 'orca' | 'iterm' | 'terminal' | 'powershell' | 'wsl';
+export type TerminalApp = 'internal' | 'cmux' | 'orca' | 'herdr' | 'iterm' | 'terminal' | 'powershell' | 'wsl';
 
 export interface TerminalOptionDefaults {
   bgMode: boolean;
@@ -9,12 +9,19 @@ export interface TerminalOptionDefaults {
 export const TERMINAL_DEFAULTS_VERSION = '5';
 
 const WINDOWS_TERMINAL_APPS = ['powershell', 'orca', 'wsl'] as const satisfies readonly TerminalApp[];
-const POSIX_TERMINAL_APPS = ['internal', 'cmux', 'orca', 'iterm', 'terminal'] as const satisfies readonly TerminalApp[];
+// Herdr's Windows build is a beta behind endpoint protection; the launcher (src/herdrLaunch.ts) is macOS-only.
+const POSIX_TERMINAL_APPS = ['internal', 'cmux', 'orca', 'herdr', 'iterm', 'terminal'] as const satisfies readonly TerminalApp[];
 
 /**
- * Terminal surfaces the header selector offers on this platform. Windows has no
- * Workroom PTY yet (aiTerminalService rejects `start` on win32), so offering
- * 「워크룸」 there would only fail after the user pressed an AI button.
+ * Terminal surfaces the header selector offers on this platform.
+ *
+ * Windows leaves out 「워크룸」 ('internal'). It was removed (2026-09-25) because the Workroom PTY then refused
+ * every win32 start; that reason is gone. Since 2026-10-04 the Workroom runs on Windows through node-pty/ConPTY
+ * (src/windowsPty.ts — `aiTerminalWindowsStartBlocked` refuses only when that runtime is missing from the install),
+ * and the 「대화 세션」 tab opens it there. What has not been measured on the Windows PC (2호) is this header path:
+ * the project AI buttons routed into the Workroom (`openProjectTerminal`). 'internal' stays out until it is.
+ * The Workroom is also the only place automatic effort applies on Windows: the external-CLI effort wrapper is
+ * macOS-only (src/externalCliEffortCommand.ts, `external_effort_command` in lib.rs).
  */
 export function terminalAppChoices(windows: boolean): readonly TerminalApp[] {
   return windows ? WINDOWS_TERMINAL_APPS : POSIX_TERMINAL_APPS;
@@ -38,7 +45,8 @@ export function isClaudeBgAvailable(
   app: TerminalApp,
   orcaSurface: OrcaLaunchSurface = 'floating',
 ): boolean {
-  if (app === 'powershell' || app === 'internal') return false;
+  // Herdr's sidebar already lists every agent and its state; `claude --bg` + Agent View has no Herdr surface.
+  if (app === 'powershell' || app === 'internal' || app === 'herdr') return false;
   if (app === 'orca') return orcaSurface === 'floating';
   return true;
 }
@@ -57,7 +65,7 @@ export function tmuxReach(
   orcaSurface: OrcaLaunchSurface = 'floating',
 ): TmuxReach {
   // Orca launches through its own terminal surface and powershell has no tmux path at all.
-  if (app === 'orca' || app === 'powershell' || app === 'internal') return 'none';
+  if (app === 'orca' || app === 'herdr' || app === 'powershell' || app === 'internal') return 'none';
   return bgMode && isClaudeBgAvailable(app, orcaSurface) ? 'codex-agy' : 'all';
 }
 
@@ -76,6 +84,7 @@ export function terminalOptionDefaults(
     case 'wsl':
       return { bgMode: true, tmuxMode: true, bypassPermissions: false };
     case 'internal':
+    case 'herdr':
       return { bgMode: false, tmuxMode: false, bypassPermissions: true };
     case 'powershell':
       return { bgMode: false, tmuxMode: false, bypassPermissions: false };

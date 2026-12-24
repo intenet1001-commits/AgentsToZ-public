@@ -1,11 +1,45 @@
 #if os(macOS)
 import Foundation
+import LocalAuthentication
 import ScreenControlCore
+
+/// Revision 6 (docs/design/community-desktop-trust-2026-11-03.md): before asking a management device, a Mac set up with this
+/// AgentsToZ backend joins by itself. `ticket` asks the signed main app for a one-use ticket; `approve` is this Mac's own
+/// owner approval (Touch ID, or the Mac password for an owner-presence key) and returns a signer of the plan's BIO key.
+struct ViewerAutoJoin {
+    let ticket: @MainActor (_ profileId: String, _ deviceId: String, _ digest: String) async throws -> String
+    let approve: @MainActor (CommunityOwnerVerificationPolicy) async throws -> any TranscriptSigner
+    var prepareFresh: (@MainActor (CommunityAccessPlan, String) async throws -> CommunityAutoJoin.Prepared)? = nil
+}
+enum ViewerRegistrationOutcome: Equatable {
+    /// Joined now without a management device; the community's other devices hear about it.
+    case joinedByItself
+    /// An approval request is waiting on a management device.
+    case awaitingApproval
+    /// Nothing new was sent: an existing registration or request was confirmed instead.
+    case alreadyRegistered
+    /// Why it asked for approval instead of joining by itself (nil when it joined, or auto-join was not tried).
+    static func fallbackCopy(_ code: String?) -> String? {
+        switch code {
+        case nil: nil
+        case "JOIN_TICKET_NOT_CONFIGURED", "JOIN_TICKET_BACKEND_MISSING", "AUTO_JOIN_OFF": "이 커뮤니티는 자동 등록이 꺼져 있어"
+        case "AUTO_JOIN_SUSPENDED": "최근 자동 등록이 해제되어"
+        case "REGISTRATION_REVOKED": "이 Mac은 해제된 적이 있어"
+        default: "자동 등록을 지금 확인하지 못해"
+        }
+    }
+}
 
 /// Selection is only an intent. It creates neither device authority nor an executable feature.
 struct ViewerFeatureSelection: Equatable {
-    private(set) var capabilities: [CommunityCapability] = [.screenView, .screenControl]
-    mutating func selectAll() {let explicit=Set(capabilities.filter{$0 == .desktopTrust || $0 == .ownerDelegation});capabilities=CommunityCapability.allCases.filter{($0 != .desktopTrust && $0 != .ownerDelegation) || explicit.contains($0)}}
+    /// Every desktop feature, device trust and owner delegation included: entering the community once is the only setup
+    /// (docs/design/community-desktop-trust-2026-11-03.md revision 5, 2026-11-07). The review still names device trust.
+    static let everything = CommunityCapability.allCases
+    /// 「자세히」 starts where 「모든 기능으로 등록 요청」 ends (revision 9, 2026-11-14): one list, everything ticked, a part still
+    /// chosen by unticking. Until then it started at screen view and control only, so a request sent from 「자세히」 quietly
+    /// left out 에이전트 통신·Teams·기기 신뢰.
+    private(set) var capabilities: [CommunityCapability] = Self.everything
+    mutating func selectAll() { capabilities = Self.everything }
     mutating func restore(_ values:[CommunityCapability]) { capabilities=values }
     mutating func set(_ capability: CommunityCapability, selected: Bool) {
         var set = Set(capabilities)
@@ -37,6 +71,17 @@ struct ViewerPreparedEnrollment: Codable, Equatable, Sendable {
         }
     }
 }
+/// While a registration code is live: how long is left and where the 관리 기기 shows the request.
+/// «유효 시간 안에 확인하세요» alone let 3호's ten-minute code lapse unapproved (2026-11-06).
+/// Both admin surfaces list a request as 「<이름> · 기능 등록 검토」 (iOS 「아젠투지 커뮤니티」, Viewer 「AgentsToZ 커뮤니티 기기」).
+enum ViewerRegistrationWaitCopy {
+    static func message(deviceName: String, expiresAt: Int64, now: Date = Date()) -> String {
+        let seconds = Double(expiresAt) / 1000 - now.timeIntervalSince1970
+        let minutes = max(1, Int((seconds / 60).rounded(.up)))
+        let entry = "「\(deviceName) · 기능 등록 검토」"
+        return "관리 기기 승인 대기 · \(minutes)분 안에 관리 기기에서 승인해야 합니다. 관리 휴대폰은 AgentsToZ 앱 「아젠투지 커뮤니티」의 \(entry), 관리 Mac은 AgentsToZ Viewer 「AgentsToZ 커뮤니티 기기」 창의 \(entry)를 누릅니다. 시간이 지나면 같은 기기 키로 다시 요청할 수 있습니다."
+    }
+}
 struct ViewerPendingEnrollment: Decodable, Sendable {
     let planId: String, name: String, kind: CommunityDeviceKind, expiresAt: Int64
 }
@@ -51,12 +96,19 @@ struct ViewerEnrollmentReviewPresentation {
     }
     private(set) var review: CommunityAccessReview?
     private(set) var confirmation = CommunityEnrollmentConfirmation()
+    /// Whether this review needs the code comparison (revision 5: one tap unless the name is ambiguous). Fails closed.
+    private(set) var comparison = CommunityEnrollmentComparison.membersUnknown
     private(set) var expired: Expired?
     private var requestExpiresAt: Int64?
-    mutating func open(_ review: CommunityAccessReview, requestExpiresAt: Int64?) {
-        dismiss(); self.review = review; self.requestExpiresAt = requestExpiresAt
+    mutating func open(_ review: CommunityAccessReview, requestExpiresAt: Int64?, comparison: CommunityEnrollmentComparison = .membersUnknown) {
+        dismiss(); self.review = review; self.requestExpiresAt = requestExpiresAt; self.comparison = comparison
     }
-    mutating func dismiss() { review = nil; confirmation.reset(); expired = nil; requestExpiresAt = nil }
+    mutating func dismiss() { review = nil; confirmation.reset(); comparison = .membersUnknown; expired = nil; requestExpiresAt = nil }
+    /// The one approval gate: the person's comparison when it is required, otherwise only the review's own currency checks.
+    func approvalReady(for review: CommunityAccessReview, now: Date = Date()) -> Bool {
+        guard self.review?.digest == review.digest else { return false }
+        return comparison.required ? confirmation.isConfirmed(for: review, now: now) : CommunityEnrollmentConfirmation.isApprovable(review, now: now)
+    }
     mutating func resetConfirmation() { confirmation.reset() }
     mutating func confirm(digest: String, confirmed: Bool, at now: Date = Date()) {
         guard let review, review.digest == digest else { confirmation.reset(); return }
@@ -142,6 +194,8 @@ final class ViewerUnifiedEnrollment {
     private var reviewPresentation = ViewerEnrollmentReviewPresentation()
     var review: CommunityAccessReview? { reviewPresentation.review }
     var confirmation: CommunityEnrollmentConfirmation { reviewPresentation.confirmation }
+    var comparison: CommunityEnrollmentComparison { reviewPresentation.comparison }
+    func approvalReady(for review: CommunityAccessReview) -> Bool { reviewPresentation.approvalReady(for: review) }
     var expiredReview: ViewerEnrollmentReviewPresentation.Expired? { reviewPresentation.expired }
     private(set) var pending: [ViewerPendingEnrollment] = []
     private(set) var pendingStatus = "등록 요청을 아직 조회하지 않았습니다."
@@ -159,11 +213,18 @@ final class ViewerUnifiedEnrollment {
     }
     func set(_ capability: CommunityCapability, selected: Bool) { selectionEdited=true;reviewPresentation.resetConfirmation(); selection.set(capability, selected: selected) }
     func selectAll() { selectionEdited=true;reviewPresentation.resetConfirmation(); selection.selectAll() }
-    func cancelSelectionChanges() { if let plan=try? store.read()?.plan { selection.restore(plan.capabilities) };selectionEdited=false;reviewPresentation.resetConfirmation() }
+    /// Back to the stored plan's set, or — with no plan yet — to the default (everything), so cancelling an edit never leaves a
+    /// smaller list than the one the person was shown first.
+    func cancelSelectionChanges() { if let plan=try? store.read()?.plan { selection.restore(plan.capabilities) } else { selection = ViewerFeatureSelection() };selectionEdited=false;reviewPresentation.resetConfirmation() }
     var selected: [CommunityCapability] { selection.capabilities }
+    var knownRegistrationPolicy: CommunityOwnerVerificationPolicy? {
+        do { return try store.read()?.plan?.ownerVerificationPolicy } catch { return nil }
+    }
     var isWaitingForApproval: Bool { prepared?.isCurrent() ?? false }
     var registrationCode: String? { guard isWaitingForApproval, let prepared else { return nil }; return CommunityEnrollmentCode.formatted(digest: prepared.digest) }
     func pendingUnavailable() { pending = []; pendingStatus = "등록 요청 조회 실패 · 새로 고침으로 다시 확인하세요." }
+    /// A membership answer of "not a member": the approval queue does not apply, it did not fail to load.
+    func registrationNotMember(_ status: String) { pending = []; pendingStatus = status }
     func resetConfirmation() { reviewPresentation.resetConfirmation() }
     func confirmRegistration(digest: String, confirmed: Bool) {
         reviewPresentation.confirm(digest: digest, confirmed: confirmed)
@@ -215,6 +276,7 @@ final class ViewerUnifiedEnrollment {
         guard value.profileId == plan.profileId, value.deviceId == plan.deviceId, value.deviceKind == plan.kind,
               value.name == plan.name, value.hostPublicKey == plan.hostKey, value.controlKey == plan.controlKey, value.agentDeviceId == plan.agentDeviceId,
               value.publicKey == plan.operationKey, value.biometricPublicKey == plan.biometricKey,
+              value.version == plan.version, value.authenticationPolicy == plan.authenticationPolicy,
               value.capabilities == plan.capabilities,
               expectedEnrollment == nil || value.enrollmentId == expectedEnrollment else { throw ScreenCommunityError.wrongCommunity }
     }
@@ -236,7 +298,7 @@ final class ViewerUnifiedEnrollment {
         guard reply.kind == "prepared" else { throw ScreenCommunityError.wrongRequest }
         let receipt = try JSONDecoder().decode(ViewerPreparedEnrollment.self, from: reply.encodedValue())
         try receipt.validate(plan: plan, at: Date(), allowExpired: recovered)
-        try store.update { $0.prepared = receipt }; prepared = receipt; registrationExpired = false; registrationMessage = receipt.isCurrent() ? "관리 기기 승인 대기 · 등록 코드 유효 시간 안에 확인하세요." : "이전 요청의 승인 여부를 확인하는 중입니다."
+        try store.update { $0.prepared = receipt }; prepared = receipt; registrationExpired = false; registrationMessage = receipt.isCurrent() ? ViewerRegistrationWaitCopy.message(deviceName: plan.name, expiresAt: receipt.expiresAt) : "이전 요청의 승인 여부를 확인하는 중입니다."
     }
     /// Receipt recovery never replays a mutation. The original plan/review is persisted before dispatch.
     private func recover(host: any TranscriptSigner, coordinator: CommunityAccessCoordinator) async throws {
@@ -244,13 +306,18 @@ final class ViewerUnifiedEnrollment {
         let reply: CommunityAccessReply
         do { reply = try await coordinator.recover(using: host) }
         catch {
-            guard journal.operation == "prepare", let plan = state.stagedPlan ?? state.plan,
+            guard ["prepare", "auto-join"].contains(journal.operation), let plan = state.stagedPlan ?? state.plan,
                   (error as? ScreenCommunityError) == ScreenCommunityError.expired || (error as? ScreenCommunityError) == ScreenCommunityError.service("RECEIPT_NOT_FOUND") else { throw error }
             try await lookupRegistration(plan: plan, host: host, transport: coordinator, original: journal); return
         }
         switch journal.operation {
         case "prepare":
             guard let plan = state.stagedPlan ?? state.plan else { throw ScreenCommunityError.malformed }; try acceptPrepared(reply, plan: plan, recovered: true)
+        case "auto-join":
+            // Our own join was admitted. Its lease may be old, so only its subject is checked here; the refresh that follows
+            // installs a current authorization for the same plan (lookupRegistration → registered).
+            guard let plan = state.stagedPlan ?? state.plan else { throw ScreenCommunityError.malformed }
+            _ = try checked(reply, plan: plan, recovered: true)
         case "approve", "approve-management":
             guard let plan = state.approving else { throw ScreenCommunityError.malformed }
             let approved = try checked(reply, plan: plan, recovered: true) // This may be another device: never install it as our own grant.
@@ -280,14 +347,20 @@ final class ViewerUnifiedEnrollment {
             registrationMessage = "기존 요청이 없거나 만료되었음을 확인했습니다. 같은 기기 키로 다시 등록 요청할 수 있습니다."
         }
     }
-    func request(identity: ScreenCommunityHostIdentity, biometricKey: Data, name: String, controlKey: Data? = nil, agentDeviceId: String? = nil,controlCandidate:CommunityEnrollmentTransport.ControlCandidate?=nil) async throws {
+    /// Why the last request asked for approval instead of joining by itself (a Worker or main-app code), if it did.
+    private(set) var autoJoinFallback: String?
+    @discardableResult
+    func request(identity: ScreenCommunityHostIdentity, biometricKey: Data, name: String, controlKey: Data? = nil, agentDeviceId: String? = nil,controlCandidate:CommunityEnrollmentTransport.ControlCandidate?=nil, authenticationPolicy:String?=nil,
+                 autoJoin: ViewerAutoJoin? = nil) async throws -> ViewerRegistrationOutcome {
+        autoJoinFallback = nil
         let (state, transport) = try transport(create: true)
         try await recover(host: identity.signer, coordinator: transport)
         let current = try store.read()!
         if current.prepared != nil || current.stagedPlan != nil || (current.plan != nil && current.accepted == nil) {
-            // Even an expired staging record may have been approved while this device was offline.
+            // Even an expired staging record may have been approved (or joined by itself) while this device was offline.
             try await refresh(identity: identity)
-            if prepared != nil || !registrationExpired { return }
+            if prepared != nil { return .awaitingApproval }
+            if !registrationExpired { return .alreadyRegistered }
         }
         let operation = try SecureEnclaveTranscriptSigner(dataRepresentation: state.operationBlob)
         let prior = current.accepted == nil ? nil : current.plan
@@ -295,19 +368,56 @@ final class ViewerUnifiedEnrollment {
         if let value=prior?.controlKey { preservedControl=try ScreenCommunityRequest.decodeBase64(value,max:87) } else { preservedControl=nil }
         let preservedAgent = prior?.agentDeviceId
         let plan = try CommunityAccessPlan(profileId: identity.profileID, deviceId: identity.deviceID, name: name, kind: .desktop,
-            hostKey: identity.publicKey.x963Representation, biometricKey: biometricKey, operationKey: operation.publicKey.x963Representation, controlKey: preservedControl ?? controlKey, agentDeviceId: preservedAgent ?? agentDeviceId, capabilities: selected)
+            hostKey: identity.publicKey.x963Representation, biometricKey: biometricKey, operationKey: operation.publicKey.x963Representation, controlKey: preservedControl ?? controlKey, agentDeviceId: preservedAgent ?? agentDeviceId, capabilities: selected, authenticationPolicy: authenticationPolicy)
         if let prior,plan.capabilities.contains(.desktopTrust) || prior.capabilities.contains(.desktopTrust) {
-            guard prior.hostKey==plan.hostKey,prior.biometricKey==plan.biometricKey,prior.operationKey==plan.operationKey,
+            guard prior.version==plan.version,prior.authenticationPolicy==plan.authenticationPolicy,prior.hostKey==plan.hostKey,prior.biometricKey==plan.biometricKey,prior.operationKey==plan.operationKey,
                   prior.controlKey==nil || prior.controlKey==plan.controlKey else { throw ScreenCommunityError.service("TRUST_UPDATE_KEY_ROTATION_REFUSED") }
             if prior.controlKey==nil,plan.controlKey != nil {
                 guard plan.capabilities.contains(.agentSettings) || plan.capabilities.contains(.browser),let controlCandidate,
                       plan.controlKey==ScreenCommunityRequest.base64(controlCandidate.publicKey),plan.agentDeviceId==controlCandidate.agentDeviceId else { throw ScreenCommunityError.service("TRUST_UPDATE_CONTROL_BINDING_REQUIRED") }
             }
         }
+        // Ticket and owner approval come first: neither changes the community, and a cancelled approval sends nothing.
+        var preparedJoin: CommunityAutoJoin.Prepared?
+        if let autoJoin {
+            do {
+                let ticket = try await autoJoin.ticket(plan.profileId, plan.deviceId, try plan.digest)
+                if let prepareFresh = autoJoin.prepareFresh {
+                    preparedJoin = try await prepareFresh(plan, ticket)
+                } else {
+                    let owner = try await autoJoin.approve(plan.ownerVerificationPolicy ?? .biometric)
+                    guard ScreenCommunityRequest.base64(owner.publicKey.x963Representation) == plan.biometricKey else { throw ScreenCommunityError.wrongCommunity }
+                    preparedJoin = try await CommunityAutoJoin.prepare(plan: plan, ticketId: ticket, owner: owner)
+                }
+            } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
+                throw ScreenCommunityError.service("OWNER_APPROVAL_CANCELLED")
+            } catch is CancellationError { throw CancellationError() }
+            catch { autoJoinFallback = Self.code(error) }
+        }
+        try Task.checkCancellation()
         try store.stage(plan,expectedAcceptedPlan:prior);hasEnrollmentPlan = true
+        if let prepared = preparedJoin {
+            do {
+                // Journaled like prepare: a lost answer is read back from its receipt or proven absent, never resent.
+                let reply = try await transport.request(.autoJoin, actor: nil, argumentsJSON: prepared.values,
+                                                        signer: identity.signer, mutation: true, id: prepared.id, nonce: prepared.nonce)
+                try accept(reply, plan: plan); try await transport.acknowledge(reply.requestId)
+                registrationMessage = "커뮤니티 등록 완료 · 이 Mac이 바로 들어왔고 다른 기기에 알림이 갑니다. 실제 연결·OS 권한은 별도 확인"
+                return .joinedByItself
+            } catch {
+                // An unknown outcome keeps its fence for the next refresh; a definite refusal asks for approval instead.
+                guard await transport.snapshot() == nil else { throw error }
+                autoJoinFallback = Self.code(error)
+            }
+        }
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(plan))
         let reply = try await transport.request(.prepare, actor: nil, argumentsJSON: args([object]), signer: identity.signer, mutation: true)
         try acceptPrepared(reply, plan: plan); try await transport.acknowledge(reply.requestId)
+        return .awaitingApproval
+    }
+    private static func code(_ error: Error) -> String {
+        if case ScreenCommunityError.service(let code) = error { return code }
+        return "AUTO_JOIN_UNAVAILABLE"
     }
     func refresh(identity: ScreenCommunityHostIdentity, legacy: ScreenCommunityCertificate? = nil) async throws {
         do { try await refreshStored(identity: identity, legacy: legacy) }
@@ -320,12 +430,16 @@ final class ViewerUnifiedEnrollment {
         let epoch = generation
         try await refreshPending(identity: identity, legacy: legacy)
         guard epoch == generation else { throw ScreenCommunityError.service("LOCALLY_LEFT") }
-        guard try store.read() != nil else { return }
+        guard let stored = try store.read() else { return }
+        // Every Viewer process on this Mac shares this one store (2026-11-08: 1호 and 3호 each ran two Viewers). A process
+        // that launched before another one made the plan kept `false` from launch: it listed the common Macs this refresh
+        // finds, yet counted the old community's and still showed its weaker rows. Raised here, never lowered.
+        if stored.plan != nil { hasEnrollmentPlan = true }
         let (_, transport) = try transport(create: false)
         var uncertainStage=false
         do { try await recover(host: identity.signer, coordinator: transport) }
         catch {
-            guard let state=try store.read(),state.journal?.operation=="prepare",let staged=state.stagedPlan,
+            guard let state=try store.read(),["prepare","auto-join"].contains(state.journal?.operation ?? ""),let staged=state.stagedPlan,
                   let accepted=state.accepted,let plan=state.plan else { throw error }
             // A read-only lease renewal can coexist with an unresolved staged mutation. It never clears or replays it.
             try await refreshAccepted(accepted,plan:plan,staged:staged,identity:identity,transport:transport,epoch:epoch,expectedEnrollment:legacy?.member.enrollmentID)
@@ -375,9 +489,14 @@ final class ViewerUnifiedEnrollment {
             } else { targets = []; peerAuthorizations = [:] }
         }
     }
+    /// The management Mac's once-a-minute look at the queue (CommunityApprovalGuide). It is the same signed list the sheet
+    /// reads, and it changes nothing on the service.
+    func pollPending(identity: ScreenCommunityHostIdentity, legacy: ScreenCommunityCertificate) async throws {
+        try await refreshPending(identity: identity, legacy: legacy)
+    }
     private func refreshPending(identity: ScreenCommunityHostIdentity, legacy: ScreenCommunityCertificate?) async throws {
         guard let legacy else { pending = []; pendingStatus = "이 기기 등록 전 · 관리 기기에서 등록 요청을 확인하세요."; return }
-        guard legacy.member.admin else { pending = []; pendingStatus = "등록됨 · 이 기기는 등록 승인 역할이 없습니다."; validateReviewContext(certificate: legacy); return }
+        guard legacy.member.admin else { pending = []; pendingStatus = "등록됨 · " + CommunityApprovalGuide.notApproverQueue("이 Mac"); validateReviewContext(certificate: legacy); return }
         do {
             let transport = CommunityAccessCoordinator(authority: authority, pending: nil, save: { _ in throw ScreenCommunityError.malformed })
             let reply = try await transport.request(.list, actor: legacy.member.enrollmentID, argumentsJSON: args([legacy.communityID]), signer: identity.signer)
@@ -401,7 +520,8 @@ final class ViewerUnifiedEnrollment {
             try accept(reply,plan:staged,expectedEnrollment:old.body.enrollmentId)
         } else { try accept(reply,plan:plan,expectedEnrollment:old.body.enrollmentId,preserveStaged:staged != nil) }
     }
-    func loadReview(_ id: String, identity: ScreenCommunityHostIdentity, legacy: ScreenCommunityCertificate, choice: CommunityManagementChoice = .unchanged) async throws {
+    func loadReview(_ id: String, identity: ScreenCommunityHostIdentity, legacy: ScreenCommunityCertificate, choice: CommunityManagementChoice = .unchanged,
+                    members: [CommunityEnrollmentComparison.Member]? = nil) async throws {
         validateReviewContext(certificate: legacy)
         dismissReview(); managementChoice = choice; let epoch = reviewEpoch
         guard legacy.member.admin else { throw ScreenCommunityError.service("ADMIN_REQUIRED") }
@@ -412,14 +532,15 @@ final class ViewerUnifiedEnrollment {
         let response = try await transport.request(operation, actor: legacy.member.enrollmentID, argumentsJSON: args(values), signer: identity.signer)
         let checked = try choice == .unchanged ? response.review(authority: authority, adminId: legacy.member.enrollmentID) : response.managementReview(authority: authority, administrator: legacy)
         guard epoch == reviewEpoch, managementChoice == choice else { throw ScreenCommunityError.service("REVIEW_CONTEXT_CHANGED") }
-        reviewPresentation.open(checked, requestExpiresAt: pending.first(where: { $0.planId == checked.planId })?.expiresAt)
+        reviewPresentation.open(checked, requestExpiresAt: pending.first(where: { $0.planId == checked.planId })?.expiresAt,
+            comparison: .judge(review: checked, pendingNames: pending.map(\.name), members: members))
     }
     func approve(signer: any TranscriptSigner, legacy: ScreenCommunityCertificate, confirmedDigest: String) async throws {
-        guard let review, review.hasValidManagementBinding, legacy.member.admin, confirmedDigest == review.digest, confirmation.isConfirmed(for: review), review.admin == legacy.member.enrollmentID, review.expiresAt > Int64(Date().timeIntervalSince1970 * 1000),
+        guard let review, review.hasValidManagementBinding, legacy.member.admin, confirmedDigest == review.digest, approvalReady(for: review), review.admin == legacy.member.enrollmentID, review.expiresAt > Int64(Date().timeIntervalSince1970 * 1000),
               ScreenCommunityRequest.base64(signer.publicKey.x963Representation) == ScreenCommunityRequest.base64(legacy.member.viewerKey) else { throw ScreenCommunityError.wrongCommunity }
         let (_, transport) = try transport(create: false)
         guard await transport.snapshot() == nil else { throw ScreenCommunityError.service("RECOVER_EXISTING_REQUEST") }
-        guard self.review?.digest == confirmedDigest, confirmation.isConfirmed(for: review) else { throw ScreenCommunityError.service("REGISTRATION_CODE_CONFIRMATION_REQUIRED") }
+        guard self.review?.digest == confirmedDigest, approvalReady(for: review) else { throw ScreenCommunityError.service("REGISTRATION_CODE_CONFIRMATION_REQUIRED") }
         try store.update { $0.approving = review.plan; $0.approvingCommunity = legacy.communityID }
         let response = try await transport.request(review.approvalOperation, actor: review.admin,
             argumentsJSON: review.approvalArguments(communityId: legacy.communityID), signer: signer, mutation: true)
@@ -429,6 +550,25 @@ final class ViewerUnifiedEnrollment {
         try store.update { $0.approvedReceipt = .init(envelope: response.envelope, checkedAt: Date(timeIntervalSince1970: Double(response.issuedAt) / 1000)) }
         try await transport.acknowledge(response.requestId)
         try store.update { $0.approving = nil; $0.approvingCommunity = nil }; dismissReview()
+    }
+    /// Revision 6: the Macs that joined by themselves this week, newest first. Read with this Mac's operation key; changes nothing.
+    func joinNotices() async throws -> CommunityJoinNotices {
+        guard let authorization, authorization.isCurrent(), let state = try store.read(), let plan = state.plan else { throw ScreenCommunityError.service("NOT_ENROLLED") }
+        try Self.validate(authorization, plan: plan)
+        let (_, transport) = try transport(create: false)
+        let reply = try await transport.request(.joinNotices, actor: authorization.body.enrollmentId, argumentsJSON: args([authorization.body.communityId]),
+                                                signer: SecureEnclaveTranscriptSigner(dataRepresentation: state.operationBlob))
+        return try CommunityJoinNotices.checked(reply, communityId: authorization.body.communityId)
+    }
+    /// Undoes one join with this Mac's own owner key and pauses auto-join for the community. Not journaled: a lost answer is
+    /// settled by reading the notices again (the Mac shows as removed, or pressing again is refused as already removed).
+    func revokeJoin(_ enrollmentId: String, signer: any TranscriptSigner) async throws -> CommunityJoinNotices.AutoJoin {
+        guard let authorization, authorization.isCurrent(), enrollmentId != authorization.body.enrollmentId,
+              ScreenCommunityRequest.base64(signer.publicKey.x963Representation) == authorization.body.biometricPublicKey else { throw ScreenCommunityError.wrongCommunity }
+        let (_, transport) = try transport(create: false)
+        let reply = try await transport.request(.joinRevoke, actor: authorization.body.enrollmentId,
+                                                argumentsJSON: args([authorization.body.communityId, enrollmentId]), signer: signer)
+        return try CommunityJoinNotices.revoked(reply, communityId: authorization.body.communityId, enrollmentId: enrollmentId)
     }
     func operationSigner(for capability: CommunityCapability) throws -> any TranscriptSigner {
         guard let authorization, authorization.isCurrent(), authorization.body.capabilities.contains(capability),

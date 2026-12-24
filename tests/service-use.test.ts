@@ -211,7 +211,7 @@ test('status names the next step only for known connector failures and never ech
  // The local-only text is not a reason for the local owner; it stays generic there.
  expect(serviceUseEnvironmentProblem(Error('이 앱 USE 연결은 이 기기의 로컬 사용자 전용입니다.'),'App','local')).toBe(SERVICE_USE_ENVIRONMENT_PROBLEM);
  const unconnected=new ServiceUseHost({appDataDir:f.root,resolve:async()=>({...(await f.resolve()),projectName:'Report Desk'})});
- expect((await unconnected.status(f.identity.projectId,'local')).readiness).toMatchObject({tools:'unavailable',problem:expect.stringContaining('USE 준비에서 앱 연결 코드를 입력')});
+ expect((await unconnected.status(f.identity.projectId,'local')).readiness).toMatchObject({tools:'unavailable',problem:expect.stringContaining('USE 활성화·준비에서 앱 연결 코드를 입력')});
 });
 test('connect failures say what to do at connection time, without request IDs',()=>{
  expect(serviceUseConnectProblem(Error('앱의 USE 연결 응답을 확인하지 못했습니다. 앱을 열고 원래 요청 ID로 결과를 확인하세요.'),'Report Desk')).toBe('코드를 발급한 앱이 이 Mac에서 실행 중인지 확인한 뒤 다시 연결하세요.');

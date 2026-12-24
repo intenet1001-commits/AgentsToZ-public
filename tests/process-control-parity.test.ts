@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const api = readFileSync(new URL("../api-server.ts", import.meta.url), "utf8");
 const rust = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
@@ -49,6 +51,68 @@ describe("process control parity", () => {
     const rustRestart = between(rust, "fn force_restart_command(", "fn check_port_status(");
     expect(rustRestart).toContain("port: Option<u16>");
     expect(rustRestart).toContain("port: normalized_spawn_port(port)");
+  });
+
+  test("a raw command whose working folder is gone is refused before the running server is killed", () => {
+    const apiExecute = between(api, 'if (url.pathname === "/api/execute-command"', 'if (url.pathname === "/api/stop-command"');
+    const apiRestart = between(api, 'if (url.pathname === "/api/force-restart-command"', 'if (url.pathname === "/api/check-port-status"');
+
+    // The check only applies where folderPath is the spawn cwd: POSIX raw commands.
+    // A .command launcher with a missing folder still runs, and Windows passes no cwd.
+    const helper = between(api, "function missingLaunchWorkingFolder(", "function openLogAppendFd(");
+    expect(helper).toContain("if (IS_WIN || isFilePath || typeof folderPath !== 'string' || !folderPath) return null;");
+    expect(helper).toContain("statSync(folderPath).isDirectory()");
+
+    const refusal = "code: 'FOLDER_NOT_FOUND'";
+    for (const [handler, kill] of [
+      [apiExecute, "const existingProc = executableProcesses.get(portId);"],
+      [apiRestart, "const proc = executableProcesses.get(portId);"],
+    ] as const) {
+      expect(handler).toContain("missingLaunchWorkingFolder(isFilePath, folderPath)");
+      const refusedAt = handler.indexOf(refusal);
+      expect(refusedAt).toBeGreaterThanOrEqual(0);
+      expect(handler.slice(refusedAt, refusedAt + 200)).toContain("{ status: 400, headers }");
+      const killedAt = handler.indexOf(kill);
+      expect(killedAt).toBeGreaterThanOrEqual(0);
+      expect(refusedAt).toBeLessThan(killedAt);
+      expect(handler.indexOf("killProcessTree(")).toBeGreaterThan(refusedAt);
+    }
+    // A missing launcher file is also refused before execute-command kills anything.
+    expect(apiExecute.indexOf("파일을 찾을 수 없습니다")).toBeLessThan(
+      apiExecute.indexOf("const existingProc = executableProcesses.get(portId);"),
+    );
+    // The .html branch still sits after the kill block, as before.
+    expect(apiExecute.indexOf("Opened HTML in browser")).toBeGreaterThan(apiExecute.indexOf("killProcessTree("));
+  });
+
+  test("the log fd is closed even when spawn throws", () => {
+    const apiExecute = between(api, 'if (url.pathname === "/api/execute-command"', 'if (url.pathname === "/api/stop-command"');
+    const apiRestart = between(api, 'if (url.pathname === "/api/force-restart-command"', 'if (url.pathname === "/api/check-port-status"');
+    for (const [handler, fd, tracked] of [
+      [apiExecute, "logFd", "executableProcesses.set(portId, proc);"],
+      [apiRestart, "restartLogFd", "executableProcesses.set(portId, newProc);"],
+    ] as const) {
+      const launch = between(handler, `= openLogAppendFd(portId);`, tracked);
+      // The spawn runs inside the helper, which closes the fd in a finally.
+      expect(launch).toContain(`spawnClosingLogFd(${fd}, () => spawn({`);
+      // No close left on the fall-through path that a throw would skip.
+      expect(launch).not.toContain("closeSync(");
+    }
+    const helper = between(api, "function spawnClosingLogFd<T>(", "\n}\n");
+    const tryAt = helper.indexOf("try {");
+    const startAt = helper.indexOf("return start();");
+    const finallyAt = helper.indexOf("} finally {");
+    const closeAt = helper.indexOf("closeSync(logFd)");
+    expect(tryAt).toBeGreaterThanOrEqual(0);
+    expect(startAt).toBeGreaterThan(tryAt);
+    expect(finallyAt).toBeGreaterThan(startAt);
+    expect(closeAt).toBeGreaterThan(finallyAt);
+  });
+
+  test.skipIf(process.platform === "win32")("Bun.spawn throws synchronously on a missing cwd (why the guards exist)", () => {
+    const missing = join(tmpdir(), `process-parity-missing-${process.pid}-${Date.now()}`);
+    expect(existsSync(missing)).toBe(false);
+    expect(() => Bun.spawn({ cmd: ["/bin/bash", "-c", "true"], cwd: missing, stdin: "ignore", stdout: "ignore", stderr: "ignore" })).toThrow();
   });
 
   test("native stop and force restart terminate descendant process trees", () => {

@@ -57,6 +57,12 @@ describe('onboarding tool refresh', () => {
     const hermes = join(localBin, 'hermes');
     writeFileSync(hermes, '#!/bin/sh\necho "hermes 9.9.9"\n', 'utf8');
     chmodSync(hermes, 0o755);
+    // Installation has finished only once the new executable can run. macOS may spend
+    // its first-launch setup outside the diagnostic's production two-second deadline.
+    // Verify the fixture independently before testing cache invalidation; do not extend that deadline.
+    const installed = Bun.spawnSync([hermes, '--version'], { stdout: 'pipe', stderr: 'pipe', timeout: 10_000 });
+    expect(installed.exitCode).toBe(0);
+    expect(installed.stdout.toString().trim()).toBe('hermes 9.9.9');
 
     const cached = await tools(baseUrl);
     expect(cached.diagnostics.find(item => item.id === 'hermes')?.state).toBe('missing');

@@ -1,0 +1,7 @@
+{
+  "$schema":"../gen/schemas/desktop-schema.json",
+  "identifier":"agentstoz-threads",
+  "description":"The 업무 스레드 window. Rust creates it; it shows the Workroom's community and work-thread hub and opens a thread's Workroom in its own window.",
+  "windows":["agentstoz-threads"],
+  "permissions":["core:event:allow-listen","core:event:allow-unlisten"]
+}

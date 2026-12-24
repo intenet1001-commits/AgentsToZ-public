@@ -42,7 +42,7 @@ describe('deployment Chrome profile integration', () => {
     expect(region).toContain('setDeployPickerOpen');
     expect(app).toContain('data-testid="deployment-open-picker"');
     expect(app).toContain('data-testid="deployment-open-picker-item"');
-    expect(region).toContain('deploymentTargets\n              .filter');
+    expect(region).toMatch(/deploymentTargets\s*\.filter/);
     // 비활성은 정말로 열 것이 하나도 없을 때뿐이다.
     expect(region).toContain('const empty = !target && deployable.length === 0');
     expect(region).toContain('현재 기기 프로젝트와 공유 포털에 배포 주소가 없습니다');
@@ -66,7 +66,12 @@ describe('deployment Chrome profile integration', () => {
       app.indexOf('actionTestId="meta-open-deploy"') - 240,
       app.indexOf('actionTestId="meta-open-deploy"') + 360,
     );
-    expect(activeDeployRow).toContain('openDeploymentWithDiagnostics(sel)');
+    // The detail's deploy row is a helper (it moves between the meta card and the folded 프로젝트 정보 row):
+    // it opens through the diagnostics path, and every use hands it the selected project.
+    expect(activeDeployRow).toContain('openDeploymentWithDiagnostics(project)');
+    const deployRowCalls = app.match(/deployUrlRow\(\w+\)/g) ?? [];
+    expect(deployRowCalls.length).toBeGreaterThan(0);
+    expect(deployRowCalls.every(call => call === 'deployUrlRow(sel)')).toBe(true);
     const githubHelperStart = app.indexOf('const openGitHubWithDiagnostics');
     const githubHelperEnd = app.indexOf('const openSelectedTerminalAtRoot', githubHelperStart);
     const githubHelper = app.slice(githubHelperStart, githubHelperEnd);

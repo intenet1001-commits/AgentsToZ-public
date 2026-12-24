@@ -78,8 +78,9 @@ export class ProjectAgentEffortController {
   #mode(): WorkroomEffortMode {
     if (this.host.surface !== 'desktop') return this.host.mode();
     const mode = this.host.desktopMode?.() ?? 'recommend';
-    if (!isDesktopEffortMode(mode)) throw Error('앱 에포트는 추천 또는 OFF만 지원합니다.');
-    return mode;
+    if (!isDesktopEffortMode(mode)) throw Error('앱 에포트 모드를 확인하세요.');
+    // Desktop automation is owned by AgentsToZ USE and its Computer Use grant.
+    return mode === 'off' ? 'off' : 'recommend';
   }
 
   async adjust(request: ProjectAgentEffortRequest): Promise<ProjectAgentEffortReceipt> {

@@ -2,7 +2,9 @@ import {invoke,isTauri} from '@tauri-apps/api/core';
 
 export const REMOTE_TEAMS_PERMISSIONS_PATH='/api/agent-runtime/remote-teams' as const;
 export interface RemoteTeamsProject {projectId:string;name:string;allowed:boolean}
-export interface RemoteTeamsPermissions {revision:number;projects:RemoteTeamsProject[];configured:boolean}
+/** `consent`/`storedAllowed`: sent by a newer Main only. An older Main sends `configured` alone. */
+export type RemoteTeamsConsent='active'|'missing'|'unknown';
+export interface RemoteTeamsPermissions {revision:number;projects:RemoteTeamsProject[];configured:boolean;consent?:RemoteTeamsConsent;storedAllowed?:number}
 export type RemoteTeamsPermissionsRequest={operation:'permissions'}|{operation:'set-permissions';expectedRevision:number;projectIds:string[]};
 export class RemoteTeamsPermissionsError extends Error {
   constructor(readonly code:string,message:string,readonly status:number|null=null){super(message);this.name='RemoteTeamsPermissionsError';}
@@ -14,15 +16,18 @@ const object=(value:unknown,keys:string[]):Record<string,unknown>=>{
   return value as Record<string,unknown>;
 };
 export function parseRemoteTeamsPermissions(value:unknown):RemoteTeamsPermissions{
-  const data=object(value,['revision','projects','configured']);
+  // Both new fields or neither: a half-new answer is not a Main this client knows.
+  const full=!!value&&typeof value==='object'&&!Array.isArray(value)&&('consent' in value||'storedAllowed' in value);
+  const data=object(value,full?['revision','projects','configured','consent','storedAllowed']:['revision','projects','configured']);
   if(!Number.isSafeInteger(data.revision)||(data.revision as number)<0||typeof data.configured!=='boolean'||!Array.isArray(data.projects)||data.projects.length>200)throw invalid();
+  if(full&&(!['active','missing','unknown'].includes(data.consent as string)||!Number.isSafeInteger(data.storedAllowed)||(data.storedAllowed as number)<0||(data.consent==='active')!==data.configured))throw invalid();
   const projects=data.projects.map(value=>{
     const item=object(value,['projectId','name','allowed']);
     if(!projectId(item.projectId)||typeof item.name!=='string'||!item.name.trim()||new TextEncoder().encode(item.name).length>240||typeof item.allowed!=='boolean')throw invalid();
     return {projectId:item.projectId,name:item.name,allowed:item.allowed};
   });
   if(new Set(projects.map(project=>project.projectId)).size!==projects.length)throw invalid();
-  return {revision:data.revision as number,projects,configured:data.configured};
+  return {revision:data.revision as number,projects,configured:data.configured,...(full?{consent:data.consent as RemoteTeamsConsent,storedAllowed:data.storedAllowed as number}:{})};
 }
 function checkedRequest(body:RemoteTeamsPermissionsRequest):RemoteTeamsPermissionsRequest{
   if(body.operation==='permissions'){object(body,['operation']);return {operation:'permissions'};}
@@ -36,7 +41,7 @@ export function createRemoteTeamsPermissionsRequester(options:{native?:()=>boole
   const native=options.native??isTauri,call=options.invoke??invoke;
   return async input=>{
     const body=checkedRequest(input);
-    if(!native())throw new RemoteTeamsPermissionsError('REMOTE_TEAMS_MAIN_REQUIRED','원격 Teams 프로젝트 설정은 이 Mac의 기본 AgentsToZ 앱 창에서만 변경할 수 있습니다.');
+    if(!native())throw new RemoteTeamsPermissionsError('REMOTE_TEAMS_MAIN_REQUIRED','원격 Teams 프로젝트 설정은 이 기기의 기본 AgentsToZ 앱 창에서 변경하세요.');
     let result:unknown;
     try{result=await call('agent_runtime_request',{path:REMOTE_TEAMS_PERMISSIONS_PATH,method:'POST',body});}
     catch{throw new RemoteTeamsPermissionsError('REMOTE_TEAMS_UNCONFIRMED','설정 결과를 확인하지 못했습니다. 같은 변경을 자동으로 반복하지 않습니다. 현재 허용 상태를 새로 읽어 확인하세요.');}

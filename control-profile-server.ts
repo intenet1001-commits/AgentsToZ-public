@@ -3,9 +3,10 @@ import {join,dirname,basename,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {ControlProfileStore,readControlProfileSeed,controlMemoryRevision,type ControlProfileCandidate,type ControlProfileSeed} from './src/controlProfileStore';
 import {CONTROL_PROFILE_PRIVATE_PATH,CONTROL_PROFILE_MARKER,ControlProfileError} from './src/controlProfileContract';
-import {detectProjectMemory,detectProjectMemoryIdentity,initializeProjectMemory,readProjectMemorySnapshot,readMemoryDocument,writeMemoryDocument,pullProjectMemory,pushProjectMemory,runWithTimeout,previewProjectMemoryConflict,resolveProjectMemoryConflict,recallCuratedProjectMemory} from './project-memory-server';
-import {readProjectMemoryFeedback} from './src/projectMemoryFeedback';
-import {parseProjectMemoryEntries,recallProjectMemoryEntries} from './src/projectMemoryRecall';
+import {detectProjectMemory,detectProjectMemoryIdentity,initializeProjectMemory,readProjectMemorySnapshot,readProjectMemorySnapshotAsync,readMemoryDocument,writeMemoryDocument,pullProjectMemory,pushProjectMemory,runWithTimeout,previewProjectMemoryConflict,resolveProjectMemoryConflict,recallCuratedProjectMemory} from './project-memory-server';
+import {CONTROL_PROFILE_CORE} from './src/controlProfileContract';
+import {readProjectMemoryFeedbackForRecall} from './src/projectMemoryFeedback';
+import {parseProjectMemoryEntries} from './src/projectMemoryRecall';
 import {isAgentsToZControlProject} from './buzz-agent-bootstrap-server';
 import {LEGACY_OPS_FOLDER_NAMES,OPS_FOLDER_NAME,isOpsFolderName} from './src/opsFolderName';
 import {PINNED_REPOSITORY_KEY_CONFIG,canonicalProjectRepositoryKey,pinnedProjectRepositoryKey} from './src/projectMemoryIdentity';
@@ -146,11 +147,17 @@ export function createControlProfileHost(options:ControlProfileHostOptions){
  };
  const store=new ControlProfileStore(options.appDataDir,{
   candidates,seed,restore,snapshot,register:options.register,
+  snapshotAsync:async root=>{
+   try{return await readProjectMemorySnapshotAsync(root);}
+   catch(error){if(error instanceof Error&&'code' in error&&error.code==='PROJECT_MEMORY_SNAPSHOT_MISSING')throw new ControlProfileError('CONTROL_PROFILE_MEMORY_MISSING','연결된 운영 기억 파일을 찾지 못했습니다.');throw error;}
+  },
   synchronize:async(root)=>{
    const memory=detectProjectMemory(root),lastCheckedAt=new Date().toISOString();
    if(!memory.config?.autoBackup)return {state:'not-configured',lastCheckedAt,problem:null};
    try{
     const result=await options.lease(root,'Control memory refresh',()=> (options.pullMemory??pullProjectMemory)({folderPath:root,portalDataFile:options.portalDataFile,projectName:'AgentsToZ'}));
+    if(result.success===true && 'ledgerComplete' in result && result.ledgerComplete===false)
+     return {state:'needs-attention',lastCheckedAt,problem:'운영 기억 문서는 받았지만 일지·교정 동기화가 남았습니다. 상태를 다시 확인하세요.'};
     return result.success===true?{state:'current',lastCheckedAt,problem:null}:{state:'needs-attention',lastCheckedAt,problem:CONTROL_SYNC_CONFLICT_PROBLEM};
    }catch{return {state:'needs-attention',lastCheckedAt,problem:'원격 운영 기억을 확인하지 못했습니다. 로컬 기억은 유지됩니다. 연결 후 다시 확인하세요.'};}
   },
@@ -175,23 +182,29 @@ export function createControlProfileHost(options:ControlProfileHostOptions){
   let bytes=0;const hits=[];
   let deviceMemoryState:'ready'|'unavailable'='ready';
   try{for(const hit of options.deviceRecall?.(query)??[]){const size=Buffer.byteLength(JSON.stringify(hit));if(bytes+size>8*1024)break;bytes+=size;hits.push(hit);}}catch{deviceMemoryState='unavailable';}
-  for(const hit of recallProjectMemoryEntries(snapshot.document,query,{limit:8})){
+  const {events:ledger,correctionSearch}=readProjectMemoryFeedbackForRecall(binding.root);
+  const curated=recallCuratedProjectMemory({
+   memoryId:binding.memoryId,document:snapshot.document,query,limit:8,ledger,
+   correctionSearchComplete:correctionSearch.complete,includeRelations,
+  });
+  const corrections:typeof curated.corrections=[];
+  for(const correction of curated.corrections){
+   const size=Buffer.byteLength(JSON.stringify(correction));
+   if(bytes+size>12*1024)break;
+   bytes+=size;
+   corrections.push(correction);
+  }
+  for(const hit of curated.hits){
    if(hits.length>=8)break;
    const dto={entryId:hit.entryId,title:hit.title,body:hit.body,scope:'operating',revision:status.revision,updatedAt:status.lastSavedAt};
    const size=Buffer.byteLength(JSON.stringify(dto));if(bytes+size>16*1024)break;bytes+=size;hits.push(dto);
   }
-  let relations;
-  if(includeRelations){
-   let ledger:ReturnType<typeof readProjectMemoryFeedback>=[],complete=true;
-   try{ledger=readProjectMemoryFeedback(binding.root);}catch{complete=false;}
-   relations=recallCuratedProjectMemory({memoryId:binding.memoryId,document:snapshot.document,query,limit:8,ledger,
-     correctionSearchComplete:complete,includeRelations:true}).relations;
-   const current=store.read();
-   if(current.binding.profileId!==binding.profileId||current.binding.memoryId!==binding.memoryId||current.binding.root!==binding.root||current.status.revision!==status.revision)
-    throw new ControlProfileError('CONTROL_PROFILE_REVISION_CHANGED','운영 기억 연결이나 내용이 바뀌었습니다. 현재 상태로 다시 확인하세요.');
-  }
-  return {profile:store.context(),hits,bytes,scope:'operating',...(options.deviceRecall?{deviceMemoryState}:{}),projectMemoryIncluded:false,
-    ...(includeRelations?{relations}:{})};
+  const current=store.read();
+  if(current.binding.profileId!==binding.profileId||current.binding.memoryId!==binding.memoryId||current.binding.root!==binding.root||current.status.revision!==status.revision)
+   throw new ControlProfileError('CONTROL_PROFILE_REVISION_CHANGED','운영 기억 연결이나 내용이 바뀌었습니다. 현재 상태로 다시 확인하세요.');
+  return {profile:{...current.status,core:CONTROL_PROFILE_CORE},hits,bytes,scope:'operating',correctionSearch,corrections,
+    ...(options.deviceRecall?{deviceMemoryState}:{}),projectMemoryIncluded:false,
+    ...(includeRelations?{relations:curated.relations}:{})};
  };
  /** get_control_profile only: context() rides along with every recall, so the entry titles (last 20, titles only) stay here. */
  const profile=()=>{

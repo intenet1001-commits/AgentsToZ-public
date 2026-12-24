@@ -11,6 +11,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "omher_terminal.h"
+
 #define MAX_PROMPT_BYTES 4096
 #define MAX_AX_NODES 4096
 #define MAX_AX_DEPTH 64
@@ -203,6 +205,9 @@ static bool parse_pid(const char *value, pid_t *pid) {
 }
 
 int main(int argc, char **argv) {
+  // The same signed helper hosts one more bounded AX command: making an omher terminal by pressing omher's own
+  // launcher (omher_terminal.c). It shares this binary's Accessibility grant and signing, never its Codex path.
+  if (argc >= 2 && strcmp(argv[1], "omher-new-terminal") == 0) return omher_new_terminal_main(argc, argv);
   if (argc != 3 || strcmp(argv[1], "--pid") != 0) return 64;
   pid_t pid = 0;
   if (!parse_pid(argv[2], &pid) || kill(pid, 0) != 0 || !process_path_allowed(pid)) {

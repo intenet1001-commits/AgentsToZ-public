@@ -17,7 +17,7 @@ import {
   workroomRouteUncertainReceipt,
 } from '../src/workroomProjectMention';
 import {legacyRouteRetryConfirmation, legacyRouteRetryHeldReceipt, legacyStartGuard} from '../src/workroomLegacyStartGuard';
-import {readWorkroomScreen, renderWorkroomScreenLines, workroomScreenAwaitsAnswer, workroomScreenExcerpt} from '../src/workroomRouteDelivery';
+import {readWorkroomScreen, renderWorkroomScreenLines, workroomScreenInputBlock, workroomScreenExcerpt} from '../src/workroomRouteDelivery';
 import {workroomSessionLabels} from '../src/workroomSessionLabel';
 
 const projects=[
@@ -174,8 +174,8 @@ describe('workroom routing across AIs',()=>{
   });
   test('the screen helpers the LAN page embeds run on their own',async()=>{
     const load=(fn:Function)=>new Function(`"use strict";return (${fn.toString()});`)();
-    expect(load(workroomScreenAwaitsAnswer)(['Do you want to proceed?','❯ 1. Yes','2. No'])).toBe(true);
-    expect(load(workroomScreenAwaitsAnswer)(['> ','? for shortcuts'])).toBe(false);
+    expect(load(workroomScreenInputBlock)(['Do you want to proceed?','❯ 1. Yes','2. No'])).toBe('question');
+    expect(load(workroomScreenInputBlock)(['> ','? for shortcuts'])).toBeNull();
     expect(load(workroomScreenExcerpt)(['│ a │','','b'])).toEqual(['a','b']);
     const lines=await load(renderWorkroomScreenLines)((cols:number,rows:number)=>new HeadlessTerminal({cols,rows,allowProposedApi:true}),'one\r\ntwo',20,5);
     expect(lines).toEqual(['one','two','','','']);

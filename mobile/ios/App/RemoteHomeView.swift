@@ -14,6 +14,8 @@ struct RemoteHomeView: View {
     @State private var scannedText = ""
     @State private var showConnectionOptions = false
     @State private var pairing: LANPairing?
+    @State private var showingPhoneBrowser = false
+    @State private var phoneBrowserSession = MobileAZBrowserSession()
     @State private var showScanner = false
     @State private var requestedAction: RequestedAction?
     @State private var workroom: LANWorkroomSession?
@@ -26,12 +28,23 @@ struct RemoteHomeView: View {
     /// Why a scan from the workroom could not be used. Shown until the person chooses: going back to the workspace
     /// covers this screen, so returning on its own would hide the reason.
     @State private var rejectedScan: String?
+    /// Why a link the app was opened with (KakaoTalk, Messages, the Camera) cannot be used, when no workspace is open.
+    /// Shown until the person answers, like `rejectedScan`: the saved workspace would cover this screen and clear its notice.
+    @State private var rejectedLink: String?
     /// A 「폰 연결 링크」 waiting for the user's confirmation (step ① data connection only).
     @State private var connectLink: PhoneConnectLink?
     /// A link that arrived while the workroom was open; reviewed once it has closed.
     @State private var linkAfterWorkroom: PhoneConnectLink?
     /// Another saved workspace chosen from a failed page; opened once the workroom has closed.
     @State private var openAfterWorkroom: SavedWorkspace?
+    /// A tapped Workroom notice that came while the app was not in front: routed at the top of the next `.active` pass.
+    @State private var heldWorkroomTap: TappedWorkroomActivity?
+    /// A tapped Workroom notice for the workspace `openAfterWorkroom` opens: delivered to it once the cover has closed.
+    @State private var tapAfterWorkroom: TappedWorkroomActivity?
+    /// The `.active` pass has not routed its held tap yet: a tap arriving now waits for that routing (newest wins), so its
+    /// plain notice reaches the workspace that pass resumes instead of a home notice the resumed cover clears as it appears.
+    /// True until the first pass, so a cold-launch tap also waits for it (and for the store wipe it finishes first).
+    @State private var activePassRoutingPending = true
     /// Photos shared into "AgentsToZ VOC" that no portal page has taken yet.
     @State private var pendingVocShares = 0
     /// A screen-control registration QR read by this screen's scanner, handed to 「Mac 화면」.
@@ -44,8 +57,26 @@ struct RemoteHomeView: View {
     @State private var workroomScreenInvite: String?
     /// 「Mac 화면」's registration sheet is up on this screen: coming back to the app must not cover it with the workspace.
     @State private var screenRegistrationOpen = false
+    @State private var communityPhoneInvite: CommunityPhoneInvite?
+    @State private var pendingCommunityPhoneInvite: CommunityPhoneInvite?
+    @State private var workroomPhoneInvite: CommunityPhoneInvite?
+    /// A non-registration QR read by 「Mac 화면」's scanner, reviewed here after that sheet has gone.
+    @State private var pendingSectionScan: String?
+    /// Pull to refresh reads the 「Mac 화면」 rows again: the section loads its QR-registered Macs when it appears.
+    @State private var screenMacsReload = 0
+    /// Bumped by the toolbar's 「기기 인증」: brings 「기기 암호도 허용」 on screen (it sits below the Mac list).
+    @State private var phoneUnlockScrollRequest = 0
 
     var body: some View {
+        // On its own expression: one more modifier on the screen's chain below is past what the compiler type-checks at once.
+        homeScreen
+            .alert("이 링크는 열 수 없습니다", isPresented: Binding(get: { rejectedLink != nil }, set: { if !$0 { rejectedLink = nil } })) {
+                Button("확인") { rejectedLink = nil; model.notice = nil; resumeIfIdle() }
+                    .accessibilityIdentifier("rejectedLinkDismiss")
+            } message: { Text(rejectedLink ?? "") }
+    }
+
+    private var homeScreen: some View {
         NavigationStack {
             ScrollViewReader { scroll in
             List {
@@ -55,8 +86,13 @@ struct RemoteHomeView: View {
                 } else {
                     onboardingSections
                 }
-                ScreenMacsSection(scannedInvite: $screenInvite, registrationOpen: $screenRegistrationOpen)
-                if model.snapshot != nil, let notice = model.notice {
+                ScreenMacsSection(scannedInvite: $screenInvite, registrationOpen: $screenRegistrationOpen, otherQR: { pendingSectionScan = $0 })
+                    .id(screenMacsReload)
+                    // 「워크룸」 on a QR-registered Mac row opens the saved bundled portal on that Mac's Workroom (Face ID there).
+                    .environment(\.openScreenWorkroom, LANWorkroomSession.savedBundledConfig == nil ? nil : ScreenWorkroomOpener { macFp in
+                        openScreenWorkroom(macFp: macFp)
+                    })
+                if (model.snapshot != nil || !showConnectionOptions), let notice = model.notice {
                     Section { Text(notice).font(.subheadline).accessibilityIdentifier("connectionNotice") }
                 }
                 if pendingVocShares > 0 && workroom == nil {
@@ -66,10 +102,14 @@ struct RemoteHomeView: View {
                     }
                 }
                 if model.busy { ProgressView("확인 중") }
+                PhoneUnlockSection()
                 appInfoSection
             }
             .onChange(of: showConnectionOptions) { _, open in
                 if open { withAnimation { scroll.scrollTo("connectionAddress", anchor: .center) } }
+            }
+            .onChange(of: phoneUnlockScrollRequest) { _, _ in
+                withAnimation { scroll.scrollTo(PhoneUnlockSection.sectionID, anchor: .center) }
             }
             // 「Mac 화면」 sits below the projects: bring its row on screen so the handed-over QR reaches a live row
             // (rows off screen have no presentations).
@@ -78,8 +118,14 @@ struct RemoteHomeView: View {
             }
             }
             .navigationTitle("AgentsToZ")
-            .refreshable { await model.refresh() }
+            .refreshable { await refreshHome() }
+            .sheet(isPresented: $showingPhoneBrowser, onDismiss: resumeIfIdle) { MobileAZBrowser(session: phoneBrowserSession) }
             .toolbar {
+                Button("AZ 브라우저", systemImage: "globe") { MobileAZBrowser.present($showingPhoneBrowser) }
+                    .accessibilityIdentifier("openAZBrowser")
+                // A visible way to 「기기 암호도 허용」, which is below the fold on first launch (device lane 2026-12-21).
+                Button(PhoneUnlockSection.title, systemImage: "lock.shield") { phoneUnlockScrollRequest &+= 1 }
+                    .accessibilityIdentifier("openPhoneUnlockSettings")
                 if model.snapshot != nil {
                     Button("새로고침", systemImage: "arrow.clockwise") { Task { await model.refresh() } }.disabled(model.busy)
                 }
@@ -90,16 +136,29 @@ struct RemoteHomeView: View {
                 if !scanDelivered { resumeIfIdle() }
                 scanDelivered = false; scanFromWorkroom = false
                 if let invite = pendingScreenInvite { pendingScreenInvite = nil; screenInvite = invite }
-            }) { QRScannerSheet(accepts: { !$0.hasPrefix(RegistrationInvite.prefix) },
-                                 rejectedHint: "Mac 화면 등록용 QR입니다. 프로젝트·워크룸을 열려면 Mac의 인터넷 원격제어 QR이나 폰 연결 링크를 사용하세요. 화면 제어 등록은 「Mac 화면」에서 진행합니다.") { value in
-                let returnable = scanFromWorkroom
-                scanDelivered = true; scanFromWorkroom = false; showScanner = false; review(value)
-                // A value the review could not use opened nothing: without this the phone stayed on the first screen,
-                // whose address field a bundled-portal user has no address for, until a relaunch.
-                if returnable, pairing == nil, browserAddress == nil, connectLink == nil {
-                    rejectedScan = model.notice ?? "QR을 확인해 주세요."
+                if let invite = pendingCommunityPhoneInvite { pendingCommunityPhoneInvite = nil; communityPhoneInvite = invite }
+            }) {
+                // A Mac's Screen registration QR goes to 「Mac 화면」's own registration once this sheet has gone, as one the
+                // iPhone Camera opens does: the same strict parser, the Mac's name, SAS and Face ID (2026-11-09; this
+                // scanner used to refuse it and send the person to 「Mac 화면」). Only one this phone cannot register with is skipped.
+                QRScannerSheet(accepts: { !$0.hasPrefix(RegistrationInvite.prefix) || (try? RegistrationInvite(deviceRegistrationText: $0)) != nil },
+                               rejectedHint: ScreenMacsSection.scanRejectedHint,
+                               // No camera: the home address field is the manual way in. Counted as delivered so closing the
+                               // sheet does not reopen the saved workspace over the field.
+                               manualEntry: { scanDelivered = true; scanFromWorkroom = false; showScanner = false; showConnectionOptions = true }) { value in
+                    let returnable = scanFromWorkroom
+                    scanDelivered = true; scanFromWorkroom = false; showScanner = false; review(value)
+                    // A value the review could not use opened nothing: without this the phone stayed on the first screen,
+                    // whose address field a bundled-portal user has no address for, until a relaunch. A registration QR
+                    // handed to 「Mac 화면」 opened something.
+                    if returnable, pairing == nil, browserAddress == nil, connectLink == nil, pendingScreenInvite == nil, pendingCommunityPhoneInvite == nil {
+                        rejectedScan = model.notice ?? "QR을 확인해 주세요."
+                    }
                 }
-            } }
+            }
+            .sheet(item: $communityPhoneInvite, onDismiss: resumeIfIdle) { invite in
+                CommunityPhoneInviteSheet(invite: invite)
+            }
             .alert("이 QR로는 연결할 수 없습니다", isPresented: Binding(get: { rejectedScan != nil }, set: { if !$0 { rejectedScan = nil } })) {
                 Button("작업 공간으로 돌아가기") { rejectedScan = nil; model.notice = nil; resumeIfIdle() }
                     .accessibilityIdentifier("rejectedScanReturn")
@@ -148,15 +207,21 @@ struct RemoteHomeView: View {
                 if let other = openAfterWorkroom { openAfterWorkroom = nil; workroom = LANWorkroomSession.open(other) }
                 // A Camera QR the workspace closed before reading goes to this screen's 「Mac 화면」, not to a later workspace.
                 else if let invite = workroomScreenInvite { workroomScreenInvite = nil; screenInvite = invite }
+                // A tap closed a page that never loaded (`WorkroomPushRoute.switchTo`): the workspace that reaches its Mac gets it.
+                if let tap = tapAfterWorkroom {
+                    tapAfterWorkroom = nil
+                    if let opened = workroom { opened.deliverWorkroomTap(tap) }
+                    else if !tap.core.isExpired(at: Date()) { model.notice = tap.notice }
+                }
             }) { session in
-                LANWorkroomView(session: session, onReconnect: { session.end(.disconnected); scanAfterWorkroom = true; workroom = nil }, onDone: {
+                LANWorkroomView(session: session, phoneBrowserSession: phoneBrowserSession, onReconnect: { session.end(.disconnected); scanAfterWorkroom = true; workroom = nil }, onDone: {
                     // What 「이 앱의 연결 정보 지우기」 actually did — not what it was meant to do.
                     if let report = session.wipeReport { model.notice = report.message }
                     workroom = nil
                 }, onOpenSaved: { other in
                     // The cover closes first; the other workspace opens once it has (onDismiss).
                     session.end(.disconnected); openAfterWorkroom = other; workroom = nil
-                }, screenInvite: $workroomScreenInvite)
+                }, screenInvite: $workroomScreenInvite, phoneInvite: $workroomPhoneInvite)
                 // A notice from before (a cancelled scan, an ended LAN list) no longer describes anything once a workspace opens.
                 .onAppear { model.notice = nil }
             }
@@ -170,11 +235,15 @@ struct RemoteHomeView: View {
             }
             // 「폰 연결 링크」 tapped in KakaoTalk/Messages. Only the `agentstoz` scheme; the OAuth callback
             // scheme is consumed by ASWebAuthenticationSession and never arrives here.
+            .onChange(of: screenRegistrationOpen) { _, open in
+                if !open, let text = pendingSectionScan { pendingSectionScan = nil; review(text) }
+            }
             .onOpenURL { url in
+                if url.scheme == "agentstoz", url.host == "community-phone" { return reviewPhoneInvite(url.absoluteString, opened: true) }
                 // The Mac's 「Mac 화면 기기 등록」 QR read by the iPhone Camera: its text is a URL in its own scheme.
                 if let invite = RegistrationInvite.text(openedURL: url) { return openScreenRegistration(invite) }
                 guard url.scheme == PhoneConnectLink.scheme else { return }
-                guard let link = parseConnectLink(url.absoluteString) else { return }
+                guard let link = parseConnectLink(url.absoluteString, source: .opened) else { return rejectOpenedLink() }
                 if let session = workroom {
                     // The confirmation cannot sit on top of the full-screen workroom; close it (the Mac
                     // session and this phone's stored sign-in stay) and review the link on the home screen.
@@ -184,7 +253,11 @@ struct RemoteHomeView: View {
             .task(id: scenePhase) {
                 if scenePhase == .background {
                     showScanner = false; pairing = nil; browserAddress = nil; scannedText = ""; requestedAction = nil; scanAfterWorkroom = false; connectLink = nil
-                    scanFromWorkroom = false; rejectedScan = nil; openAfterWorkroom = nil
+                    scanFromWorkroom = false; rejectedScan = nil; rejectedLink = nil; openAfterWorkroom = nil
+                    // A tap that was about to switch workspaces is routed again when the app is back in front.
+                    if heldWorkroomTap == nil, let tap = tapAfterWorkroom { heldWorkroomTap = tap }
+                    tapAfterWorkroom = nil
+                    communityPhoneInvite = nil; pendingCommunityPhoneInvite = nil; workroomPhoneInvite = nil
                     workroom?.end(.background)
                     // Suspend, not disconnect. The socket goes and in-flight work is cancelled,
                     // but the session stays valid on the Mac and the token stays on this phone,
@@ -193,19 +266,39 @@ struct RemoteHomeView: View {
                     return
                 }
                 if scenePhase == .active {
+                    // Taps arriving until the held one is routed below join it (`activePassRoutingPending`).
+                    activePassRoutingPending = true
                     refreshPendingVocShares()
-                    // A store whose wipe could not finish goes now, before any workspace page exists.
-                    if workroom == nil { await WorkroomStoreWipe.purgePending() }
+                    // A store whose wipe could not finish goes now, before any workspace page exists (a tap's page included).
+                    if workroom == nil { WorkroomStoreWipe.purgePending() }
+                    // A tap that came while the app was not in front (or during the wait above) goes before the saved workspace
+                    // resumes: it may open the workspace that reaches its Mac instead of the one saved last. A plain notice for
+                    // it moves into the workspace resumed below, whose cover clears this screen's notice as it appears.
+                    activePassRoutingPending = false
+                    var tapNotice: String?
+                    if let held = heldWorkroomTap { heldWorkroomTap = nil; tapNotice = routeWorkroomTap(held) }
                     // Not while a scan or its confirmation is open: a camera permission prompt makes the scene
-                    // inactive, and reopening the saved workspace here would cover the scan the user asked for.
-                    if workroom == nil, !showScanner, pairing == nil, browserAddress == nil, connectLink == nil, linkAfterWorkroom == nil,
-                       rejectedScan == nil, !screenRegistrationPending, let resumed = LANWorkroomSession.resumeSaved() {
+                    // inactive, and reopening the saved workspace here would cover the scan the user asked for. Not while a tap
+                    // is switching workspaces either: the closing cover opens the one that reaches its Mac.
+                    if workroom == nil, !workroomSwitchPending, !showScanner, pairing == nil, browserAddress == nil, connectLink == nil, linkAfterWorkroom == nil,
+                       !showingPhoneBrowser, rejectedLink == nil, rejectedScan == nil, !screenRegistrationPending, let resumed = LANWorkroomSession.resumeSaved() {
                         workroom = resumed
+                        if let tapNotice { resumed.showWorkroomTapNotice(tapNotice) }
                     }
-                    // A restored WK workspace is the sole connection owner.
-                    if workroom == nil { await model.resume() }
+                    // A restored WK workspace is the sole connection owner (also the one a switching tap is about to open).
+                    if workroom == nil, !workroomSwitchPending { await model.resume() }
                     return
                 }
+            }
+            .onChange(of: ScreenPushCenter.shared.liveReport?.report) { _, report in
+                if report != nil { resumeIfIdle() }
+            }
+            // A tapped Workroom notice: this view alone takes it, once, and routes it (`routeWorkroomTap`).
+            .onChange(of: ScreenPushCenter.shared.workroomTapID, initial: true) { _, id in
+                guard id != nil, let tap = ScreenPushCenter.shared.takeWorkroomTap() else { return }
+                // The `.active` pass is still waiting before its routing: that routing takes this tap (a newer one replaces).
+                if activePassRoutingPending { heldWorkroomTap = tap; return }
+                routeWorkroomTap(tap)
             }
         }
     }
@@ -225,7 +318,7 @@ struct RemoteHomeView: View {
                     if let origin { await LANWorkroomSession.forget(origin: origin) }
                 }
             }
-            Button("AI 워크룸 연결", systemImage: "terminal") { showScanner = true }
+            Button("QR 스캔", systemImage: "qrcode.viewfinder") { showScanner = true }
             Text("워크룸은 새 QR이 필요합니다. Mac에서 QR 새로 만들기를 누른 뒤 스캔하세요. 프로젝트 전용 연결의 QR은 재사용할 수 없습니다.").font(.caption).foregroundStyle(.secondary)
         }
         Section("프로젝트") {
@@ -263,19 +356,24 @@ struct RemoteHomeView: View {
                         Text("Mac과 AI 작업을 이 기기에서").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-                Text("프로젝트·워크룸을 열려면 Mac의 인터넷 원격제어 QR이나 폰 연결 링크로 연결하세요. Mac 화면 제어는 아래에서 별도로 등록합니다. 연결한 작업 공간은 다음 실행에도 열립니다.")
+                Text("Mac의 「Mac 연결」 QR을 포함해 아젠투지 QR은 어느 것이든 「QR 스캔」 하나로 찍으면 됩니다. 연결한 작업 공간은 다음 실행에도 열립니다.")
                     .font(.subheadline)
                 Button { showScanner = true } label: {
-                    Label("프로젝트·워크룸 연결 QR 스캔", systemImage: "qrcode.viewfinder")
+                    Label("QR 스캔", systemImage: "qrcode.viewfinder")
                         .frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.borderedProminent).accessibilityIdentifier("startConnectionQR")
-                Button("폰 연결 링크 붙여넣기", systemImage: "link") {
+                // First-launch actions: a 44 pt target each, not the 21 pt text line (device lane 2026-12-21).
+                Button {
                     if let link = parseConnectLink(UIPasteboard.general.string ?? "") { connectLink = link }
                     else { showConnectionOptions = true }
+                } label: {
+                    Label("폰 연결 링크 붙여넣기", systemImage: "link").frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless).accessibilityIdentifier("pasteConnectLink")
-                Button("포털 주소 · 다른 연결 방법", systemImage: "slider.horizontal.3") { showConnectionOptions.toggle() }
+                Button { showConnectionOptions.toggle() } label: {
+                    Label("포털 주소 · 다른 연결 방법", systemImage: "slider.horizontal.3").frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("showConnectionOptions")
                 if !PortalSchemeHandler.isAvailable {
@@ -303,7 +401,7 @@ struct RemoteHomeView: View {
             } header: {
                 Text("저장된 작업 공간")
             } footer: {
-                Text("이 기기에 남아 있는 로그인·기기 연결로 다시 엽니다. 새 QR이 필요하지 않습니다.")
+                Text("최근 작업 공간으로 돌아갑니다. 워크룸은 해당 공간에서 승인한 Mac 연결을 사용합니다.")
             }
         }
         if showConnectionOptions {
@@ -324,8 +422,8 @@ struct RemoteHomeView: View {
             Text("웹에서 사용하던 HTTPS 포털 주소를 입력하세요. 다음 실행부터 같은 작업 공간으로 돌아옵니다.")
         }
         Section("QR로 연결") {
-            Button("기기 연결 · QR 스캔", systemImage: "qrcode.viewfinder") { showScanner = true }.disabled(model.busy).accessibilityIdentifier("scanConnectionQR")
-            Text("컴퓨터의 AgentsToZ에서 발급한 인터넷 연결 QR을 스캔하세요. 같은 Wi-Fi QR은 신뢰하는 개인 네트워크 안에서 직접 연결할 때 사용합니다.").font(.subheadline).foregroundStyle(.secondary)
+            Button("QR 스캔", systemImage: "qrcode.viewfinder") { showScanner = true }.disabled(model.busy).accessibilityIdentifier("scanConnectionQR")
+            Text("Mac의 아젠투지 QR은 어느 것이든 이 버튼 하나로 찍으면 됩니다. 앱이 QR 종류를 알아보고 맞는 연결로 엽니다.").font(.subheadline).foregroundStyle(.secondary)
             Button("폰 연결 링크 붙여넣기", systemImage: "link") {
                 if let link = parseConnectLink(UIPasteboard.general.string ?? "") { connectLink = link }
             }.disabled(model.busy).accessibilityIdentifier("pasteConnectLinkAdvanced")
@@ -361,6 +459,22 @@ struct RemoteHomeView: View {
         }
     }
 
+    /// Pull to refresh reloads what this screen shows. It used to reload only the same-Wi-Fi project list, which nothing
+    /// in the app opens any more (`RemoteModel.refresh` returns at once without that list): the spinner came and went and
+    /// no row changed. Now the QR-registered Macs are read again from this device (one registered or removed in the
+    /// workspace's 「Mac 화면」), and a phone that is in a community asks for its Macs again, under the same condition as the
+    /// list's own polling (`MobileScreenCommunity.resume`). The spinner stays until that answer.
+    private func refreshHome() async {
+        if model.snapshot != nil { await model.refresh() }
+        // Not under a registration this screen is in the middle of: its sheet belongs to the section.
+        if !screenRegistrationPending { screenMacsReload &+= 1 }
+        let community = MobileScreenCommunity.shared
+        guard ScreenCommunityAuthority.configured != nil, !community.busy, !community.unified.busy,
+              let saved = try? MobileCommunityStore.read(),
+              saved.enrollment?.automaticRefreshInterval() != nil || community.unified.hasEnrollmentPlan else { return }
+        await community.refresh()
+    }
+
     private func refreshPendingVocShares() {
         guard let outbox = VocShareOutbox.shared() else { pendingVocShares = 0; return }
         Task {
@@ -370,13 +484,14 @@ struct RemoteHomeView: View {
     }
 
     /// Step ① only: validate a 「폰 연결 링크」 (also found inside a pasted chat message).
-    private func parseConnectLink(_ text: String) -> PhoneConnectLink? {
+    /// `source`: `.opened` for a link tapped outside the app (`onOpenURL`); the person pasted nothing then.
+    private func parseConnectLink(_ text: String, source: ConnectionInputGuidance.ConnectLinkSource = .pasted) -> PhoneConnectLink? {
         guard let raw = PhoneConnectLink.extract(from: text) else {
-            model.notice = "복사한 내용에서 AgentsToZ 폰 연결 링크를 찾지 못했습니다. Mac의 원격제어 창에서 「폰 연결 링크 복사」를 다시 눌러 주세요."
+            model.notice = ConnectionInputGuidance.connectLinkMissing(from: source)
             return nil
         }
         guard let link = try? PhoneConnectLink(link: raw), link.bundledPortal != nil else {
-            model.notice = "폰 연결 링크가 손상되었거나 이 앱이 지원하지 않는 형식입니다. Mac에서 링크를 다시 복사하거나 앱을 업데이트하세요."
+            model.notice = ConnectionInputGuidance.connectLinkUnusable
             return nil
         }
         guard PortalSchemeHandler.isAvailable else {
@@ -416,16 +531,123 @@ struct RemoteHomeView: View {
         }
     }
 
+    /// 「워크룸」 on a Mac row of this screen: the saved bundled portal opens, and once it listed its Macs it opens that one's
+    /// Screen-registered Workroom (Face ID is asked there, by `open`).
+    private func openScreenWorkroom(macFp: String) {
+        guard workroom == nil, !workroomSwitchPending, let config = LANWorkroomSession.savedBundledConfig,
+              let session = LANWorkroomSession.open(.bundled(config)) else {
+            model.notice = "워크룸을 열지 못했습니다. 잠시 후 다시 눌러 주세요."
+            return
+        }
+        session.requestScreenWorkroom(macFp: macFp)
+        workroom = session
+    }
+
     /// Cancelling a link, a scan or its confirmation must not strand the phone on the home screen when it
     /// was already connected.
     private func resumeIfIdle() {
-        if workroom == nil, scenePhase == .active, !showScanner, pairing == nil, browserAddress == nil, connectLink == nil, rejectedScan == nil,
-           !screenRegistrationPending, let resumed = LANWorkroomSession.resumeSaved() { workroom = resumed }
+        if workroom == nil, !workroomSwitchPending, scenePhase == .active, !showScanner, pairing == nil, browserAddress == nil, connectLink == nil, rejectedLink == nil, rejectedScan == nil,
+           !showingPhoneBrowser, !screenRegistrationPending, let resumed = LANWorkroomSession.resumeSaved() { workroom = resumed }
+    }
+
+    /// A tapped Workroom notice, routed once (`WorkroomPushRoute`): to the open workspace or the saved one whose page proved
+    /// it reaches that Mac (that page opens the session only after it read the Mac's identity again), else the plain notice.
+    /// A loaded page is never closed for a tap. Returns the notice when it went to this screen.
+    @discardableResult
+    private func routeWorkroomTap(_ tap: TappedWorkroomActivity) -> String? {
+        guard !tap.core.isExpired(at: Date()) else { return nil }
+        let saved = LANWorkroomSession.savedWorkspaces
+        if let scope = tap.publicWorkspaceScope {
+            guard let bundled = saved.bundled, LANWorkroomSession.currentPublicWorkroomPushScope(for: bundled) == scope else { return nil }
+        }
+        let bindings = WorkroomPushBindings(store: UserDefaults.standard)
+        let push = ScreenPushCenter.shared
+        let registeredWorkspace = saved.bundled.flatMap { bundled -> SavedWorkspace? in
+            if tap.publicWorkspaceKey != nil { return bundled }
+            let registered = ScreenMacStore.load().contains { mac in
+                mac.id == tap.core.mac && mac.communityID == nil && mac.deviceID != nil &&
+                    push.subscribed.contains(mac.pushKey) && !push.stale.contains(mac.pushKey)
+            }
+            return registered ? bundled : nil
+        }
+        let decision = WorkroomPushRoute.decide(
+            mac: tap.core.mac, sceneActive: scenePhase == .active,
+            open: workroom.map { WorkroomPushRoute.OpenWorkspace(workspace: $0.workspace, hasLoadedDocument: $0.hasLoadedDocument,
+                                                                  opensWithOneUseLink: $0.opensWithOneUseLink) },
+            blockingUI: workroomTapBlockingUI,
+            candidates: WorkroomPushRoute.candidates(resumeTarget: saved.resumeTarget, bundled: saved.bundled, web: saved.web),
+            registeredScreenWorkspace: registeredWorkspace, publicWorkspaceKey: tap.publicWorkspaceKey,
+            isBound: { bindings.isBound(mac: $0, workspace: $1) })
+        switch decision {
+        case .hold:
+            heldWorkroomTap = tap
+        case .deliverToOpen:
+            workroom?.deliverWorkroomTap(tap)
+        case .switchTo(let other):
+            // The open page never loaded: close it and open the workspace that reaches that Mac (onDismiss delivers the tap).
+            workroom?.end(.disconnected); openAfterWorkroom = other; tapAfterWorkroom = tap; workroom = nil
+        case .noticeInOpen:
+            workroom?.showWorkroomTapNotice(tap.notice)
+        case .open(let target):
+            if let opened = LANWorkroomSession.open(target) {
+                workroom = opened
+                opened.deliverWorkroomTap(tap)
+            } else {
+                model.notice = tap.notice
+                return tap.notice
+            }
+        case .noticeOnHome:
+            model.notice = tap.notice
+            return tap.notice
+        }
+        return nil
+    }
+
+    /// The closing cover is about to open another workspace (a saved one chosen from a failed page, or the one a tap switches
+    /// to): nothing resumes a different one in between, which onDismiss would then replace without ending it.
+    private var workroomSwitchPending: Bool { openAfterWorkroom != nil || tapAfterWorkroom != nil }
+
+    /// Something on this screen the person is in the middle of: a tap does not open a workspace over it.
+    private var workroomTapBlockingUI: Bool {
+        showScanner || pairing != nil || browserAddress != nil || connectLink != nil || linkAfterWorkroom != nil
+            || showingPhoneBrowser || rejectedLink != nil || rejectedScan != nil || screenRegistrationPending
     }
 
     /// A Mac-screen registration QR is on its way to 「Mac 화면」 or its sheet is up.
     private var screenRegistrationPending: Bool {
-        screenInvite != nil || pendingScreenInvite != nil || screenRegistrationOpen
+        screenInvite != nil || pendingScreenInvite != nil || screenRegistrationOpen || communityPhoneInvite != nil || pendingCommunityPhoneInvite != nil
+    }
+
+    /// A link this app was opened with that it cannot use (`model.notice` holds why). It is said where the person is looking:
+    /// inside the open workspace, or in an alert on this screen that holds the saved workspace back until it is answered.
+    /// Before, the reason went only to this screen's notice, under the workspace: the app came forward with nothing changed,
+    /// and the stale line showed up later (or the resuming workspace cleared it unread).
+    private func rejectOpenedLink() {
+        guard let reason = model.notice else { return }
+        if let session = workroom {
+            model.notice = nil
+            session.openedLinkIssue = reason
+        } else {
+            rejectedLink = reason
+        }
+    }
+
+    /// `opened`: the link came from outside the app (`onOpenURL`), not from this screen's scanner or address field.
+    private func reviewPhoneInvite(_ text: String, opened: Bool = false) {
+        do {
+            guard let invite = try CommunityPhoneInvite.read(text), let authority = ScreenCommunityAuthority.configured else { throw ScreenCommunityError.notConfigured }
+            _ = try invite.verify(authority: authority)
+            if showScanner || scanDelivered {
+                pendingCommunityPhoneInvite = invite; scanDelivered = true; showScanner = false
+            } else if workroom != nil {
+                workroomPhoneInvite = invite
+            } else {
+                communityPhoneInvite = invite
+            }
+        } catch {
+            model.notice = MobileScreenCommunity.describePhoneInvite(error)
+            if opened { rejectOpenedLink() }
+        }
     }
 
     /// The iPhone Camera read the Mac's registration QR and opened this app with it. Like a QR scanned in the app it
@@ -446,6 +668,7 @@ struct RemoteHomeView: View {
     private func review(_ value: String, addressField: Bool = false) {
         model.notice = nil
         scannedText = ""
+        if value.lowercased().hasPrefix("agentstoz://community-phone") { return reviewPhoneInvite(value) }
         if value.hasPrefix(RegistrationInvite.prefix) {
             // From the scanner sheet (`scanDelivered`) wait for it to finish closing; typed text has no sheet to wait for.
             if scanDelivered { pendingScreenInvite = value } else { screenInvite = value }

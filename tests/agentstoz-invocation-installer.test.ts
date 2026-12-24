@@ -83,6 +83,9 @@ describe('AgentsToZ conversational invocation installer', () => {
       expect(text).toContain(AGENTSTOZ_MCP_AGENT_CHOICE_GUIDANCE);
       expect(text.split(AGENTSTOZ_MCP_AGENT_CHOICE_GUIDANCE)).toHaveLength(2);
       expect(text).toContain(`AgentsToZ invocation-version:${AGENTSTOZ_INVOCATION_VERSION}`);
+      expect(text).toContain('Paseo chat uses `surface: "paseo-app"`');
+      expect(text).toContain('Orca chat uses `surface: "orca-chat"`');
+      expect(text).toContain('only when the user asks for an Orca terminal');
       // Claude Code lists ~1,000 user skills by bare name, so this always-on line is its reliable trigger.
       const line = text.split('\n').find(entry => entry.startsWith(UNFINISHED_LINE_START))!;
       expect(line).toBeDefined();
@@ -100,10 +103,17 @@ describe('AgentsToZ conversational invocation installer', () => {
     expect(antigravity.paths).toEqual([
       join(home, '.gemini', 'skills', 'agentstoz', 'SKILL.md'),
       join(home, '.gemini', 'skills', 'agentstoz-team', 'SKILL.md'),
+      // 세션 카드 (src/agentstozSessionSkill.ts), installed beside the team skill.
+      join(home, '.gemini', 'skills', 'agentstoz-session', 'SKILL.md'),
       join(home, '.gemini', 'skills', 'agentstoz-unfinished-work', 'SKILL.md'),
+      join(home, '.gemini', 'skills', 'agentstoz-browser', 'SKILL.md'),
+      join(home, '.gemini', 'skills', 'agentstoz-browser', 'references', 'troubleshooting.md'),
       join(home, '.gemini', 'config', 'skills', 'agentstoz', 'SKILL.md'),
       join(home, '.gemini', 'config', 'skills', 'agentstoz-team', 'SKILL.md'),
+      join(home, '.gemini', 'config', 'skills', 'agentstoz-session', 'SKILL.md'),
       join(home, '.gemini', 'config', 'skills', 'agentstoz-unfinished-work', 'SKILL.md'),
+      join(home, '.gemini', 'config', 'skills', 'agentstoz-browser', 'SKILL.md'),
+      join(home, '.gemini', 'config', 'skills', 'agentstoz-browser', 'references', 'troubleshooting.md'),
       join(home, '.gemini', 'GEMINI.md'),
       // agy's always-on global rule: a standalone GEMINI.md in its customization root.
       join(home, '.gemini', 'config', 'GEMINI.md'),
@@ -117,7 +127,7 @@ describe('AgentsToZ conversational invocation installer', () => {
     const bare = mkdtempSync(join(tmpdir(), 'agentstoz-invocation-no-agy-'));
     const withoutAgy = installAgentsToZInvocation({ home: bare }).find(result => result.target === 'antigravity')!;
     expect(existsSync(join(bare, '.gemini', 'config'))).toBe(false);
-    expect(withoutAgy.paths).toEqual([join(bare, '.gemini', 'skills', 'agentstoz', 'SKILL.md'), join(bare, '.gemini', 'skills', 'agentstoz-team', 'SKILL.md'), join(bare, '.gemini', 'skills', 'agentstoz-unfinished-work', 'SKILL.md'), join(bare, '.gemini', 'GEMINI.md')]);
+    expect(withoutAgy.paths).toEqual([join(bare, '.gemini', 'skills', 'agentstoz', 'SKILL.md'), join(bare, '.gemini', 'skills', 'agentstoz-team', 'SKILL.md'), join(bare, '.gemini', 'skills', 'agentstoz-session', 'SKILL.md'), join(bare, '.gemini', 'skills', 'agentstoz-unfinished-work', 'SKILL.md'), join(bare, '.gemini', 'skills', 'agentstoz-browser', 'SKILL.md'), join(bare, '.gemini', 'skills', 'agentstoz-browser', 'references', 'troubleshooting.md'), join(bare, '.gemini', 'GEMINI.md')]);
     expect(installAgentsToZInvocation({ home: bare }).every(result => !result.changed)).toBe(true);
 
     const home = mkdtempSync(join(tmpdir(), 'agentstoz-invocation-agy-rules-'));
@@ -367,4 +377,16 @@ describe('AgentsToZ conversational invocation installer', () => {
     expect(readFileSync(backlog, 'utf8')).toBe(UNFINISHED_WORK_SKILL);
     expect(readFileSync(backlog, 'utf8')).toContain('continue with another bounded batch without asking again');
   });
+});
+
+// 2026-12-16: ~/.claude/CLAUDE.md held the invocation block (with the @/# guidance) and an old separate mentions block, so the
+// same guidance loaded twice per request. Updating the invocation block drops our own mentions block and nothing else.
+test('the invocation block replaces a legacy mentions block in the same file, keeping the person\'s text around it', () => {
+  const legacy = '<!-- AgentsToZ mentions:start -->\n<!-- AgentsToZ mentions-version:1 -->\n## Cross-agent @ calls and # references\nold\n<!-- AgentsToZ mentions:end -->';
+  const next = withAgentsToZInvocation(`mine\n\n${legacy}\n\nalso mine\n`);
+  expect(next).not.toContain('AgentsToZ mentions:start');
+  expect(next).toContain('mine\n');
+  expect(next).toContain('also mine\n');
+  expect(next.match(/## Cross-agent @ calls and # references/g)).toHaveLength(1);
+  expect(withAgentsToZInvocation(next)).toBe(next);
 });

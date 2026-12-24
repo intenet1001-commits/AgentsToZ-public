@@ -53,3 +53,94 @@ test('automatic update suggestions read revision metadata without bodies, writes
   await s.action({operation:'archive',groupId:published.state.id,expectedVersion:published.version,requestId:crypto.randomUUID()});
   expect((await s.updates()).updates).toEqual([]);
 });
+
+const mirrorTitle = '공유한 검증 절차';
+const oldMirror = '배포 직전에 Smoke 검사를 한 번 실행합니다.';
+const newMirror = '배포 직전에 Smoke 검사와 복구 경로 검사를 실행합니다.';
+const mirrorDocument = (body:string, section='Decisions') =>
+  `## ${section}\n\n### ${mirrorTitle}\n<!-- memory-entry-id:${gameEntry} -->\n${body}\n`;
+
+async function acceptedMirror() {
+  const cloud = new CommonCloud();
+  const service = createCommonMemoryService(() => cloud);
+  cloud.source(A, mirrorDocument(oldMirror));
+  cloud.source(B, mirrorDocument(oldMirror));
+  const group = await service.knowledge({operation:'save',name:'배포 검증',expectedRevision:0,
+    requestId:crypto.randomUUID(),assignments:[]},[]);
+  const evidence = (await service.sources([A,B])).entries.map(({memoryId,revisionId,entryId,contentHash}) =>
+    ({memoryId,revisionId,entryId,contentHash}));
+  const proposal = await service.knowledge({operation:'propose-source-entry',memoryId:group.state.id,expectedRevision:1,
+    requestId:crypto.randomUUID(),title:mirrorTitle,body:oldMirror,reason:'공유 검증 절차',category:'검증',conditions:[],evidence},[]);
+  const entryId = proposal.state.portableKnowledge!.current.entries[0]!.id;
+  const accepted = await service.knowledge({operation:'review-entries',memoryId:group.state.id,expectedRevision:2,
+    requestId:crypto.randomUUID(),entryIds:[entryId],state:'active'},[]);
+  return {cloud,service,groupId:group.state.id,entryId,accepted};
+}
+
+test('the scheduled page refreshes a confirmed verbatim rule once, with a stable ID and current evidence', async () => {
+  const {cloud,service,groupId,entryId,accepted} = await acceptedMirror();
+  const forged='verified-refresh:'+'a'.repeat(64);
+  await expect(service.knowledge({operation:'save-entry',memoryId:groupId,
+    expectedRevision:accepted.state.portableKnowledge!.current.revision,requestId:forged,
+    title:'추가 규칙',body:'자동 저장을 흉내 낸 요청'},[])).rejects.toMatchObject({code:'COMMON_MEMORY_INPUT_INVALID'});
+  cloud.source(A, mirrorDocument(newMirror));
+  await service.refreshVerifiedPage(0);
+  expect((await service.get(groupId)).version).toBe(accepted.version);
+  cloud.source(B, mirrorDocument(newMirror));
+  await Promise.all([service.refreshVerifiedPage(0),createCommonMemoryService(()=>cloud).refreshVerifiedPage(0)]);
+  const refreshed = await service.get(groupId);
+  const entry = refreshed.state.portableKnowledge!.current.entries[0]!;
+  const {readCommonTopicEvidence} = await import('../src/commonMemoryTopicEvidence');
+  expect(refreshed.version).toBe(accepted.version+1);
+  expect(entry.id).toBe(entryId);
+  expect(readCommonTopicEvidence(entry.body).body).toBe(newMirror);
+  expect(readCommonTopicEvidence(entry.body).evidence!.sources.map(s=>s.revisionId))
+    .toEqual((await service.sources([A,B],false)).heads.map(h=>h.revisionId));
+  expect((await service.knowledgeHistory(groupId)).filter(row=>row.operation==='verified-refresh')).toHaveLength(1);
+  await service.refreshVerifiedPage(0);
+  expect((await service.get(groupId)).version).toBe(refreshed.version);
+});
+
+test('contested, unavailable or concurrently replaced sources cannot change active common knowledge', async () => {
+  const {cloud,service,groupId,accepted} = await acceptedMirror();
+  cloud.source(A, mirrorDocument(newMirror,'Contested'));
+  cloud.source(B, mirrorDocument(newMirror));
+  expect(await service.refreshVerifiedKnowledge(groupId)).toEqual({updated:0});
+  cloud.source(A, mirrorDocument(newMirror));
+  cloud.beforePublish=()=>cloud.source(B, mirrorDocument('저장 직전 변경된 근거'));
+  await expect(service.refreshVerifiedKnowledge(groupId)).rejects.toMatchObject({code:'COMMON_MEMORY_SOURCE_CHANGED'});
+  cloud.beforePublish=null;
+  cloud.aliases.set(B,C);
+  await service.refreshVerifiedPage(0);
+  expect((await service.get(groupId)).version).toBe(accepted.version);
+});
+
+test('a pending replacement is kept in review even if both original bodies later match', async () => {
+  const {cloud,service,groupId,entryId,accepted} = await acceptedMirror();
+  const evidence=(await service.sources([A,B])).entries.map(({memoryId,revisionId,entryId,contentHash})=>
+    ({memoryId,revisionId,entryId,contentHash}));
+  const proposed=await service.knowledge({operation:'propose-source-entry',memoryId:groupId,
+    expectedRevision:accepted.state.portableKnowledge!.current.revision,requestId:crypto.randomUUID(),
+    title:mirrorTitle,body:'교체 후보',reason:'조건을 다시 검토',category:'검증',conditions:[],supersedesEntryId:entryId,evidence},[]);
+  cloud.source(A,mirrorDocument(newMirror));
+  cloud.source(B,mirrorDocument(newMirror));
+  await service.refreshVerifiedPage(0);
+  expect((await service.get(groupId)).version).toBe(proposed.version);
+});
+
+test('an uncertain automatic refresh keeps its original receipt and does not submit another write',async()=>{
+  const {cloud,service,groupId,accepted}=await acceptedMirror();
+  cloud.source(A,mirrorDocument(newMirror));
+  cloud.source(B,mirrorDocument(newMirror));
+  let writes=0;
+  const rpc=cloud.rpc.bind(cloud);
+  cloud.rpc=(name,params)=>{
+    if(name!=='portmgr_refresh_common_memory')return rpc(name,params);
+    writes++;
+    return {abortSignal:()=>Promise.reject(new Error('connection lost before the write receipt'))};
+  };
+  await expect(service.refreshVerifiedKnowledge(groupId)).rejects.toThrow('connection lost');
+  expect(await service.refreshVerifiedKnowledge(groupId)).toEqual({updated:0,pending:true});
+  expect(writes).toBe(1);
+  expect((await service.get(groupId)).version).toBe(accepted.version);
+});

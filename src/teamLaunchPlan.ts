@@ -77,7 +77,8 @@ export interface TeamExternalStarted {
    * prompt or copying a brief is not work: that is `awaiting-ack` (sent, not acknowledged), `awaiting-manual-join`
    * (the user must start or confirm it) or `awaiting-connection` (the runtime is not reachable yet).
    */
-  state: 'working' | 'unknown' | TeamAwaitingState;
+  /** `failed`: the runtime is sure nothing was opened (no launcher on this Mac, or the launcher said so); `note` is the reason. */
+  state: 'working' | 'unknown' | 'failed' | TeamAwaitingState;
   delivery: TeamDelivery;
   /** One short line for the team status, in the user's language. No secrets, paths, commands or environment. */
   note?: string;
@@ -102,6 +103,8 @@ export interface TeamExternalRuntime {
   send?(ref: Extract<TeamExecutionRef, {kind: 'external'}>, text: string, requestId: string): Promise<{delivery: TeamDelivery; note?: string}>;
   /** Only ever called for `owned` handles. `unknown` keeps the member's worktree, because its process may still run. */
   close?(ref: Extract<TeamExecutionRef, {kind: 'external'}>): Promise<{closed: 'closed' | 'not-running' | 'unknown'; note?: string}>;
+  /** True only on positive evidence that this member's launch opened nothing, so there is no process to wait for at close. */
+  neverOpened?(ref: Extract<TeamExecutionRef, {kind: 'external'}>): Promise<boolean>;
 }
 
 /** A line of the member's own state for the team status: what was asked for, and what actually happened. */

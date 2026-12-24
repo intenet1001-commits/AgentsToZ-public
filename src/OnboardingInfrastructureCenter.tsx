@@ -9,6 +9,8 @@ import { APP_LOGIN_ACCOUNT_SHORT, IPHONE_APP_NEXT_STEPS, IPHONE_APP_NEXT_TITLE, 
 import OnboardingInstallAll from './OnboardingInstallAll';
 import {OnboardingAppDataSection} from './OnboardingAppDataSection';
 import {MacSetupPanel} from './MacSetupPanel';
+import {HermesSignInPanel} from './HermesSignInPanel';
+import {HelpdeskTailscaleSetup} from './HelpdeskTailscaleSetup';
 import OnboardingPreparation from './OnboardingPreparation';
 import {PlatformCliSettings} from './PlatformCliSettings';
 import { writeOnboardingClipboard } from './onboardingClipboard';
@@ -214,6 +216,8 @@ export default function OnboardingInfrastructureCenter({
 
         {checkedAt && <p className="text-xs text-zinc-400" role="status">도구 검사 시각: {new Date(checkedAt).toLocaleString('ko-KR')}{loading ? ' · 다시 확인 중…' : ''}</p>}
         {isTauri() && platform==='mac' && <MacSetupPanel/>}
+        {/* After installing: Hermes's own Claude·Codex logins, so 「Hermes · Claude/Codex」 never starts signed out. */}
+        {isTauri() && <section aria-label="Hermes 로그인" data-testid="onboarding-hermes-sign-in" className="rounded-xl border border-[var(--line)] p-4"><HermesSignInPanel/></section>}
         {isTauri() && platform!=='mac' && (
           <OnboardingInstallAll
             diagnostics={diagnosticPlatform ? diagnostics : []}
@@ -234,6 +238,12 @@ export default function OnboardingInfrastructureCenter({
           <PlatformCliSettings language="ko" projects={[]} onOpenSync={onOpenDeviceSetup}/>
         </section>}
         <OnboardingAppDataSection onOpen={onOpenDeviceSetup}/>
+        {isTauri() && detectedPlatform==='windows' && (
+          <details className="rounded-xl border border-[var(--line)] p-4" data-testid="onboarding-tailscale-optional">
+            <summary className="cursor-pointer text-sm font-semibold">여러 기기 연결 · Tailscale (선택)</summary>
+            <div className="mt-3"><HelpdeskTailscaleSetup /></div>
+          </details>
+        )}
         {(onOpenDeviceSetup || onOpenCloudSetup) && <section aria-label="연결 설정 바로가기" className="flex flex-wrap gap-2">
           {onOpenDeviceSetup && <button type="button" onClick={onOpenDeviceSetup} className="min-h-11 rounded-xl border border-zinc-700 px-4 py-2 text-sm text-zinc-200">기기·동기화 설정 열기</button>}
           {onOpenCloudSetup && <button type="button" onClick={onOpenCloudSetup} data-testid="onboarding-web-app-optional" className="min-h-11 rounded-xl border border-zinc-800 px-4 py-2 text-sm text-zinc-400">{WEB_APP_OPTIONAL_TITLE} · 개인 웹 포털</button>}

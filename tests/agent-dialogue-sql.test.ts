@@ -2,6 +2,7 @@ import {PGlite} from '@electric-sql/pglite';
 import {describe,expect,test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {AGENT_DIALOGUE_SQL,AGENT_DIALOGUE_TABLES,MIGRATION_SQL,PORTMGR_TABLES} from '../src/schemaSql';
+import {normalizeAnnouncementConfirmation,normalizeAnnouncementInbox,normalizeAnnouncementReceipt} from '../src/communityAnnouncementContract';
 
 const migration=readFileSync(new URL('../supabase/migrations/20261003010000_agent_dialogue.sql',import.meta.url),'utf8');
 const peerPriorityMigration=readFileSync(new URL('../supabase/migrations/20261004010000_agent_dialogue_peer_priority.sql',import.meta.url),'utf8');
@@ -10,6 +11,9 @@ const communityMigration=readFileSync(new URL('../supabase/migrations/2026100403
 const controlMigration=readFileSync(new URL('../supabase/migrations/20261005010000_agent_dialogue_control.sql',import.meta.url),'utf8');
 const communityIdleMigration=readFileSync(new URL('../supabase/migrations/20261005020000_agent_dialogue_community_idle.sql',import.meta.url),'utf8');
 const controlWindowMigration=readFileSync(new URL('../supabase/migrations/20261006010000_agent_dialogue_control_window.sql',import.meta.url),'utf8');
+const platformMigration=readFileSync(new URL('../supabase/migrations/20261107020000_agent_dialogue_endpoint_platform.sql',import.meta.url),'utf8');
+const announcementMigration=readFileSync(new URL('../supabase/migrations/20261114145033_community_announcements.sql',import.meta.url),'utf8');
+const concurrentFirstJoinMigration=readFileSync(new URL('../supabase/migrations/20261202195000_concurrent_first_community_join.sql',import.meta.url),'utf8');
 const profile='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const one='11111111-1111-4111-8111-111111111111';
 const two='22222222-2222-4222-8222-222222222222';
@@ -29,12 +33,10 @@ async function call(db:PGlite,operation:string,device:string,secret:string,args:
 }
 describe('agent dialogue database',()=>{
   test('versioned migration matches canonical setup and grants only service role',async()=>{
-    // Only the newest migration is re-derived from the canonical SQL; the earlier two are history
-    // (20261003010000 created everything with a flat cap, 20261004010000 put OPS first).
-    // The canonical SQL is idempotent (create table if not exists / create or replace), so the
-    // newest migration is simply all of it — this one adds the pairing table the function needs.
-    // The newest migration is the canonical SQL in full (each one replaces the functions idempotently).
-    expect(controlWindowMigration).toBe(AGENT_DIALOGUE_SQL);
+    // The setup wizard and the newest versioned migration must install the same SQL.
+    expect(concurrentFirstJoinMigration).toBe(AGENT_DIALOGUE_SQL);
+    expect(announcementMigration).not.toBe(AGENT_DIALOGUE_SQL);
+    expect(controlWindowMigration).not.toBe(AGENT_DIALOGUE_SQL);
     expect(communityIdleMigration).not.toBe(AGENT_DIALOGUE_SQL);
     expect(communityMigration).toContain('add column if not exists kind');
     expect(communityMigration).toContain("kind text not null default 'room' check(kind in ('room','community'))");
@@ -49,6 +51,66 @@ describe('agent dialogue database',()=>{
         'public.portmgr_agent_dialogue_call(text,text,text,text,jsonb)','EXECUTE') allowed
         from unnest(array['anon','authenticated','service_role']) role`)).rows;
       expect(rows).toEqual([{role:'anon',allowed:false},{role:'authenticated',allowed:false},{role:'service_role',allowed:true}]);
+    }finally{await db.close();}
+  });
+  test('an offline Windows member can explicitly confirm a stored announcement after reconnecting',async()=>{
+    const db=await setup();try{
+      const macDevice='mac-one-1',pcDevice='pc-two-2',thirdDevice='mac-three-3';
+      const thirdSecret='c'.repeat(44);
+      const join=async(device:string,secret:string,displayName:string,platform:'darwin'|'win32')=>{
+        await call(db,'register-device',device,secret);
+        const endpoint=await call(db,'register-endpoint',device,secret,{kind:'ops',incarnationId:crypto.randomUUID(),displayName,platform});
+        const source={sourceEndpointId:endpoint.endpointId};
+        const member=await call(db,'community-join',device,secret,{...source,requestId:crypto.randomUUID()});
+        return {...source,roomId:member.roomId,participantId:member.participantId};
+      };
+      await db.exec(platformMigration);
+      const mac=await join(macDevice,secretOne,'1호','darwin');
+      const pc=await join(pcDevice,secretTwo,'2호','win32');
+      const third=await join(thirdDevice,thirdSecret,'3호','darwin');
+      const extra=await call(db,'register-endpoint',pcDevice,secretTwo,{
+        kind:'project',portId:'another-endpoint',incarnationId:crypto.randomUUID(),displayName:'2호 추가 프로젝트',platform:'win32',
+      });
+      await call(db,'community-join',pcDevice,secretTwo,{sourceEndpointId:extra.endpointId,requestId:crypto.randomUUID()});
+      await db.exec(announcementMigration);
+      await db.query("update public.portmgr_agent_dialogue_endpoints set last_seen_at=now()-interval '2 days' where device_id=$1",[pcDevice]);
+      await db.query('update public.portmgr_agent_dialogue_rooms set next_seq=100 where room_id=$1',[mac.roomId]);
+      const draft={...mac,requestId:crypto.randomUUID(),kind:'announcement',text:'한도 소진 후 자동 리셋'};
+      const posted=await call(db,'send',macDevice,secretOne,draft);
+      expect(posted.recipientCount).toBe(2);
+      // The database's own answers pass the contract every surface checks (tests/fixtures/community-announcements.v1.json).
+      expect(normalizeAnnouncementReceipt(posted)).toMatchObject({roomId:mac.roomId,seq:posted.seq,recipientCount:2});
+      expect(await call(db,'send',macDevice,secretOne,draft)).toEqual(posted);
+      const ownerStatus=()=>call(db,'announcement-list',macDevice,secretOne,mac);
+      const pcInbox=()=>call(db,'announcement-list',pcDevice,secretTwo,{...pc,inboxOnly:true});
+      await call(db,'read',pcDevice,secretTwo,{...pc,afterSeq:posted.seq-1});
+      await db.query('update public.portmgr_agent_dialogue_rooms set next_seq=200 where room_id=$1',[mac.roomId]);
+      expect((await pcInbox()).pending).toMatchObject([{seq:posted.seq,text:draft.text,from:'1호'}]);
+      expect(normalizeAnnouncementInbox(await pcInbox()).pending).toEqual([
+        expect.objectContaining({roomId:mac.roomId,seq:posted.seq,text:draft.text,from:'1호'}),
+      ]);
+      expect(normalizeAnnouncementInbox(await ownerStatus()).sent[0]!.recipients.map(device=>device.name)).toEqual(['2호','3호']);
+      expect((await ownerStatus()).sent[0].recipients).toMatchObject([
+        {name:'2호',confirmedAt:null},{name:'3호',confirmedAt:null},
+      ]);
+      await expect(call(db,'announcement-confirm',macDevice,secretOne,{...mac,seq:posted.seq}))
+        .rejects.toThrow('AGENT_DIALOGUE_ANNOUNCEMENT_UNAVAILABLE');
+      await expect(call(db,'announcement-confirm',pcDevice,secretTwo,{...third,seq:posted.seq}))
+        .rejects.toThrow('AGENT_DIALOGUE_SOURCE_UNAVAILABLE');
+      const confirm=()=>call(db,'announcement-confirm',pcDevice,secretTwo,{...pc,seq:posted.seq});
+      const first=await confirm();
+      expect(first).toMatchObject({confirmed:true,seq:posted.seq});
+      expect(normalizeAnnouncementConfirmation(first,{roomId:mac.roomId,seq:posted.seq}).confirmedAt).toBe(first.confirmedAt);
+      expect(await confirm()).toEqual(first);
+      expect((await pcInbox()).pending).toEqual([]);
+      expect((await ownerStatus()).sent[0].recipients).toMatchObject([
+        {name:'2호',confirmedAt:first.confirmedAt},{name:'3호',confirmedAt:null},
+      ]);
+      await db.query("update public.portmgr_agent_dialogue_events set created_at=now()-interval '31 days' where room_id=$1 and seq=$2",[mac.roomId,posted.seq]);
+      expect((await call(db,'announcement-list',thirdDevice,thirdSecret,third)).pending).toEqual([]);
+      await call(db,'prune',macDevice,secretOne);
+      const receipts=await db.query('select 1 from public.portmgr_agent_dialogue_announcement_receipts');
+      expect(receipts.rows).toEqual([]);
     }finally{await db.close();}
   });
   test('OPS and another project exchange ordered messages, with exact consent and idempotency',async()=>{
@@ -157,6 +219,47 @@ set request.jwt.claim.role='service_role';`);
       expect(joined).toMatchObject({joined:true,alreadyIn:false});
       // Re-running the newest migration on the upgraded DB is a no-op, as `db push` retries expect.
       await db.exec(controlMigration);
+    }finally{await db.close();}
+  });
+  test('community members say which OS each device runs, filled in for devices published before the column',async()=>{
+    // The live DB holds 20261006010000 (same function bodies, checked by md5 on 2026-11-07) and endpoints without a platform.
+    const db=new PGlite();try{
+      await db.exec(`create role anon; create role authenticated; create role service_role;
+create schema auth;create function auth.role() returns text language sql stable as $$ select current_setting('request.jwt.claim.role',true) $$;
+set request.jwt.claim.role='service_role';`);
+      await db.exec(controlWindowMigration);
+      await call(db,'register-device','mac-one-1',secretOne);
+      await call(db,'register-device','pc-two-2',secretTwo);
+      // A new app on a DB that predates the column: the extra argument is ignored, nothing fails.
+      const mac=await call(db,'register-endpoint','mac-one-1',secretOne,{kind:'ops',incarnationId:one,displayName:'1호 총괄',platform:'darwin'});
+      const pc=await call(db,'register-endpoint','pc-two-2',secretTwo,{kind:'ops',incarnationId:two,displayName:'2호 총괄'});
+      await call(db,'heartbeat','pc-two-2',secretTwo,{sourceEndpointId:pc.endpointId,platform:'win32'});
+      for(const [device,secret,endpoint] of [['mac-one-1',secretOne,mac],['pc-two-2',secretTwo,pc]] as const)
+        await call(db,'community-join',device,secret,{sourceEndpointId:endpoint.endpointId,requestId:crypto.randomUUID()});
+      const platforms=async()=>Object.fromEntries((await call(db,'community-status','mac-one-1',secretOne,{sourceEndpointId:mac.endpointId}))
+        .members.map((m:any)=>[m.displayName,m.platform===undefined?'absent':m.platform]));
+      expect(await platforms()).toEqual({'1호 총괄':'absent','2호 총괄':'absent'});
+      await db.exec(platformMigration);
+      // Published before the column: unknown until the device's next heartbeat says it.
+      expect(await platforms()).toEqual({'1호 총괄':null,'2호 총괄':null});
+      await call(db,'heartbeat','pc-two-2',secretTwo,{sourceEndpointId:pc.endpointId,platform:'win32'});
+      await call(db,'heartbeat','mac-one-1',secretOne,{sourceEndpointId:mac.endpointId,platform:'darwin'});
+      expect(await platforms()).toEqual({'1호 총괄':'darwin','2호 총괄':'win32'});
+      // An older app's heartbeat (no platform) and an unknown value keep what is recorded; nothing is refused.
+      await call(db,'heartbeat','pc-two-2',secretTwo,{sourceEndpointId:pc.endpointId});
+      await call(db,'heartbeat','pc-two-2',secretTwo,{sourceEndpointId:pc.endpointId,platform:'Windows 11'});
+      await call(db,'register-endpoint','pc-two-2',secretTwo,{kind:'ops',incarnationId:two,displayName:'2호 총괄'});
+      expect(await platforms()).toEqual({'1호 총괄':'darwin','2호 총괄':'win32'});
+      // A renamed or newly published endpoint records it directly.
+      await call(db,'register-endpoint','mac-one-1',secretOne,{kind:'ops',incarnationId:one,displayName:'1호 맥',platform:'darwin'});
+      const project=await call(db,'register-endpoint','pc-two-2',secretTwo,{kind:'project',portId:'local-b',incarnationId:crypto.randomUUID(),displayName:'2호 B',platform:'win32'});
+      expect((await db.query<{platform:string|null}>('select platform from public.portmgr_agent_dialogue_endpoints where endpoint_id=$1',[project.endpointId])).rows)
+        .toEqual([{platform:'win32'}]);
+      expect(await platforms()).toMatchObject({'1호 맥':'darwin'});
+      // The column itself refuses anything else, and re-running the migration is a no-op.
+      await expect(db.query(`update public.portmgr_agent_dialogue_endpoints set platform='beos'`)).rejects.toThrow();
+      await db.exec(platformMigration);
+      expect(await platforms()).toMatchObject({'1호 맥':'darwin','2호 총괄':'win32'});
     }finally{await db.close();}
   });
   test('a community member drives another member device through the control mailbox',async()=>{

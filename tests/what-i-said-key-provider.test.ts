@@ -714,6 +714,35 @@ describe("What-I-said production key provider", () => {
     })).toEqual(key);
   });
 
+  // 2026-11-14 (2호, 2736): Windows PowerShell 5.1 does not load System.Security by itself, so
+  // [Security.Cryptography.ProtectedData] was "Unable to find type" and every load failed. The mocked
+  // runners above never ran the script. Each failure left the shared-policy reconcile incomplete, so every
+  // status request ran it again: synchronous powershell.exe per project on the sidecar's event loop,
+  // which starved /api/health past the desktop's startup budget (DESKTOP_SIDECAR_STARTUP_TIMEOUT).
+  test.if(process.platform === "win32")("creates and reloads a real DPAPI key with Windows PowerShell", () => {
+    const input = fixture();
+    const created = loadOrCreateProductionWhatISaidKey({ ...input, platform: "win32" });
+    expect(created.byteLength).toBe(32);
+    expect(loadOrCreateProductionWhatISaidKey({ ...input, platform: "win32" })).toEqual(created);
+  }, 30_000);
+
+  test("both DPAPI scripts load System.Security before naming ProtectedData", () => {
+    const scripts: string[] = [];
+    const key = Buffer.alloc(32, 0x41);
+    const runner: WhatISaidKeyCommandRunner = (_command, args) => {
+      scripts.push(args[args.length - 1]!);
+      return { status: 0, stdout: scripts.length === 1 ? Buffer.from("sealed").toString("base64") : key.toString("base64") };
+    };
+    const input = fixture();
+    loadOrCreateProductionWhatISaidKey({ ...input, platform: "win32", commandRunner: runner, randomKey: () => key });
+    loadOrCreateProductionWhatISaidKey({ ...input, platform: "win32", commandRunner: runner });
+    expect(scripts).toHaveLength(2);
+    for (const script of scripts) {
+      expect(script.indexOf("Add-Type -AssemblyName System.Security")).toBeGreaterThanOrEqual(0);
+      expect(script.indexOf("Add-Type -AssemblyName System.Security")).toBeLessThan(script.indexOf("ProtectedData"));
+    }
+  });
+
   test("uses the same Keychain account after a project folder move", () => {
     const input = fixture();
     const key = Buffer.alloc(32, 0x64);

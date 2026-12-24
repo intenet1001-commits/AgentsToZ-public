@@ -2,7 +2,7 @@
 <!-- AgentsToZ memory-agent-version:26 -->
 # Shared output style
 
-- For every user request, first provide a single faithful and concise English translation of the user's request under the label `English translation:`.
+- For every user request, first restate it under the label `English translation:` as one concise line of natural American English, worded the way a native US speaker would write it. Translate a request in another language faithfully, and rewrite a request already in English into native American English with the same meaning: fix grammar and awkward phrasing, but add or drop nothing.
 - Then proceed with the requested work.
 - Write the actual response in the user's language unless the user asks for another language.
 - Do not translate code, file paths, URLs, proper nouns, or quoted text unless needed for clarity.
@@ -94,6 +94,8 @@ Report the actual current run and verified scope; an earlier pass is not current
 Testing alone does not authorize unrelated changes. When asked to fix a failure,
 reproduce it, add a regression, fix it, and re-run the relevant checks.
 Do not remove tests or weaken assertions simply to pass.
+If the same check still fails after three fixes, stop changing code and report what you tried, what
+you observed and the one decision you need. Ask the person before any step that cannot be undone.
 Read relevant canonical project memory. Save verified reusable lessons through the existing
 remember-session workflow, not raw logs or credentials. Reports remain local under
 `.agentstoz/maintainer/`. Commit the runner, manifest, tests and instructions to this project's

@@ -5,6 +5,7 @@ import {
   readFileSync,
   rmSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,6 +25,64 @@ afterEach(async () => {
 });
 
 describe('portal-local metadata cross-process lock', () => {
+  test.skipIf(process.platform !== 'darwin')('opens existing settings after macOS reuses a stale writer PID for a system process', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentstoz-recycled-portal-pid-'));
+    roots.push(home);
+    const env = {
+      ...process.env,
+      HOME: home,
+      NODE_ENV: 'test',
+      PORTMGR_ALLOWED_ORIGINS: '',
+      PORTMGR_BUNDLED_SIDECAR: '1',
+      AGENTSTOZ_SKIP_HERMES_SYNC: '1',
+    };
+    const appDataDir = resolveAppDataDir(process.platform, env, home);
+    mkdirSync(appDataDir, { recursive: true });
+    const portal = { items: [{ id: 'existing-bookmark' }], categories: [] };
+    const portalPath = join(appDataDir, 'portal.json');
+    writeFileSync(portalPath, JSON.stringify(portal));
+    writeFileSync(join(appDataDir, 'portal-local-metadata.json'), JSON.stringify({
+      localOnlyDeletedPortIds: ['already-hidden'],
+    }));
+    const systemProcess = Bun.spawn(['/bin/sleep', '60'], { stdout: 'ignore', stderr: 'ignore' });
+    children.push(systemProcess);
+    const lockPath = join(appDataDir, 'portal.json.lock');
+    const recordRecycledLock = () => {
+      writeFileSync(lockPath, `v2:${systemProcess.pid}:${'a'.repeat(32)}`, { flag: 'wx', mode: 0o600 });
+      const stale = new Date(Date.now() - 86_400_000);
+      utimesSync(lockPath, stale, stale);
+    };
+    recordRecycledLock();
+
+    const { baseUrl, child } = await startTestApiServer({ cwd: join(import.meta.dir, '..'), env });
+    children.push(child);
+    const opened = await fetch(`${baseUrl}/api/portal`);
+    const body = await opened.json();
+    expect({ status: opened.status, body }).toMatchObject({
+      status: 200,
+      body: { ...portal, localOnlyDeletedPortIds: ['already-hidden'] },
+    });
+    recordRecycledLock();
+    const acquired = await fetch(`${baseUrl}/api/portal/safety-lease/acquire`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const lease = await acquired.json() as { token?: string };
+    expect({ status: acquired.status, body: lease }).toMatchObject({
+      status: 200,
+      body: { metadata: { localOnlyDeletedPortIds: ['already-hidden'] } },
+    });
+    const released = await fetch(`${baseUrl}/api/portal/safety-lease/release`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: lease.token }),
+    });
+    expect(await released.json()).toMatchObject({ success: true, released: true });
+    expect(systemProcess.exitCode).toBeNull();
+    expect(readFileSync(portalPath, 'utf8')).toBe(JSON.stringify(portal));
+  }, 20_000);
+
   test('an API full write waits for the shared Tauri lock and preserves the newly committed sidecar', async () => {
     const home = mkdtempSync(join(tmpdir(), 'agentstoz-portal-lock-'));
     roots.push(home);

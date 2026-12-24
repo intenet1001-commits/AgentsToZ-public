@@ -24,14 +24,15 @@ private final class TrustEnrollmentMemory:ViewerTargetsBackend,@unchecked Sendab
         }
         return (authority,grant,try plan([.screenView,.screenControl]),try plan(b.capabilities))
     }
-    func testTrustRequiresAnExplicitChoiceAndDraftCancellationDoesNotTouchStagedEvidence() throws {
+    func testTrustIsInTheEntryRequestAndDraftCancellationDoesNotTouchStagedEvidence() throws {
         let (authority,_,old,new)=try fixtures(),backend=TrustEnrollmentMemory(),store=ViewerUnifiedStore(backend:backend)
         let envelope=ScreenCommunityEnvelope(payload:"old exact software evidence",signature:"not used as authority")
         try store.install(.init(operationBlob:Data("existing-opaque-key-blob".utf8),plan:old,accepted:.init(envelope:envelope,checkedAt:Date())))
         try store.stage(new,expectedAcceptedPlan:old);let original=backend.data
         let ui=ViewerUnifiedEnrollment(authority:authority,store:store)
-        ui.selectAll();XCTAssertFalse(ui.selected.contains(.desktopTrust))
-        ui.set(.desktopTrust,selected:true);XCTAssertTrue(ui.selected.contains(.desktopTrust))
+        // Revision 5 (2026-11-07): select-all is the entry request and includes device trust; it can still be left out.
+        ui.selectAll();XCTAssertTrue(ui.selected.contains(.desktopTrust))
+        ui.set(.desktopTrust,selected:false);XCTAssertFalse(ui.selected.contains(.desktopTrust))
         ui.cancelSelectionChanges();XCTAssertEqual(ui.selected,old.capabilities);XCTAssertEqual(backend.data,original)
         XCTAssertEqual(try store.read()?.plan,old);XCTAssertEqual(try store.read()?.stagedPlan,new)
         XCTAssertEqual(try store.read()?.accepted?.envelope,envelope)

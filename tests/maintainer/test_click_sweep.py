@@ -120,11 +120,11 @@ scope={"schemaVersion":2,"surface":e["AGENTSTOZ_SWEEP_SURFACE"],"target":"deskto
 b=pathlib.Path(e["AGENTSTOZ_SWEEP_BASELINE_PATH"])
 if e["AGENTSTOZ_SWEEP_UPDATE"]=="1":
  b.parent.mkdir(parents=True,exist_ok=True)
- b.write_text(json.dumps({**scope,"inventory":{"fixture-button":{"reaction":"fixture-only"}}}))
+ b.write_text(json.dumps({**scope,"inventory":{"fixture-button":{"reaction":"fixture-only"}}}), encoding="utf-8")
 r={**scope,"runId":e["AGENTSTOZ_SWEEP_RUN_ID"],"baselinePath":e["AGENTSTOZ_SWEEP_BASELINE_PATH"],"baselineSha256":hashlib.sha256(b.read_bytes()).hexdigest(),"passed":True,"updated":e["AGENTSTOZ_SWEEP_UPDATE"]=="1","elements":1,"clicked":1,"failures":0}
 p=pathlib.Path(e["AGENTSTOZ_SWEEP_RESULT_PATH"]);p.parent.mkdir(parents=True,exist_ok=True)
-p.write_text(json.dumps(r))
-pathlib.Path("fixture-command-ran").write_text("fixture-only")
+p.write_text(json.dumps(r), encoding="utf-8")
+pathlib.Path("fixture-command-ran").write_text("fixture-only", encoding="utf-8")
 """
 
 
@@ -135,7 +135,7 @@ class DesktopClickSweepScopeTests(unittest.TestCase):
     command_surface = ClickSweepTests.command_surface
     def desktop(self, environment="fixture", **extra):
         script = self.root / "desktop_fixture.py"
-        script.write_text(DESKTOP_FIXTURE)
+        script.write_text(DESKTOP_FIXTURE, encoding="utf-8")
         return {"id": "app", "target": "desktop", "environment": environment, "platform": sys.platform,
                 "command": [sys.executable, str(script)], **extra}
 
@@ -146,8 +146,8 @@ class DesktopClickSweepScopeTests(unittest.TestCase):
         self.assertFalse((self.root / "fixture-command-ran").exists())
         self.assertEqual(m.run_click_sweep(self.root, update=True, as_json=True), 0)
         baseline = self.root / m.click_sweep_baseline(surface)
-        self.assertIn("desktop/fixture/", str(baseline))
-        self.assertEqual(json.loads(baseline.read_text())["environment"], "fixture")
+        self.assertIn("desktop/fixture/", baseline.as_posix())
+        self.assertEqual(json.loads(baseline.read_text(encoding="utf-8"))["environment"], "fixture")
         last = m.click_sweep_summary(self.root, surface)
         self.assertTrue(last["passed"] and last["completed"])
         self.assertEqual((last["target"], last["environment"]), ("desktop", "fixture"))
@@ -157,10 +157,10 @@ class DesktopClickSweepScopeTests(unittest.TestCase):
     def test_web_results_and_zero_exit_cannot_certify_desktop_or_replace_old_web_evidence(self):
         old = self.root / ".agentstoz/click-sweep/app.json"
         old.parent.mkdir(parents=True)
-        old.write_text('{"schemaVersion":1,"surface":"app","elements":{"web-button":{}}}')
+        old.write_text('{"schemaVersion":1,"surface":"app","elements":{"web-button":{}}}', encoding="utf-8")
         summary = self.root / ".agentstoz/maintainer/click-sweep/app/summary.json"
         summary.parent.mkdir(parents=True)
-        summary.write_text('{"schemaVersion":1,"passed":true,"elements":4}')
+        summary.write_text('{"schemaVersion":1,"passed":true,"elements":4}', encoding="utf-8")
         before = old.read_bytes(), summary.read_bytes()
         surface = self.desktop(command=[sys.executable, "-c", "print('web command exit zero')"])
         self.write_config([surface], 2)
@@ -172,7 +172,7 @@ class DesktopClickSweepScopeTests(unittest.TestCase):
         # Even an otherwise complete result cannot relabel the browser engine as desktop.
         surface = self.desktop()
         script = Path(surface["command"][1])
-        script.write_text(DESKTOP_FIXTURE.replace('p.write_text(json.dumps(r))', 'r["target"]="web";r["environment"]="browser";p.write_text(json.dumps(r))'))
+        script.write_text(DESKTOP_FIXTURE.replace('p.write_text(json.dumps(r), encoding="utf-8")', 'r["target"]="web";r["environment"]="browser";p.write_text(json.dumps(r), encoding="utf-8")'), encoding="utf-8")
         self.write_config([surface], 2)
         self.assertEqual(m.run_click_sweep(self.root, update=True, as_json=True), 3)
 
@@ -180,7 +180,7 @@ class DesktopClickSweepScopeTests(unittest.TestCase):
         for field in ("elements", "clicked"):
             surface=self.desktop()
             script=Path(surface["command"][1])
-            script.write_text(DESKTOP_FIXTURE.replace('"'+field+'":1', '"'+field+'":0'))
+            script.write_text(DESKTOP_FIXTURE.replace('"'+field+'":1', '"'+field+'":0'), encoding="utf-8")
             self.write_config([surface],2)
             self.assertEqual(m.run_click_sweep(self.root,update=True,as_json=True),3)
             last=m.click_sweep_summary(self.root,surface)
@@ -202,11 +202,11 @@ class DesktopClickSweepScopeTests(unittest.TestCase):
         self.assertEqual(m.run_click_sweep(self.root,update=True,as_json=True),0)
         baseline=self.root/m.click_sweep_baseline(surface);before=baseline.read_bytes()
         script=Path(surface["command"][1])
-        change='if e["AGENTSTOZ_SWEEP_UPDATE"]=="0":\n v=json.loads(b.read_text());v["inventory"]["unreviewed-change"]={};b.write_text(json.dumps(v))\n'
-        script.write_text(DESKTOP_FIXTURE.replace('r={**scope',change+'r={**scope'))
+        change='if e["AGENTSTOZ_SWEEP_UPDATE"]=="0":\n v=json.loads(b.read_text(encoding="utf-8"));v["inventory"]["unreviewed-change"]={};b.write_text(json.dumps(v), encoding="utf-8")\n'
+        script.write_text(DESKTOP_FIXTURE.replace('r={**scope',change+'r={**scope'), encoding="utf-8")
         self.assertEqual(m.run_click_sweep(self.root,as_json=True),3)
         self.assertNotEqual(baseline.read_bytes(),before)
-        self.assertIn("unreviewed-change",json.loads(baseline.read_text())["inventory"])
+        self.assertIn("unreviewed-change",json.loads(baseline.read_text(encoding="utf-8"))["inventory"])
         last=m.click_sweep_summary(self.root,surface)
         self.assertEqual(last["state"],"unavailable")
         self.assertIn("기준선 파일이 변경",last["reason"])
@@ -274,18 +274,18 @@ class DesktopClickSweepScopeTests(unittest.TestCase):
             ".agentstoz/maintainer.json":json.dumps({"schemaVersion":1,"profiles":{"quick":["one"]},"checks":[{"id":"one","argv":[sys.executable,"-c","pass"]}]}),
         }
         for name,text in files.items():
-            p=self.root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
+            p=self.root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text, encoding="utf-8")
         old="# managed old runner\n"
-        (self.root/m.RUNNER).write_text(old)
-        (self.root/m.TESTER_META).write_text(json.dumps({"schemaVersion":1,"templateVersion":"1.8.0","minimumRunnerVersion":"1.8.0","managedRunnerHash":m.digest(old),"defaultProfile":"quick"}))
+        (self.root/m.RUNNER).write_text(old, encoding="utf-8")
+        (self.root/m.TESTER_META).write_text(json.dumps({"schemaVersion":1,"templateVersion":"1.8.0","minimumRunnerVersion":"1.8.0","managedRunnerHash":m.digest(old),"defaultProfile":"quick"}), encoding="utf-8")
         plan=m.setup_plan(self.root)
         m.apply_setup(self.root,plan["revision"])
-        for name,text in files.items():self.assertEqual((self.root/name).read_text(),text,name)
+        for name,text in files.items():self.assertEqual((self.root/name).read_text(encoding="utf-8"),text,name)
         with self.assertRaises(ValueError):m.install_click_sweep_engine(self.root)
 
     def test_only_known_released_engine_can_upgrade_without_touching_project_evidence(self):
         engine=self.root/m.CLICK_SWEEP_ENGINE_PATH;engine.parent.mkdir()
-        old="// official old fixture engine\n";engine.write_text(old)
+        old="// official old fixture engine\n";engine.write_text(old, encoding="utf-8")
         config={"schemaVersion":1,"surfaces":[{"id":"web","url":"http://127.0.0.1:1/"}]}
         self.write_config(config["surfaces"])
         before=(self.root/m.CLICK_SWEEP_CONFIG).read_bytes()
@@ -293,8 +293,8 @@ class DesktopClickSweepScopeTests(unittest.TestCase):
             self.assertEqual(m.click_sweep_engine_state(self.root),"outdated")
             self.assertTrue(m.install_click_sweep_engine(self.root)["upgraded"])
         self.assertEqual((self.root/m.CLICK_SWEEP_CONFIG).read_bytes(),before)
-        self.assertEqual(engine.read_text(),m.CLICK_SWEEP_ENGINE)
-        engine.write_text(old+"// local edit")
+        self.assertEqual(engine.read_text(encoding="utf-8"),m.CLICK_SWEEP_ENGINE)
+        engine.write_text(old+"// local edit", encoding="utf-8")
         with self.assertRaises(ValueError):m.install_click_sweep_engine(self.root)
 
     def test_portable_contract_is_read_only_without_repo_docs_or_config_and_is_advertised(self):
@@ -340,15 +340,15 @@ class DesktopClickSweepScopeTests(unittest.TestCase):
             value = {**valid, **delta}
             if delta == {"elements":None}:value.pop("elements")
             raw = json.dumps(value)
-            path.write_text(raw)
+            path.write_text(raw, encoding="utf-8")
             brief = m.click_sweep_summary(self.root, surface)
             self.assertEqual(brief["state"], "unverified", delta)
             self.assertFalse(brief["passed"] or brief["completed"] or brief["updated"], delta)
-            self.assertEqual(path.read_text(), raw, "read boundary must preserve original evidence")
+            self.assertEqual(path.read_text(encoding="utf-8"), raw, "read boundary must preserve original evidence")
         for delta in ({}, {"state":"failed","passed":False,"failures":1},
                       {"state":"unavailable","completed":False,"passed":False,"elements":0,"clicked":0}):
             value = {**valid, **delta}
-            path.write_text(json.dumps(value))
+            path.write_text(json.dumps(value), encoding="utf-8")
             self.assertEqual(m.click_sweep_summary(self.root, surface), value)
 
 

@@ -29,7 +29,9 @@ export function resolveAgentLaunchContext(
   const requested = normalizePath(requestedWorktreePath);
   const persisted = normalizePath(persistedWorktreePath);
   const candidate = requested ?? persisted;
-  const explicitlyMain = !!requested && !!repositoryPath && requested === repositoryPath && !persisted;
+  // A registered worktree can itself be the repository path. Otherwise an
+  // explicit main-row selection takes precedence over a persisted linked path.
+  const explicitlyMain = !!requested && requested === repositoryPath && persisted !== repositoryPath;
   const isLinkedWorktree = !!candidate && !explicitlyMain;
   const worktreePath = isLinkedWorktree ? candidate : undefined;
 

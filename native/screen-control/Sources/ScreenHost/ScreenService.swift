@@ -2,10 +2,12 @@
 import AppKit
 import CoreGraphics
 import CoreWLAN
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Network
 import Observation
+import os
 import ScreenCaptureKit
 import ScreenControlCore
 import ServiceManagement
@@ -82,13 +84,21 @@ public final class ScreenService {
     /// The screen listener's port: fixed, so a registered phone finds this Mac again after a restart.
     public static let screenPort: UInt16 = 52741
 
-    public private(set) var power: Power = .off(reason: nil) { didSet { publishStatus() } }
+    public private(set) var power: Power = .off(reason: nil) { didSet { workroomPowerChanged(); publishStatus() } }
     public private(set) var devices: [RegisteredDevice] = [] { didSet { publishStatus() } }
     public private(set) var session: Session? { didSet { publishStatus() } }
     public private(set) var registration: Registration?
+    public private(set) var communityInvite: CommunityRegistrationInvite?
+    public private(set) var proposedCommunity: ScreenCommunityAnchor?
+    public var offersCommunityInvite: Bool { environment.communityTrust != nil && communityEntered }
+    @ObservationIgnored private let communityInviteIssuer = ScreenCommunityInviteIssuer()
+    @ObservationIgnored private var communityInviteOpen: OSAllocatedUnfairLock<Bool>?
     public private(set) var problem: String?
     /// Why the last session ended by itself (a session limit), until the next one starts.
     public private(set) var lastEnded: String?
+    /// Files the current session's Mac controller sent and this Mac saved, oldest first (ScreenFileReceiver). The session
+    /// bar shows how many and opens their folder; the next session starts empty.
+    public private(set) var receivedFiles: [URL] = []
     /// Networks approved at this Mac; the listener opens only on one of them (결정 4).
     public private(set) var networks: [ApprovedNetwork] = []
     /// Where the listener is bound now.
@@ -125,6 +135,41 @@ public final class ScreenService {
     /// reached the relay with a phone in it within 30 minutes and a phone still in use (`ScreenPeerKeys.pushGateOpen`).
     public private(set) var pushLive = false
     public private(set) var unifiedSafetyNotice = "공통 수신 안전 연결 준비 전"
+    /// Whether the safety channel (관리 휴대폰 알림·원격 중지) is confirmed now. Until it is, every incoming community
+    /// request is closed before the key exchange, so the Screen window must say so instead of looking ready.
+    public private(set) var unifiedSafetyReady = false
+    /// This Mac's own QR-registered phones are watching it closely enough to stand in for the community watcher
+    /// (`ScreenPeerKeys.phoneWatchOpen`): presentation, refreshed with `pushLive`. Admission reads the live value.
+    public private(set) var phoneWatching = false
+    /// Whether another device's Cloudflare connection can be received now, for the Screen window: either watcher.
+    public var unifiedSafetyOpen: Bool { unifiedSafetyReady || phoneWatching }
+    /// Whether a QR-registered phone can watch this Mac at all: this build has a phone-alert relay (`AgentsToZScreenPushURL`,
+    /// `ScreenPush.fromBundle`). Without one no round reaches a relay, `phoneWatchOpen` never opens, and only the community's
+    /// safety watcher can let another device in (2026-11-08: 3호's Screen 2525 was built without it).
+    public var phoneWatchAvailable: Bool { push != nil }
+    /// The Screen window's line while no watcher lets another device in: the safety watcher's own line, except that a build
+    /// without a phone-alert relay never sends the person to 「알림 받기」, which could not work here.
+    public var unifiedSafetyLine: String {
+        CommunityApprovalGuide.receivingSafetyLine(notice: unifiedSafetyNotice, reason: unifiedSafetyReason,
+                                                   phoneWatchAvailable: phoneWatchAvailable)
+    }
+    /// Why the safety watcher leaves receiving closed, typed from its last poll's error (2026-11-09). The window once read
+    /// `unifiedSafetyNotice == noWatcherNotice`, so a reworded sentence would have hidden the no-relay line without a sound.
+    public private(set) var unifiedSafetyReason: ReceivingSafetyReason = .other
+    /// A failed poll's reason, taken by the poller's next callback (it passes only its sentence): the poller reports a failed
+    /// poll at once, on the main actor, before anything else can change the watcher.
+    @ObservationIgnored private var safetyPollFailure: ReceivingSafetyReason?
+    /// Bumped whenever the poller is (re)started for a new binding or stopped from here, so a poll it will no longer report
+    /// (an older binding's, finishing late) leaves nothing for a later sentence. `safetyPollBinding` mirrors the poller's.
+    @ObservationIgnored private(set) var safetyPollRun = 0
+    @ObservationIgnored private var safetyPollBinding: String?
+    /// The live gate for a Cloudflare (protocol 6) connection: the community's admin-phone watcher, or this Mac's own
+    /// QR-registered phone within the watcher's 90-second bound (2026-11-08). Read at each admission and while one is open.
+    private var unifiedWatched: Bool { safetyPoller?.isReady == true || peerKeys.phoneWatchOpen }
+    /// Community devices a phone of this Mac 「해제」d from afar while they were connected: refused until screen control is
+    /// turned off here. The community registration itself is the issuer's; a phone cannot remove it, only stop this Mac
+    /// from receiving that device, as the community watcher's own 「revoke」 does for its activation.
+    @ObservationIgnored private var remotelyRefusedEnrollments: Set<String> = []
     /// Negative presentation only. Actual ON still checks the broker's current signed consent and private hold.
     public private(set) var trustedCommunityTurnOnNotice: String?
     static let receivingHoldRecoveryNotice = "이 Mac의 커뮤니티 화면 수신이 보류되어 있습니다. ‘고급 · 이전 직접 등록 관리’에서 ‘다른 Mac 연결 허용’을 이 Mac에서 다시 켜고 Touch ID 또는 Apple Watch로 확인해 주세요. 등록 승인이나 입력 보류 해제 위임으로는 이 수신 보류가 해제되지 않습니다."
@@ -156,11 +201,30 @@ public final class ScreenService {
     public private(set) var keepOnNotice: String?
     /// What 「켜 둔 채 끝내기」 says.
     public static let keepOnQuitNotice = "다음 로그인 때 이 네트워크에서 다시 켜집니다."
+    /// 「한 번 허용하면 끌 때까지 켜 둠」 (Revision 5): when the person allowed trusted community receiving to stay on at this
+    /// Mac; nil while not. Only their own 끄기 or 「끄고 끝내기」 lets it go (`ScreenTrustedReceive.swift`).
+    public private(set) var trustedReceiveSince: Date?
+    public var keepsTrustedReceiving: Bool {
+        guard trustedReceiveSince != nil else { return false }
+        guard let policy = trustedReceivePolicy else { return true }
+        guard let own = unifiedSafetyOwn, own.isCurrent() else { return false }
+        return (try? CommunityMobileControlPolicy.authorizationDigest(own)) == policy
+    }
+    /// The stored consent may still say on while it is off here (as `keepOnStale`): the hold file stays until it is written.
+    @ObservationIgnored private var trustedReceiveStale = false
+    private var trustedReceivePolicy: String?
+    /// The own grant the last automatic turning on was tried for: one try per grant, never a retry loop.
+    @ObservationIgnored private var trustedAutoAttempt: String?
+    @ObservationIgnored private var localConsent = ScreenLocalConsent()
+    @ObservationIgnored private var localConsentGeneration = UUID()
+    /// Software checks replace only the broker awaits of turning on; production uses `turnOnFromTrustedCommunity()`.
+    @ObservationIgnored var trustedTurnOn: (@MainActor () async -> Void)?
     /// Closes the 「다른 Mac 추가…」 window and refuses its pending decision (SR-37). Set by the controller enrollment
     /// window; every session that starts calls it before anything is captured, so its codes never travel in a stream.
     @ObservationIgnored public var closeControllerPairing: (@MainActor () -> Void)?
 
-    @ObservationIgnored private let environment: ScreenServiceEnvironment
+    /// A `var` only for a runtime Screen's in-process community transitions (B6), which set `communityDirectoryAuthority`.
+    @ObservationIgnored private var environment: ScreenServiceEnvironment
     @ObservationIgnored private let liveness: PushLiveness
     @ObservationIgnored private let peerKeys: ScreenPeerKeys
     @ObservationIgnored private let logBook: ControllerLogBook
@@ -192,15 +256,22 @@ public final class ScreenService {
     @ObservationIgnored private var ownerLockTask:Task<Void,Never>?
     public struct CommunityDesktopDestination:Identifiable,Sendable {
         public let id:String,name:String,deviceId:String,ready:Bool
+        /// Why it cannot open yet and on which Mac to finish the entry (nil when ready).
+        public var hint:String?=nil
     }
     public private(set) var communityDesktops:[CommunityDesktopDestination]=[]
-    public private(set) var communityDesktopNotice="목록 준비 전 · 커뮤니티 등록 뒤 Viewer에서 현재 기기 목록을 불러옵니다."
+    /// This Mac holds a current community registration (from the Viewer's signed access), whatever it covers.
+    public private(set) var communityEntered=false
+    /// The registration covers every desktop feature (revision 5: one entry asks for all of them).
+    public private(set) var communityEntryComplete=false
+    public private(set) var communityDesktopNotice="목록을 아직 받지 못했습니다. 「목록 새로 고침」을 누르세요."
     @ObservationIgnored private var desktopSelections:[String:CommunityDesktopScreenTrust]=[:]
     @ObservationIgnored private var desktopListExpiry:Task<Void,Never>?
     public var needsTrustedInputOwnerConfirmation:Bool { persistentInputHold?.held == true && offersTrustedCommunityTurnOn && !quitting }
-    private var registrationListener: RegistrationListener?
+    private var registrationListener: (any ScreenRegistrationSource)?
     private var registrationTask: Task<Void, Never>?
     private var pending: PendingRegistration?
+    @ObservationIgnored private var approvingCommunityRequest: PendingRegistration?
     public private(set) var internetRoute: ScreenRelayRoute?
     public private(set) var internetNotice: String?
     public enum InternetConnection: Int, Sendable {
@@ -245,6 +316,17 @@ public final class ScreenService {
     @ObservationIgnored private var communityServer: ScreenCommunitySocketServer?
     @ObservationIgnored private var communityTask: Task<Void, Never>?
     @ObservationIgnored private var communityExpiry: Task<Void, Never>?
+    /// Phase 1 B6, read only in a runtime-marked build (`environment.communityTrust`): whether a community registration is
+    /// open, the anchor adoption it was opened under, and the 5-second watch that closes it when that anchor goes away.
+    /// A sealed or unmarked build never creates the watch.
+    @ObservationIgnored private(set) var communityRegistrationOpen = false
+    @ObservationIgnored private(set) var communityAnchorRunning: String?
+    @ObservationIgnored private var communityAnchorWatch: Task<Void, Never>?
+    /// The open registration's epoch; the broker's callbacks carry the one they were made under.
+    @ObservationIgnored private var communityRegistrationEpoch = UUID()
+    /// Checks replace opening the registration itself (the real one binds the Viewer socket and reads the keychain), as
+    /// `trustedTurnOn` replaces turning on. True when it opened.
+    @ObservationIgnored var communityRegistrationOpener: (@MainActor () -> Bool)?
     @ObservationIgnored private var activeCommunityPeer = false
     public private(set) var unifiedReceivingRegistered = false
     @ObservationIgnored private var unifiedMux: CommunityRelayMultiplexer?
@@ -256,6 +338,28 @@ public final class ScreenService {
     @ObservationIgnored private var unifiedReplay = NonceReplayCache()
     @ObservationIgnored private var push: ScreenPush?
 
+    // MARK: Screen-registered Workroom (docs/claude/screen-workroom.md, C2)
+
+    /// The phones whose 「워크룸에도 쓰기」 is off here, by fingerprint (decision 2: a phone not listed is on); nil while the
+    /// list could not be read.
+    private(set) var workroomOff: [String: UInt64]?
+    /// What went wrong with 「워크룸에도 쓰기」, for the status window.
+    public private(set) var workroomNotice: String?
+    /// The Workroom sessions the sidecar's notes say are open here since the epoch last went up: remote stop's holder while no
+    /// Screen session is open (design §4.1-6). In memory only; the sidecar announces each session again while it exists.
+    @ObservationIgnored private var workroomHolders = ScreenWorkroomHolders()
+    /// When the epoch last went up: a Workroom session opened before that already ended, whenever its note was written.
+    @ObservationIgnored private var workroomEndedAt: Date?
+    /// The epoch could not be raised: turning on raises it first, or does not turn on.
+    @ObservationIgnored private var workroomEpochPending = false
+    /// The live item as this process last saved it.
+    @ObservationIgnored private var workroomLiveWritten: ScreenWorkroomLive?
+    @ObservationIgnored private var workroomLiveCheckedAt: Date?
+    /// The process is being ended because its live item could not be closed.
+    @ObservationIgnored private var workroomClosing = false
+    @ObservationIgnored private var remoteStopReadiness = ScreenRemoteStopReadiness()
+    private let workroomProcessID: ScreenWorkroomProcessID?
+
     public convenience init() { self.init(environment: .system()) }
 
     init(environment: ScreenServiceEnvironment) {
@@ -264,15 +368,17 @@ public final class ScreenService {
         flags = environment.flags
         liveness = environment.liveness
         let liveness = environment.liveness
-        peerKeys = ScreenPeerKeys(pushLive: { liveness.isLive }, now: environment.now)
+        peerKeys = ScreenPeerKeys(pushLive: { liveness.isLive }, pushWatching: { liveness.isWatching }, now: environment.now)
         logBook = ControllerLogBook(store: environment.store, now: environment.now)
         controllerHistory = logBook.log.entries
         controllerHistoryUnread = logBook.unread
+        workroomProcessID = environment.workroomProcess()
         do {
             devices = try store.devices()
         } catch {
             problem = "등록 목록을 읽지 못했습니다: \(error)"
         }
+        readWorkroomOptOut()
         do {
             macControllers = try store.controllers { discarded in
                 problem = [problem, "손상된 다른 Mac 항목 \(discarded)개를 제외했습니다."].compactMap { $0 }.joined(separator: " ")
@@ -287,6 +393,11 @@ public final class ScreenService {
         let held = PowerHold.isHeld(at: environment.powerHoldURL)
         keepOn = held ? nil : kept.setting
         keepOnStale = kept.unreadable || (held && kept.setting != nil)
+        // The same rule for the trusted-receiving consent: a hold file or an unreadable item is off here.
+        let trusted = store.trustedReceiveConsent()
+        trustedReceiveSince = held ? nil : trusted.since
+        trustedReceivePolicy = held ? nil : trusted.policy
+        trustedReceiveStale = trusted.unreadable || (held && trusted.since != nil)
         do {
             networks = try store.networks { discarded in
                 problem = [problem, "손상된 승인 네트워크 항목 \(discarded)개를 제외했습니다."].compactMap { $0 }.joined(separator: " ")
@@ -314,39 +425,278 @@ public final class ScreenService {
         do { if try store.inputHoldData() != nil { preparePersistentInputHold() } }
         catch { preparePersistentInputHold() }
         push = environment.push(liveness) // push hook
+        // Once per start, a boolean only (never the endpoint): a build without a relay can never let a QR phone watch it
+        // (2026-11-08: 3호's 2525 had no AgentsToZScreenPushURL, and the log said only SAFETY_NO_WATCHER).
+        CommunityScreenDiagnostics.host.notice("push relay configured=\(self.push != nil, privacy: .public)")
         publishStatus()
         if environment.resumesKeptOn { Task { await resumeKeptOn() } }
     }
 
     /// Production app lifecycle only, never the test environment initializer. Registration IPC cannot start a session.
     public func startCommunityRegistration() {
+        startCommunityAnchorWatch()
         guard communityBroker == nil, ScreenCommunityAuthority.configured != nil else { return }
         do {
+            // Each registration has its own epoch (security review 2026-11-10): a callback the old broker queued before a stop
+            // (A→nil) finds a different epoch and is dropped, so it cannot admit the old community's peers again.
+            let registration = UUID()
+            communityRegistrationEpoch = registration
             let broker = try ScreenCommunityBroker(didAccessChange: { [weak self] own, peers, held in
-                Task { @MainActor [weak self] in self?.unifiedAccessChanged(own, peers: peers, held: held) }
+                Task { @MainActor [weak self] in
+                    guard let self, self.communityRegistrationEpoch == registration else { return }
+                    self.unifiedAccessChanged(own, peers: peers, held: held)
+                }
             }, didChange: { [weak self] directory, held in
-                Task { @MainActor [weak self] in self?.communityChanged(directory, held: held) }
+                Task { @MainActor [weak self] in
+                    guard let self, self.communityRegistrationEpoch == registration else { return }
+                    self.communityChanged(directory, held: held)
+                }
             })
-            let server = try ScreenCommunitySocketServer { await broker.handle($0) }
-            communityBroker = broker; communityServer = server
-            startOwnerRecovery(broker)
-            safetyPoller = ScreenCommunitySafetyPoller { [weak self] ready,notice in
-                guard let self else { return }
-                self.unifiedSafetyNotice=notice
-                if !ready,self.unifiedAdmission != nil { self.endSession(.revoked) }
+            // `anchor-pin` (C4) is answered from Screen's own resolution before the broker sees anything; only a runtime
+            // Screen has one, so a sealed or unmarked Screen refuses it without a read.
+            let trust = environment.communityTrust
+            let server = try ScreenCommunitySocketServer { [weak self] data in
+                if let reply = ScreenCommunityAnchorPinAnswer.reply(to: data, resolution: trust.map { trust in { trust.current() } }) { return reply }
+                if let command = try? JSONDecoder().decode(ScreenCommunityCommand.self, from: data),
+                   [.localConsentBegin, .localConsentApply].contains(command.operation) {
+                    return await self?.handleLocalConsent(command, broker: broker, registration: registration) ?? Data()
+                }
+                return await broker.handle(data)
             }
+            communityBroker = broker; communityServer = server
+            // A sealed or unmarked build has no trust cache here, so this reads nothing.
+            communityRegistrationOpen = true
+            communityAnchorRunning = environment.communityTrust.flatMap { ScreenCommunityTrustCache.identity($0.current()) }
+            startOwnerRecovery(broker)
+            safetyPoller = ScreenCommunitySafetyPoller { [weak self] ready,notice in self?.safetyWatcherChanged(ready:ready,notice:notice) }
             Task { await server.run() }
             communityTask = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await broker.refresh()
-                    try? await broker.refreshAccess()
+                    // Shares a receiver refresh under 60 s old with the other read-only polls (2026-11-08 idle churn).
+                    try? await broker.refreshAccessIfStale()
+                    if let handoffs = self?.takeCommunityWorkroomNotices() {
+                        await broker.publishWorkroomNotices(handoffs)
+                    }
                     try? await Task.sleep(for: .seconds(30))
                     guard self != nil else { return }
                 }
             }
         } catch { problem = "커뮤니티 기기 등록 서비스를 준비하지 못했습니다. Screen을 다시 열어 주세요." }
     }
-    private func communityChanged(_ directory: ScreenCommunityDirectory?, held: Bool) {
+    private func takeCommunityWorkroomNotices() -> [WorkroomActivityHandoff]? {
+        // Only the runtime public build consumes this mailbox here. A configured legacy ScreenPush still owns it.
+        guard environment.communityTrust != nil, push == nil, isOn, unifiedReceivingRegistered,
+              !unifiedReceivingHeld, !quitting, !Task.isCancelled else { return nil }
+        return WeeklyUsageOutbox.takeWorkroom(activityLimit: WeeklyUsageOutbox.perRound).activity
+    }
+    /// Undoes `startCommunityRegistration` (B6, A→nil): a runtime Screen whose anchor went away while it ran. The Viewer
+    /// socket, the refresh loop and owner recovery stop, the unified listener and the safety poller stop, a unified or
+    /// community connection ends as revoked, and nothing is left that the old authority verifies.
+    func stopCommunityRegistration() {
+        communityRegistrationEpoch = UUID() // first: whatever the old broker already queued is now dropped
+        cancelLocalConsent()
+        communityTask?.cancel(); communityTask = nil
+        communityServer?.stop()
+        ownerRecoveryTask?.cancel(); ownerRecoveryTask = nil; ownerLockTask?.cancel(); ownerLockTask = nil
+        ownerLifecycleGeneration = UUID().uuidString.lowercased()
+        stopUnifiedListener()
+        stopSafetyPoller()
+        if unifiedAdmission != nil { endSession(.revoked) }
+        safetyPoller = nil
+        communityInviteIssuer.update(nil, held: true)
+        if communityInvite != nil { finishRegistration("커뮤니티 연결이 바뀌었습니다. 다시 시작해 주세요.") }
+        unifiedSafetyOwn = nil; unifiedReceivingRegistered = false
+        updateCommunityDesktops(nil, peers: [])
+        communityChanged(nil, held: false) // the directory's peers go; a session one of them holds ends as revoked
+        communityBroker = nil; communityServer = nil
+        environment.communityDirectoryAuthority = nil
+        communityRegistrationOpen = false; communityAnchorRunning = nil
+        publishStatus()
+    }
+    /// A runtime-marked build only; a sealed or unmarked environment has no trust cache and never creates it.
+    private func startCommunityAnchorWatch() {
+        guard communityAnchorWatch == nil, let trust = environment.communityTrust else { return }
+        // The confirmation row and a reset made while Screen was closed are seen at launch, not five seconds later.
+        refreshCommunityAnchor(trust.current())
+        communityAnchorWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: ScreenCommunityAnchorLifecycle.watchInterval)
+                guard !Task.isCancelled, let self, !self.quitting else { return }
+                self.communityAnchorTick()
+            }
+        }
+    }
+    /// Checks only: whether the runtime watch exists, and what the community desktop list is verified against.
+    var communityAnchorWatching: Bool { communityAnchorWatch != nil }
+    /// Checks only: the community peer the key exchange would admit for `fingerprint` right now.
+    func communityPeer(for fingerprint: Data) -> ScreenCommunityPeerAdmission? { peerKeys.community.peer(for: fingerprint) }
+    var communityDirectoryAuthority: ScreenCommunityAuthority? { environment.communityDirectoryAuthority }
+    /// One look of the watch (internal for checks). It only ever closes; opening waits for `communityAnchorConfirmed`.
+    func communityAnchorTick() {
+        guard let trust = environment.communityTrust else { return }
+        let observed = trust.current()
+        if ScreenCommunityAnchorLifecycle.decide(open: communityRegistrationOpen, running: communityAnchorRunning,
+                                                 observed: observed, trigger: .watch) == .stop { stopCommunityRegistration() }
+        refreshCommunityAnchor(observed)
+    }
+    /// nil→A, called only after Screen's own confirmation wrote its pin (Slice C): the directory authority first, then
+    /// the registration. An open registration under another adoption closes first.
+    func communityAnchorConfirmed() {
+        guard let trust = environment.communityTrust else { return }
+        trust.forget()
+        let observed = trust.current()
+        let action = ScreenCommunityAnchorLifecycle.decide(open: communityRegistrationOpen, running: communityAnchorRunning,
+                                                           observed: observed, trigger: .confirmed)
+        if action == .restart || action == .stop { stopCommunityRegistration() }
+        guard action == .start || action == .restart, let authority = ScreenCommunityAnchorLifecycle.authority(observed) else { return }
+        environment.communityDirectoryAuthority = authority
+        if let opener = communityRegistrationOpener {
+            if opener() { communityRegistrationOpen = true; communityAnchorRunning = ScreenCommunityTrustCache.identity(observed) }
+        } else { startCommunityRegistration() }
+    }
+
+    // MARK: Phase 1 C3 — Screen's own anchor confirmation (its own prompt, never shared)
+
+    /// Screen's own pin item in ScreenStore, which `ScreenServiceEnvironment.runtimeCommunityTrust` reads.
+    nonisolated static let communityAnchorPinAccount = "community-anchor-pin-v1"
+    /// The status window's 「내 커뮤니티 연결 확인」: set only in a runtime build (one with `communityAnchorRecords`) whose
+    /// record is provisional or active while Screen itself is not pinned to it.
+    public private(set) var communityAnchorOffer: ScreenCommunityAnchorOffer?
+    public private(set) var communityAnchorConfirming = false
+    /// What the last confirmation could not do, in one sentence; nil after one that pinned or was cancelled.
+    public private(set) var communityAnchorNotice: String?
+    /// The cleared generation already looked at, so a tombstone is read in full once, not every five seconds.
+    @ObservationIgnored private var communityTombstoneSeen: Int64?
+
+    /// The row and the tombstone, from one look at the resolution. A sealed or unmarked build has no records reader and
+    /// reads nothing here.
+    private func refreshCommunityAnchor(_ observed: ScreenCommunityTrustResolution) {
+        guard let records = environment.communityAnchorRecords else { communityAnchorOffer = nil; return }
+        switch observed {
+        case .unconfirmed(.provisional), .unconfirmed(.active):
+            if let offer = communityAnchorOffer, records.readGeneration() == .generation(offer.generation),
+               communityStalePinLook == .some(offer.generation) { return }
+            if case .record(let record) = records.readRecord() {
+                communityAnchorOffer = ScreenCommunityAnchorOffer(record)
+                forgetStaleCommunityAnchorPin(record: record)
+            } else { communityAnchorOffer = nil }
+        case .unconfirmed(.cleared):
+            communityAnchorOffer = nil
+            forgetCommunityAnchorAfterReset(records)
+        case .unconfirmed(.absent):
+            communityAnchorOffer = nil
+            forgetStaleCommunityAnchorPin(record: nil)
+        default:
+            communityAnchorOffer = nil
+        }
+    }
+    /// The record already looked at for a stale pin (its generation, or nil for no record), so the pin is read once per change.
+    @ObservationIgnored private var communityStalePinLook: Int64??
+    /// Security review 2026-11-10 (finding 3): Control may reset A and adopt B while Screen is closed or between two looks, so
+    /// Screen never sees `cleared`. Whenever the record is absent or names another (digest, adoption) than Screen's pin, that
+    /// pin can never match again: Screen forgets it, A's `community-membership` and the trusted-receive consent, as the
+    /// tombstone does. A matching pin, or no pin, deletes nothing.
+    private func forgetStaleCommunityAnchorPin(record: ScreenCommunityAnchorRecord?) {
+        let look: Int64? = record?.generation
+        if let seen = communityStalePinLook, seen == look { return }
+        let pin: ScreenCommunityAnchorPin?
+        switch ScreenCommunityTrustAnchor.pinRead({ try environment.store.read(Self.communityAnchorPinAccount) }) {
+        case .absent: pin = nil
+        case .pin(let read): pin = read
+        case .unavailable: return // asked again on the next look
+        }
+        guard ScreenCommunityAnchorLifecycle.stale(record: record, pin: pin) else { communityStalePinLook = .some(look); return }
+        guard forgetCommunityAnchorMembership() else { return }
+        communityStalePinLook = .some(look)
+    }
+    /// The pin, `community-membership` and the trusted-receive consent, after the registration closed. False when the
+    /// keychain refused (a locked Mac): the next look tries again.
+    private func forgetCommunityAnchorMembership() -> Bool {
+        if communityRegistrationOpen { stopCommunityRegistration() }
+        do {
+            try environment.store.delete(Self.communityAnchorPinAccount)
+            try environment.store.delete("community-membership")
+        } catch { return false }
+        // The person's 「원격 허용 켜기」 consent was given for the community that is gone; the next community asks again.
+        releaseTrustedReceive()
+        environment.communityTrust?.forget()
+        publishStatus()
+        return true
+    }
+    /// This Mac left its community in Control (C2's tombstone). By the time the record is cleared the watch has already
+    /// closed the registration (A→nil), so nothing can save the membership again; then, only when `previous` is Screen's
+    /// own pinned anchor, the pin and `community-membership` go. `owner-recovery-v1` stays (Phase 1 open question).
+    private func forgetCommunityAnchorAfterReset(_ records: ScreenCommunityAnchorKeychain) {
+        if let seen = communityTombstoneSeen, records.readGeneration() == .generation(seen) { return }
+        guard case .record(let record) = records.readRecord(), record.state == .cleared else { return }
+        let pin: ScreenCommunityAnchorPin?
+        switch ScreenCommunityTrustAnchor.pinRead({ try environment.store.read(Self.communityAnchorPinAccount) }) {
+        case .absent: pin = nil
+        case .pin(let read): pin = read
+        case .unavailable: return // asked again on the next look
+        }
+        guard ScreenCommunityAnchorLifecycle.forgets(after: record, pin: pin) else { communityTombstoneSeen = record.generation; return }
+        guard forgetCommunityAnchorMembership() else { return } // a locked keychain: the next look tries again
+        communityTombstoneSeen = record.generation
+    }
+
+    /// The person's click on 「내 커뮤니티 연결 확인」: Screen's own Touch ID or Watch prompt (the `anchorConfirm` policy),
+    /// then the record read again and required to be exactly what was offered, then Screen's pin, then nil→A. It never turns
+    /// remote allow on (`turnOnFromCommunity`), and a cancelled prompt writes nothing.
+    public func confirmCommunityAnchor() async {
+        guard environment.communityTrust != nil, let records = environment.communityAnchorRecords, let offer = communityAnchorOffer,
+              !communityAnchorConfirming else { return }
+        communityAnchorConfirming = true
+        defer { communityAnchorConfirming = false }
+        communityAnchorNotice = nil
+        guard (try? await authenticate(offer.reason, policy: ScreenAuthentication.anchorConfirm)) == true else { return }
+        guard case .record(let record) = records.readRecord(), offer.same(record), let digest = record.digest else {
+            communityAnchorNotice = "확인하는 동안 커뮤니티 연결 기록이 바뀌었습니다. 아무것도 바뀌지 않았습니다. 새로 보이는 확인 코드를 다시 확인하세요."
+            communityAnchorOffer = nil
+            if let trust = environment.communityTrust { trust.forget(); refreshCommunityAnchor(trust.current()) }
+            return
+        }
+        let confirmedAt = Int64(environment.now().timeIntervalSince1970 * 1000)
+        guard let pin = ScreenCommunityTrustAnchor.serialize(ScreenCommunityAnchorPin(adoption: record.adoption, confirmedAt: confirmedAt, digest: digest)) else {
+            communityAnchorNotice = "커뮤니티 연결 확인을 저장하지 못했습니다. 아무것도 바뀌지 않았습니다."; return
+        }
+        do { try environment.store.write(Self.communityAnchorPinAccount, pin) } catch {
+            communityAnchorNotice = "커뮤니티 연결 확인을 저장하지 못했습니다. Mac 잠금을 푼 뒤 다시 누르세요."; return
+        }
+        // Security review 2026-11-10 (finding 1): a 「원격 허용 켜기」 consent kept from before belongs to no adoption, so it
+        // goes here: the first remote allow under this anchor asks its own prompt (attack §2.7 — two decisions, two prompts).
+        releaseTrustedReceive()
+        communityAnchorOffer = nil
+        communityAnchorConfirmed()
+    }
+    /// The safety poller's callback. Internal so software checks can deliver any sentence: the window's wording follows the
+    /// typed reason the failed poll left (`noteSafetyPoll`), never the sentence itself.
+    func safetyWatcherChanged(ready: Bool, notice: String) {
+        if unifiedSafetyReady != ready || unifiedSafetyNotice != notice {
+            CommunityScreenDiagnostics.host.notice("safety ready=\(ready, privacy: .public) notice=\(notice, privacy: .public)")
+        }
+        let failure = safetyPollFailure; safetyPollFailure = nil
+        unifiedSafetyNotice = notice; unifiedSafetyReady = ready
+        unifiedSafetyReason = ready ? .other : failure ?? .other
+        // This Mac's own phone may still be watching (2026-11-08); only both gone ends the connection.
+        if !ready, unifiedAdmission != nil, !peerKeys.phoneWatchOpen { endSession(.revoked) }
+    }
+    /// A safety poll of `run` ended: nil when it answered, else its error, kept for the callback the poller makes for it.
+    /// A run the poller no longer reports records nothing (internal for checks).
+    func noteSafetyPoll(failure: Error?, run: Int) {
+        guard run == safetyPollRun else { return }
+        safetyPollFailure = failure.map(ReceivingSafetyReason.init(pollError:))
+    }
+    private func stopSafetyPoller() {
+        safetyPollRun += 1; safetyPollBinding = nil; safetyPollFailure = nil
+        safetyPoller?.stop()
+    }
+    /// Internal for checks, which deliver a late directory after a stop through the real lifecycle.
+    func communityChanged(_ directory: ScreenCommunityDirectory?, held: Bool) {
+        // No directory is admitted without an authority to have verified it against (a runtime Screen after A→nil). A sealed
+        // build keeps its sealed authority here for its whole life, so this never refuses there.
+        let directory = environment.communityDirectoryAuthority == nil ? nil : directory
         let ownHost = directory?.members.first(where: { $0.enrollmentID == directory?.selfEnrollmentID })?.hostKey
         peerKeys.community.update(directory, ownHostKey: ownHost, held: held)
         communityExpiry?.cancel()
@@ -385,26 +735,49 @@ public final class ScreenService {
     /// No public command or IPC accepts these values.
     func unifiedAccessChanged(_ own: CommunityAuthorization?, peers: [CommunityAuthorization], held: Bool) {
         let previousPolicy=unifiedSafetyOwn.flatMap{try? CommunityMobileControlPolicy.authorizationDigest($0)},nextPolicy=own.flatMap{try? CommunityMobileControlPolicy.authorizationDigest($0)}
-        if held || previousPolicy != nextPolicy {ownerLifecycleGeneration=UUID().uuidString.lowercased()}
+        if held || previousPolicy != nextPolicy {
+            ownerLifecycleGeneration=UUID().uuidString.lowercased()
+            // A lease renewal retains its digest. A real policy change also invalidates any unused review.
+            if held || previousPolicy != nil { cancelLocalConsent() }
+        }
         updateCommunityDesktops(own,peers:peers)
+        communityInviteIssuer.update(own, held: held)
         unifiedSafetyOwn=own;unifiedReceivingHeld=held
+        if let consentPolicy = trustedReceivePolicy, let nextPolicy, consentPolicy != nextPolicy {
+            if trustedAutoAttempt == consentPolicy { stop(reason: "커뮤니티 등록 설정이 바뀌어 이전 화면 수신 동의를 해제했습니다.") }
+            else { releaseTrustedReceive() }
+        }
         trustedCommunityTurnOnNotice=held ? Self.receivingHoldRecoveryNotice:nil
         if own?.isCurrent() == true,own?.body.capabilities.contains(.desktopTrust) == true { preparePersistentInputHold() }
         unifiedReceivingRegistered = own?.isCurrent() == true && own?.body.capabilities.contains(.receiveView) == true
+        startKeptTrustedReceivingIfDue(own)
+        let summary = "registered=\(unifiedReceivingRegistered) held=\(held) receiving=\(canReceiveUnified) activation=\(safetyActivation != nil) mux=\(unifiedMux != nil)"
+        if summary != unifiedAccessSummary {
+            unifiedAccessSummary = summary
+            CommunityScreenDiagnostics.host.notice("access \(summary, privacy: .public)")
+        }
         guard let own, unifiedReceivingRegistered, !held, canReceiveUnified, let broker = communityBroker,
               let authority = ScreenCommunityAuthority.configured else {
             stopUnifiedListener()
-            safetyPoller?.stop()
+            stopSafetyPoller()
             if unifiedAdmission != nil { endSession(.revoked) }
             return
         }
         if let activation=safetyActivation,let safetyPoller {
             let binding=activation.id + ":" + ((try? CommunityMobileControlPolicy.authorizationDigest(own)) ?? "invalid")
+            // The poller restarts exactly when its binding changes (or after a stop); mirror that so a late poll of the old
+            // binding cannot leave its reason for the new one's sentences.
+            if safetyPollBinding != binding { safetyPollRun += 1; safetyPollBinding = binding; safetyPollFailure = nil }
+            let run = safetyPollRun
             safetyPoller.start(binding:binding,poll:{ [weak self] in
-                guard let self,self.canReceiveUnified,!self.unifiedReceivingHeld,self.safetyActivation==activation else { throw ScreenCommunityError.service("SAFETY_INACTIVE") }
-                let round=try await broker.safetyPoll(activation:activation,afterSequence:self.safetySequence,snapshot:self.safetySnapshot())
-                guard self.canReceiveUnified,!self.unifiedReceivingHeld,self.safetyActivation==activation else { throw ScreenCommunityError.service("SAFETY_INACTIVE") }
-                self.safetySequence=round.nextSequence;return round // Paging may wrap; the durable observation counter orders polls.
+                guard let self else { throw ScreenCommunityError.service("SAFETY_INACTIVE") }
+                do {
+                    guard self.canReceiveUnified,!self.unifiedReceivingHeld,self.safetyActivation==activation else { throw ScreenCommunityError.service("SAFETY_INACTIVE") }
+                    let round=try await broker.safetyPoll(activation:activation,afterSequence:self.safetySequence,snapshot:self.safetySnapshot())
+                    guard self.canReceiveUnified,!self.unifiedReceivingHeld,self.safetyActivation==activation else { throw ScreenCommunityError.service("SAFETY_INACTIVE") }
+                    self.safetySequence=round.nextSequence // Paging may wrap; the durable observation counter orders polls.
+                    self.noteSafetyPoll(failure:nil,run:run);return round
+                } catch { self.noteSafetyPoll(failure:error,run:run);throw error }
             },apply:{ [weak self] command in
                 guard let self else { throw ScreenCommunityError.service("SAFETY_INACTIVE") }
                 try await broker.performSafetyCommand(command,activation:activation) { [weak self] in
@@ -432,20 +805,34 @@ public final class ScreenService {
                     })
                 guard self.unifiedGeneration == generation, self.canReceiveUnified, !Task.isCancelled else { mux.cancel(); return }
                 self.unifiedMux = mux
-            } catch { if self.unifiedGeneration == generation { self.problem = "커뮤니티 인터넷 연결을 준비하지 못했습니다. 등록 상태를 유지하고 다시 연결합니다." } }
+                CommunityScreenDiagnostics.host.notice("receiving relay open")
+            } catch {
+                CommunityScreenDiagnostics.host.error("receiving relay open failed code=\(CommunityScreenDiagnostics.code(error), privacy: .public)")
+                if self.unifiedGeneration == generation { self.problem = "커뮤니티 인터넷 연결을 준비하지 못했습니다. 등록 상태를 유지하고 다시 연결합니다." }
+            }
             if self.unifiedGeneration == generation { self.unifiedOpening = nil }
         }
     }
     private func receiveUnified(_ stream: CommunityRelayFrameTransport, broker: ScreenCommunityBroker, generation: UUID) async {
-        guard unifiedGeneration == generation, canReceiveUnified, safetyPoller?.isReady == true, let authority = ScreenCommunityAuthority.configured else { return stream.cancel() }
+        guard unifiedGeneration == generation, canReceiveUnified, unifiedWatched, let authority = ScreenCommunityAuthority.configured else {
+            let why = unifiedGeneration != generation ? "stale-listener" : !canReceiveUnified ? "not-receiving"
+                : !unifiedWatched ? "safety-not-ready" : "not-configured"
+            CommunityScreenDiagnostics.host.error("incoming refused before handshake reason=\(why, privacy: .public)")
+            return stream.cancel()
+        }
+        CommunityScreenDiagnostics.host.notice("incoming request")
         do {
             let handshake = try await broker.receiverHandshake(replay: unifiedReplay)
             let incoming = try await CommunityScreenConnector.accept(over: stream, handshake: handshake,
                 peer: PeerKey(relayEndpoint: authority.origin.appending(path: "relay")), gate: gate)
             guard unifiedGeneration == generation, canReceiveUnified else { return incoming.session.connection.close() }
             accept(incoming.session, access: incoming.admission)
-        } catch { stream.cancel() }
+        } catch {
+            CommunityScreenDiagnostics.host.error("incoming handshake failed code=\(CommunityScreenDiagnostics.code(error), privacy: .public)")
+            stream.cancel()
+        }
     }
+    @ObservationIgnored private var unifiedAccessSummary = ""
     @ObservationIgnored private var unifiedDesktopTrust:CommunityDesktopTrustLease?
     private func clearUnifiedSession() {
         unifiedDesktopTrust?.invalidate();unifiedDesktopTrust=nil
@@ -488,6 +875,7 @@ public final class ScreenService {
     private func watchUnifiedSession(_ admission: CommunityScreenAdmission, connection: SecureConnection,desktopTrust:CommunityDesktopTrustLease?) {
         clearUnifiedSession(); unifiedAdmission = admission;unifiedDesktopTrust=desktopTrust
         let renewalToken=communityRenewalScope.begin()
+        let admitted = ScreenUnifiedRenewal.Registrations(admission)
         scheduleUnifiedDeadline(admission.expiresAt, connection: connection)
         unifiedRenewal = Task { [weak self] in
             while !Task.isCancelled {
@@ -498,28 +886,50 @@ public final class ScreenService {
                     guard self.communityRenewalScope.permits(renewalToken),self.active?.session.connection === connection else { return }
                     let (own, controller, session) = try await broker.admitted(admission.controller, session: admission.useSession)
                     guard self.communityRenewalScope.permits(renewalToken),self.active?.session.connection === connection else { return }
-                    guard self.safetyPoller?.isReady == true,own.body.enrollmentId == admission.receiver.body.enrollmentId, own.body.revision == admission.receiver.body.revision,
-                          own.body.hostPublicKey == admission.receiver.body.hostPublicKey, controller.body.revision == admission.controller.body.revision,
-                          session?.body.sessionId == admission.useSession?.body.sessionId,
-                          session?.body.publicKey == admission.useSession?.body.publicKey else { throw ScreenCommunityError.wrongCommunity }
+                    // The watcher condition admission used (`unifiedWatched`), not the community watcher alone (2026-11-08).
+                    let current = ScreenUnifiedRenewal.Registrations(receiver: own.body, controller: controller.body, session: session?.body)
+                    guard self.unifiedRenewalOutcome(current, admitted: admitted) == .keep else { throw ScreenCommunityError.wrongCommunity }
                     try desktopTrust?.renew(controller:controller,receiver:own,now:self.environment.now())
                     let expiry = min(own.body.expiresAt, controller.body.expiresAt, session?.body.expiresAt ?? Int64.max)
                     self.communityRenewalScope.perform(renewalToken) { self.scheduleUnifiedDeadline(Date(timeIntervalSince1970:Double(expiry)/1000),connection:connection) }
                 } catch {
                     guard self.communityRenewalScope.permits(renewalToken),self.active?.session.connection === connection else { return }
+                    let outcome = self.unifiedRenewalOutcome(nil, admitted: admitted)
+                    CommunityScreenDiagnostics.host.error("community session renewal ended code=\(CommunityScreenDiagnostics.code(error), privacy: .public) community=\(outcome == .end(invalidatesCommunityWatcher: true), privacy: .public) phone=\(self.peerKeys.phoneWatchOpen, privacy: .public)")
                     self.communityRenewalScope.perform(renewalToken) {
-                        self.safetyPoller?.invalidate("등록 유지 · 공통 화면의 현재 수신 권한을 확인하지 못해 연결을 종료했습니다.")
+                        if outcome == .end(invalidatesCommunityWatcher: true) {
+                            self.safetyPoller?.invalidate("등록 유지 · 공통 화면의 현재 수신 권한을 확인하지 못해 연결을 종료했습니다.")
+                        }
                         if self.active?.session.connection === connection { self.endSession(.revoked) }
                     };return
                 }
             }
         }
     }
+    /// One renewal's decision with this Mac's two watchers as they are now (`unifiedWatched`'s two halves).
+    private func unifiedRenewalOutcome(_ current: ScreenUnifiedRenewal.Registrations?, admitted: ScreenUnifiedRenewal.Registrations) -> ScreenUnifiedRenewal.Outcome {
+        ScreenUnifiedRenewal.decide(communityWatcherReady: safetyPoller?.isReady == true, phoneWatching: peerKeys.phoneWatchOpen,
+                                    current: current, admitted: admitted)
+    }
 
     /// The push gate may have opened or closed (ScreenPush, after each round that reached the relay; the status timer).
     func pushLivenessChanged() {
         let live = peerKeys.pushGateOpen
         if live != pushLive { pushLive = live }
+        let watching = peerKeys.phoneWatchOpen
+        if watching != phoneWatching {
+            phoneWatching = watching
+            CommunityScreenDiagnostics.host.notice("phone watching=\(watching, privacy: .public)")
+        }
+        // A Cloudflare connection lasts only while some watcher still watches. Out of this call's own path: it runs from
+        // `publishStatus`, which a session ending calls again.
+        if unifiedAdmission != nil, !unifiedWatched {
+            Task { @MainActor [weak self] in
+                guard let self, self.unifiedAdmission != nil, !self.unifiedWatched else { return }
+                CommunityScreenDiagnostics.host.error("community session ended: no watcher")
+                self.endSession(.revoked)
+            }
+        }
     }
 
     public var isOn: Bool { if case .on = power { true } else { false } }
@@ -535,13 +945,15 @@ public final class ScreenService {
     public func publishStatus() {
         // A timer calls this: the release gate also closes by itself after a long silence.
         pushLivenessChanged()
+        // The sidecar's view (workroom-live-v1), written whatever the main app's status file does.
+        refreshWorkroomLive()
         guard !quitting, environment.publishesStatus else { return }
         let login = Self.systemLoginItem
         if login != loginItem { loginItem = login }
         let state: ScreenStatus.Power = switch power { case .off: .off; case .starting: .starting; case .on: .on; case .waiting: .waiting }
         let status = ScreenStatus(
             pid: getpid(), power: state,
-            viewing: session != nil, devices: devices.filter { !$0.isExpired() }.count,
+            viewing: session != nil, devices: devices.count,
             capture: ScreenRecordingPermission.current == .granted, control: InputInjector.isAllowed,
             loginItem: loginItem, updatedAt: Int64(Date().timeIntervalSince1970 * 1000))
         // A file removed by someone else (a quitting second copy, a cleanup) is written again on the next tick.
@@ -563,6 +975,13 @@ public final class ScreenService {
         case .requiresApproval: .approval
         default: .off
         }
+    }
+
+    /// Trusted receiving stays on only if Screen opens at login (Revision 5): registers it when it is off, and leaves a
+    /// pending approval or the person's own later choice in System Settings alone.
+    public func openAtLoginForKeptReceiving() {
+        guard Self.systemLoginItem == .off else { return }
+        setLoginItem(true)
     }
 
     public func setLoginItem(_ on: Bool) {
@@ -672,6 +1091,53 @@ public final class ScreenService {
     /// and now and then while kept on, so 「이 네트워크도 켜 두기」 follows a move to another network.
     public func refreshPresentNetwork() async { await readPresentNetwork() }
 
+    /// 「원격 허용 켜기」 at this Mac (Revision 5, the person: 「Allow once at entry」): one fresh macOS owner confirmation keeps
+    /// trusted receiving on — through restarts, updates and crashes — until the person's own 끄기 or 「끄고 끝내기」. Once
+    /// allowed, the same button turns it on again without asking. True when it was allowed now or already.
+    @discardableResult
+    public func allowTrustedReceiving() async -> Bool {
+        guard !quitting, case .off = power else { return false }
+        guard canTurnOnFromTrustedCommunity else {
+            problem = unifiedReceivingHeld ? Self.receivingHoldRecoveryNotice
+                : "기기 신뢰 수신 권한을 아직 확인할 수 없습니다. 커뮤니티 기기 등록·승인에서 이 Mac의 등록 상태를 새로 고침해 주세요."
+            return false
+        }
+        if !keepsTrustedReceiving {
+            do {
+                guard try await authenticate("이 Mac을 커뮤니티의 다른 Mac과 휴대폰에서 보고 제어할 수 있게 켭니다. 끌 때까지 재시작 뒤에도 켜집니다",
+                                             policy: ScreenAuthentication.turningOn) else { return false }
+            } catch {
+                problem = "이 Mac의 소유자를 확인하지 못했습니다: \(Self.describe(error))"
+                return false
+            }
+            guard !quitting, case .off = power, canTurnOnFromTrustedCommunity else { return false }
+            let since = environment.now()
+            do {
+                try store.saveTrustedReceiveConsent(since)
+                trustedReceiveSince = since; trustedReceivePolicy = nil; trustedReceiveStale = false
+            } catch {
+                // This turning on still goes ahead; only staying on after a restart could not be kept.
+                keepOnNotice = "켜 둠을 저장하지 못했습니다. 지금은 켜지만 다시 시작하면 꺼진 채 열립니다: \(Self.describe(error))"
+            }
+        }
+        await (trustedTurnOn ?? { await self.turnOnFromTrustedCommunity() })()
+        return true
+    }
+
+    /// Once the person allowed it, trusted receiving turns itself on whenever a freshly verified own desktop-trust + receive
+    /// grant allows it: once per grant, never while a receiving hold, the person's power hold or an unreadable consent says
+    /// otherwise, never while quitting, and never once their 끄기 let the consent go. It clears no input hold.
+    private func startKeptTrustedReceivingIfDue(_ own: CommunityAuthorization?) {
+        guard environment.resumesTrustedReceiving, keepsTrustedReceiving, !trustedReceiveStale, canTurnOnFromTrustedCommunity,
+              case .off = power, !PowerHold.isHeld(at: environment.powerHoldURL), let own,
+              let grant = try? CommunityMobileControlPolicy.authorizationDigest(own), grant != trustedAutoAttempt else { return }
+        trustedAutoAttempt = grant
+        Task { [weak self] in
+            guard let self, self.keepsTrustedReceiving, case .off = self.power, self.canTurnOnFromTrustedCommunity else { return }
+            await (self.trustedTurnOn ?? { await self.turnOnFromTrustedCommunity() })()
+        }
+    }
+
     /// The network this Mac is on now; `presentNetwork` follows the newest read that finished.
     @discardableResult
     private func readPresentNetwork() async -> (identity: NetworkIdentity, label: String)? {
@@ -685,6 +1151,8 @@ public final class ScreenService {
     /// The nearby listener on the screen port, serving phones and Mac controllers (SR-33), and the self-hosted relay when
     /// it was enabled at this Mac.
     private func startListening(identity: any TranscriptSigner) async throws {
+        // Workroom sessions an earlier stop could not end must not resume with screen control (contract (a)).
+        if workroomEpochPending, !raiseWorkroomEpoch() { throw ScreenWorkroomError.epochUnsaved }
         let startEpoch = epoch
         gate = PreAuthGate()
         let handshake = macHandshake(signer: identity)
@@ -748,15 +1216,212 @@ public final class ScreenService {
     private func stop(reason: String?, releasingKeepOn: Bool = true) -> Task<Void, Never>? {
         ownerLifecycleGeneration=UUID().uuidString.lowercased()
         // First, so a stop because something could not be saved never leaves keeping on behind it.
-        if releasingKeepOn { releaseKeepOn() } else { stopFollowingKeptOnNetwork() }
+        if releasingKeepOn { releaseKeepOn(); releaseTrustedReceive() } else { stopFollowingKeptOnNetwork() }
+        // The person's (or a phone's) 끄기 ends this Mac's Workroom sessions too; quitting while kept on only pauses them.
+        if releasingKeepOn { raiseWorkroomEpoch() }
         if releasingKeepOn,let activation=safetyActivation,let broker=communityBroker { Task { try? await broker.endSafetyActivation(activation.id) } }
         safetyActivation=nil;safetySequence=0
+        remotelyRefusedEnrollments = []
         cancelRegistration()
         let ending = endSession(.turnedOff)
         stopListening()
         power = .off(reason: reason)
         push?.stopped() // push hook
         return ending
+    }
+
+    // MARK: Screen-registered Workroom (docs/claude/screen-workroom.md, C2)
+
+    /// Whether `device` may open this Mac's Workroom: on unless switched off here (decision 2). Nil while the list could not
+    /// be read; the sidecar's verdict then fails too, so nothing opens.
+    public func workroomEnabled(_ device: RegisteredDevice) -> Bool? { workroomOff.map { $0[device.id] == nil } }
+
+    /// 「워크룸에도 쓰기」 끄기: asks nothing, from anywhere, and ends every Workroom session of this Mac (the epoch).
+    public func disableWorkroom(_ device: RegisteredDevice) {
+        guard !quitting, devices.contains(where: { $0.id == device.id }) else { return }
+        switchWorkroomOff(device)
+    }
+
+    /// 「워크룸에도 쓰기」 다시 켜기: only from a hardware click at this Mac (`click`: the judgement of the `HardwareButton` that ran
+    /// it), before Touch ID or a paired Watch is even asked; never the password.
+    public func enableWorkroom(_ device: RegisteredDevice, click: ScreenInputRefusal?) async {
+        if let refusal = ScreenWorkroomSwitchGate.refusal(enabling: true, click: click) { return workroomNotice = refusal }
+        guard !quitting, devices.contains(where: { $0.id == device.id }) else { return }
+        do {
+            guard try await authenticate(ScreenWorkroomText.approvalReason(device.displayName), policy: ScreenAuthentication.raising) else { return }
+        } catch {
+            return workroomNotice = ScreenWorkroomText.authFailure
+        }
+        guard !quitting, devices.contains(where: { $0.id == device.id }) else { return }
+        let registered = Set(devices.map(\.id))
+        do {
+            workroomOff = try store.updateWorkroomOptOut { $0.enable(device.id); $0.keep(only: registered) }.disabled
+            workroomNotice = nil
+        } catch {
+            // Over a list this Screen cannot decode, only this phone (the one the person just confirmed) comes back on.
+            if let replaced = try? store.replaceUndecodableWorkroomOptOut(disabling: registered, except: device.id, at: environment.now()) {
+                workroomOff = replaced.disabled
+                workroomNotice = ScreenWorkroomText.listReplacedOne
+            } else {
+                readWorkroomOptOut()
+                workroomNotice = ScreenWorkroomText.onFailure
+            }
+        }
+    }
+
+    /// Both directions, as the checks drive them: `click` matters only for turning on.
+    func setWorkroom(_ device: RegisteredDevice, enabled: Bool, click: ScreenInputRefusal?) async {
+        if enabled { await enableWorkroom(device, click: click) } else { disableWorkroom(device) }
+    }
+
+    /// Saved and read back, or the switch stays on and screen control turns off (contract (a)): never a false 「off」. A list
+    /// this Screen reads but cannot decode (a newer Screen's after a downgrade, or damage) is not a failed save — unlocking the
+    /// Mac would not fix it: it is replaced by one with every registered phone off, the closed side.
+    private func switchWorkroomOff(_ device: RegisteredDevice) {
+        let registered = Set(devices.map(\.id)), now = environment.now()
+        do {
+            workroomOff = try store.updateWorkroomOptOut { $0.keep(only: registered); $0.disable(device.id, at: now) }.disabled
+            workroomNotice = nil
+        } catch {
+            if let replaced = try? store.replaceUndecodableWorkroomOptOut(disabling: registered, except: nil, at: now) {
+                workroomOff = replaced.disabled
+                workroomNotice = ScreenWorkroomText.listReplaced
+            } else {
+                readWorkroomOptOut()
+                workroomNotice = ScreenWorkroomText.offFailure
+                stop(reason: ScreenWorkroomText.offFailure)
+                return
+            }
+        }
+        endWorkroomSessions()
+    }
+
+    private func readWorkroomOptOut() {
+        do { workroomOff = try store.workroomOptOut().disabled } catch { workroomOff = nil }
+    }
+
+    /// A revoked phone's switch goes with it, so the same phone registered again starts on. A list that cannot be saved
+    /// keeps the row: that phone would start off, the closed side.
+    private func forgetWorkroomSwitch(_ id: String) {
+        guard workroomOff?[id] != nil else { return }
+        let registered = Set(devices.map(\.id))
+        workroomOff = (try? store.updateWorkroomOptOut { $0.enable(id); $0.keep(only: registered) }.disabled) ?? workroomOff
+    }
+
+    /// Ends every Screen-registered Workroom session of this Mac: the epoch goes up. When that cannot be saved, screen
+    /// control turns off (the sidecar pauses on the live item) and turning on raises it first.
+    func endWorkroomSessions() {
+        guard !raiseWorkroomEpoch() else { return }
+        if isOn || isWaiting || power == .starting { stop(reason: ScreenWorkroomText.epochFailure) }
+    }
+
+    /// One up; false when it could not be saved. A value this Screen reads but cannot decode (a newer Screen's after a
+    /// downgrade, or damage) cannot be counted on from, and unlocking the Mac would not fix it: it is replaced by the current
+    /// Unix ms instead, which differs from every counter and every earlier replacement, so every session still ends (the
+    /// sidecar compares for equality). Only a keychain that cannot be read or written leaves it pending.
+    @discardableResult
+    private func raiseWorkroomEpoch() -> Bool {
+        let now = environment.now()
+        do {
+            try store.raiseWorkroomEpoch()
+        } catch {
+            do {
+                try store.replaceUndecodableWorkroomEpoch(with: UInt64(max(1, (now.timeIntervalSince1970 * 1000).rounded(.down))))
+                CommunityScreenDiagnostics.host.error("workroom epoch undecodable, replaced")
+            } catch {
+                workroomEpochPending = true
+                CommunityScreenDiagnostics.host.error("workroom epoch unsaved")
+                return false
+            }
+        }
+        workroomEpochPending = false
+        workroomHolders.removeAll()
+        workroomEndedAt = now
+        return true
+    }
+
+    /// The sidecar says a phone's Workroom session is open (`ScreenPush`, the mailbox): the phone, when it is registered here
+    /// with 「워크룸에도 쓰기」 on and the note names a session that may still be open and opened since the epoch last went up.
+    @discardableResult
+    func noteWorkroomOpened(_ note: ScreenWorkroomNote) -> RegisteredDevice? {
+        guard note.kind == .opened, note.isCurrent(at: environment.now()), workroomEndedAt.map({ note.openedAt >= $0 }) ?? true,
+              let device = devices.first(where: { $0.id == note.deviceID }), workroomEnabled(device) != false else { return nil }
+        workroomHolders.opened(note)
+        return device
+    }
+
+    /// The sidecar says that session ended: it no longer stands in for remote stop.
+    func noteWorkroomClosed(_ note: ScreenWorkroomNote) {
+        guard note.kind == .closed else { return }
+        workroomHolders.closed(note)
+    }
+
+    /// The session remote stop may still reach now: the one opened last among those current, of a phone still registered
+    /// here and not switched off.
+    var currentWorkroomHolder: ScreenWorkroomHolders.Session? {
+        let devices = devices
+        return workroomHolders.holder(at: environment.now()) { id in
+            devices.first { $0.id == id }.map { workroomEnabled($0) != false } ?? false
+        }
+    }
+
+    /// The remote-stop rounds (decision 8): `pushReady` once a round of this turning on was answered for a phone.
+    func workroomRemoteStopStarted() -> Int {
+        let run = remoteStopReadiness.started()
+        refreshWorkroomLive()
+        return run
+    }
+
+    func workroomRemoteStopAnswered(run: Int, enabled: Bool, phones: Int) {
+        remoteStopReadiness.answered(run: run, enabled: enabled, phones: phones)
+        refreshWorkroomLive()
+    }
+
+    func workroomRemoteStopLost() {
+        remoteStopReadiness.lost()
+        refreshWorkroomLive()
+    }
+
+    private func workroomPowerChanged() {
+        switch power {
+        case .off: remoteStopReadiness.stopped()
+        case .waiting(.noNetwork): remoteStopReadiness.lost()
+        default: break
+        }
+    }
+
+    /// What this Screen is now, as `workroom-live-v1` says it.
+    private func workroomLiveNow() -> ScreenWorkroomLive? {
+        guard let process = workroomProcessID else { return nil }
+        let state: ScreenWorkroomLive.Power = switch power { case .on: .on; case .waiting: .waiting; case .starting: .starting; case .off: .off }
+        let input: ScreenWorkroomLive.InputMonitor = !environment.inputProtectionAvailable() ? .unavailable
+            : (macHold.held || persistentInputHold?.held == true) ? .held : .ready
+        let ready = (state == .on || state == .waiting) && remoteStopReadiness.ready
+        return ScreenWorkroomLive(process: process, power: state, pushReady: ready, inputMonitor: input)
+    }
+
+    /// Saves the live item when it changed, and checks the saved one every 10 seconds. A write that would take something away
+    /// and fails closes instead: screen control turns off, and when even that cannot be saved the process ends, so the item
+    /// names a process that is gone (contract (a)).
+    func refreshWorkroomLive() {
+        guard !workroomClosing, let next = workroomLiveNow() else { return }
+        let now = environment.now()
+        if next == workroomLiveWritten {
+            if let checked = workroomLiveCheckedAt, abs(now.timeIntervalSince(checked)) < 10 { return }
+            workroomLiveCheckedAt = now
+            if (try? store.workroomLive()) == next { return }
+        }
+        workroomLiveCheckedAt = now
+        do {
+            try store.saveWorkroomLive(next)
+            workroomLiveWritten = next
+        } catch {
+            guard next.narrows(workroomLiveWritten) else { return }
+            CommunityScreenDiagnostics.host.error("workroom live item unsaved")
+            if isOn || isWaiting || power == .starting { stop(reason: ScreenWorkroomText.liveFailure); return }
+            workroomClosing = true
+            environment.terminate()
+        }
     }
 
     // MARK: Keeping on (D-2, SR-27)
@@ -807,6 +1472,72 @@ public final class ScreenService {
         }
     }
 
+    /// The trusted-receiving consent goes the way keeping on does (SR-27): saved off, or held off by the hold file.
+    private func releaseTrustedReceive() {
+        cancelLocalConsent()
+        guard trustedReceiveSince != nil || trustedReceiveStale else { return }
+        trustedReceiveSince = nil; trustedReceivePolicy = nil; trustedAutoAttempt = nil
+        let holdURL = environment.powerHoldURL, store = store
+        switch KeepOn.release(clear: { try store.saveTrustedReceiveConsent(nil) }, hold: { try PowerHold.hold(at: holdURL) }) {
+        case .cleared:
+            trustedReceiveStale = false
+        case .held:
+            trustedReceiveStale = true
+            keepOnNotice = "켜 둠 해제를 저장하지 못했습니다. 이 Mac에서 다시 켤 때까지 스스로 켜지지 않습니다."
+        case .failed:
+            trustedReceiveStale = true
+            keepOnNotice = "켜 둠 해제를 저장하지 못했습니다. 다음 로그인 때 다시 켜질 수 있습니다. 이 Mac을 잠금 해제한 뒤 다시 꺼 주세요."
+        }
+    }
+
+    private func cancelLocalConsent() {
+        localConsentGeneration = UUID()
+        localConsent.cancel()
+    }
+
+    private func handleLocalConsent(_ command: ScreenCommunityCommand, broker: ScreenCommunityBroker, registration: UUID) async -> Data {
+        let generation = localConsentGeneration
+        let reply: ScreenCommunityBrokerReply
+        do {
+            guard command.certificate == nil, command.arguments.count == 1, !quitting,
+                  communityRegistrationEpoch == registration else { throw ScreenCommunityError.malformed }
+            let own = try await broker.checkedLocalConsentAuthorization()
+            guard !quitting, communityRegistrationEpoch == registration, generation == localConsentGeneration,
+                  !unifiedReceivingHeld else { throw ScreenCommunityError.expired }
+            let now = Int64(environment.now().timeIntervalSince1970 * 1000)
+            switch command.operation {
+            case .localConsentBegin:
+                guard command.arguments[0] == .null || command.arguments[0].string != nil else { throw ScreenCommunityError.malformed }
+                guard !PowerHold.isHeld(at: environment.powerHoldURL) else { throw ScreenCommunityError.service("SCREEN_POWER_HELD") }
+                let intent = try localConsent.begin(preferredId: command.arguments[0].string, authorization: own,
+                    consumed: store.trustedReceiveConsumptions(), at: now)
+                reply = ScreenCommunityBrokerReply(values: [.string(intent.id), .number(intent.issuedAt)])
+            case .localConsentApply:
+                guard let encoded = command.arguments[0].string else { throw ScreenCommunityError.malformed }
+                let bytes = try ScreenCommunityRequest.decodeBase64(encoded, max: 2731)
+                let receipt = try CommunityLocalConsent.decodeEnvelope(bytes)
+                let consumed = try store.trustedReceiveConsumptions()
+                let result = try localConsent.verify(receipt, authorization: own, consumed: consumed, at: now)
+                if !result.replay {
+                    guard !PowerHold.isHeld(at: environment.powerHoldURL) else { throw ScreenCommunityError.service("SCREEN_POWER_HELD") }
+                    let since = trustedReceiveSince ?? environment.now()
+                    let policy = try CommunityMobileControlPolicy.authorizationDigest(own)
+                    try store.saveTrustedReceiveConsent(since, policy: policy, consuming: result.consumption)
+                    localConsent.cancel()
+                    trustedReceiveSince = since; trustedReceivePolicy = policy; trustedReceiveStale = false
+                    startKeptTrustedReceivingIfDue(own)
+                }
+                reply = ScreenCommunityBrokerReply(values: [.string(result.replay ? "already-consumed" : "saved")])
+            default: throw ScreenCommunityError.malformed
+            }
+        } catch ScreenCommunityError.service(let code) {
+            reply = ScreenCommunityBrokerReply(error: code)
+        } catch {
+            reply = ScreenCommunityBrokerReply(error: "SCREEN_LOCAL_CONSENT_REFUSED")
+        }
+        return (try? JSONEncoder().encode(reply)) ?? Data()
+    }
+
     /// After the person turned on at this Mac behind its proof: a hold file goes once the store says keeping on is off.
     private func settleHold() {
         let holdURL = environment.powerHoldURL
@@ -814,6 +1545,10 @@ public final class ScreenService {
         if keepOnStale {
             guard (try? store.saveKeepOn(keepOn)) != nil else { return }
             keepOnStale = false
+        }
+        if trustedReceiveStale {
+            guard (try? store.saveTrustedReceiveConsent(trustedReceiveSince)) != nil else { return }
+            trustedReceiveStale = false
         }
         PowerHold.release(at: holdURL)
         keepOnNotice = nil
@@ -938,7 +1673,7 @@ public final class ScreenService {
 
     private func stopListening() {
         stopUnifiedListener()
-        safetyPoller?.stop()
+        stopSafetyPoller()
         internetTask?.cancel(); internetTask = nil
         internetAttempt = nil; internetConnection = .off
         epoch += 1
@@ -1158,20 +1893,24 @@ public final class ScreenService {
         let name: String
         if let access {
             guard canReceiveUnified, unifiedReceivingRegistered, access.expiresAt > now,
-                  access.peerClass == incoming.peerClass, safetyPoller?.isReady == true else { return incoming.connection.close() }
+                  access.peerClass == incoming.peerClass, unifiedWatched,
+                  !remotelyRefusedEnrollments.contains(access.controller.body.enrollmentId) else {
+                CommunityScreenDiagnostics.host.error("community session refused after handshake receiving=\(self.canReceiveUnified, privacy: .public) registered=\(self.unifiedReceivingRegistered, privacy: .public) current=\(access.expiresAt > now, privacy: .public) class=\(access.peerClass == incoming.peerClass, privacy: .public) safety=\(self.safetyPoller?.isReady == true, privacy: .public) phone=\(self.peerKeys.phoneWatchOpen, privacy: .public) refused=\(self.remotelyRefusedEnrollments.contains(access.controller.body.enrollmentId), privacy: .public)")
+                return incoming.connection.close()
+            }
             name = access.controller.body.name
         } else { switch incoming.peerClass {
         case .phone:
-            // The key exchange already refused an expired registration (RegisteredDeviceKeys); this is a second look.
+            // The key exchange already refused a revoked registration (RegisteredDeviceKeys); this is a second look.
             // A key a controller row holds too answers from neither registry (SR-22).
-            if let device = devices.first(where: { $0.id == id }), !device.isExpired(at: now), !macControllers.holds(incoming.deviceID) {
+            if let device = devices.first(where: { $0.id == id }), !macControllers.holds(incoming.deviceID) {
                 name = device.displayName
             } else if let peer = peerKeys.community.peer(for: incoming.deviceID, at: now), peer.member.platform == "ios",
                       !macControllers.holds(incoming.deviceID), peerKeys.pushGateOpen {
                 communityPeer = peer; name = peer.member.name
             } else { return incoming.connection.close() }
         case .controller:
-            if let row = macControllers.controller(for: incoming.deviceID), !row.isExpired(at: now), !devices.holds(incoming.deviceID),
+            if let row = macControllers.controller(for: incoming.deviceID), !devices.holds(incoming.deviceID),
                ReleaseGate.admitsController(bindsGenuineViewer: row.bindsGenuineViewer, pushLive: peerKeys.pushGateOpen) {
                 controller = row; name = row.displayName
             } else if let peer = peerKeys.community.peer(for: incoming.deviceID, at: now), peer.member.platform == "mac",
@@ -1187,7 +1926,9 @@ public final class ScreenService {
         case .accept: break
         case .replace: endSession(.replaced)
         case .takeOver: endSession(.takenOver)
-        case .refuseQuietly: return incoming.connection.close()
+        case .refuseQuietly:
+            if access != nil { CommunityScreenDiagnostics.host.error("community session refused quietly by arbiter") }
+            return incoming.connection.close()
         case .refuseBusy:
             if let controller { record(.refused, controller, reason: ControllerLogEntry.reason(.busy), route: route) }
             else if communityPeer?.member.platform == "mac" { record(.refused, id: id, name: name, reason: ControllerLogEntry.reason(.busy), route: route) }
@@ -1198,9 +1939,12 @@ public final class ScreenService {
         closeControllerPairing?()
         ownerLifecycleGeneration=UUID().uuidString.lowercased()
         let desktopTrust:CommunityDesktopTrustLease?
-        do { desktopTrust=try access?.desktopTrust.map { try CommunityDesktopTrustLease($0,now:now) } } catch { return incoming.connection.close() }
+        do { desktopTrust=try access?.desktopTrust.map { try CommunityDesktopTrustLease($0,now:now) } } catch {
+            CommunityScreenDiagnostics.host.error("community session refused desktop-trust code=\(CommunityScreenDiagnostics.code(error), privacy: .public)")
+            return incoming.connection.close()
+        }
         if desktopTrust != nil { preparePersistentInputHold() }
-        let pushLive = access != nil ? safetyPoller?.isReady == true : peerKeys.pushGateOpen
+        let pushLive = access != nil ? unifiedWatched : peerKeys.pushGateOpen
         // Input protection is started only for a session that may control: a phone, or a controller granted control
         // while the control gate is open.
         let wantsInput = switch incoming.peerClass {
@@ -1234,6 +1978,28 @@ public final class ScreenService {
         session = Session(deviceID: id, deviceName: name, since: now, canControl: plan.canControl, peerClass: incoming.peerClass,
                           grant: controllerGrant, viewOnlyCause: plan.viewOnlyCause, deviceModel: model)
         lastEnded = nil
+        receivedFiles = []
+        // Files come only from a community Mac controller whose Viewer offered them in the key exchange; the pump still
+        // refuses each one unless this session may control and the person here does not hold its input.
+        let files: ScreenFileReceiver? = access != nil && incoming.peerClass == .controller && incoming.connection.supportsFiles
+            ? ScreenFileReceiver(folder: ScreenFileReceiver.folder(forSender: name), saved: { [weak self] url in
+                Task { @MainActor [weak self] in self?.fileReceived(url, over: incoming.connection) }
+            }, present: { presentation in
+                await MainActor.run {
+                    switch presentation {
+                    case .open(let url): NSWorkspace.shared.open(url)
+                    case .reveal(let urls): NSWorkspace.shared.activateFileViewerSelecting(urls)
+                    }
+                }
+            }) : nil
+        // A community Mac controller whose Viewer draws the pointer itself hears this Mac's pointer shape (ScreenCursorShape).
+        let cursorShapes: (@Sendable () -> AsyncStream<Data>)? = access != nil && incoming.peerClass == .controller
+            && incoming.connection.supportsCursorShapes ? { @Sendable in ScreenCursorWatcher.shapes() } : nil
+        // 가져오기: the same Mac controller may ask for files back, which the person picks in this Mac's open panel and
+        // which go only to that Viewer (ScreenFilePull.swift). The pump stops it under the conditions it refuses files under.
+        let receiverName = ControllerPairingText.showable(name)
+        let filePull: ScreenFilePullHost? = files != nil && incoming.connection.supportsFilePull
+            ? ScreenFilePullHost { await ScreenFilePullPanel.pick(receiver: receiverName) } : nil
         // Only the phone path may turn this Mac's screen control off; a controller may remove only its own row (6.5, 6.6).
         var turnOff: (@Sendable () -> Void)?
         var unenroll: (@Sendable () -> Void)?
@@ -1251,7 +2017,8 @@ public final class ScreenService {
                 // Ended while starting: the goodbye went out (endSession) and nothing was captured or injected.
                 guard self?.active?.session.connection === incoming.connection else { return }
                 try await streamer.run(lockStates: lockStates, turnOff: features.turnOff, grant: plan.grant, addressHint: hints,
-                                       unenrollSelf: features.unenroll, viewOnlyReason: plan.viewOnlyCause?.availability)
+                                       unenrollSelf: features.unenroll, viewOnlyReason: plan.viewOnlyCause?.availability, files: files,
+                                       cursorShapes: cursorShapes, filePull: filePull)
                 reason = streamer.endReason
             } catch TransportError.closed, ChannelError.closed {
                 // The peer left or the Mac disconnected it.
@@ -1267,6 +2034,8 @@ public final class ScreenService {
             if let broker=communityBroker,let activation=safetyActivation {
                 Task { try? await broker.safetyEvent(activationId:activation.id,kind:"connection",actor:access.controller.body.enrollmentId) }
             }
+            // This Mac's own phones hear it too: they may be the watcher that let it in (2026-11-08).
+            push?.notify(access, among: devices) // push hook: kind 1 (a phone) or 3 (a Mac)
         } else if let controller {
             touchController(id)
             record(.connected, controller, route: route)
@@ -1278,6 +2047,11 @@ public final class ScreenService {
             touch(id)
             push?.notify(.connected, by: device, among: devices) // push hook: tells the Mac's other devices
         }
+    }
+
+    private func fileReceived(_ url: URL, over connection: SecureConnection) {
+        guard active?.session.connection === connection else { return }
+        receivedFiles.append(url)
     }
 
     /// Tells an authenticated peer why it was refused, then closes: within the goodbye's second, as a session's end.
@@ -1325,8 +2099,44 @@ public final class ScreenService {
         record(.ended, id: Self.hex(ended.session.deviceID), name: ended.name, reason: ControllerLogEntry.reason(reason), route: ended.route)
     }
 
-    /// Ends the current session from the Mac.
-    public func disconnect() { endSession(.endedAtMac) }
+    /// Ends the current session from the Mac, and every Screen-registered Workroom session with it (the epoch is per Mac).
+    public func disconnect() {
+        endSession(.endedAtMac)
+        endWorkroomSessions()
+    }
+
+    /// The device IDs a phone's remote 「해제」 may name for the Cloudflare connection now open: the session's own ID and
+    /// the actor its connection notice named (a phone's notice names its use-episode key). Empty for any other session.
+    var communitySessionIDs: [Data] {
+        guard let admission = unifiedAdmission, let session else { return [] }
+        return Self.communitySessionIDs(admission, sessionDeviceID: session.deviceID)
+    }
+
+    /// The session's own ID (hex, `Session.deviceID`) and the key `ScreenCommunityConnectionNotification` names as the
+    /// actor: a phone's use-episode key, a Mac's own key. A phone's 「해제」 from that notice names the actor.
+    static func communitySessionIDs(_ admission: CommunityScreenAdmission, sessionDeviceID: String) -> [Data] {
+        guard let own = ScreenPush.bytes(hex: sessionDeviceID) else { return [] }
+        var ids = [own]
+        let controller = admission.controller.body
+        let text = controller.deviceKind == .mobile ? admission.useSession?.body.publicKey : controller.publicKey
+        if let text, let raw = try? ScreenCommunityRequest.decodeBase64(text, max: 87),
+           let key = try? P256.Signing.PublicKey(x963Representation: raw) {
+            let actor = ScreenControlIdentity.fingerprint(of: key)
+            if actor != own { ids.append(actor) }
+        }
+        return ids
+    }
+
+    /// A phone of this Mac 「해제」d the device of the open Cloudflare connection: the connection ends and this Mac refuses
+    /// that community device until screen control is turned off here. It removes no registration (the issuer holds it).
+    /// False when `id` is not that connection's.
+    @discardableResult
+    func refuseCommunitySession(_ id: Data) -> Bool {
+        guard communitySessionIDs.contains(id), let admission = unifiedAdmission else { return false }
+        remotelyRefusedEnrollments.insert(admission.controller.body.enrollmentId)
+        endSession(.revoked)
+        return true
+    }
 
     // MARK: The session bar (AgentsToZScreen/ScreenSessionBar.swift, DESIGN mac-to-mac 「부록 A」)
 
@@ -1349,6 +2159,7 @@ public final class ScreenService {
     /// or when there was nothing to hand back.
     @discardableResult
     public func resumeRemoteInput(refusal: ScreenSessionBarClick.Refusal?) async -> Bool {
+        defer { refreshWorkroomLive() }
         if usesTrustedInputOwnerConfirmation {
             guard refusal != .screenInjected else { return false }
             return await confirmTrustedInputOwner()
@@ -1391,6 +2202,8 @@ public final class ScreenService {
         guard !quitting else { return }
         if persistentInputHold == nil {
             let value=ScreenPersistentInputHold(store:store);persistentInputHold=value;value.arm()
+            // A 「직접 하기」/「보기만」 pressed here before the record was armed is that person's own hold: keep it.
+            if value.armed,!value.held,macHold.held { value.engage() }
         }
         guard let value=persistentInputHold else { return }
         if value.held { if !macHold.held { macHold.restoreHeld() };active?.hold.pause() }
@@ -1398,6 +2211,7 @@ public final class ScreenService {
     }
     private func persistInputHold() {
         persistentInputHold?.engage();inputProtectionNotice=persistentInputHold?.issue
+        refreshWorkroomLive() // The Workroom only reads from now on.
     }
 
     /// A normal explicit UI action. No CG-event-origin heuristic is a prerequisite in device-trust mode;
@@ -1486,21 +2300,39 @@ public final class ScreenService {
     }
     private func updateCommunityDesktops(_ own:CommunityAuthorization?,peers:[CommunityAuthorization]) {
         desktopListExpiry?.cancel();desktopSelections=[:];communityDesktops=[]
-        guard let own,own.isCurrent(at:environment.now()),let authority=environment.communityDirectoryAuthority else {communityDesktopNotice="현재 기기 목록 준비 전 · 목록 불러오기로 Viewer를 열어 주세요.";return}
-        for peer in peers where peer.isCurrent(at:environment.now()) && peer.body.deviceKind == .desktop && peer.body.deviceId != own.body.deviceId && peer.body.capabilities.contains(.receiveView) {
+        communityEntered=own?.isCurrent(at:environment.now()) == true
+        communityEntryComplete=communityEntered && CommunityCapability.allCases.allSatisfy{own?.body.capabilities.contains($0) == true}
+        guard let own,own.isCurrent(at:environment.now()),let authority=environment.communityDirectoryAuthority else {communityDesktopNotice="목록을 아직 받지 못했습니다. 「목록 새로 고침」을 누르세요.";return}
+        // Every community desktop is listed (2026-11-07): 3호 showed 「등록된 다른 Mac이 없습니다」 while 1호 and 2호 were in the
+        // community, because only Macs approved to receive were listed. One that cannot open yet says where to finish.
+        let ownReady=own.body.capabilities.contains(.screenView) && own.body.capabilities.contains(.desktopTrust)
+        for peer in peers where peer.isCurrent(at:environment.now()) && peer.body.deviceKind == .desktop && peer.body.deviceId != own.body.deviceId {
             let selection=try? CommunityDesktopScreenTrust.verified(authority:authority,controller:own,receiver:peer,now:environment.now())
             if let selection {desktopSelections[peer.body.enrollmentId]=selection}
-            communityDesktops.append(.init(id:peer.body.enrollmentId,name:peer.body.name,deviceId:peer.body.deviceId,ready:selection != nil))
+            let peerReady=peer.body.capabilities.contains(.receiveView) && peer.body.capabilities.contains(.desktopTrust)
+            let hint:String?=selection != nil ? nil : !ownReady ? "이 Mac에서 「모든 기능으로 등록 요청」을 한 번 승인받으면 열립니다."
+                : !peerReady ? "\(peer.body.name)에서 「모든 기능으로 등록 요청」을 한 번 승인받으면 열립니다." : "확인하지 못했습니다. 「목록 새로 고침」을 누르세요."
+            communityDesktops.append(.init(id:peer.body.enrollmentId,name:peer.body.name,deviceId:peer.body.deviceId,ready:selection != nil,hint:hint))
         }
-        communityDesktopNotice=communityDesktops.isEmpty ? "현재 등록된 다른 Mac이 없습니다. 커뮤니티에서 한 번 등록·기능 승인하면 여기에 표시됩니다.":"현재 서명된 커뮤니티 기기 목록 · 기기 신뢰를 함께 승인한 Mac에 연결합니다."
+        communityDesktopNotice=communityDesktops.isEmpty ? "커뮤니티에 다른 Mac이 아직 없습니다. 그 Mac에서 커뮤니티에 한 번 들어오면 여기에 나타납니다." : "누르면 그 Mac의 화면이 열립니다. 다른 Mac을 누르면 그쪽으로 바뀝니다."
         let until=min(own.body.expiresAt,peers.map{$0.body.expiresAt}.min() ?? own.body.expiresAt)
         desktopListExpiry=Task { [weak self] in
             try? await Task.sleep(for:.milliseconds(max(0,until-Int64(Date().timeIntervalSince1970*1000))))
-            guard !Task.isCancelled,let self else {return};self.desktopSelections=[:];self.communityDesktops=[];self.communityDesktopNotice="기기 목록 확인이 만료됐습니다. 목록 불러오기로 갱신해 주세요."
+            guard !Task.isCancelled,let self else {return};self.desktopSelections=[:];self.communityDesktops=[];self.communityDesktopNotice="목록 확인이 만료됐습니다. 「목록 새로 고침」을 누르세요."
         }
     }
+    /// A person opened the menu bar menu or a Screen window: the other-Mac list catches up through the stale-OK refresh the
+    /// read-only polls share (2026-11-09). Since those reuse a refresh under a minute old, the list could be about 75-90 s old,
+    /// and blank near the authorization's 90 s end when only the 30 s loop refreshed. This asks the issuer only when the gate
+    /// would (`refreshAccessIfStale`: a minute old, or under 20 s left), so it brings the next poll's refresh forward instead
+    /// of adding one, and the idle budget holds. Never the forced refresh. A Mac that does not receive gets its list from
+    /// the Viewer, and the receiver refresh would empty it, so it is left alone.
+    public func refreshCommunityDesktopsIfStale() async {
+        guard unifiedReceivingRegistered, let broker = communityBroker else { return }
+        try? await broker.refreshAccessIfStale()
+    }
     public func prepareCommunityDesktopList()async {
-        do {try await environment.openViewer(false);communityDesktopNotice="Viewer에 현재 커뮤니티 목록 준비를 요청했습니다. 연결은 시작하지 않았습니다."}
+        do {try await environment.openViewer(false);communityDesktopNotice="커뮤니티 목록을 불러오는 중입니다."}
         catch {communityDesktopNotice="정식 Viewer를 준비하지 못했습니다. 메인 앱의 ‘다른 Mac 화면 보기’를 확인해 주세요."}
     }
     public func openCommunityApprovals()async {
@@ -1523,7 +2355,7 @@ public final class ScreenService {
         turnOff(reason: "‘\(name)’에서 화면 제어를 껐습니다. 다시 켜려면 이 Mac에서 켜세요.")
     }
 
-    /// A completed connection is a use: it starts the 90 days over (SR-13).
+    /// A completed connection is a use: shown as 「마지막 연결」 and ordering pushes; it never ends a registration (D11).
     private func touch(_ id: String) {
         do {
             let next = try persistRegistrationMutation(read: { try store.devices() }, write: { try store.save($0) }) { rows in
@@ -1567,6 +2399,8 @@ public final class ScreenService {
             devices = next
             refreshKeys()
             if session?.deviceID == device.id { endSession(.revoked) }
+            forgetWorkroomSwitch(device.id)
+            endWorkroomSessions()
         } catch {
             // Do not report an in-memory deletion as durable revocation. Stop listening as well so the
             // still-registered key cannot reconnect while the person resolves the Keychain error.
@@ -1737,7 +2571,7 @@ public final class ScreenService {
         if session?.deviceID == id { endSession(.revoked) }
     }
 
-    /// A completed connection is a use: it starts the 90 days over (SR-13).
+    /// A completed connection is a use: shown as 「마지막 연결」 and ordering pushes; it never ends a registration (D11).
     private func touchController(_ id: String) {
         let now = environment.now()
         do {
@@ -1785,7 +2619,7 @@ public final class ScreenService {
 
     /// Opens a QR for one device. Only while listening on an approved network, and never during a session: the QR would
     /// be in the stream (SR-18).
-    public func startRegistration() async {
+    public func startRegistration(community: Bool = false) async {
         guard case .on = power, active == nil, let identity else { return }
         guard !registrationStarting else { return }
         switch registration { case .showing, .confirming: return; case .finished, nil: break }
@@ -1795,16 +2629,9 @@ public final class ScreenService {
         cancelRegistration()
         let generation = registrationGeneration
         let code = RegistrationCode.generate()
-        let window = RegistrationWindow(code: code, signer: identity, openedAt: .now,
-                                        attestationVerifier: AnyAppAttestVerifier(Self.attestationVerifiers))
         do {
+            let verifier = AnyAppAttestVerifier(Self.attestationVerifiers)
             let nearbyRegistration = ScreenNearby.registrationService(codeID: code.id)
-            let listener = try RegistrationListener(window: window, signer: identity, gate: gate,
-                                                    nearbyServiceName: nearbyRegistration, privacyCode: code)
-            _ = try await listener.start()
-            guard epoch == registrationEpoch, registrationGeneration == generation, case .on = power, active == nil else { listener.stop(); return }
-            registrationListener = listener
-            registrationWindow = window
             let fingerprint = ScreenControlIdentity.fingerprint(of: identity.publicKey)
             let registrationRelay = try internetRoute.map { try ScreenRelayRoute(endpoint: $0.endpoint,
                                                                                  room: ScreenRelayRoute.newRoom(fingerprint: fingerprint)) }
@@ -1812,6 +2639,46 @@ public final class ScreenService {
                 macFingerprint: fingerprint, code: code, macName: Self.macName, hostName: Self.hostName ?? "mac.local",
                 nearbyRegistrationService: nearbyRegistration, nearbyScreenService: ScreenNearby.screenService(fingerprint: fingerprint),
                 registrationRelay: registrationRelay, screenRelay: internetRoute)
+            let window: RegistrationWindow
+            if community {
+                guard let trust = environment.communityTrust, let records = environment.communityAnchorRecords else { throw RegistrationError.mismatch }
+                let channel = environment.phoneInvite, broker = communityBroker
+                let own = try await channel.currentAuthorization(broker)
+                guard communityBroker === broker, registrationGeneration == generation else { throw RegistrationError.mismatch }
+                communityInviteIssuer.update(own, held: false)
+                let read = try communityInviteIssuer.reader(for: identity.publicKey, now: environment.now,
+                    runtime: { trust.currentForPhoneRegistration() }, record: { records.readRecord() })
+                guard let confirmed = read(), epoch == registrationEpoch, registrationGeneration == generation, active == nil else { throw RegistrationError.mismatch }
+                let reason = "이 Mac의 커뮤니티 \(confirmed.anchor.origin)에 iPhone 연결 확인용 QR을 표시합니다"
+                guard try await authenticate(reason, policy: ScreenAuthentication.phoneInvite) else {
+                    if registrationGeneration == generation { finishRegistration("커뮤니티 초대 발급을 취소했습니다.") }
+                    return
+                }
+                guard read() == confirmed, epoch == registrationEpoch, registrationGeneration == generation,
+                      case .on = power, active == nil else { throw RegistrationError.mismatch }
+                let scoped = try CommunityRegistrationInvite(nearby: invite, registeredAnchor: confirmed)
+                // This public QR becomes visible only after the signed Main app found the protected
+                // Workroom that the phone has opened. An older Main denies the operation.
+                try await channel.open(scoped, confirmed.anchor.profileId)
+                guard read() == confirmed, epoch == registrationEpoch, registrationGeneration == generation, active == nil else {
+                    await channel.close(scoped)
+                    throw RegistrationError.mismatch
+                }
+                let open = OSAllocatedUnfairLock(initialState: true)
+                window = try RegistrationWindow(communityInvite: scoped,
+                    currentRegistration: { open.withLock({ $0 }) ? read() : nil },
+                    checkWorkroom: { record, consume in
+                        try await channel.check(scoped, record, consume)
+                    }, signer: identity, openedAt: .now, attestationVerifier: channel.verifier)
+                communityInvite = scoped; proposedCommunity = confirmed.anchor; communityInviteOpen = open
+            } else {
+                window = RegistrationWindow(code: code, signer: identity, openedAt: .now, attestationVerifier: verifier)
+            }
+            let listener = try environment.registrationSource(window, identity, gate, nearbyRegistration, code)
+            _ = try await listener.start()
+            guard epoch == registrationEpoch, registrationGeneration == generation, case .on = power, active == nil else { listener.stop(); return }
+            registrationListener = listener
+            registrationWindow = window
             if let registrationRelay { startInternetRegistration(route: registrationRelay, window: window, identity: identity, code: code) }
             let until = Date().addingTimeInterval(Double(RegistrationCode.lifetime.components.seconds))
             registration = .showing(invite, until: until)
@@ -1844,7 +2711,7 @@ public final class ScreenService {
             }
         } catch {
             guard epoch == registrationEpoch, registrationGeneration == generation else { return }
-            registration = .finished("등록을 시작하지 못했습니다: \(Self.describe(error))")
+            finishRegistration(community ? "이 Mac의 커뮤니티 등록을 확인하세요. iPhone에서 이 Mac의 인터넷 워크룸을 열고 커뮤니티 연결을 준비한 뒤 다시 시도하세요." : "등록을 시작하지 못했습니다: \(Self.describe(error))")
         }
     }
 
@@ -1852,6 +2719,20 @@ public final class ScreenService {
     public func approvePending() async {
         guard let pending, case .confirming(let name, _, _) = registration else { return }
         do {
+            if pending.acceptance.isCommunityInvitation {
+                guard approvingCommunityRequest !== pending else { return }
+                approvingCommunityRequest = pending
+                defer { if approvingCommunityRequest === pending { approvingCommunityRequest = nil } }
+                guard let anchor = proposedCommunity, communityInvite != nil, pending.acceptance.isCurrentRegistration else { throw RegistrationError.mismatch }
+                let reason = "‘\(name)’에서 \(anchor.origin)의 커뮤니티 연결을 확인합니다"
+                guard try await authenticate(reason, policy: ScreenAuthentication.phoneInvite) else { return }
+                guard self.pending === pending, case .confirming = registration else { return }
+                guard pending.acceptance.isCurrentRegistration else { throw RegistrationError.mismatch }
+                try await pending.approve()
+                guard self.pending === pending else { return }
+                finishRegistration("커뮤니티 연결을 확인했습니다. iPhone에서 Face ID로 마치세요.")
+                return
+            }
             guard try await authenticate("‘\(name)’을 화면 제어 기기로 등록합니다", policy: ScreenAuthentication.turningOn) else { return }
             guard self.pending === pending, case .confirming = registration else { return }
             // A key a Mac controller row holds is never a phone too (SR-22): read again, and refused when unreadable.
@@ -1874,6 +2755,7 @@ public final class ScreenService {
             push?.notify(.registered, by: next.first { $0.id == registered.id } ?? registered, among: devices)
             finishRegistration("‘\(name)’을 등록했습니다. 그 기기에서 「화면 보기」를 누르세요.")
         } catch {
+            guard self.pending === pending else { return }
             finishRegistration("등록하지 못했습니다: \(Self.describe(error))")
         }
     }
@@ -1885,6 +2767,12 @@ public final class ScreenService {
 
     /// Closes the QR and refuses any request still waiting.
     public func cancelRegistration() {
+        if let invite = communityInvite {
+            let close = environment.phoneInvite.close
+            Task { await close(invite) }
+        }
+        communityInviteOpen?.withLock { $0 = false }
+        communityInviteOpen = nil; communityInvite = nil; proposedCommunity = nil
         registrationGeneration += 1
         registrationDecisionTask?.cancel(); registrationDecisionTask = nil
         if let window = registrationWindow { Task { await window.close() } }
@@ -2029,10 +2917,15 @@ public final class ScreenService {
 
     // MARK: Helpers
 
-    /// Our two iOS app IDs (TestFlight and development installs) in either App Attest environment. Both environments
-    /// chain to Apple's App Attestation root; which one a build uses depends on how it was signed and distributed.
+    /// Our iOS app IDs in either App Attest environment. Both environments chain to Apple's App Attestation root; which
+    /// one a build uses depends on how it was signed and distributed. `….mobile.dev` is the development install that
+    /// `mobile/ios/scripts/install-development.ts` puts on a phone by default: without it the Mac refused every direct
+    /// registration from it as 「Mac에서 거절했거나 QR이 이미 쓰였습니다」 (real-device QA 2026-12-20). The USB QA host
+    /// (`….uitesthost`) stays out — it is a test harness, not an app a person registers.
+    static let attestationAppBundleIDs = ["com.intenet.agentstoz.mobile.testflight", "com.intenet.agentstoz.mobile",
+                                          "com.intenet.agentstoz.mobile.dev"]
     static let attestationVerifiers: [any AppAttestationVerifying] =
-        ["com.intenet.agentstoz.mobile.testflight", "com.intenet.agentstoz.mobile"].flatMap { bundleID in
+        attestationAppBundleIDs.flatMap { bundleID in
             [AppAttestEnvironment.production, .development].map {
                 AppAttestVerifier(teamID: "DA8QKAQ2C9", bundleID: bundleID, environment: $0) as any AppAttestationVerifying
             }
@@ -2137,10 +3030,9 @@ public final class ScreenService {
         (SCDynamicStoreCopyLocalHostName(nil) as String?).map { $0 + ".local" }
     }
 
-    /// The computer name, when the phone's list can show it as it is.
+    /// The name the phone's list and notifications show: the AgentsToZ device name first, then the computer name.
     nonisolated static var macName: String {
-        let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
-        return RegistrationInvite.isShowableName(name) ? name : "Mac"
+        AgentsToZDeviceName.preferred(over: SCDynamicStoreCopyComputerName(nil, nil) as String?)
     }
 
     nonisolated static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }

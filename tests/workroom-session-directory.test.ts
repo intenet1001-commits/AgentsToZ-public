@@ -113,6 +113,22 @@ describe('live-first directory groups (S1)',()=>{
     const peer={...local(),device:device('peer-endpoint-0001')};
     expect(sessionDirectoryLiveGroups(peer,'',activity).map(group=>group.id)).toEqual(['running','ended']);
   });
+  test('a local title is searchable without leaking it into a peer with the same session id',()=>{
+    const titles=new Map([['asking-0001','작업 이름 👩🏽‍💻']]);
+    const rows=sessionDirectoryLiveGroups(local(),'작업 이름',activity,titles).flatMap(group=>group.rows);
+    expect(rows.map(row=>[row.session.id,row.label])).toEqual([['asking-0001','작업 이름 👩🏽‍💻']]);
+    const peer={...local(),device:device('peer-endpoint-0001')};
+    expect(sessionDirectoryLiveGroups(peer,'작업 이름',activity,titles)).toEqual([]);
+  });
+  test('the visible first and latest requests find the original local row only',()=>{
+    const previews=new Map([['asking-0001',{first:'주간 회계 대조',last:'누락 전표 Q4-17 확인',at:1}]]);
+    const read=(value:SessionDirectorySnapshot,query:string)=>sessionDirectoryLiveGroups(value,query,activity,undefined,previews).flatMap(group=>group.rows);
+    expect(read(local(),'프로젝트 회계').map(row=>[row.session.id,row.requestPreview])).toEqual([['asking-0001','주간 회계 대조']]);
+    expect(read(local(),'q4-17  Codex').map(row=>[row.session.id,row.requestPreview])).toEqual([['asking-0001','누락 전표 Q4-17 확인']]);
+    const peer={...local(),device:device('peer-endpoint-0001')};
+    expect(read(peer,'q4-17')).toEqual([]);
+    expect(read(peer,'')[0]?.requestPreview).toBeUndefined();
+  });
   test('activity for another target or agent is ignored; search matches the state label',()=>{
     const wrong=new Map([['asking-0001',view('asking-0001','needs-answer',{targetId:'other-target'})]]);
     expect(sessionDirectoryLiveGroups(local(),'',wrong)[0]!.id).toBe('running');

@@ -45,6 +45,9 @@
   터미널에 놓으면** 따옴표 친 경로를 공백으로 이어 입력한다(Enter 없음, `type-paths`). CLI가 DECSET 2004를 켰으면 붙여넣기 한 번(`ESC[200~…ESC[201~`)으로, 화면이 질문을
   기다리면(`workroomScreenAwaitsAnswer`) **호스트가 거절**한다 — 경로의 `1`·`y`가 메뉴를 고르지 않게. 한 번에 16개까지이고(`WORKROOM_TYPED_PATHS_TOO_MANY`),
   드롭이 싣지 못한 항목 수는 입력 뒤에 말한다. 웹 빌드의 파일 약속 드롭(`Files`인데 파일이 없음)은 「경로가 없는 항목은 첨부할 수 없습니다 — 파일로 저장한 뒤 끌어 놓으세요」.
+  주인이 정해진 뒤 무엇을 하는지는 `workroomDropAction`(순수, 주인 판정은 그대로)이다. **「지난 대화 보기」가 터미널을 덮은 동안은 거절**한다(M5 검토 2 F3, 2026-12-06):
+  숨은 현재 세션에 경로를 입력하지도 첨부하지도 않고, 오버레이는 「지난 대화를 보는 동안은 여기에 놓을 수 없습니다」, 놓으면 알림 한 줄(`dropRefusal`). 주인은 여전히
+  워크룸이라 FolderDropZone이 프로젝트를 추가하지도 않는다. 검증: `tests/workroom-attachments.test.ts` 판정 표, `tests/workroom-finder-actions.e2e.mjs`(DOM 드롭, Chromium·WebKit).
 - **팝아웃은 권한을 넓히지 않는다**: 팝아웃(`core:window:allow-set-title` 하나)은 Tauri 드래그 이벤트를 들을 수 없다. `open_workroom_window`가 그 창의 `DragDrop` 창 이벤트를
   등록하고, 경로를 **창 라벨별로**(30초·32개) 쥔 채 페이지에 숫자만 든 `CustomEvent('agentstoz-drag'|'agentstoz-drop', {x,y,width,count})`를 `eval`한다(경로는 절대 싣지 않는다).
   드래그 시작은 `type:"enter",count:N`이다 — N이 0이면 페이지는 오버레이를 띄우지 않는다.
@@ -60,6 +63,10 @@
   1.25의 FolderDropZone, 페이지 안 글 드래그·다른 앱의 경로 없는 드래그(메인·팝아웃), 세션 종료 모달 배경, 16개 넘는 선택, 싣지 못한 항목 수), 웹 e2e에 메뉴 키보드·Esc가
   CLI로 가지 않음·칩 초점·Windows 문구, `tests/workroom-community-mention.e2e.mjs`에 첨부 있는 초안의 다른 기기 `@` 전달 거절. 새 사례는 모두 수정 전 코드에서 실패했다.
   ⚠️ **실제 앱에서 Finder 드롭(메인·팝아웃·배율별)과 네이티브 선택 창은 아직 확인하지 않았다** — 대역은 wry가 주는 좌표 단위(macOS 포인트)를 가정한다.
+- **앱 경로 e2e를 되살렸다 (2026-12-06, M5).** `workroom-attachments-tauri`는 패널이 새로 묻는 읽기(모델 자동·Hermes 변형·CLI 목록·대화 기록·계정·내장 브라우저·
+  계정 금고)를 몰라 「No unmocked request」 등으로 전부 깨져 있었다(12건 실패 뒤 중단, 0/15). 웹 e2e와 같은 답을 넣고, 팝아웃은 실제 팝아웃 껍데기 CSS 안에 올렸다(높이가 창 높이라야
+  레일의 입력칸이 패널 안에 그려진다). 「지난 대화 보기」가 덮은 동안의 네이티브 드롭 거절 3건(메인 창 디렉터리 워크룸 직접 입력 끔·켬, 팝아웃 직접 입력 켬)을 더했다 —
+  수정 전 코드에서는 입력칸에 칩 2개가 붙거나 숨은 세션에 경로가 입력됐다. 이제 18/18(Chromium·WebKit). 테스터 `web-workroom`이 두 엔진으로 돌린다(각 ~20초).
 
 ## 휴대폰 워크룸 첨부 — 사진·파일은 암호문으로 Mac에 간다 (w13, 2026-10-16)
 

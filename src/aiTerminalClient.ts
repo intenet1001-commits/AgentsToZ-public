@@ -5,22 +5,32 @@ import {isMemoryProviderProbeRequest,terminalRequestTimeoutMs,MEMORY_PROVIDER_PR
 export type AiTerminalTransport = (request: AiTerminalRequest) => Promise<AiTerminalResponse>;
 export class AiTerminalServerResponseError extends Error {
   readonly serverRejected = true;
+  /** The host's error code when it sent one (e.g. 「시작 위치」's fork confirmation), for a screen that answers it. */
+  code?: string;
 }
-export async function terminalLocalRequest(path: string, body: unknown): Promise<any> {
+function serverRejection(body:any):AiTerminalServerResponseError{
+  const error=new AiTerminalServerResponseError(body?.error || '터미널 요청에 실패했습니다.');
+  if(typeof body?.code==='string')error.code=body.code;
+  return error;
+}
+export async function terminalLocalRequest(path: string, body: unknown, signal?: AbortSignal): Promise<any> {
+  signal?.throwIfAborted();
   if(isTauri()) {
     const result=await invoke<{status:number;body:any}>('agent_runtime_request',{path,method:'POST',body}).catch(error=>{
       if(memoryRecoveryRequestKind(path,body))throw new Error(MEMORY_RECOVERY_UNCONFIRMED);
       if(isMemoryProviderProbeRequest(path,body))throw new Error(MEMORY_PROVIDER_PROBE_UNCONFIRMED);throw error;
     });
-    if(result.status>=400) throw new AiTerminalServerResponseError(result.body.error || '터미널 요청에 실패했습니다.');
+    signal?.throwIfAborted();
+    if(result.status>=400) throw serverRejection(result.body);
     return result.body;
   }
-  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(terminalRequestTimeoutMs(path,body))}).catch(error=>{
+  const timeout=AbortSignal.timeout(terminalRequestTimeoutMs(path,body));
+  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,timeout]):timeout}).catch(error=>{
     if(memoryRecoveryRequestKind(path,body))throw new Error(MEMORY_RECOVERY_UNCONFIRMED);
       if(isMemoryProviderProbeRequest(path,body))throw new Error(MEMORY_PROVIDER_PROBE_UNCONFIRMED);throw error;
   });
   const result=await response.json();
-  if(!response.ok) throw new AiTerminalServerResponseError(result.error || '터미널 요청에 실패했습니다.');
+  if(!response.ok) throw serverRejection(result);
   return result;
 }
 export const localAiTerminalTransport: AiTerminalTransport = async request => normalizeAiTerminalResponse(await terminalLocalRequest(AI_TERMINAL_PREFIX,request));
@@ -73,4 +83,16 @@ export async function requestWorkroomTeamMemberBrief(request:{sessionId:string;t
   const result=await terminalLocalRequest(WORKROOM_TEAM_PANEL_PATH,{...request,operation:'copy-brief'});
   if(typeof result.brief!=='string'||new TextEncoder().encode(result.brief).length>64_000)throw Error('팀원 지시문을 확인하지 못했습니다.');
   return result.brief;
+}
+
+/** 「시작 위치」 (src/workroomStartFrom.ts): this Mac's sidecar only. Options read; branch/PR make a worktree once. */
+export async function requestWorkroomStartFromOptions(targetId:string):Promise<import('./workroomStartFrom').WorkroomStartFromOptions> {
+  const {WORKROOM_START_FROM_PATH,normalizeWorkroomStartFromOptions}=await import('./workroomStartFrom');
+  return normalizeWorkroomStartFromOptions(await terminalLocalRequest(WORKROOM_START_FROM_PATH,{operation:'options',targetId}));
+}
+export async function requestWorkroomStartFromWorktree(request:{targetId:string}&({branch:string}|{pr:number;forkConfirmed?:true})):Promise<import('./workroomStartFrom').WorkroomStartFromResult> {
+  const {WORKROOM_START_FROM_PATH,normalizeWorkroomStartFromResult}=await import('./workroomStartFrom');
+  const body='branch' in request?{operation:'branch',targetId:request.targetId,branch:request.branch}
+    :{operation:'pr',targetId:request.targetId,pr:request.pr,...(request.forkConfirmed===true?{forkConfirmed:true}:{})};
+  return normalizeWorkroomStartFromResult(await terminalLocalRequest(WORKROOM_START_FROM_PATH,body));
 }

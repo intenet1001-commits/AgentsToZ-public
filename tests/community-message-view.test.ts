@@ -32,7 +32,8 @@ test('a long message without sentence ends is cut on a space, never mid-word', (
   expect(words.charAt(preview.length - 2)).toBe(' ');
 });
 
-test('only build receipts carry a kind label', () => {
+test('receipts and announcements carry kind labels', () => {
   expect(COMMUNITY_KIND_LABEL['build-receipt']).toBe('빌드 기록');
+  expect(COMMUNITY_KIND_LABEL.announcement).toBe('공지');
   expect(COMMUNITY_KIND_LABEL.question).toBeUndefined();
 });

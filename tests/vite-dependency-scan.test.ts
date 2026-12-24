@@ -21,7 +21,7 @@ test('cold Vite discovery scans real page entries and excludes release symlinks 
     const production = await viteConfig({ command: 'serve', mode: 'test' });
     const portal = await portalConfig({ command: 'serve', mode: 'test' });
     const guide = await guideConfig({ command: 'serve', mode: 'test' });
-    const entryFiles = ['index.html', 'portal.html', 'setup.html', 'remote/index.html', 'guide.html'];
+    const entryFiles = ['index.html', 'portal.html', 'remote/index.html', 'guide.html'];
     // Cover the default desktop page and every explicit portal/guide entry.
     const explicitInputs = [portal, guide].flatMap(config => Object.values(config.build!.rollupOptions!.input!));
     expect(production.optimizeDeps?.entries).toEqual(entryFiles);
@@ -63,7 +63,8 @@ test('cold Vite discovery scans real page entries and excludes release symlinks 
             },
           }] },
         },
-        server: { middlewareMode: true, ws: false, hmr: false, watch: production.server?.watch },
+        // The optimizer scans independently. Do not let a watcher shutdown delay the cold-scan checks.
+        server: { middlewareMode: true, ws: false, hmr: false, watch: null },
       });
       const optimizer = server.environments.client!.depsOptimizer!;
       await optimizer.init();
@@ -80,8 +81,8 @@ test('cold Vite discovery scans real page entries and excludes release symlinks 
     expect(limited.filter(path => inside(path, apps) || inside(path, join(root, 'release')))).toEqual([]);
     expect(limited).not.toContain(archivedHtml);
 
-    // Prove this fixture exercises the independent bug: watcher exclusions
-    // alone still let default dependency discovery read the synthetic app.
+    // Prove the optimizer itself can traverse the release symlink under default discovery.
+    // The separate Vite watcher test covers release exclusions for file changes.
     const unrestricted = await scan(undefined, 'default-cold-cache');
     expect(unrestricted.some(path => inside(path, apps) || inside(path, join(stage, 'Applications')))).toBe(true);
     expect(unrestricted).toContain(archivedHtml);

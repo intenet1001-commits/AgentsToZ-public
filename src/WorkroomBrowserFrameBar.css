@@ -14,7 +14,7 @@
 .wb-tabs-scroll[data-fade=start]{-webkit-mask-image:linear-gradient(to right,transparent,var(--ink) 24px);mask-image:linear-gradient(to right,transparent,var(--ink) 24px)}
 .wb-tabs-scroll[data-fade=end]{-webkit-mask-image:linear-gradient(to left,transparent,var(--ink) 24px);mask-image:linear-gradient(to left,transparent,var(--ink) 24px)}
 .wb-tabs-scroll[data-fade~=start][data-fade~=end]{-webkit-mask-image:linear-gradient(to right,transparent,var(--ink) 24px,var(--ink) calc(100% - 24px),transparent);mask-image:linear-gradient(to right,transparent,var(--ink) 24px,var(--ink) calc(100% - 24px),transparent)}
-.wb-tab{position:relative;display:flex;align-items:center;flex:0 1 200px;min-width:128px;max-width:200px;height:28px;border-radius:8px 8px 0 0;color:var(--ink-2);transition:background-color var(--wb-fast,120ms) var(--wb-ease,cubic-bezier(.2,0,0,1)),color var(--wb-fast,120ms) var(--wb-ease,cubic-bezier(.2,0,0,1))}
+.wb-tab{position:relative;container:wb-tab/inline-size;display:flex;align-items:center;flex:0 1 200px;min-width:76px;max-width:200px;height:28px;border-radius:8px 8px 0 0;color:var(--ink-2);transition:background-color var(--wb-fast,120ms) var(--wb-ease,cubic-bezier(.2,0,0,1)),color var(--wb-fast,120ms) var(--wb-ease,cubic-bezier(.2,0,0,1))}
 .wb-tab:hover{background:var(--line);color:var(--ink)}
 .wb-tab[data-active]{background:var(--raised);color:var(--ink)}
 /* A hairline between two resting tabs, as in a desktop browser; it gives way to a hovered or active tab. */
@@ -22,6 +22,8 @@
 .wb-tab:is(:hover,[data-active])::before,.wb-tab:is(:hover,[data-active])+.wb-tab::before{opacity:0}
 .wb-tab-main{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:100%;margin:0;padding:0 4px 0 8px;border:0;border-radius:inherit;background:none;color:inherit;font:600 12px/1 var(--font-sans);text-align:left;cursor:pointer}
 .wb-tab-main:disabled{cursor:not-allowed}
+/* A sleeping tab (its page freed to save memory) reads as resting, not disabled: it still opens on click. */
+.wb-tab[data-asleep] .wb-tab-icon,.wb-tab[data-asleep] .wb-tab-title{opacity:.55}
 .wb-tabs--held .wb-tab:not([data-active]){color:var(--ink-3)}
 .wb-tabs--held .wb-tab:hover:not([data-active]){background:none}
 .wb-tab-main:focus-visible,.wb-tabs .wb-tab-main:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -31,9 +33,32 @@
 /* The tab the AI works in. */
 .wb-tab-ai{position:absolute;top:-2px;right:-2px;width:6px;height:6px;border-radius:50%;background:var(--violet);box-shadow:0 0 0 1.5px var(--bg)}
 .wb-tab[data-active] .wb-tab-ai{box-shadow:0 0 0 1.5px var(--raised)}
+/* An AI background tab (F11): a violet tint and a bot glyph in place of the monogram, so even a shrunk tab says it. */
+.wb-tab[data-agent-tab]{background:var(--violet-soft);color:var(--violet)}
+.wb-tab[data-agent-tab]:hover{background:var(--violet-soft);color:var(--ink)}
+.wb-tab[data-agent-tab][data-active]{background:var(--raised);color:var(--ink);box-shadow:inset 0 2px 0 var(--violet)}
+.wb-tab-icon .wb-tab-bot,.wb-tab-overflow-item .wb-tab-bot{color:var(--violet)}
+/* Past TAB_MIN (WorkroomBrowserFrameTabStrip.tsx) the strip folds the rest into 「›N」; its menu lists every one of them. */
+.wb-tab-overflow-anchor{position:relative;display:flex;align-self:center;flex:none;margin-top:-2px}
+.wb-tab-overflow{display:inline-flex;align-items:center;justify-content:center;gap:1px;flex:none;box-sizing:border-box;width:44px;height:24px;margin:0;padding:0 6px 0 4px;border:1px solid var(--line-2);border-radius:6px;background:var(--surface);color:var(--ink-2);font:700 11.5px/1 var(--font-sans);cursor:pointer;transition:background-color var(--wb-fast,120ms),color var(--wb-fast,120ms)}
+.wb-tab-overflow:hover,.wb-tab-overflow[aria-expanded=true]{background:var(--line);color:var(--ink)}
+.wb-tabs .wb-tab-overflow:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wb-tab-overflow-menu{left:auto;right:0;max-height:min(60vh,360px);overflow-y:auto;min-width:220px;max-width:min(320px,80vw)}
+.wb-tab-overflow-item{gap:8px}
+.wb-tab-overflow-item .wb-tab-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.wb-tab-overflow-item[data-agent-tab]{color:var(--violet)}
+.wb-tab-overflow-item[data-asleep] :is(.wb-tab-icon,.wb-tab-title){opacity:.55}
 .wb-tab-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:16px}
-.wb-tab-close{display:grid;place-items:center;flex:none;width:18px;height:18px;margin:0 5px 0 0;padding:0;border:0;border-radius:4px;background:none;color:var(--ink-2);cursor:pointer;opacity:0;transition:opacity var(--wb-fast,120ms),background-color var(--wb-fast,120ms)}
+/* Q7: a × nobody sees takes no room. It sits over the tab's end, so a resting tab gives its whole width to the title; the
+   title makes room only where the × shows (the tab on screen, a hovered or focused tab). */
+.wb-tab-close{position:absolute;top:50%;right:5px;display:grid;place-items:center;width:18px;height:18px;margin:-9px 0 0;padding:0;border:0;border-radius:4px;background:none;color:var(--ink-2);cursor:pointer;opacity:0;transition:opacity var(--wb-fast,120ms),background-color var(--wb-fast,120ms)}
 .wb-tab:is(:hover,[data-active]) .wb-tab-close,.wb-tab-close:focus-visible,.wb-tab:focus-within .wb-tab-close{opacity:1}
+.wb-tab[data-closable]:is(:hover,[data-active],:focus-within) .wb-tab-main{padding-right:27px}
+/* Narrower than TAB_CLOSE_MIN (WorkroomBrowserFrameTabStrip.tsx): only the tab on screen keeps its ×. */
+@container wb-tab (max-width:111.98px){
+ .wb-tab:not([data-active]) .wb-tab-close{display:none}
+ .wb-tab[data-closable]:not([data-active]) .wb-tab-main{padding-right:4px}
+}
 .wb-tab-close:hover:not(:disabled){background:var(--line-2);color:var(--ink)}
 .wb-tab-close:disabled{cursor:not-allowed}
 .wb-tab .wb-tab-close:disabled{opacity:0}
@@ -67,27 +92,41 @@
 .wb-omnibox-go{display:grid;place-items:center;flex:none;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:6px;background:transparent;color:var(--ink-2);cursor:pointer;transition:background-color var(--wb-fast,120ms),color var(--wb-fast,120ms)}
 .wb-omnibox-go:hover:not(:disabled){background:var(--line);color:var(--ink)}
 .wb-omnibox-go:disabled{opacity:.35;cursor:default}
-/* Who drives the page. */
-.wb-pill{display:inline-flex;align-items:center;gap:6px;flex:none;max-width:40%;box-sizing:border-box;height:22px;padding:0 9px 0 8px;border-radius:11px;color:var(--ink-2);font:700 11.5px/1 var(--font-sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background-color var(--wb-med,160ms),color var(--wb-med,160ms)}
+/* 「북마크에 추가」: the star at the field's end names the page on screen, so it hides while another address is typed. */
+.wb-omnibox-star{display:grid;place-items:center;flex:none;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:6px;background:transparent;color:var(--ink-2);cursor:pointer;transition:background-color var(--wb-fast,120ms),color var(--wb-fast,120ms)}
+.wb-omnibox-star:hover:not(:disabled){background:var(--line);color:var(--ink)}
+.wb-omnibox-star[aria-pressed=true]{color:var(--accent)}
+.wb-omnibox-star[aria-pressed=true]:hover:not(:disabled){color:var(--accent-strong)}
+.wb-omnibox-star:disabled{opacity:.35;cursor:default}
+.wb-bookmark-note{display:inline-flex;align-items:center;gap:2px;flex:none;max-width:45%;height:22px;padding:0 2px 0 9px;border-radius:11px;background:var(--accent-soft);color:var(--ink);font:600 11.5px/1 var(--font-sans);white-space:nowrap;overflow:hidden}
+.wb-bookmark-note-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.wb-bookmark-note[data-tone=danger]{background:var(--danger-soft);color:var(--danger)}
+/* Who drives the page is said once, in the control bar under the page (2026-12-01: the pill here repeated it and could
+   read differently mid-change). The bar keeps only an unlabeled 2px edge on its start side in the owner's tone.
+   Its tone is browserControlView's (`data-tone`), the same decision the control bar paints. */
+.wb-bar[data-tone=ai]{box-shadow:inset 2px 0 0 var(--violet)}
+.wb-bar[data-tone=warn]{box-shadow:inset 2px 0 0 var(--warn)}
+.wb-bar[data-tone=danger]{box-shadow:inset 2px 0 0 var(--danger)}
+/* The words, only where no control bar is under the page (helpdesk assist: `ownerLabel`). */
+.wb-pill{display:inline-flex;align-items:center;gap:6px;flex:none;max-width:40%;box-sizing:border-box;height:22px;padding:0 9px 0 8px;border-radius:11px;color:var(--ink-2);font:700 11.5px/1 var(--font-sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wb-pill-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--ink-3)}
-.wb-pill:is([data-owner=agent],[data-owner=observing],[data-owner=taking]){background:var(--violet-soft);color:var(--violet)}
-.wb-pill:is([data-owner=agent],[data-owner=observing],[data-owner=taking]) .wb-pill-dot{background:var(--violet)}
-.wb-pill[data-pending] .wb-pill-dot{animation:wb-pulse 1.2s var(--wb-ease,cubic-bezier(.2,0,0,1)) infinite}
-.wb-pill:is([data-tone=warn]){background:var(--warn-soft);color:var(--warn)}
-.wb-pill:is([data-tone=warn]) .wb-pill-dot{background:var(--warn)}
-.wb-pill:is([data-tone=danger],[data-owner=disconnected]:not([data-tone])){background:var(--danger-soft);color:var(--danger)}
-.wb-pill:is([data-tone=danger],[data-owner=disconnected]:not([data-tone])) .wb-pill-dot{background:var(--danger)}
-.wb-sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .wb-pill-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
-/* A narrow bar keeps the address usable without losing the words that name its owner. */
+.wb-pill[data-tone=ai]{background:var(--violet-soft);color:var(--violet)}
+.wb-pill[data-tone=ai] .wb-pill-dot{background:var(--violet)}
+.wb-pill[data-tone=warn]{background:var(--warn-soft);color:var(--warn)}
+.wb-pill[data-tone=warn] .wb-pill-dot{background:var(--warn)}
+.wb-pill[data-tone=danger]{background:var(--danger-soft);color:var(--danger)}
+.wb-pill[data-tone=danger] .wb-pill-dot{background:var(--danger)}
+.wb-pill[data-pending] .wb-pill-dot{animation:wb-pulse 1.2s var(--wb-ease,cubic-bezier(.2,0,0,1)) infinite}
+/* Back, forward and reload are always there; before the first page they are disabled and their tooltip says why. */
+.wb-nav:not([data-supported]) .wb-icon-btn:disabled{cursor:help}
+.wb-sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* A narrow bar keeps the address usable; the three navigation buttons stay (narrower), so the bar never changes shape. */
 @container wb-bar (max-width:520px){
- .wb-nav .wb-nav-forward,.wb-omnibox-hint{display:none}
+ .wb-nav .wb-icon-btn{width:24px}
+ .wb-omnibox-hint{display:none}
+ .wb-bookmark-note{max-width:38%}
  .wb-bar .wb-omnibox{min-width:0}
-}
-/* Only the smallest fallback bar reduces the owner to a dot; its words remain available to assistive technology. */
-@container wb-bar (max-width:340px){
- .wb-pill{padding:0 8px}
- .wb-pill-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 }
 /* The overflow menu: the only floating surface here, so the only one with a shadow. */
 .wb-menu-anchor{position:relative;display:flex;flex:none}
@@ -99,7 +138,14 @@
 .wb-menu-item--danger,.wb-menu-item--danger>svg{color:var(--danger)}
 .wb-menu-item--danger:hover:not(:disabled),.wb-menu-item--danger:focus-visible{background:var(--danger-soft)}
 .wb-menu-item:disabled{opacity:.4;cursor:default}
+.wb-closed-tabs{width:100%;max-width:272px;max-height:min(240px,35vh);overflow:auto;border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
+.wb-closed-tabs-title,.wb-closed-tabs-note{display:block;margin:0;padding:4px 10px;font-size:11px;color:var(--ink-2)}
+.wb-closed-tabs .wb-menu-item span{overflow:hidden;text-overflow:ellipsis}
+.wb-closed-tabs kbd{flex:none;margin-left:auto;font:inherit;color:var(--ink-2)}
 .wb-menu-separator{height:1px;margin:4px 6px;background:var(--line)}
+/* 「브라우저 열기」 in the menu: a small heading over two radio items; the unchosen one keeps the check's room. */
+.wb-menu-label{padding:6px 10px 2px;color:var(--ink-3);font:600 11px/1.3 var(--font-sans)}
+.wb-menu-check{flex:none;width:16px;height:16px}
 /* Closing every tab asks first, in the bar itself. */
 .wb-confirm{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;box-sizing:border-box;height:28px;padding:0 3px 0 10px;border:1px solid rgb(var(--danger-rgb) / .35);border-radius:8px;background:var(--danger-soft)}
 .wb-confirm-text{flex:1;min-width:0;overflow:hidden;color:var(--ink);font:600 12px/1.2 var(--font-sans);white-space:nowrap;text-overflow:ellipsis}
@@ -136,4 +182,20 @@
  /* The close is always shown and 44px wide here, so a tab keeps room for its title; the strip scrolls past that. */
  .wb-tab{height:44px;min-width:136px}
  .wb-tab-close{opacity:1}
+}
+/* The star's panel (2026-11-23): saved at once, then rename, move or remove, as in Chrome. */
+.wb-bookmark-panel{position:absolute;top:calc(100% + 6px);right:44px;z-index:31;display:flex;flex-direction:column;gap:8px;width:300px;max-width:calc(100% - 12px);padding:12px;box-sizing:border-box;background:var(--surface);border:1px solid var(--line-2);border-radius:12px;box-shadow:var(--shadow);font-family:var(--font-sans);color:var(--ink)}
+.wb-bookmark-panel-head{display:flex;align-items:center;gap:6px;font:700 13px/1.3 var(--font-sans)}
+.wb-bookmark-panel-head>svg{flex:none;color:var(--accent)}
+.wb-bookmark-panel-row{display:grid;grid-template-columns:56px minmax(0,1fr);align-items:center;gap:8px;font:600 12px/1 var(--font-sans);color:var(--ink-2)}
+.wb-bookmark-panel-input{box-sizing:border-box;width:100%;min-width:0;height:30px;margin:0;padding:0 8px;border:1px solid var(--line-2);border-radius:7px;background:var(--bg);color:var(--ink);font:500 13px/28px var(--font-sans)}
+.wb-bookmark-panel-input:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+.wb-bookmark-panel-error{margin:0;color:var(--danger);font:600 12px/1.4 var(--font-sans)}
+.wb-bookmark-panel-actions{display:flex;align-items:center;gap:4px;margin-top:2px}
+.wb-bookmark-panel-gap{flex:1 1 auto}
+.wb-text-btn--primary{background:var(--accent);color:var(--on-accent)}
+.wb-text-btn--primary:hover:not(:disabled){background:var(--accent-strong);color:var(--on-accent)}
+@media (max-width:640px),(pointer:coarse){
+ .wb-bookmark-panel{right:6px;width:calc(100% - 12px)}
+ .wb-bookmark-panel-input{height:44px;font-size:16px}
 }

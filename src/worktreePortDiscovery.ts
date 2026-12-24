@@ -49,9 +49,14 @@ export function runWorktreeLsof(
         // macOS lsof hex-escapes Korean bytes under the C locale, even in -F0.
         env: { ...process.env, LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' },
       }, (error, stdout, stderr) => {
+        // lsof exits 1 without a word on stderr when a requested item is absent: no listener at all, or a PID
+        // from the first probe that exited before the cwd probe (measured 2026-11-08 on macOS: `-p live,dead
+        // -d cwd` → exit 1, the live PID's records on stdout, empty stderr). The records it did print are
+        // complete and still pass the NUL-termination check; treating them as a failure made the whole snapshot
+        // fail whenever any listener came or went (3호: 354 failures). A real error writes to stderr.
         if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
           finish(new WorktreePortDiscoveryError('WORKTREE_PORT_DISCOVERY_OUTPUT_LIMIT'));
-        } else if (error && !(error.code === 1 && stdout.length === 0 && stderr.length === 0)) {
+        } else if (error && !(error.code === 1 && stderr.length === 0)) {
           finish(new WorktreePortDiscoveryError(error.killed
             ? 'WORKTREE_PORT_DISCOVERY_TIMEOUT' : 'WORKTREE_PORT_DISCOVERY_FAILED'));
         } else {

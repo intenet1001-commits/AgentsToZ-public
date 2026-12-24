@@ -129,6 +129,24 @@ describe('automatic remember identity discovery', () => {
     }))(observation(main))).toBeNull();
   });
 
+  test('an excluded project (the shared OPS Control folder) is never an automatic save target, even on revalidation', async () => {
+    const directory = root(); const ops = join(directory, 'ops'); const dev = join(directory, 'dev');
+    memory(ops, 'ops'); memory(dev, 'dev');
+    const rows: RegisteredProjectMemoryCandidate[] = [{ id: 'ops', folderPath: ops }, { id: 'dev', folderPath: dev }];
+    const excluded: string[] = [];
+    const deps = { readRegistered: async () => rows, detectIdentity: identity,
+      excluded: (projectRoot: string) => { excluded.push(projectRoot); return projectRoot.endsWith('/ops'); } };
+    const resolver = await prepareAutoRememberProjectResolver(deps);
+    expect(await resolver(observation(ops))).toBeNull();
+    const project = await resolver(observation(dev));
+    expect(project).toMatchObject({ projectId: 'dev', memoryId: 'dev' });
+    expect(await project!.validateRegistration!()).toBe(true);
+    expect(excluded.some(path => path.endsWith('/ops'))).toBe(true);
+    // Without the exclusion the same folder resolves: the guard is what keeps it out.
+    expect(await (await prepareAutoRememberProjectResolver({ readRegistered: deps.readRegistered, detectIdentity: identity }))(observation(ops)))
+      .toMatchObject({ projectId: 'ops' });
+  });
+
   test('rejects registration changes during preparation, before lookup, and after lease acquisition', async () => {
     const directory = root(); memory(directory, 'one');
     let rows = [{ id: 'one', folderPath: directory }];

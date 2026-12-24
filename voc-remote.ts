@@ -17,10 +17,16 @@ export type VocDelivery =
   | { status: 'unconfigured' }
   | { status: 'failed'; error: string };
 
-const configuredEndpointCandidate = (env: NodeJS.ProcessEnv): string => {
+declare const __AGENTSTOZ_BUILT_IN_VOC_ENDPOINT__: string | undefined;
+
+/** The receiver the signed build was made with (`build-sidecar.ts`); the compiled sidecar reads no .env. */
+export const builtInVocEndpoint = (): string =>
+  typeof __AGENTSTOZ_BUILT_IN_VOC_ENDPOINT__ === 'string' ? __AGENTSTOZ_BUILT_IN_VOC_ENDPOINT__ : '';
+
+const configuredEndpointCandidate = (env: NodeJS.ProcessEnv, builtIn = builtInVocEndpoint()): string => {
   const override = env.AGENTSTOZ_VOC_ENDPOINT ?? env.VITE_VOC_ENDPOINT;
   if (typeof override === 'string' && override.trim().toLowerCase() === 'off') return '';
-  return String(override ?? '').trim();
+  return String(override ?? builtIn).trim();
 };
 
 export function normalizeVocEndpoint(candidate: string): string | null {
@@ -36,8 +42,8 @@ export function normalizeVocEndpoint(candidate: string): string | null {
   }
 }
 
-export function configuredVocEndpoint(env: NodeJS.ProcessEnv = process.env): string | null {
-  return normalizeVocEndpoint(configuredEndpointCandidate(env));
+export function configuredVocEndpoint(env: NodeJS.ProcessEnv = process.env, builtIn?: string): string | null {
+  return normalizeVocEndpoint(configuredEndpointCandidate(env, builtIn));
 }
 
 export function vocReceiverSupabaseUrl(env: NodeJS.ProcessEnv = process.env): string | null {

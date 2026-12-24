@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {initializeProjectMemory} from '../project-memory-server';
 import {handleAgentsToZUseMcpRequest} from '../agentstoz-use-mcp-server';
 import {startTestApiServer} from './startTestApiServer';
+import {hermesComposerShell, writeHermesReadyScreen} from './fixtures/hermes-ready-screen';
 
 // Nested, model-independent orchestration: an orchestrator CLI running in the OPS Workroom drives a
 // worker CLI in another registered project through the real agentstoz_use MCP server (stdio) and the
@@ -16,21 +17,26 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, {recursive: true, force: true});
 });
 
-/** One fake per agent name: a worker (echoes its launch prompt and lines) that can also orchestrate. */
-function fakeCli(agent: string, data: string): string {
+/** One fake per agent name: a worker (echoes its launch prompt and lines) that can also orchestrate. Hermes keeps the
+ *  measured composer below its output: its first request is typed there, never passed as one-shot `-q` (K-1). */
+function fakeCli(agent: string, data: string, readyScreen: string): string {
   const client = join(import.meta.dir, 'fixtures', 'workroom-orchestrator-client.ts');
   return `#!/bin/sh
 stty -echo
 agent='${agent}'
 prompt=''; previous=''
 for argument in "$@"; do case "$previous" in --|-q|-i) prompt="$argument";; esac; previous="$argument"; done
+${hermesComposerShell(agent, readyScreen)}
 printf 'READY:%s\\n' "$agent"
 [ -n "$prompt" ] && printf 'GOT:%s:%s\\n' "$agent" "$prompt"
+draw_composer
 while IFS= read -r line; do
+  erase_composer
   case "$line" in
     'ORCH '*) set -- $line; APP_DATA_DIR='${data}' '${process.execPath}' '${client}' "$2" "$3" "$4" </dev/null;;
     *) printf 'GOT:%s:%s\\n' "$agent" "$line";;
   esac
+  draw_composer
 done
 `;
 }
@@ -39,6 +45,10 @@ async function fixture() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'nested-orchestration-'))); dirs.push(home);
   const data = join(home, 'app-data'), ops = join(home, 'AgentsToZ-Control'), worker = join(home, 'projects', 'worker-app');
   mkdirSync(data); mkdirSync(ops); mkdirSync(worker, {recursive: true});
+  // This test covers orchestration, not 「에포트 자동」: runtime effort changes need a CLI that echoes its `/reasoning`
+  // draft, which these line-reading fakes cannot (it is covered by tests/workroom-effort-runtime.test.ts). Off keeps
+  // what this test always exercised — its fakes used to show no composer, so runtime effort never ran.
+  writeFileSync(join(data, 'workroom-effort-auto.json'), JSON.stringify({version: 2, mode: 'off'}));
   for (const path of [ops, worker]) expect(Bun.spawnSync(['git', 'init', '-q', path]).success).toBe(true);
   initializeProjectMemory({folderPath: ops, projectName: 'ops-project', autoBackup: false});
   writeFileSync(join(ops, 'CONTROL.md'), '# AgentsToZ OPS fixture\n');
@@ -48,7 +58,8 @@ async function fixture() {
     {id: 'worker-project', name: 'worker-app', folderPath: worker},
   ]));
   const bin = join(home, '.local', 'bin'); mkdirSync(bin, {recursive: true});
-  for (const agent of AGENTS) { writeFileSync(join(bin, agent), fakeCli(agent, data)); chmodSync(join(bin, agent), 0o755); }
+  const readyScreen = writeHermesReadyScreen(bin);
+  for (const agent of AGENTS) { writeFileSync(join(bin, agent), fakeCli(agent, data, readyScreen)); chmodSync(join(bin, agent), 0o755); }
   const env = {...process.env, HOME: home, APP_DATA_DIR: data, NODE_ENV: 'test', AGENTSTOZ_SKIP_CONTROL_BOOTSTRAP: '1',
     AGENTSTOZ_SKIP_OUTPUT_STYLE_SYNC: '1', AGENTSTOZ_SKIP_HERMES_SYNC: '1'};
   const {baseUrl, child} = await startTestApiServer({cwd: join(import.meta.dir, '..'), env, entrypoint: 'tests/fixtures/agentstoz-use-api.ts'});

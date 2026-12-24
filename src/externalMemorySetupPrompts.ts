@@ -8,6 +8,7 @@
  */
 import { CURRENT_PROJECT_MEMORY_VERSION, standaloneMemoryVersionMarker } from './projectMemoryVersion';
 import { SHARED_OUTPUT_STYLE_PROMPT } from './agentOutputStyle';
+import { AGENT_PLANNING_POLICY } from './agentPlanningPolicy';
 import { MODEL_EFFORT_ADVICE_POLICY } from './modelEffortAdvicePolicy';
 
 // 버전은 '프로젝트 장기기억' 기능 전체가 하나로 쓴다 (src/projectMemoryVersion.ts).
@@ -106,6 +107,7 @@ const standaloneInitPrompt = [
   '   위 모델·추론 권유 규칙도 Antigravity의 .agents/rules/agentstoz-output-style.md와 Hermes의 SOUL.md에 함께 넣는다. 언어 규칙만 복사하여 계획·단계 전환 추천이 빠지지 않게 한다.',
   '   시작 마커: <!-- AgentsToZ shared-output-style:start -->',
   SHARED_OUTPUT_STYLE_PROMPT,
+  AGENT_PLANNING_POLICY,
   '   끝 마커: <!-- AgentsToZ shared-output-style:end -->',
   '',
   `5. 끝나면 설치/업그레이드 여부와 설치 버전(${STANDALONE_MEMORY_PROMPT_VERSION}), 만든 파일 목록과 각 노트 크기를 표로 요약하고,`,

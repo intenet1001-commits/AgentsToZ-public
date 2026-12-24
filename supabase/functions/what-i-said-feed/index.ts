@@ -12,6 +12,8 @@
 // 키에 allowed_memory_ids 를 걸어 발급한다. 제외한 장기기억은 걸러지는 것이 아니라
 // 애초에 올라가지 않아 없는 것이다.
 
+import { containsWhatISaidOpsRequestCapability } from '../_shared/whatISaidOpsBrief.ts';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, content-type, x-client-info',
@@ -34,12 +36,17 @@ const bearerToken = (req: Request): string | null => {
   return match ? match[1].toLowerCase() : null;
 };
 
-Deno.serve(async (req: Request) => {
+type FeedDependencies = {
+  getEnv: (name: string) => string | undefined;
+  fetch: (url: string, init: RequestInit) => Promise<Response>;
+};
+
+export async function handleWhatISaidFeed(req: Request, deps: FeedDependencies): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
   if (req.method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
 
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const serviceRoleKey = Deno.env.get('PORTMGR_SERVICE_SECRET_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const supabaseUrl = deps.getEnv('SUPABASE_URL');
+  const serviceRoleKey = deps.getEnv('PORTMGR_SERVICE_SECRET_KEY') || deps.getEnv('SUPABASE_SERVICE_ROLE_KEY');
   if (!supabaseUrl || !serviceRoleKey) return json({ error: 'not_configured' }, 503);
 
   const token = bearerToken(req);
@@ -67,7 +74,7 @@ Deno.serve(async (req: Request) => {
   const limit = Number(limitText);
   if (limit < 1 || limit > 250) return json({ error: 'invalid_limit' }, 400);
 
-  const rpc = await fetch(`${supabaseUrl}/rest/v1/rpc/portmgr_what_i_said_feed`, {
+  const rpc = await deps.fetch(`${supabaseUrl}/rest/v1/rpc/portmgr_what_i_said_feed`, {
     method: 'POST',
     headers: {
       apikey: serviceRoleKey,
@@ -89,29 +96,33 @@ Deno.serve(async (req: Request) => {
   }
 
   const rows = Array.isArray(result) ? result : [];
-  const items = rows.map((row: Record<string, unknown>) => ({
-    cursor: String(row.feed_seq),
-    id: String(row.id),
-    // 여러 장기기억이 한 피드에 섞이므로 소비하는 쪽이 프로젝트별로 묶을 수 있어야 한다.
-    memoryId: String(row.memory_id),
-    projectName: row.project_name ?? null,
-    recordedAt: row.recorded_at,
-    retentionUntil: row.retention_until ?? null,
-    agent: row.agent,
-    promptOrigin: row.prompt_origin === 'human' || row.prompt_origin === 'agentstoz'
-      ? row.prompt_origin
-      : 'unknown',
-    deviceName: row.device_name ?? null,
-    // withheld 행은 본문이 없다. 행을 지우지 않는 이유는, 지우면 소비하는 쪽에서
-    // "그날 말한 적이 없다"로 읽혀 개수가 거짓이 되기 때문이다.
-    text: row.body ?? null,
-    projectionHash: row.projection_hash ?? null,
-    redaction: {
-      state: row.redaction_state,
-      reasons: Array.isArray(row.redaction_reasons) ? row.redaction_reasons : [],
-      truncated: row.truncated === true,
-    },
-  }));
+  const items = rows.map((row: Record<string, unknown>) => {
+    // Older uploads may have persisted a capability-bearing body. Keep its feed position.
+    const withholdOpsBrief = typeof row.body === 'string' && containsWhatISaidOpsRequestCapability(row.body);
+    const reasons = Array.isArray(row.redaction_reasons) ? row.redaction_reasons : [];
+    return {
+      cursor: String(row.feed_seq),
+      id: String(row.id),
+      // 여러 장기기억이 한 피드에 섞이므로 소비하는 쪽이 프로젝트별로 묶을 수 있어야 한다.
+      memoryId: String(row.memory_id),
+      projectName: row.project_name ?? null,
+      recordedAt: row.recorded_at,
+      retentionUntil: row.retention_until ?? null,
+      agent: row.agent,
+      promptOrigin: row.prompt_origin === 'human' || row.prompt_origin === 'agentstoz'
+        ? row.prompt_origin
+        : 'unknown',
+      deviceName: row.device_name ?? null,
+      // Keep withheld rows so consumers can count them without receiving their bodies.
+      text: withholdOpsBrief ? null : row.body ?? null,
+      projectionHash: withholdOpsBrief ? null : row.projection_hash ?? null,
+      redaction: {
+        state: withholdOpsBrief ? 'withheld' : row.redaction_state,
+        reasons: withholdOpsBrief ? [...new Set([...reasons, 'high-confidence-secret'])] : reasons,
+        truncated: row.truncated === true,
+      },
+    };
+  });
 
   // The database assigns feed_seq under a transaction-scoped serialization
   // lock, so next_cursor is commit ordered and remains exact decimal text.
@@ -124,4 +135,8 @@ Deno.serve(async (req: Request) => {
     hasMore: items.length === limit,
     dailyRemaining: rows.length ? Number(rows[0].daily_remaining ?? 0) : null,
   });
-});
+}
+
+if (typeof Deno !== 'undefined') {
+  Deno.serve(req => handleWhatISaidFeed(req, { getEnv: name => Deno.env.get(name), fetch }));
+}

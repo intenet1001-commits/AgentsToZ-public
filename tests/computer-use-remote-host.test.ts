@@ -901,7 +901,11 @@ describe('computer use from another Mac over the real mailbox',()=>{
       for(const response of written){
         if(response.ok===false)expect([...COMPUTER_USE_REMOTE_ENVELOPE_REFUSALS.map(sentence),COMMUNITY_CONTROL_EXECUTE_TIMEOUT_MESSAGE,COMPUTER_USE_REMOTE_HOST_SEAL_FAILED]).toContain(String(response.error));
       }
-      const text=JSON.stringify(written);
+      // Ciphertext, public keys and boot IDs are random and can hold any digits (a bootId 'fbe84c9a4b1777…' once
+      // failed this check, 2026-11-08); the plaintext rule is about every other field, so those three are masked.
+      const random=new Set(['box','pub','bootId']);
+      const text=JSON.stringify(written,(key,value)=>random.has(key)&&typeof value==='string'?'<random>':value);
+      expect(text).toContain('<random>');
       for(const word of ['SECRET','777','req-mail','scope-click','scope-observe','observationId'])expect(text).not.toContain(word);
     }finally{await db.close();}
   },30_000);
@@ -910,7 +914,7 @@ const plainBody=(response:Record<string,unknown>)=>(response.body&&typeof respon
 
 // ── The real runtime ───────────────────────────────────────────────────────────────────────────────────────────────
 /** A fake Control with the standing allowance on (as tests/computer-use-standing-allowance.test.ts): it signs at once. */
-function realRuntime(clock:{now:number}){
+function realRuntime(clock:{now:number},beforeApprovalStatus?:()=>Promise<void>){
   const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),jwk=pair.publicKey.export({format:'jwk'});
   const point=Buffer.concat([Buffer.from([4]),Buffer.from(jwk.x!,'base64url'),Buffer.from(jwk.y!,'base64url')]);
   const owner={pid:912,start:'100001'},requests:any[]=[],answers=new Map<string,string>();
@@ -924,7 +928,7 @@ function realRuntime(clock:{now:number}){
     if(body.operation==='scope-revoke'){if(body.grant===control.grant)control.grant=null;return {success:true,revoked:true};}
     if(body.operation==='scope-revoke-session'){control.grant=null;return {success:true,revoked:true};}
     if(body.operation==='scope-request-approval'){requests.push({...body,owner});answers.set(body.approvalId,control.grant===null?'approved':'pending');return {success:true,state:answers.get(body.approvalId)};}
-    if(body.operation==='scope-approval-status'){const state=answers.get(body.approvalId)??'unknown',r=requests.find(item=>item.approvalId===body.approvalId);
+    if(body.operation==='scope-approval-status'){await beforeApprovalStatus?.();const state=answers.get(body.approvalId)??'unknown',r=requests.find(item=>item.approvalId===body.approvalId);
       return state==='approved'?{success:true,state,approval:signed(r),helperPublicKey:point.toString('base64')}:{success:true,state};}
     if(body.operation==='scope-open-grant'){if(control.grant!==null)return {success:false,notDispatched:true,code:'scope-conflict'};
       answers.set(body.approvalId,'consumed');control.grant=(++control.opened).toString(16).padStart(32,'0');
@@ -934,10 +938,26 @@ function realRuntime(clock:{now:number}){
   const recovery=new ComputerUseRecovery(':memory:');
   const runtime=new ComputerUseRuntime(channel,recovery,{now:()=>clock.now,callerHost:async()=>({state:'known',bundleIds:['com.stablyai.orca']}),
     acceptRemote:true,remoteSettings:computerUseRemoteSettingsMemory(),remoteHumanInput:async()=>null,sleep:async ms=>{clock.now+=ms;}});
-  return {runtime,requests,close(){runtime.dispose();recovery.close();}};
+  return {runtime,requests,control,close(){runtime.dispose();recovery.close();}};
 }
 
 describe('computer use from another Mac with the real runtime',()=>{
+  test('a block while native approval status is in flight prevents dispatching grant-open',async()=>{
+    let sawStatus!:()=>void,finishStatus!:()=>void;
+    const statusStarted=new Promise<void>(resolve=>{sawStatus=resolve;});
+    const statusReply=new Promise<void>(resolve=>{finishStatus=resolve;});
+    const real=realRuntime({now:START},async()=>{sawStatus();await statusReply;});
+    const peer={deviceId:randomUUID(),deviceName:'Other Mac',instance:newComputerUseRemoteId()};
+    try{
+      const request=real.runtime.remote(newComputerUseRemoteId(),peer,{operation:'scope-request-access'}).catch(error=>error);
+      await statusStarted;
+      await real.runtime.manage({operation:'scope-remote-set',block:{deviceId:peer.deviceId}});
+      finishStatus();await request;
+      expect(real.control.opened).toBe(0);
+      expect(await real.runtime.remoteAdmission(peer)).toBe('REMOTE_DEVICE_BLOCKED');
+    }finally{finishStatus();real.close();}
+  });
+
   test('runtime admission rechecks the signed-main proof and closes on errors',async()=>{
     let proof=true;let failure=false;
     const recovery=new ComputerUseRecovery(':memory:');

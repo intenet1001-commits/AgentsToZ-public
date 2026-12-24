@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {WorkroomThreadStore} from '../src/workroomThreadStore';
 import {WorkroomThreadService,type WorkroomThreadDependencies} from '../src/workroomThreadService';
-import {normalizeWorkroomThreadResult,normalizeWorkroomThreadRequest} from '../src/workroomThreadProtocol';
+import {WORKROOM_THREAD_REPORTS,normalizeWorkroomThreadResult,normalizeWorkroomThreadRequest} from '../src/workroomThreadProtocol';
 import {normalizeMobileWorkspaceRequest,normalizeMobileWorkspaceResult} from '../src/mobileWorkspaceProtocol';
 import {normalizeWorkroomThreadPublish,normalizeWorkroomThreadRead} from '../src/workroomThreadMcp';
 import {workroomThreadLifecycleHost,workroomThreadSaveConsent} from '../src/workroomThreadLifecycleHost';
@@ -17,6 +17,7 @@ import {Database} from 'bun:sqlite';
 import {createMobileWorkspaceGateway} from '../src/mobileWorkspaceGateway';
 import {handleAgentsToZUseMcpRequest} from '../agentstoz-use-mcp-server';
 import {parseWorkroomCallerHint} from '../src/workroomCaller';
+import {teamLeaderInstruction} from '../src/workroomTeamInstruction';
 
 const cleanup:(()=>void)[]=[];afterEach(()=>{for(const fn of cleanup.splice(0))fn();});
 function fixture(overrides:Partial<WorkroomThreadDependencies>={}){
@@ -33,6 +34,105 @@ function fixture(overrides:Partial<WorkroomThreadDependencies>={}){
  const create=async(text='모바일 로그인 오류를 수정해줘',id=crypto.randomUUID())=>{await call('workroom.threads.create',{agent:'codex',text},id);await service.idle();return (await call('workroom.threads.read',{threadId:id})).thread!;};
  return {root,store,service,deps,access,target,call,create,writes,starts,revisions,revoke:()=>{active=false;},changeFolder:()=>{fingerprint='different-folder';},loseKey:()=>{key=null;}};
 }
+describe('mobile completion reports',()=>{
+ test('a posted result and the verified final turn produce one owner-bound report',async()=>{
+  const f=fixture(),threadId=crypto.randomUUID(),access={...f.access,reports:true,targets:new Set([f.target])};
+  const get=(body:Parameters<typeof f.call>[1]={})=>f.service.perform(WORKROOM_THREAD_REPORTS,body,f.target,crypto.randomUUID(),access);
+  const input={agent:'codex' as const,text:'제출 흐름을 검증해줘',reportMode:'live' as const};
+  await f.service.perform('workroom.threads.create',input,f.target,threadId,access);
+  await f.service.idle();
+  const {sessionId}=await f.store.get(threadId)??{};
+  expect(sessionId).toBeTruthy();
+  await expect(f.service.perform('workroom.threads.create',{...input,reportMode:'notice'},f.target,threadId,access)).rejects.toThrow('작업 내용');
+  await f.service.publish(sessionId!,crypto.randomUUID(),'progress','테스트 실행 중');
+  await f.service.completed(sessionId!,{key:'codex:progress',resultText:'준비됐습니다.'},0,()=>true);
+  expect(await get()).toEqual({reports:[]});
+  await f.service.publish(sessionId!,crypto.randomUUID(),'result','중간 요약');
+  expect(await get()).toEqual({reports:[]});
+  const result='제출을 확인했습니다. 수정 사항과 검증 결과는 원래 업무에 남겼습니다.';
+  const completion={key:'codex:verification',resultText:result};
+  await f.service.completed(sessionId!,completion,1,()=>true);
+  expect(await get()).toEqual({reports:[]});
+  await f.service.completed(sessionId!,completion,0,()=>true);
+  await f.service.completed(sessionId!,completion,0,()=>true);
+  expect((await get()).reports).toEqual([expect.objectContaining({threadId,targetId:f.target,mode:'live'})]);
+  const other={...access,owner:'phone-two',readAll:true};
+  expect(await f.service.perform(WORKROOM_THREAD_REPORTS,{},f.target,crypto.randomUUID(),other)).toEqual({reports:[]});
+  await expect(f.service.perform(WORKROOM_THREAD_REPORTS,{threadId},f.target,crypto.randomUUID(),other)).rejects.toThrow('연결');
+  const opened=await get({threadId});
+  expect(normalizeWorkroomThreadResult(opened,WORKROOM_THREAD_REPORTS).report).toMatchObject({text:result,sessionId});
+  const restarted=new WorkroomThreadService(f.deps);
+  expect((await restarted.perform(WORKROOM_THREAD_REPORTS,{},f.target,crypto.randomUUID(),access)).reports).toHaveLength(1);
+  await Promise.all([get({threadId,consent:true}),get({threadId,consent:true})]);
+  expect(await get()).toEqual({reports:[]});
+  expect(await get({threadId})).toEqual(opened);
+  expect(f.starts).toEqual([threadId]);expect(f.writes).toEqual([]);
+  f.changeFolder();await expect(get({threadId})).rejects.toThrow('연결');
+ });
+ test('a question withdraws an interim result and an unpaired or team request cannot arm a report',async()=>{
+  const f=fixture(),id=crypto.randomUUID(),access={...f.access,reports:true,targets:new Set([f.target])};
+  const base={agent:'claude' as const,text:'로그인 동작 검증',reportMode:'notice' as const};
+  expect((await f.call('workroom.threads.create',base,id)).refusal).toBeTruthy();
+  expect((await f.service.perform('workroom.threads.create',{...base,text:'[AgentsToZ 팀 작전]\n```agentstoz-team-selection'},f.target,id,access)).refusal).toBeTruthy();
+  await f.service.perform('workroom.threads.create',base,f.target,id,access);await f.service.idle();
+  const session=(await f.store.get(id))!.sessionId!;
+  await f.service.publish(session,crypto.randomUUID(),'result','먼저 확인한 내용');
+  await f.service.publish(session,crypto.randomUUID(),'question','출시 범위를 확정해 주세요.');
+  await f.service.completed(session,{key:'claude:question',resultText:'출시 범위를 확정해 주세요.'},0,()=>true);
+  expect(await f.service.perform(WORKROOM_THREAD_REPORTS,{},f.target,crypto.randomUUID(),access)).toEqual({reports:[]});
+  expect(()=>normalizeWorkroomThreadRequest(WORKROOM_THREAD_REPORTS,{consent:true})).toThrow();
+ });
+
+ test('the person\'s team-builder request behind a leader Workroom names the open conversations it picked, and nothing else counts',async()=>{
+  const f=fixture(),threadId=crypto.randomUUID(),term='term_15404d3b-5468-47ee-bd97-a9878419a152';
+  const goal='세션 협업 확인',text=teamLeaderInstruction({goal,members:[{agent:'claude',role:'partner',sessionId:term}]});
+  await f.call('workroom.threads.create',{agent:'codex',text},threadId);await f.service.idle();
+  const record=(await f.store.get(threadId))!,leader=record.sessionId!;
+  expect(await f.service.personTeamRequest(leader,f.target,goal)).toEqual({at:record.messages[0]!.at,sessionIds:[term]});
+  // A goal the leader changed, another project, or a thread that is not a team request: no record, so no line.
+  expect(await f.service.personTeamRequest(leader,f.target,'다른 목표')).toBeUndefined();
+  expect(await f.service.personTeamRequest(leader,'different-project',goal)).toBeUndefined();
+  const g=fixture(),plain=crypto.randomUUID();await g.call('workroom.threads.create',{agent:'codex',text:'로그인 동작 검증'},plain);await g.service.idle();
+  expect(await g.service.personTeamRequest((await g.store.get(plain))!.sessionId!,g.target,goal)).toBeUndefined();
+ });
+
+ test('opted-in team reports need the original leader, a verified finished team, and one exact final reply',async()=>{
+  const f=fixture({teamCompletionVerified:(id,target,session,resultText)=>verified&&id===threadId&&target===f.target&&session===leader&&resultText.includes(teamId)});
+  const threadId=crypto.randomUUID(),access={...f.access,reports:true,targets:new Set([f.target])};
+  const goal='로그인 흐름 검토',members=[{agent:'claude' as const}];
+  const text=teamLeaderInstruction({goal,members});
+  const teamId='team_123456789abc';
+  let verified=false,leader='';
+  const reports=()=>f.service.perform(WORKROOM_THREAD_REPORTS,{},f.target,crypto.randomUUID(),access);
+  const started=await f.service.perform('workroom.threads.create',{agent:'codex',text,reportMode:'notice'},f.target,threadId,access);
+  expect(started.refusal).toBeUndefined();
+  await f.service.idle();
+  const pendingReport=(await f.store.get(threadId))!;
+  expect(pendingReport.teamReport).toEqual({goal,mode:'notice'});
+  expect(pendingReport.reportMode).toBeUndefined();
+  leader=pendingReport.sessionId!;
+  expect(await f.service.teamCompletionRequest(leader,f.target,goal)).toBe(threadId);
+  expect(await f.service.teamCompletionRequest(leader,f.target,'다른 목표')).toBeUndefined();
+  expect(await f.service.teamCompletionRequest(leader,'different-project',goal)).toBeUndefined();
+  await f.service.publish(leader,crypto.randomUUID(),'result','팀원 대기 중');
+  await f.service.completed(leader,{key:'codex:interim',resultText:'팀원 대기 중'},0,()=>true);
+  expect(await reports()).toEqual({reports:[]});
+  verified=true;
+  await f.service.completed(leader,{key:'codex:interim',resultText:'팀원 대기 중'},0,()=>true);
+  expect(await reports()).toEqual({reports:[]});
+  await f.service.publish(leader,crypto.randomUUID(),'result','팀 검토 완료');
+  const final={key:'codex:team-completed',resultText:teamId+' 팀 검토 완료'};
+  await f.service.completed(leader,final,0,()=>true);
+  await f.service.completed(leader,final,0,()=>true);
+  const finalReport=(await f.store.get(threadId))!;
+  expect(finalReport.teamReport).toBeUndefined();
+  expect(finalReport.reportMode).toBe('notice');
+  expect((await reports()).reports).toEqual([expect.objectContaining({threadId,targetId:f.target,mode:'notice',title:goal})]);
+  expect((await f.service.perform(WORKROOM_THREAD_REPORTS,{threadId},f.target,crypto.randomUUID(),access)).report?.text).toBe(final.resultText);
+  expect(f.starts).toEqual([threadId]);
+ });
+});
+
 describe('task threads own one project Workroom',()=>{
  test('host final answers survive a different explicit result, preserving follow-up answers',async()=>{
   const f=fixture(),t=await f.create(),session=t.sessionId!;
@@ -128,6 +228,21 @@ describe('task threads own one project Workroom',()=>{
   const local=await f.service.perform('workroom.threads.read',{threadId:t.id},f.target,crypto.randomUUID(),{...f.access,owner:'local',readAll:true});expect(local.thread!.id).toBe(t.id);
   f.changeFolder();await expect(f.call('workroom.threads.reply',{threadId:t.id,text:'답변',expectedRevision:t.revision})).rejects.toThrow('폴더');
   await expect(f.call('workroom.threads.read',{threadId:t.id})).rejects.toThrow('폴더');f.revoke();await expect(f.call('workroom.threads.read',{threadId:t.id})).rejects.toThrow('연결');expect(f.writes).toEqual([]);
+ });
+ test('pending-only list preserves owner and project scope, and removes answered questions',async()=>{
+  const f=fixture(),done=await f.create('끝난 업무');
+  await f.service.publish(done.sessionId!,crypto.randomUUID(),'result','완료');
+  const pending=await f.create('답이 필요한 업무');
+  await f.service.publish(pending.sessionId!,crypto.randomUUID(),'question','어떤 색으로 할까요?');
+  const action='workroom.threads.list',input={pendingOnly:true as const};
+  expect((await f.call(action,{})).threads!.map(t=>t.id).sort()).toEqual([done.id,pending.id].sort());
+  expect((await f.call(action,input)).threads!.map(t=>t.id)).toEqual([pending.id]);
+  expect((await f.service.perform(action,input,f.target,crypto.randomUUID(),{...f.access,owner:'other-owner'})).threads).toEqual([]);
+  expect((await f.service.perform(action,input,'different-project',crypto.randomUUID(),f.access)).threads).toEqual([]);
+  await f.service.publish(pending.sessionId!,crypto.randomUUID(),'result','완료');
+  expect((await f.call(action,input)).threads).toEqual([]);
+  expect(()=>normalizeWorkroomThreadRequest(action,{pendingOnly:false})).toThrow();
+  expect(()=>normalizeWorkroomThreadRequest('workroom.threads.read',{threadId:pending.id,...input})).toThrow();
  });
  test('missing encryption key preserves the existing file and never creates a replacement',async()=>{
   const f=fixture(),t=await f.create(),before=readFileSync(f.store.file);f.loseKey();await expect(f.store.get(t.id)).rejects.toThrow('키');expect(readFileSync(f.store.file)).toEqual(before);

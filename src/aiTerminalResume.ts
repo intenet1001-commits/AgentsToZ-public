@@ -139,6 +139,22 @@ export function parseCodexRolloutMetaHead(head: string): CodexRolloutMeta | null
   }
 }
 
+/** Git and Codex can spell one Windows checkout with different separators. Preserve path components and case. */
+export function sameCodexRolloutCwd(recorded: string, expected: string, platform: string): boolean {
+  if (recorded === expected) return true;
+  if (platform !== 'win32') return false;
+  const path = expected.replaceAll('\\', '/');
+  if (recorded.replaceAll('\\', '/') !== path) return false;
+  // Limit the comparison to ordinary absolute paths. Device, relative and dot-segment paths need other evidence.
+  const drive = /^[A-Za-z]:\//.test(path);
+  if (!drive && !path.startsWith('//')) return false;
+  const tail = path.slice(drive ? 3 : 2);
+  if (!tail) return drive;
+  const parts = tail.split('/');
+  if (!drive && parts.length < 2) return false;
+  return parts.every(part => part.length > 0 && !/[<>:"|?*\u0000-\u001f]/.test(part) && !/[. ]$/.test(part));
+}
+
 /**
  * Whether Codex saved this thread. A resumed thread keeps appending to its first rollout, which can sit in
  * any older day folder, so this walks every day folder newest first instead of a window around the session.
@@ -169,22 +185,28 @@ async function resolveCodex(source: AiTerminalResumeSource, env: AiTerminalResum
   const until = source.exitedAt ? Date.parse(source.exitedAt) : (env.now ?? Date.now)();
   const days = codexRolloutDayDirs(codexHome, created, Number.isFinite(until) ? until : created);
   const saved = (id: string) => codexThreadSaved(codexHome, id);
-  if (source.conversationId) return saved(source.conversationId) ? source.conversationId : null;
+  // The thread this session was opened to continue. It is only the answer when the running process names none: `/new` or
+  // `/resume` typed into Codex moves it to another thread, and nothing clears this id then.
+  const opened = () => source.conversationId && saved(source.conversationId) ? source.conversationId : null;
   if (source.processGroup !== undefined && env.openFiles) {
     let thread: string | null = null;
     try { thread = codexThreadFromOpenFiles(await env.openFiles(source.processGroup), codexHome); } catch { thread = null; }
     // The running process named its thread: that answer is final. No rollout yet means nothing was said.
     if (thread) return saved(thread) ? thread : null;
+    // No single lock (a resumed Codex that has not spoken yet holds none): the thread it was opened with stands.
+    if (source.conversationId) return opened();
     // A running process that holds no thread lock has not sent its first message: no rollout is its own. The folder and
     // time-window match below would take a neighbour's — another Workroom of this folder that spoke after this one opened
     // (w14 review). Windows has no lsof (an empty answer is no evidence), so there the rollout match stays the evidence.
     if ((env.platform ?? process.platform) !== 'win32') return null;
   }
+  // An ended session, or a host that cannot observe open files (Windows).
+  if (source.conversationId) return opened();
   const from = created - ROLLOUT_START_SLACK_MS, to = (Number.isFinite(until) ? until : created) + ROLLOUT_START_SLACK_MS;
   const candidates = new Set<string>();
   for (const path of rolloutFiles(days)) {
     const meta = codexRolloutMeta(path);
-    if (!meta || !meta.interactiveCli || meta.cwd !== source.cwd) continue;
+    if (!meta || !meta.interactiveCli || !sameCodexRolloutCwd(meta.cwd, source.cwd, env.platform ?? process.platform)) continue;
     const at = Date.parse(meta.timestamp);
     if (Number.isFinite(at) && at >= from && at <= to) candidates.add(meta.id);
   }

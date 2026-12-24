@@ -16,7 +16,7 @@ struct Kmsg: ParsableCommand {
         abstract: "A CLI tool for KakaoTalk on macOS",
         discussion: "App-private AgentsToZ KakaoTalk transport. Updated only with the app.",
         version: BuildVersion.current,
-        subcommands: [StatusCommand.self, ChatsCommand.self, SendCommand.self, ReadCommand.self],
+        subcommands: [StatusCommand.self, ChatsCommand.self, SendCommand.self, ReadCommand.self, VoiceTalkCommand.self],
         defaultSubcommand: StatusCommand.self
     )
 

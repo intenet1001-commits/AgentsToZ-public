@@ -4,7 +4,7 @@ import CoreGraphics
 import CoreMedia
 import Foundation
 import os
-import ScreenCaptureKit
+@preconcurrency import ScreenCaptureKit
 import ScreenControlCore
 
 /// Screen recording permission as the system reports it. `notGranted` covers both "denied" and "never asked": the
@@ -19,17 +19,22 @@ public enum ScreenRecordingPermission: Sendable {
     public static func request() -> ScreenRecordingPermission { CGRequestScreenCaptureAccess() ? .granted : .notGranted }
 }
 
-/// Apps whose windows the picture never shows (mac-to-mac DESIGN 「화면 루프」): AgentsToZ Viewer, so a Mac controller
-/// watching this Mac never films its own picture back to itself or its offer QR to another phone, and two Macs that
-/// watch each other never feed back. Matched by bundle identifier, which any app could also claim; that only hides
-/// such an app from the picture, a thing an app on this Mac could already do with a window of its own.
+/// Remote viewer windows the picture leaves out (mac-to-mac DESIGN 「화면 루프」). This includes mixed sessions:
+/// if A views B with Jump Desktop and B views A with AgentsToZ, A must not send the Jump picture back to B.
+/// A matching bundle ID only removes the app's own windows from capture; it grants no input or connection access.
 public enum CaptureExclusion {
     public static let viewerBundleIdentifier = "com.intenet.agentstozbycs.viewer"
 
-    /// The viewer itself and any helper inside its bundle (`<viewer>.<helper>`), ignoring case.
+    private static let jumpViewerBundleIdentifiers: Set<String> = [
+        "com.p5sys.jump.mac.viewer", // Mac App Store
+        "com.p5sys.jump.mac.viewer.web", // direct download
+    ]
+
+    /// The AgentsToZ viewer and its helpers, and the two Jump Desktop clients; excludes no Jump Connect host.
     public static func excludes(bundleIdentifier: String?) -> Bool {
         guard let identifier = bundleIdentifier?.lowercased() else { return false }
         return identifier == viewerBundleIdentifier || identifier.hasPrefix(viewerBundleIdentifier + ".")
+            || jumpViewerBundleIdentifiers.contains(identifier)
     }
 
     /// Of the apps the system shares, those to leave out, in their order.
@@ -65,7 +70,35 @@ public final class DisplayCapture: NSObject, SCStreamOutput, @unchecked Sendable
         }
     }
 
+    private final class StopDelegate: NSObject, SCStreamDelegate, Sendable {
+        private enum Phase { case starting, running, stopped }
+        private let phase = OSAllocatedUnfairLock(initialState: Phase.starting)
+        private let onStop: @Sendable () -> Void
+
+        init(onStop: @escaping @Sendable () -> Void) { self.onStop = onStop }
+
+        func activate() -> Bool {
+            phase.withLock {
+                guard $0 == .starting else { return false }
+                $0 = .running
+                return true
+            }
+        }
+
+        func cancel() { phase.withLock { $0 = .stopped } }
+
+        func stream(_ stream: SCStream, didStopWithError error: any Error) {
+            let wasRunning = phase.withLock {
+                let running = $0 == .running
+                $0 = .stopped
+                return running
+            }
+            if wasRunning { onStop() }
+        }
+    }
+
     private let stream: SCStream
+    private let stopDelegate: StopDelegate
     private let display: SCDisplay
     private let queue = DispatchQueue(label: "agentstoz.screen-control.capture")
     private let onFrame: @Sendable (Frame) -> Void
@@ -80,9 +113,12 @@ public final class DisplayCapture: NSObject, SCStreamOutput, @unchecked Sendable
 
     /// `excluding`: the apps `CaptureExclusion` leaves out of the picture.
     public init(display: SCDisplay, excluding apps: [SCRunningApplication] = [], settings: Settings,
+                onStop: @escaping @Sendable () -> Void = {},
                 onFrame: @escaping @Sendable (Frame) -> Void) throws {
+        let delegate = StopDelegate(onStop: onStop)
+        stopDelegate = delegate
         stream = SCStream(filter: CaptureExclusion.filter(display: display, excluding: apps), configuration: Self.configuration(settings),
-                          delegate: nil)
+                          delegate: delegate)
         self.display = display
         self.onFrame = onFrame
         super.init()
@@ -105,8 +141,15 @@ public final class DisplayCapture: NSObject, SCStreamOutput, @unchecked Sendable
         return configuration
     }
 
-    public func start() async throws { try await stream.startCapture() }
-    public func stop() async { try? await stream.stopCapture() }
+    public func start() async throws {
+        try await stream.startCapture()
+        guard stopDelegate.activate() else { throw CaptureError.stoppedBeforeStart }
+    }
+
+    public func stop() async {
+        stopDelegate.cancel()
+        try? await stream.stopCapture()
+    }
 
     /// Changes the running stream in place: the cursor in the picture, without a new stream or a new keyframe.
     public func update(_ settings: Settings) async throws { try await stream.updateConfiguration(Self.configuration(settings)) }
@@ -123,23 +166,49 @@ public final class DisplayCapture: NSObject, SCStreamOutput, @unchecked Sendable
 }
 
 public enum CaptureError: Error, Sendable {
-    case noDisplay
+    case noDisplay, stoppedBeforeStart, noScreenshot
+
+    static func displayTransition(_ error: any Error) -> Bool {
+        if let capture = error as? CaptureError, capture == .noDisplay { return true }
+        if let capture = error as? HostCaptureError, capture == .noDisplay { return true }
+        guard let stream = error as? SCStreamError else { return false }
+        return stream.code == .noCaptureSource || stream.code == .noDisplayList
+    }
 }
 
+protocol CaptureInterruptionReporting: Sendable {
+    var interruptions: AsyncStream<Void> { get }
+}
+
+protocol ActiveDisplayCapture: Sendable {
+    func start() async throws
+    func exclude(_ apps: [SCRunningApplication]) async throws
+    func update(_ settings: DisplayCapture.Settings) async throws
+    func stop() async
+}
+
+extension DisplayCapture: ActiveDisplayCapture {}
+
 /// ScreenCaptureKit behind `HostCapture` (DESIGN 「여러 디스플레이」): the displays the system shares, the main display
-/// first and the rest from left to right, and one `DisplayCapture` at a time.
-public final class ScreenCaptureBackend: DisplayCapturing, Sendable {
+/// first and the rest from left to right, and one active capture at a time.
+public final class ScreenCaptureBackend: DisplayCapturing, CaptureInterruptionReporting, Sendable {
     private struct State {
         var shared: [UInt32: SCDisplay] = [:]
         var excluded: [SCRunningApplication] = []
-        var running: DisplayCapture?
+        var running: (any ActiveDisplayCapture)?
+        var captureRevision = 0
         var launches: NSObjectProtocol?
     }
 
+    private static let startup = CaptureStartup()
+    private static let log = Logger(subsystem: "com.intenet.agentstozbycs.screen", category: "capture")
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
+    let interruptions: AsyncStream<Void>
+    private let interruptionSink: AsyncStream<Void>.Continuation
 
     public init() {
-        // A viewer opened after the stream started is left out as soon as the system shares it (DESIGN 「화면 루프」).
+        (interruptions, interruptionSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        // A remote viewer opened after the stream started is left out as soon as the system shares it.
         let launches = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification,
                                                                          object: nil, queue: nil) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -150,6 +219,7 @@ public final class ScreenCaptureBackend: DisplayCapturing, Sendable {
     }
 
     deinit {
+        interruptionSink.finish()
         if let launches = state.withLockUnchecked({ $0.launches }) { NSWorkspace.shared.notificationCenter.removeObserver(launches) }
     }
 
@@ -174,7 +244,7 @@ public final class ScreenCaptureBackend: DisplayCapturing, Sendable {
     func refreshExclusions() async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let excluded = CaptureExclusion.excluded(content.applications) { $0.bundleIdentifier }
-        let running = state.withLockUnchecked { state -> DisplayCapture? in
+        let running = state.withLockUnchecked { state -> (any ActiveDisplayCapture)? in
             state.excluded = excluded
             return state.running
         }
@@ -183,19 +253,59 @@ public final class ScreenCaptureBackend: DisplayCapturing, Sendable {
 
     public func start(_ display: CaptureDisplay, settings: CaptureSettings,
                       deliver: @escaping @Sendable (CapturedPicture) -> Void) async throws {
-        let (shared, excluded) = state.withLockUnchecked { ($0.shared[display.id], $0.excluded) }
-        guard let shared else { throw CaptureError.noDisplay }
-        let capture = try DisplayCapture(display: shared, excluding: excluded, settings: Self.settings(settings)) { frame in
-            deliver(CapturedPicture(image: frame.image, time: frame.time, displayTime: frame.displayTime))
+        let (shared, excluded, revision) = state.withLockUnchecked { state in
+            state.captureRevision += 1
+            return (state.shared[display.id], state.excluded, state.captureRevision)
         }
+        guard let shared else { throw CaptureError.noDisplay }
+        let settings = Self.settings(settings)
+        let deliverCurrent: @Sendable (CapturedPicture) -> Void = { [weak self] picture in
+            guard self?.isCurrent(revision) == true else { return }
+            deliver(picture)
+        }
+        let onStop: @Sendable () -> Void = { [weak self] in
+            guard self?.isCurrent(revision) == true else { return }
+            self?.interruptionSink.yield(())
+        }
+
+        let capture: any ActiveDisplayCapture
+        do {
+            capture = try await Self.startup.construct(within: .seconds(2)) {
+                try DisplayCapture(display: shared, excluding: excluded, settings: settings, onStop: onStop) { frame in
+                    deliverCurrent(CapturedPicture(image: frame.image, time: frame.time, displayTime: frame.displayTime))
+                }
+            }
+        } catch let error as CaptureStartup.Unavailable {
+            if #available(macOS 26.0, *), ScreenRecordingPermission.current == .granted {
+                Self.log.notice("Screen stream initialization stalled (\(String(describing: error), privacy: .public)); using screenshot capture")
+                let currentExclusions = state.withLockUnchecked { $0.excluded }
+                capture = try SnapshotDisplayCapture(display: shared, excluding: currentExclusions, settings: settings,
+                                                     onStop: onStop, deliver: deliverCurrent)
+            } else {
+                Self.log.error("Screen stream initialization stalled; screenshot recovery unavailable")
+                throw error
+            }
+        }
+
+        try Task.checkCancellation()
+        guard isCurrent(revision) else { throw CancellationError() }
         try await capture.start()
-        let (replaced, latest) = state.withLockUnchecked { state -> (DisplayCapture?, [SCRunningApplication]) in
+        let installed = state.withLockUnchecked { state -> (previous: (any ActiveDisplayCapture)?, excluded: [SCRunningApplication])? in
+            guard state.captureRevision == revision, !Task.isCancelled else { return nil }
             defer { state.running = capture }
             return (state.running, state.excluded)
         }
-        // A viewer that launched while this stream was starting.
-        if latest.map(\.processID) != excluded.map(\.processID) { try? await capture.exclude(latest) }
-        await replaced?.stop()
+        guard let installed else {
+            await capture.stop()
+            throw CancellationError()
+        }
+        // A viewer could have launched while the capture was starting.
+        if installed.excluded.map(\.processID) != excluded.map(\.processID) { try? await capture.exclude(installed.excluded) }
+        await installed.previous?.stop()
+    }
+
+    private func isCurrent(_ revision: Int) -> Bool {
+        state.withLockUnchecked { $0.captureRevision == revision }
     }
 
     public func update(_ settings: CaptureSettings) async throws {
@@ -203,7 +313,8 @@ public final class ScreenCaptureBackend: DisplayCapturing, Sendable {
     }
 
     public func stop() async {
-        let running = state.withLockUnchecked { state -> DisplayCapture? in
+        let running = state.withLockUnchecked { state -> (any ActiveDisplayCapture)? in
+            state.captureRevision += 1
             defer { state.running = nil }
             return state.running
         }

@@ -24,9 +24,22 @@ async function fixture(){
 // '내 프로필 보여줘': the AI learns from the tool itself what to summarize and where the panel is (not the cut instructions).
 test('get_control_profile describes the titles it returns and where the panel is',()=>{
  const d=AGENTSTOZ_USE_MCP_TOOLS.find(t=>t.name==='agentstoz_use_get_control_profile')!.description;
- expect(d).toContain('entryTitles');expect(d).toContain('도구 및 설정 → 아젠투지 설정');expect(d).toContain('list_ops_devices');expect(d).not.toContain('운영 프로필');
+ expect(d).toContain('entryTitles');expect(d).toContain('도구 및 설정 → AI 대화·도구 → 아젠투지 설정');expect(d).toContain('list_ops_devices');expect(d).not.toContain('운영 프로필');
 });
 describe('Control profile through real API and MCP',()=>{
+ test('agent mobile confirmation rejects browser and unauthenticated requests and reports disabled delivery', async () => {
+  const f = await fixture();
+  await f.post('/api/control-profile/prepare', {});
+  const token = readControlProfileAccess(f.data)!.token;
+  const path = '/api/agentstoz-use/mobile-confirmation';
+  const request = { operation: 'request', requestId: crypto.randomUUID() };
+  expect((await f.post(path, request)).status).toBe(403);
+  expect((await fetch(f.baseUrl + path, { method: 'POST',
+   headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:9000', [CONTROL_PROFILE_HEADER]: token },
+   body: JSON.stringify(request) })).status).toBe(403);
+  expect((await f.post(path, { ...request, action: 'authorize' }, token)).status).toBe(400);
+  expect((await f.post(path, request, token)).body).toEqual({ success: true, requestId: request.requestId, state: 'unavailable' });
+ });
  test('a deletion between history pages invalidates the same snapshot without changing capture policy',async()=>{
   const f=await fixture();await f.post('/api/control-profile/prepare',{});
   const project=join(f.home,'deleted-history');mkdirSync(project);

@@ -4,7 +4,7 @@ import {isTauri} from './lib/env';
 import {phoneDateTime} from './phoneTime';
 import {automaticSaveNotices,type AutomaticSaveNotice as Notice} from './automaticSaveNotices';
 import {clearSaveRun,saveTargets,unsavedNoticeId,useUnsavedSessionMemory,type SaveItem,type SaveRun,type UnsavedProject} from './unsavedSessionMemory';
-import {MEMORY_SAVE_PROBLEM_TEXT,memorySaveNeedsRecovery} from './memorySaveProblem';
+import {memorySaveNeedsRecovery,memorySaveProblemText} from './memorySaveProblem';
 import {MemorySaveRecoveryAction} from './MemorySaveRecoveryAction';
 import './AutomaticSaveNotice.css';
 
@@ -57,7 +57,8 @@ const noticeDetail=(n:Notice)=>n.kind==='memory'
  * `dock`: inside the 「아젠투지 호출」 dock (main window in the browser, the voice window in the app).
  * `floating`: on its own at the bottom right — the main window while the voice window is closed.
  */
-export function AutomaticSaveNotice({placement='floating'}:{placement?:'dock'|'floating'}){
+type OpenOpsMemoryReview=()=>void|Promise<void>;
+export function AutomaticSaveNotice({placement='floating',onOpenOpsMemoryReview}:{placement?:'dock'|'floating';onOpenOpsMemoryReview?:OpenOpsMemoryReview}){
   const {notices,dismiss,dismissed}=useAutomaticSaveNotices();
   const {unsaved,run}=useUnsavedSessionMemory({check:true});
   const [expanded,setExpanded]=useState(false),[open,setOpen]=useState<string|null>(null);
@@ -85,7 +86,7 @@ export function AutomaticSaveNotice({placement='floating'}:{placement?:'dock'|'f
         </button>
         <button type="button" className="az-notice__close" aria-label={`${n.project} ${n.agent} 저장 안내 닫기`} title="닫기" onClick={()=>dismiss([n.id])}><X size={13}/></button>
       </li>;})}
-      {unsavedCard==='run'&&run&&<SaveRunCard run={run} open={open==='run'} onToggle={()=>setOpen(open==='run'?null:'run')}/>}
+      {unsavedCard==='run'&&run&&<SaveRunCard run={run} open={open==='run'} onToggle={()=>setOpen(open==='run'?null:'run')} onOpenOpsMemoryReview={onOpenOpsMemoryReview}/>}
       {unsavedCard==='unsaved'&&unsavedId&&<UnsavedCard unsaved={unsaved} open={open==='unsaved'} onToggle={()=>setOpen(open==='unsaved'?null:'unsaved')} onDismiss={()=>dismiss([unsavedId])}/>}
     </ol>
     {clearable.length>1&&<button type="button" className="az-notices__clear" data-testid="dock-notices-clear" onClick={()=>dismiss(clearable)}>알림 모두 지우기</button>}
@@ -115,8 +116,21 @@ function UnsavedCard({unsaved,open,onToggle,onDismiss}:{unsaved:UnsavedProject[]
 }
 
 const itemLine:Record<SaveItem['status'],string>={pending:'대기',saving:'저장 중…',saved:'저장됨',skipped:'건너뜀',failed:'실패',unknown:'결과 확인 필요',stopped:'시작 안 함'};
+function OpsMemoryReviewAction({open}:{open:OpenOpsMemoryReview}){
+  const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false);
+  const show=async()=>{
+    if(busy)return;
+    setBusy(true);setFailed(false);
+    try{await open();}catch{setFailed(true);}finally{setBusy(false);}
+  };
+  return <div className="az-memory-recovery">
+    <button type="button" className="az-memory-recovery__toggle" disabled={busy} onClick={()=>void show()}>운영 기억 후보 보기</button>
+    {failed&&<p role="status">아젠투지 설정에서 운영 기억 저장 후보를 확인하세요.</p>}
+  </div>;
+}
+
 /** A save run from the dock card or the session list, while it goes and after it ends. */
-function SaveRunCard({run,open,onToggle}:{run:SaveRun;open:boolean;onToggle:()=>void}){
+function SaveRunCard({run,open,onToggle,onOpenOpsMemoryReview}:{run:SaveRun;open:boolean;onToggle:()=>void;onOpenOpsMemoryReview?:OpenOpsMemoryReview}){
   const count=(...statuses:SaveItem['status'][])=>run.items.filter(i=>statuses.includes(i.status)).length;
   const done=count('saved','skipped','failed','unknown','stopped'),current=run.items.find(i=>i.status==='saving');
   const trouble=run.items.filter(memorySaveNeedsRecovery).length;
@@ -131,9 +145,11 @@ function SaveRunCard({run,open,onToggle}:{run:SaveRun;open:boolean;onToggle:()=>
     </button>
     {!run.running&&<button type="button" className="az-notice__close" aria-label="기억 저장 결과 닫기" title="닫기" onClick={clearSaveRun}><X size={13}/></button>}
     {(open||!run.running&&trouble>0)&&<div className="az-notice__items az-notice__run-items" role="list" aria-label="프로젝트별 저장 결과">
-      {run.items.map(i=>{const attention=memorySaveNeedsRecovery(i);const message=attention?MEMORY_SAVE_PROBLEM_TEXT[i.problem??(i.status==='unknown'?'unknown':'state')]:i.message;return <div key={i.folder} role="listitem" className="az-notice__run-item" data-status={i.status} data-attention={attention||undefined}>
-        <span>{i.name} · {itemLine[i.status]}{message&&i.status!=='saving'?` — ${message}`:''}</span>
-        {attention&&!run.running&&<MemorySaveRecoveryAction item={i}/>}
+      {run.items.map(i=>{const attention=memorySaveNeedsRecovery(i);const review=i.problem==='control-review';const message=attention?memorySaveProblemText(i.problem??(i.status==='unknown'?'unknown':'state'),i.code):i.message;return <div key={i.folder} role="listitem" className="az-notice__run-item" data-status={i.status} data-attention={attention||undefined}>
+        <span>{i.name} · {review?'검토 필요':itemLine[i.status]}{message&&i.status!=='saving'?` — ${message}`:''}</span>
+        {attention&&!run.running&&(review
+          ? onOpenOpsMemoryReview&&<OpsMemoryReviewAction open={onOpenOpsMemoryReview}/>
+          : <MemorySaveRecoveryAction item={i}/>)}
       </div>;})}
     </div>}
   </li>;

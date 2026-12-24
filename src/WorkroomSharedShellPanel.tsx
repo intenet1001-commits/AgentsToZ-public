@@ -1,4 +1,6 @@
-import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {attachWorkroomHangulFont} from './workroomTerminalFont';
+import {WORKROOM_TERMINAL_BASE_FONT_STACK} from './workroomTerminalFontCore';
+import React,{useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Terminal} from '@xterm/xterm';
 import {FitAddon} from '@xterm/addon-fit';
 import type {AiTerminalSummary} from './aiTerminalProtocol';
@@ -33,8 +35,9 @@ export function WorkroomSharedShellPanel({session,visible}:{session:AiTerminalSu
  useEffect(()=>{if(!visible||!pageVisible||!open)return;let alive=true;void request('shell.status').then(result=>{if(alive){setShell(result.shell);setError('')}}).catch(e=>{if(alive)setError(e instanceof Error?e.message:String(e))});return()=>{alive=false}},[request,visible,pageVisible,open]);
  useEffect(()=>{
   if(!visible||!open||!host.current)return;
-  const screen=new Terminal({cols:80,rows:20,scrollback:3000,fontSize:12,fontFamily:'ui-monospace, SFMono-Regular, Menlo, monospace',theme:{background:'#0c0b0a',foreground:'#e9e5df',cursor:'#f5935f'}});
-  const addon=new FitAddon();screen.loadAddon(addon);screen.open(host.current);terminal.current=screen;fit.current=addon;addon.fit();cursor.current=0;
+  const style=getComputedStyle(host.current);
+  const screen=new Terminal({cols:80,rows:20,scrollback:3000,fontSize:12,fontFamily:WORKROOM_TERMINAL_BASE_FONT_STACK,theme:{background:style.getPropertyValue('--term').trim()||'#111315',foreground:'#e5e7eb'}});
+  const addon=new FitAddon();screen.loadAddon(addon);screen.open(host.current);terminal.current=screen;fit.current=addon;attachWorkroomHangulFont(screen,()=>terminal.current===screen);addon.fit();cursor.current=0;
   const onInput=screen.onData(data=>{const current=shellRef.current;if(closingInput.current||current?.state!=='running')return;inputQueue.enqueue(data,current.id)});
   const observer=new ResizeObserver(()=>{if(!host.current?.clientWidth)return;addon.fit();if(shellRef.current?.state==='running')void request('shell.resize',{cols:Math.max(20,Math.min(300,screen.cols)),rows:Math.max(5,Math.min(150,screen.rows))}).catch(()=>{});});observer.observe(host.current);
   return()=>{onInput.dispose();observer.disconnect();screen.dispose();terminal.current=null;fit.current=null;};
@@ -70,8 +73,9 @@ export function WorkroomSharedShellPanel({session,visible}:{session:AiTerminalSu
  const start=async()=>{if(busy)return;setBusy(true);setError('');inputQueue.invalidate();try{const result=await request('shell.start',{cols:Math.max(20,Math.min(300,terminal.current?.cols??80)),rows:Math.max(5,Math.min(150,terminal.current?.rows??20))});setShell(result.shell);requestAnimationFrame(()=>terminal.current?.focus());}catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}};
  const allowAi=async(enabled:boolean)=>{if(busy)return;setBusy(true);setError('');try{const result=await request('shell.allow-ai',{enabled});setShell(result.shell);}catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}};
  const close=async()=>{if(busy)return;closingInput.current=true;inputQueue.invalidate();setBusy(true);setError('');try{await inputQueue.drain();const result=await request('shell.close');setShell(result.shell);cursor.current=0;terminal.current?.reset();}catch(e){setError(e instanceof Error?e.message:String(e))}finally{closingInput.current=false;setBusy(false)}};
+ const descriptionId=useId();
  return <section className="workroom-shared-shell" data-testid="workroom-shared-shell" aria-label="공용 터미널">
-  <div className="workroom-shared-shell-head"><button type="button" className="ai-terminal-btn" aria-expanded={open} onClick={()=>setOpen(value=>!value)}>{open?'하단 터미널 접기':'하단 터미널 펼치기'}</button><span>이 프로젝트의 공용 셸 · 내 입력과 허용한 AI 입력을 같은 세션에서 확인</span>{shell?.state==='running'&&<span className="workroom-shared-shell-state">실행 중</span>}</div>
+  <div className="workroom-shared-shell-head"><button type="button" className="ai-terminal-btn" aria-expanded={open} aria-describedby={descriptionId} onClick={()=>setOpen(value=>!value)}>{open?'하단 터미널 접기':'하단 터미널 펼치기'}</button><span id={descriptionId} className="workroom-shared-shell-description">이 프로젝트의 공용 셸 · 내 입력과 허용한 AI 입력을 같은 세션에서 확인</span>{shell?.state==='running'&&<span className="workroom-shared-shell-state">실행 중</span>}</div>
   {open&&<div className="workroom-shared-shell-content">
    <div className="workroom-shared-shell-toolbar">
     {!shell&&<button type="button" className="ai-terminal-btn" disabled={busy||session.state!=='running'} onClick={()=>void start()}>터미널 시작</button>}

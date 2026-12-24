@@ -84,3 +84,15 @@ export function decideDropOwner(input: {vocActive: boolean; hit: DropHitElement 
   if (!zoneId || !input.liveZones.has(zoneId)) return {kind: 'folder'};
   return {kind: 'workroom', zoneId, area: input.hit?.closest(WORKROOM_DROP_TERMINAL_SELECTOR) ? 'terminal' : 'composer'};
 }
+
+/**
+ * What the owning Workroom does with a drop. Owning it is unchanged (above), so a refused drop is not handed to a
+ * FolderDropZone either. `refused`: something covers this panel's live session — a past conversation's read-only view
+ * (M5 review 2 F3). The drop arrives as a native event, so `inert` under that view does not stop it: it is refused here
+ * and nothing is typed into or attached to the hidden session.
+ */
+export type WorkroomDropAction = 'refuse' | 'type' | 'attach';
+export function workroomDropAction(input: {area: 'terminal' | 'composer'; rawInput: boolean; running: boolean; paths: number; refused: boolean}): WorkroomDropAction {
+  if (input.refused) return 'refuse';
+  return input.area === 'terminal' && input.rawInput && input.running && input.paths > 0 ? 'type' : 'attach';
+}

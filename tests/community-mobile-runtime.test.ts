@@ -19,3 +19,21 @@ test('shutdown during asynchronous receiver preparation leaves it closed and nev
   const runtime=new CommunityMobileRuntime(()=>{created++;return {identity:{ended:false,close(){}},host:{start:()=>waiting,close(){closed++;},status:()=>({phase:'closed' as const,closed:true,pendingHandshakes:0,activeChannels:0,purposes:[]})}};});
   const pending=runtime.refresh();runtime.close();release();await pending;await runtime.refresh();expect(created).toBe(1);expect(closed).toBe(1);expect(runtime.status().closed).toBe(true);
 });
+
+test('a failed asynchronous store open can retry and a late receiver cannot start after shutdown',async()=>{
+  let attempts=0,starts=0,closed=0,release!:()=>void;
+  const ready=new Promise<void>(resolve=>{release=resolve;});
+  const runtime=new CommunityMobileRuntime(async()=>{
+    if(++attempts===1)throw Error('STORE_UNSAFE');
+    await ready;
+    return {identity:{ended:false,close(){closed++;}},host:{async start(){starts++;},close(){closed++;},
+      status:()=>({phase:'unsupported' as const,closed:false,pendingHandshakes:0,activeChannels:0,purposes:[]})}};
+  });
+  await expect(runtime.refresh()).rejects.toThrow('STORE_UNSAFE');
+  const first=runtime.refresh(),second=runtime.refresh();
+  runtime.close();
+  release();
+  await Promise.all([first,second]);
+  expect(attempts).toBe(2);expect(starts).toBe(0);expect(closed).toBe(2);
+  expect(runtime.status().closed).toBe(true);
+});

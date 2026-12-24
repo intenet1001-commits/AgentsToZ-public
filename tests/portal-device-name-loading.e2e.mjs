@@ -61,8 +61,8 @@ try{
   await page.goto(`http://127.0.0.1:${server.port}`,{waitUntil:'domcontentloaded'});
   await page.locator('#tab-portal').click();
   await Promise.race([lookupStart,new Promise((_,reject)=>setTimeout(()=>reject(Error(`device-name lookup did not start: ${requests.join(', ')}`)),5000))]);
-  await page.locator('.portal-bookmark-card').first().waitFor({timeout:2500});
-  assert.equal(await page.locator('.portal-bookmark-card').count(),1,'bookmark is visible while device-name lookup is still pending');
+  await page.locator('.portal-bm-row').first().waitFor({timeout:2500});
+  assert.equal(await page.locator('.portal-bm-row').count(),1,'bookmark is visible while device-name lookup is still pending');
   releaseLookup();
   await Promise.race([nameSaved,new Promise((_,reject)=>setTimeout(()=>reject(Error('device name was not saved after lookup')),5000))]);
   assert.deepEqual(errors,[]);

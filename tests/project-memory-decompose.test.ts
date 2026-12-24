@@ -120,6 +120,59 @@ test("a missing note is refused, never silently returned as a shorter document",
   expect(() => readMemoryDocument(root, memoryPath)).toThrow(/notes\/01-key-decisions\.md/);
 });
 
+test("a manifest that exists but cannot be used is refused, never read as an undecomposed project", () => {
+  const manifest = (root: string) => join(root, ".agent-memory/notes/manifest.json");
+  const broken: Record<string, (text: string) => string> = {
+    // Two devices edited different notes and git merged the committed manifest.
+    "merge conflict markers": text => `<<<<<<< HEAD\n${text}=======\n${text}>>>>>>> other\n`,
+    "an unknown version": text => JSON.stringify({ ...JSON.parse(text), version: 2 }),
+    "no parts": text => JSON.stringify({ ...JSON.parse(text), parts: [] }),
+  };
+  for (const [name, damage] of Object.entries(broken)) {
+    const { root, memoryPath } = project();
+    const doc = bigDocument();
+    writeMemoryDocument(root, memoryPath, doc);
+    const index = readFileSync(memoryPath, "utf8");
+    writeFileSync(manifest(root), damage(readFileSync(manifest(root), "utf8")));
+
+    // Returning the generated index as the document is what a push would then upload as the whole memory.
+    let thrown: unknown = null;
+    try { readMemoryDocument(root, memoryPath); } catch (error) { thrown = error; }
+    expect((thrown as { code?: string } | null)?.code, name).toBe("MEMORY_MANIFEST_INVALID");
+    expect(readFileSync(memoryPath, "utf8"), name).toBe(index);
+    // The panel polls this; it must report an unreadable document, not throw and not hash the index.
+    const status = detectProjectMemory(root);
+    expect(status.exists, name).toBe(true);
+    expect(status.contentHash, name).toBeNull();
+    expect(() => markProjectMemoryRemembered({ folderPath: root }), name).not.toThrow();
+  }
+});
+
+test("an absent manifest still means a single-file memory", () => {
+  const { root, memoryPath } = project();
+  const doc = "# Project Core Memory\n\n## Key Decisions\n\n### One\nbody\n";
+  writeMemoryDocument(root, memoryPath, doc);
+  mkdirSync(join(root, ".agent-memory/notes"), { recursive: true });
+  expect(readMemoryDocument(root, memoryPath)).toBe(doc);
+});
+
+test("a whole-document save repairs a broken manifest, even with a small document", () => {
+  const { root, memoryPath } = project();
+  writeMemoryDocument(root, memoryPath, bigDocument());
+  const manifestPath = join(root, ".agent-memory/notes/manifest.json");
+  writeFileSync(manifestPath, `<<<<<<< HEAD\n${readFileSync(manifestPath, "utf8")}`);
+  expect(() => readMemoryDocument(root, memoryPath)).toThrow();
+
+  // A Pull or a restore writes the whole document. Writing only CORE.md would leave the
+  // broken manifest in place and every later read would keep being refused.
+  const restored = "# Project Core Memory\n\n## Key Decisions\n\n### Restored\nbody\n";
+  writeMemoryDocument(root, memoryPath, restored);
+
+  expect(readMemoryDocument(root, memoryPath)).toBe(restored);
+  expect(JSON.parse(readFileSync(manifestPath, "utf8")).version).toBe(1);
+  expect(detectProjectMemory(root).contentHash).not.toBeNull();
+});
+
 test("an unrelated file in notes/ is left alone", () => {
   const { root, memoryPath } = project();
   writeMemoryDocument(root, memoryPath, bigDocument());

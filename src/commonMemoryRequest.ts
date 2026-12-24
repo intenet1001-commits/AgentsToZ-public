@@ -7,7 +7,7 @@ const fields:Record<string,string[]> = {
   'application-status':['groupId','applicationId','scopeId'],'read-source':['groupId','memoryId','entryId','contentHash','scopeId'],'read-cloud-source':['memoryId','offset','scopeId'],'topic-candidates':['after','memoryIds'],'operation-status':['groupId','requestId','requestHash','scopeId'],'project-add-status':['requestId'],updates:['offset'],'prepare-workroom':['kind','groupId','scopeId','projectIds'],roots:[],list:['offset'],catalog:['after'],inspect:['groupId','offset','itemOffset','analysis'],history:['groupId'],
   recommend:['projectGoal'],recall:['groupId','task','revisionId','scopeId','memoryId','query'],
   report:['groupId','application','scopeId'],preflight:['groupIds','expectedSelections'],
-  'projects-status':['groupId'],'projects-plan':['groupId','workspaceRootId'],'projects-add':['plan','requestId','memoryId'],
+  'projects-status':['groupId'],'projects-plan':['groupId','workspaceRootId'],'memory-project-plan':['memoryId','workspaceRootId','scopeId'],'projects-add':['plan','requestId','memoryId'],
   'bind-project':['portId','projectGoal','groupIds','expectedSelections'],
   manage:['operation','groupId','expectedVersion','requestId','scopeId','name','goal','sourceMemoryIds','evidence','rule','reason','conditions','itemId','title','revisionId'],
 };
@@ -24,6 +24,10 @@ export function parseCommonMemoryRequest(raw:unknown):{operation:string;input:Re
   if(input.analysis!==undefined&&typeof input.analysis!=='boolean')return fail();
   if(input.after!==undefined&&input.after!==null)commonMemoryId(input.after);
   if(r.operation==='read-cloud-source')commonMemoryId(input.memoryId);
+  if(r.operation==='memory-project-plan'){
+    input.memoryId=commonMemoryId(input.memoryId);
+    if(!input.scopeId||typeof input.workspaceRootId!=='string'||!input.workspaceRootId)return fail();
+  }
   if(r.operation==='topic-candidates'&&input.memoryIds!==undefined){if(!Array.isArray(input.memoryIds)||!input.memoryIds.length||input.memoryIds.length>16)return fail();input.memoryIds=input.memoryIds.map(commonMemoryId);if(new Set(input.memoryIds).size!==input.memoryIds.length)return fail();}
   if(input.scopeId!==undefined&&(typeof input.scopeId!=='string'||!/^[a-f0-9]{64}$/.test(input.scopeId)))return fail();
   if(input.goal&&Object.keys(input.goal).some(k=>!['objective','include','exclude','conditions','checks','sdkModules'].includes(k)))return fail();

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync, symlinkSync, existsSync, utimesSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { generateKeyPairSync } from 'node:crypto';
 
@@ -32,6 +32,35 @@ describe('public publisher integration', () => {
     expect(git(root,['ls-tree','-r','--name-only',ref!]).split('\n')).not.toContain(memory);
     expect(readFileSync(join(root,memory),'utf8')).toBe('Private operating preferences, not source code.\n');
   });
+  test('keeps the private iOS developer receiver origin and runbook out of the public tree', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agentstoz-publish-native-voc-'));
+    roots.push(root);
+    const swiftPath = 'mobile/ios/App/LANWorkroomView.swift';
+    const runbookPath = 'docs/claude/build-release.md';
+    const publicDeclaration = 'private static let developerVocWebOrigin: String? = nil';
+    const fixtureOrigin = 'https://' + ['portmanager', 'portal'].join('-') + '.' + ['vercel', 'app'].join('.');
+    const source = readFileSync(join(import.meta.dir, '..', swiftPath), 'utf8')
+      .replace(publicDeclaration, 'private static let developerVocWebOrigin: String? = "' + fixtureOrigin + '"');
+    for (const path of [swiftPath, runbookPath]) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+    }
+    writeFileSync(join(root, swiftPath), source);
+    writeFileSync(join(root, runbookPath), 'Private release configuration\n');
+    git(root, ['init', '-b', 'main']);
+    git(root, ['config', 'user.name', 'AgentsToZ Test']);
+    git(root, ['config', 'user.email', 'test@example.com']);
+    git(root, ['add', '-A']);
+    git(root, ['commit', '-m', 'fixture']);
+    git(root, ['remote', 'add', 'publish', 'https://github.com/example/public.git']);
+    const result = Bun.spawnSync({ cmd: [process.execPath, publishScript, '--dry-run'], cwd: root, stdout: 'pipe', stderr: 'pipe' });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    const ref = /candidate: (refs\/agentstoz\/publication-candidates\/[^ ]+) @/.exec(result.stdout.toString())?.[1];
+    expect(ref).toBeDefined();
+    expect(git(root, ['ls-tree', '-r', '--name-only', ref!]).split('\n')).not.toContain(runbookPath);
+    expect(git(root, ['show', `${ref}:${swiftPath}`])).toContain(publicDeclaration);
+    expect(readFileSync(join(root, swiftPath), 'utf8')).toBe(source);
+  });
+
   test('preserves source history, index, ignored files, existing refs and bypasses checkout/commit hooks', () => {
     const root = mkdtempSync(join(tmpdir(), 'agentstoz-publish-preserve-'));
     roots.push(root);

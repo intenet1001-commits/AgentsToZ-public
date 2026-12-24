@@ -27,6 +27,8 @@ Report the actual current run and verified scope; an earlier pass is not current
 Testing alone does not authorize unrelated changes. When asked to fix a failure,
 reproduce it, add a regression, fix it, and re-run the relevant checks.
 Do not remove tests or weaken assertions simply to pass.
+If the same check still fails after three fixes, stop changing code and report what you tried, what
+you observed and the one decision you need. Ask the person before any step that cannot be undone.
 Read relevant canonical project memory. Save verified reusable lessons through the existing
 remember-session workflow, not raw logs or credentials. Reports remain local under
 `.agentstoz/maintainer/`. Commit the runner, manifest, tests and instructions to this project's
@@ -65,3 +67,22 @@ actual checks, re-propose at the current revision and use the existing app revie
 checks. Distinct actors with the same goal retain their own journey and success criteria.
 This workflow does not authorize external messages, live transactions or production actions.
 <!-- AgentsToZ tester:end -->
+
+
+## Build storage check
+
+Before a full verify or packaging run, check free space on the repo and build
+volumes. For Cargo, use the effective `target_directory` reported by
+`cargo metadata --format-version 1 --no-deps --manifest-path src-tauri/Cargo.toml`
+and check the Screen crate separately if it will be tested. For packaging, use
+the directory announced by the build wrapper. Record free space and sizes of
+those paths and any ignored build output in the current checkout. Skip the size
+scan for quick profiles that do not build.
+
+Reuse a compatible target and dependency cache when one exists. Compare lockfiles before
+sharing dependencies. The iOS Screen relay tests also need the separate
+`cloud/screen-community` dependencies from that package's lockfile. Keep published
+bundles, signing receipts, active outputs, and another session's files. If
+cleanup is part of the task, recheck which processes own the candidate and
+whether the output can be regenerated before removing a specific idle directory.
+Measure and report the recovered space. A storage check never deletes files.

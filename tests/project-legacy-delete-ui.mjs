@@ -53,6 +53,14 @@ const VIEWPORTS = [
   {label: 'mobile-390x844', width: 390, height: 844, isMobile: true},
 ];
 
+// The detail's project actions sit in its 「프로젝트 관리」 disclosure (a39d7da6f, 2026-12-01).
+// Open it the way a person does; choosing an action closes it again.
+async function openProjectManage(page) {
+  const manage = page.getByTestId('detail-project-manage').first();
+  await manage.waitFor({timeout: 20000});
+  if (!(await manage.evaluate(node => node.open))) await page.getByTestId('detail-project-manage-toggle').first().click();
+}
+
 let browser;
 const results = [];
 
@@ -128,6 +136,7 @@ try {
     await row.waitFor({timeout: 20000});
     await row.click();
 
+    await openProjectManage(page);
     const del = page.getByRole('button', {name: '삭제', exact: true}).first();
     await del.waitFor({timeout: 20000});
     await del.scrollIntoViewIfNeeded();
@@ -162,6 +171,7 @@ try {
     // Supabase is not configured in this fixture, so the remote step reports its own
     // failure instead of the identity refusal — that is the correct, reachable path.
     if (afterRemote.includes(LEGACY.name)) {
+      await openProjectManage(page);
       await del.scrollIntoViewIfNeeded();
       await del.click();
       await localBtn.waitFor({timeout: 15000});

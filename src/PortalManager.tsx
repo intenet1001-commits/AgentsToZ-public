@@ -2,13 +2,8 @@ import {confirmAction} from './confirmAction';
 import {readCommonBookmarkRows} from './portalCommonBookmarks';
 import { openPreferredBrowser } from './openPreferredBrowser';
 import React, { useState, useEffect, useCallback, useDeferredValue, useMemo, useRef } from 'react';
-import { sliceAcrossGroups } from './incrementalList';
-import { IncrementalListMore, useIncrementalRender } from './components/IncrementalListMore';
 import {
-  Globe, Folder, Plus, Trash2, Pencil, X, Check, Search,
-  ExternalLink, FolderOpen, Star, Download, Upload,
-  Cloud, CloudOff, CloudUpload, CloudDownload, Settings, Settings2, RefreshCw, Link2, Pin,
-  BookMarked, ChevronDown, Database, Terminal, Clock, RotateCw
+  Trash2, X, CloudOff, Settings, Settings2, RefreshCw, ChevronDown, Clock, RotateCw
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
@@ -18,30 +13,42 @@ import { signInBrowserSupabase } from './nativeSupabaseAuth';
 import { getOwnDeviceId } from './portalDeviceIdentity';
 import { resolvePortalDeviceIdentity } from './portalDeviceIdentityOwner';
 import { savePushSnapshot, fetchPushHistory, fetchSnapshotRows, type PushSnapshot } from './pushHistory';
-import { SCHEMA_TABLE_COUNT, aiTablePromptForAllowedEmails } from './schemaSql';
 import { isTauri, isDeployedWeb } from './lib/env';
 import { isDeploymentPortalItem } from './browserProfile';
-import {dispatchDeviceNameChanged,onDeviceNameChanged,validateDeviceName} from './deviceName';
+import {deviceNameClash,dispatchDeviceNameChanged,onDeviceNameChanged,validateDeviceName} from './deviceName';
 import {
   PORTAL_LOCAL_METADATA_EVENT,
   preservePortalLocalMetadata,
   runPortalDataWriteExclusive,
   type PortalLocalMetadata,
 } from './portalLocalMetadata';
-import { copyAgentsToZPrompt } from './whatISaidPromptOriginClient';
 import {
   normalizeHttpsPortalBaseUrl,
   normalizeVercelPortalDeployUrl,
   portalUrlWithParams,
 } from './portalDeployUrl';
 import {
+  appendUnseenPortalItems,
   buildPortalCloudDeleteQueue,
   nextPortalCategoryOrder,
   normalizePortalCollectionData,
-  resolveBookmarkCategoryId,
   sortedPortalCategories,
   type PortalCloudDeleteQueue,
 } from './portalBookmarkModel';
+import { listenPortalChanged } from './browserBookmarks';
+import { PortalBookmarkList } from './PortalBookmarkList';
+import {
+  PINNED_VIEW,
+  categoryForNewBookmark,
+  isBookmarkSort,
+  isBookmarkView,
+  moveBookmarks,
+  pinBookmarks,
+  reorderCategories,
+  withoutBookmarks,
+  type BookmarkSort,
+} from './portalBookmarkListModel';
+import { keepMacSupabaseProject, keepStoredSupabaseProject } from './portalMacSupabaseProject';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -149,6 +156,8 @@ function withPendingCloudDeletes(
 // isTauri / isDeployedWeb 는 ./lib/env 에서 import
 
 const PORTAL_WEB_KEY = 'portalData_v1';
+/** The list's order, this viewer's choice (browser storage, a convenience only). */
+const BOOKMARK_SORT_KEY = 'agentstoz.portal.bookmark-sort';
 
 // 공개 빌드에는 개인 포털 기본값이 없다. 빌드 소유자가 배포 환경에서 명시한
 // HTTPS 주소만 fallback으로 사용한다.
@@ -162,6 +171,16 @@ function resolvePersonalPortalUrl(portalData: PortalData): string | null {
 }
 
 // ─── Portal API ───────────────────────────────────────────────────────────────
+
+/**
+ * Every item id this page has held in its state. The built-in browser adds bookmarks to `portal.json` on its own
+ * (src-tauri/src/portal_bookmark.rs); a save names these ids so an item the page never saw is kept, while one it saw
+ * and removed stays removed. An id is never forgotten — forgetting it could bring a removed bookmark back.
+ */
+const knownPortalItemIds = new Set<string>();
+function rememberPortalItems(items: readonly { id: string }[] | undefined) {
+  for (const item of items ?? []) if (item?.id) knownPortalItemIds.add(item.id);
+}
 
 const PortalAPI = {
   async load(): Promise<PortalData> {
@@ -225,38 +244,52 @@ const PortalAPI = {
     }
   },
 
-  async save(data: PortalData): Promise<PortalData> {
+  async save(data: PortalData, options: { supabaseProjectChange?: boolean } = {}): Promise<PortalData> {
+    // What this page had seen when it made `data` — taken before waiting for the write turn.
+    const knownItemIds = [...new Set([...knownPortalItemIds, ...data.items.map(item => item.id)])];
     return runPortalDataWriteExclusive(async () => {
       const authoritative = await PortalAPI.load();
-      const safeData = preservePortalLocalMetadata(data, authoritative) as PortalData;
+      // On this Mac (app or local API) only the settings form moves the Supabase project; a page opened earlier never puts
+      // back the address it read then (src/portalMacSupabaseProject.ts). The deployed web keeps its own store as before.
+      const kept = isDeployedWeb() ? data : keepStoredSupabaseProject(data, authoritative, options.supabaseProjectChange === true);
+      const safeData = preservePortalLocalMetadata(kept, authoritative) as PortalData;
       // Deployed web: persist to localStorage only
       if (isDeployedWeb()) {
         localStorage.setItem(PORTAL_WEB_KEY, JSON.stringify(safeData));
         return safeData;
       }
       if (isTauri()) {
-        await invoke('save_portal', { data: safeData });
-        return safeData;
+        const written = await invoke<unknown>('save_portal', { data: safeData, knownItemIds });
+        // A bookmark the browser added meanwhile was kept on disk; show it here too.
+        const writtenItems = written && typeof written === 'object' ? (written as { items?: unknown }).items : undefined;
+        const items = appendUnseenPortalItems(safeData.items, Array.isArray(writtenItems) ? writtenItems : undefined, new Set(knownItemIds));
+        return items === safeData.items ? safeData : { ...safeData, items: [...items] as PortalItem[] };
       }
+      // A dev page on this Mac's local API: the build's own Supabase project never replaces the one this Mac already
+      // uses (src/portalMacSupabaseProject.ts — it took this Mac out of the community twice).
+      const macData = keepMacSupabaseProject(safeData, authoritative, {
+        url: import.meta.env.VITE_SUPABASE_URL as string | undefined,
+        key: import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined,
+      });
       // Always persist to localStorage (Vercel / offline support)
-      localStorage.setItem('portalData', JSON.stringify(safeData));
-      if (safeData.supabaseUrl || safeData.supabaseAnonKey) {
+      localStorage.setItem('portalData', JSON.stringify(macData));
+      if (macData.supabaseUrl || macData.supabaseAnonKey) {
         localStorage.setItem('portalCreds', JSON.stringify({
-          supabaseUrl: safeData.supabaseUrl,
-          supabaseAnonKey: safeData.supabaseAnonKey,
-          deviceId: safeData.deviceId,
+          supabaseUrl: macData.supabaseUrl,
+          supabaseAnonKey: macData.supabaseAnonKey,
+          deviceId: macData.deviceId,
         }));
       }
       try {
         await fetch('/api/portal', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(safeData),
+          body: JSON.stringify(macData),
         });
       } catch {
         // api-server unavailable — data already saved to localStorage above
       }
-      return safeData;
+      return macData;
     });
   },
 
@@ -314,13 +347,11 @@ export interface PortalActions {
 
 interface Props {
   showToast: (msg: string, type: 'success' | 'error') => void;
+  onOpenBookmarkSettings?: () => void;
   openSettings?: boolean; // when true, open settings modal immediately
   onSettingsClosed?: () => void;
   actionsRef?: React.MutableRefObject<PortalActions | null>;
   isVisible?: boolean; // false → hide portal UI but keep modals alive
-  onChangeDevice?: () => void;
-  /** 배포 포털의 공용 Mac·Windows·AWS 기기 관리 화면을 연다. */
-  onManageDevices?: () => void;
   onOpenDeployUrl?: (url: string) => Promise<void>;
   /** 상단에서 조회 중인 프로젝트 기기. 이 브라우저의 신원과는 별개다. */
   selectedProjectDevice?: { id: string; name?: string | null } | null;
@@ -478,241 +509,25 @@ function AdvancedSettings({ deviceId, deviceName, viewingDeviceId, knownDevices,
   );
 }
 
-function SetupGuide() {
-  const [open, setOpen] = React.useState(false);
-  const [step, setStep] = React.useState(0);
-  const [copied, setCopied] = React.useState(false);
-  const [loginLoading, setLoginLoading] = React.useState(false);
-  const [allowedEmail, setAllowedEmail] = React.useState('');
-  const allowedEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(allowedEmail.trim());
-  const aiTablePrompt = allowedEmailValid
-    ? aiTablePromptForAllowedEmails([allowedEmail])
-    : '먼저 Google 관리자(owner) 이메일을 입력하세요. 허용된 계정 목록(server membership)이 비어 있으면 모든 계정이 차단됩니다.';
-
-  const handleSupabaseLogin = async () => {
-    setLoginLoading(true);
-    try {
-      await fetch('/api/supabase-login', { method: 'POST' });
-    } catch {}
-    setTimeout(() => setLoginLoading(false), 2000);
-  };
-
-  const CLI_FIRST_SETUP = `# Supabase 동기화 최초 설정
-
-## 1. 로컬 앱 먼저 실행
-bun install
-bun run start
-# Vite를 직접 실행하지 않는다.
-
-## 2. Supabase 프로젝트 만들기 (동기화가 필요할 때만)
-https://supabase.com → New project
-# 로컬 포트·프로세스 관리만 쓸 경우 이 단계는 건너뛸 수 있다.
-
-## 3. 앱의 초기 설정 마법사에서 입력
-- Project URL + anon/public key
-- 이 기기의 이름
-# 값은 앱 데이터의 portal.json에 저장된다. 채팅이나 소스 파일에 키를 쓰지 않는다.
-
-## 4. ${SCHEMA_TABLE_COUNT}개 테이블과 RLS 적용
-- 아래 "AI 테이블 생성" 탭에서 owner 이메일을 입력해 만든 personalized 프롬프트를 사용한다.
-- Supabase CLI를 쓸 경우: supabase login → supabase link --project-ref <ref>
-- RLS를 끄거나 anon 허용 정책을 추가하지 않는다.
-
-## 5. 동기화 확인
-- Supabase Redirect URL에 http://127.0.0.1:9000/을 허용한다.
-- 같은 origin의 http://127.0.0.1:9000/portal.html에서 Google 로그인한다.
-- callback 뒤 root 앱으로 돌아와 Push/Pull의 실제 행 변화를 확인한다. anon key만으로는 RLS를 통과하지 않는다.
-- Tauri는 browser session을 공유한다고 가정하지 말고, 별도 OAuth 증거가 없으면 browser mode를 사용한다.
-`;
-
-  const CLI_ADDITIONAL_DEVICE = `# 추가 기기 세팅 (기존 Supabase 프로젝트 공유)
-
-## 1. 기존 저장소 가져오기
-git clone <현재 사용하는 저장소 URL>
-# 이미 내려받았다면 git pull
-
-## 2. 로컬 실행
-bun install
-bun run start
-
-## 3. 초기 설정 마법사에서 연결
-- 기존과 같은 Project URL + anon/public key 입력
-- 새 기기 이름 입력 (기기마다 고유)
-- 테이블은 이미 있으면 다시 만들 필요 없음
-
-## 4. Pull
-- 포털/프로젝트 영역에서 Google 로그인 후 Pull 실행
-`;
-
-  const VERCEL_GUIDE = `# 포털 북마크 — Vercel 배포 가이드
-
-## 전제조건
-- Supabase 프로젝트와 ${SCHEMA_TABLE_COUNT}개 앱 테이블의 RLS 설정 완료
-- 이 저장소의 vercel.json, vite.portal.config.ts를 그대로 사용
-
-## 1. Vercel CLI 로그인
-npm install -g vercel
-vercel login
-
-## 2. 환경변수 등록
-vercel env add VITE_SUPABASE_URL
-vercel env add VITE_SUPABASE_ANON_KEY
-
-## 3. 배포
-vercel
-vercel --prod
-
-## 4. Google 로그인 설정
-- Google OAuth Client ID/Secret은 Supabase Authentication → Providers → Google에 설정
-- Vercel URL은 Supabase Authentication → URL Configuration의 Redirect URLs에 추가
-- 포털은 로그인 후 portmgr_is_member()를 호출한다. 실제 접근은 portmgr_allowed_members에 등록된 계정만 허용한다.
-
-## 주의사항
-- 포트 실행/중지, 빌드, 터미널, Codex 보이스는 로컬 전용
-- 웹에서는 포털/동기화 기능만 사용한다.
-`;
-
-  const steps = [
-    {
-      title: '🆕 초기 설정',
-      content: (
-        <div className="space-y-2">
-          <p className="portal-hint" style={{ margin: 0, color: 'var(--ink-2)', fontSize: 11.5 }}>Supabase CLI + MCP 방식으로 처음 설정하는 경우</p>
-          <pre className="portal-pre">{CLI_FIRST_SETUP}</pre>
-          <div className="flex gap-2">
-            <button
-              onClick={() => { void copyAgentsToZPrompt(CLI_FIRST_SETUP).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }); }}
-              className="portal-mini-button portal-mini-button--grow"
-            >
-              <Database className="w-3 h-3" />
-              가이드 복사
-            </button>
-            <button
-              onClick={handleSupabaseLogin}
-              disabled={loginLoading}
-              className="portal-mini-button portal-mini-button--info portal-mini-button--grow"
-            >
-              <Terminal className="w-3 h-3" />
-              {loginLoading ? '터미널 여는 중…' : 'supabase login 실행'}
-            </button>
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: '💻 추가 기기 설정',
-      content: (
-        <div className="space-y-2">
-          <p className="portal-hint" style={{ margin: 0, color: 'var(--ink-2)', fontSize: 11.5 }}>기존 Supabase 프로젝트에 새 맥/PC를 추가하는 경우</p>
-          <pre className="portal-pre">{CLI_ADDITIONAL_DEVICE}</pre>
-          <button
-            onClick={() => { void copyAgentsToZPrompt(CLI_ADDITIONAL_DEVICE).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }); }}
-            className="portal-mini-button portal-mini-button--block"
-          >
-            <Database className="w-3 h-3" />
-            가이드 복사
-          </button>
-        </div>
-      ),
-    },
-    {
-      title: '🤖 AI 테이블 생성',
-      content: (
-        <div className="space-y-2">
-          <p className="portal-hint" style={{ margin: 0, color: 'var(--ink-2)', fontSize: 11.5 }}>Claude Code + Supabase MCP로 테이블 자동 생성</p>
-          <input
-            type="email"
-            value={allowedEmail}
-            onChange={event => setAllowedEmail(event.target.value)}
-            placeholder="owner@example.com"
-            className="portal-field"
-          />
-          <ol className="portal-steps">
-            <li>Claude Code 터미널 열기</li>
-            <li>Supabase MCP 연결 확인 (<code className="portal-code">/mcp-setup</code>)</li>
-            <li>아래 프롬프트 복사 → Claude Code에 붙여넣기</li>
-            <li>AI가 {SCHEMA_TABLE_COUNT}개 테이블과 로그인 사용자용 RLS 정책을 함께 적용</li>
-          </ol>
-          <pre className="portal-pre portal-pre--short">{aiTablePrompt}</pre>
-          <button
-            disabled={!allowedEmailValid}
-            onClick={() => { void copyAgentsToZPrompt(aiTablePrompt).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }); }}
-            className={`portal-mini-button portal-mini-button--block ${copied ? 'portal-mini-button--ok' : ''}`}
-          >
-            {copied ? <Check className="w-3.5 h-3.5" /> : <Database className="w-3.5 h-3.5" />}
-            {copied ? '복사됨!' : 'AI 프롬프트 복사'}
-          </button>
-        </div>
-      ),
-    },
-    {
-      title: '🚀 Vercel 배포',
-      content: (
-        <div className="space-y-2">
-          <p className="portal-hint" style={{ margin: 0, color: 'var(--ink-2)', fontSize: 11.5 }}>포털 북마크를 웹에 배포 — 앱 없이 브라우저에서 접근 가능</p>
-          <pre className="portal-pre">{VERCEL_GUIDE}</pre>
-          <button
-            onClick={() => { void copyAgentsToZPrompt(VERCEL_GUIDE).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }); }}
-            className={`portal-mini-button portal-mini-button--block ${copied ? 'portal-mini-button--ok' : ''}`}
-          >
-            {copied ? <Check className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5" />}
-            {copied ? '복사됨!' : '가이드 복사'}
-          </button>
-        </div>
-      ),
-    },
-  ];
-
-  return (
-    <div className="mb-4">
-      <button
-        onClick={() => setOpen(o => !o)}
-        className="portal-disclosure"
-      >
-        <span className="flex items-center gap-1.5">
-          <Database className="w-3.5 h-3.5" style={{ color: 'var(--info)' }} />
-          <span style={{ color: 'var(--ink)' }}>초기 설정 가이드</span>
-          <span style={{ color: 'var(--ink-3)', fontWeight: 500 }}>— 처음 사용 시</span>
-        </span>
-        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && (
-        <div className="portal-disclosure__body portal-disclosure__body--flush">
-          {/* Step tabs */}
-          <div className="portal-step-tabs">
-            {steps.map((s, i) => (
-              <button
-                key={i}
-                onClick={() => setStep(i)}
-                className={`portal-step-tab ${step === i ? 'is-active' : ''}`}
-              >
-                {s.title}
-              </button>
-            ))}
-          </div>
-          {/* Step content */}
-          <div className="text-xs" style={{ padding: '0 12px 12px' }}>
-            {steps[step]?.content}
-            <div className="flex gap-2 mt-3">
-              {step > 0 && (
-                <button onClick={() => setStep(s => s - 1)} className="portal-mini-button portal-mini-button--grow">← 이전</button>
-              )}
-              {step < steps.length - 1 && (
-                <button onClick={() => setStep(s => s + 1)} className="portal-mini-button portal-mini-button--info portal-mini-button--grow">다음 →</button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default function PortalManager({ showToast, openSettings, onSettingsClosed, actionsRef, isVisible = true, onChangeDevice, onManageDevices, onOpenDeployUrl, selectedProjectDevice, onSyncStateChange, supabaseClientFactory = getSupabaseClient, describeSupabaseFailure = describeSupabaseError, requiresUserSession }: Props) {
+export default function PortalManager({ showToast, openSettings, onOpenBookmarkSettings, onSettingsClosed, actionsRef, isVisible = true, onOpenDeployUrl, selectedProjectDevice, onSyncStateChange, supabaseClientFactory = getSupabaseClient, describeSupabaseFailure = describeSupabaseError, requiresUserSession }: Props) {
   const [data, setData] = useState<PortalData>(emptyPortalData);
   const dataRef = useRef(data);
+  // The tree's view: 'all', a category id, PINNED_VIEW or UNCATEGORIZED_VIEW (src/portalBookmarkListModel.ts).
   const [selectedCat, setSelectedCat] = useState<string>('all');
   const [search, setSearch] = useState('');
+  // 최근 추가순 by default, so a page just saved from the browser's star is on top.
+  const [bookmarkSort, setBookmarkSortState] = useState<BookmarkSort>(() => {
+    try {
+      const saved = localStorage.getItem(BOOKMARK_SORT_KEY);
+      return isBookmarkSort(saved) ? saved : 'recent';
+    } catch {
+      return 'recent';
+    }
+  });
+  const setBookmarkSort = (sort: BookmarkSort) => {
+    setBookmarkSortState(sort);
+    try { localStorage.setItem(BOOKMARK_SORT_KEY, sort); } catch { /* kept for this visit only */ }
+  };
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadRetryNonce, setLoadRetryNonce] = useState(0);
@@ -735,6 +550,8 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
   const [showSettings, setShowSettings] = useState(false);
   const [sbUrl, setSbUrl] = useState('');
   const [sbKey, setSbKey] = useState('');
+  // The person typed in the settings form's address or key: only then may a save move this Mac's Supabase project.
+  const supabaseEdited = useRef(false);
   const [authenticatedSessionEmail, setAuthenticatedSessionEmail] = useState<string | null>(null);
   const [nativeAuthBusy, setNativeAuthBusy] = useState(false);
   // service_role 키는 상태로 들고 있지 않는다 — 있는지 여부만 서버에서 받아 표시한다.
@@ -761,7 +578,32 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
 
   useEffect(() => {
     dataRef.current = data;
+    rememberPortalItems(data.items);
   }, [data]);
+
+  // 「북마크에 추가」 in the built-in browser: show the new bookmark without a reload. Only ids this page has never
+  // held are added, so a bookmark removed here while the notice was on its way is not brought back. The star's panel
+  // (2026-11-23) also renames, moves or removes the page's bookmark: that one item is taken from the file, so this
+  // page's next save carries the change instead of the copy it held.
+  useEffect(() => listenPortalChanged(change => {
+    void PortalAPI.load().then(fresh => {
+      const current = dataRef.current;
+      let items = appendUnseenPortalItems(current.items, fresh.items, knownPortalItemIds);
+      if (change.id && change.reason === 'browser-bookmark-update') {
+        const updated = fresh.items.find(item => item.id === change.id);
+        const held = items.find(item => item.id === change.id);
+        if (updated && held && (held.name !== updated.name || held.category !== updated.category)) {
+          items = items.map(item => item.id === change.id ? { ...item, name: updated.name, category: updated.category } : item);
+        }
+      } else if (change.id && change.reason === 'browser-bookmark-remove' && !fresh.items.some(item => item.id === change.id)) {
+        if (items.some(item => item.id === change.id)) items = items.filter(item => item.id !== change.id);
+      }
+      if (items === current.items) return;
+      const next = { ...current, items: [...items] as PortalItem[] };
+      dataRef.current = next;
+      setData(next);
+    }).catch(() => { /* The bookmark is on disk; the page shows it the next time it loads. */ });
+  }), []);
 
   useEffect(() => {
     const syncLocalMetadata = (event: Event) => {
@@ -1159,7 +1001,7 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
 
   const persist = useCallback(async (
     next: PortalData,
-    options: { syncCloud?: boolean } = {},
+    options: { syncCloud?: boolean; supabaseProjectChange?: boolean } = {},
   ): Promise<PersistOutcome> => {
     const previous = dataRef.current;
     const shouldTrackCloudDeletes = options.syncCloud !== false && isDeployedWeb();
@@ -1180,9 +1022,14 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
     setData(localNext);
 
     try {
-      localNext = await PortalAPI.save(localNext);
+      localNext = await PortalAPI.save(localNext, { supabaseProjectChange: options.supabaseProjectChange });
       dataRef.current = localNext;
       setData(localNext);
+      // In the app the form shows what is on disk now, not the address this page read when it opened.
+      if (isTauri() && !supabaseEdited.current) {
+        setSbUrl(localNext.supabaseUrl ?? '');
+        setSbKey(localNext.supabaseAnonKey ?? '');
+      }
     } catch (error) {
       dataRef.current = previous;
       setData(previous);
@@ -1267,7 +1114,9 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
     setEditingItem(null);
     setForm({
       ...EMPTY_FORM,
-      category: resolveBookmarkCategoryId(defaultCat ?? selectedCat, data.categories),
+      // The category on screen, else 「미분류」; added from 「고정됨」 it starts pinned.
+      category: categoryForNewBookmark(defaultCat ?? selectedCat, new Set(data.categories.map(category => category.id))),
+      pinned: (defaultCat ?? selectedCat) === PINNED_VIEW,
     });
     setShowItemModal(true);
   }
@@ -1292,11 +1141,8 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
     if (!/^https?:\/\//i.test(finalUrl)) {
       finalUrl = 'https://' + finalUrl;
     }
-    const resolvedCategory = resolveBookmarkCategoryId(form.category, data.categories);
-    if (!resolvedCategory) {
-      showToast('카테고리를 먼저 추가하세요', 'error');
-      return;
-    }
+    // 「미분류」 ('') is a choice; a category deleted while the dialog was open is 미분류 too.
+    const resolvedCategory = data.categories.some(category => category.id === form.category) ? form.category : '';
 
     if (editingItem) {
       const next: PortalData = {
@@ -1328,13 +1174,43 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
     setShowItemModal(false);
   }
 
-  async function deleteItem(id: string) {
-    const outcome = await persist({ ...data, items: data.items.filter(i => i.id !== id) });
-    if (outcome.localSaved && outcome.cloudSynced !== false) showToast('삭제되었습니다', 'success');
+  // The list's changes (src/PortalBookmarkList.tsx), to one bookmark or to all the selected ones. Each starts from the
+  // latest data, so a bookmark the browser added meanwhile stays, and resolves to whether it was saved.
+  async function moveItems(ids: string[], category: string): Promise<boolean> {
+    const current = dataRef.current;
+    const items = moveBookmarks(current.items, new Set(ids), category);
+    if (items === current.items) return true;
+    const outcome = await persist({ ...current, items });
+    if (outcome.localSaved && outcome.cloudSynced !== false) {
+      const name = current.categories.find(c => c.id === category)?.name;
+      showToast(`북마크 ${ids.length}개를 ${name ? `‘${name}’ 카테고리로` : '미분류로'} 옮겼습니다`, 'success');
+    }
+    return outcome.localSaved;
   }
 
-  async function togglePin(id: string) {
-    await persist({ ...data, items: data.items.map(i => i.id === id ? { ...i, pinned: !i.pinned } : i) });
+  async function pinItems(ids: string[], pinned: boolean): Promise<boolean> {
+    const current = dataRef.current;
+    const items = pinBookmarks(current.items, new Set(ids), pinned);
+    if (items === current.items) return true;
+    return (await persist({ ...current, items })).localSaved;
+  }
+
+  async function deleteItems(ids: string[], confirmed: boolean): Promise<boolean> {
+    if (!confirmed && !(await confirmAction(`북마크 ${ids.length}개를 삭제할까요?`))) return false;
+    const current = dataRef.current;
+    const items = withoutBookmarks(current.items, new Set(ids));
+    if (items === current.items) return true;
+    const outcome = await persist({ ...current, items });
+    if (outcome.localSaved && outcome.cloudSynced !== false) {
+      showToast(ids.length > 1 ? `북마크 ${ids.length}개를 삭제했습니다` : '삭제되었습니다', 'success');
+    }
+    return outcome.localSaved;
+  }
+
+  async function reorderCategory(id: string, toIndex: number) {
+    const current = dataRef.current;
+    const categories = reorderCategories(current.categories, id, toIndex);
+    if (categories !== current.categories) await persist({ ...current, categories });
   }
 
   async function openItem(item: PortalItem) {
@@ -1389,8 +1265,9 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
   async function deleteCategory(id: string) {
     const affectedCount = data.items.filter(i => i.category === id).length;
     const catName = data.categories.find(c => c.id === id)?.name ?? '카테고리';
+    // Its bookmarks are kept and land in 「미분류」 (2026-11-23; before, they were deleted with it).
     const msg = affectedCount > 0
-      ? `"${catName}" 카테고리와 안에 있는 북마크 ${affectedCount}개가 모두 삭제됩니다.\n계속하시겠습니까?`
+      ? `"${catName}" 카테고리를 삭제합니다.\n안에 있는 북마크 ${affectedCount}개는 미분류로 옮깁니다.`
       : `"${catName}" 카테고리를 삭제하시겠습니까?`;
     if (!(await confirmAction(msg))) return;
     if (dataRef.current !== data) {
@@ -1400,12 +1277,12 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
     const next: PortalData = {
       ...data,
       categories: data.categories.filter(c => c.id !== id),
-      items: data.items.filter(i => i.category !== id),
+      items: data.items.map(i => i.category === id ? { ...i, category: '' } : i),
     };
     const outcome = await persist(next);
     if (!outcome.localSaved) return;
     if (selectedCat === id) setSelectedCat('all');
-    const detail = affectedCount > 0 ? ` (북마크 ${affectedCount}개 포함)` : '';
+    const detail = affectedCount > 0 ? ` (북마크 ${affectedCount}개는 미분류로)` : '';
     if (outcome.cloudSynced !== false) showToast(`카테고리 삭제됨${detail}`, 'success');
   }
 
@@ -1866,6 +1743,11 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
     let savedName:string|undefined;
     if(!isDeployedWeb()&&deviceName.trim()){
       const checked=validateDeviceName(deviceName);if(!checked.ok){showToast(checked.error,'error');return false;}savedName=checked.value;
+      // A name another listed device already has (spacing and case ignored): say so and let the person decide. Never blocked.
+      if(savedName!==(data.deviceName??'').normalize('NFC').trim()){
+        const clash=deviceNameClash(savedName,knownDevices.filter(device=>device.device_id!==data.deviceId).map(device=>device.device_name));
+        if(clash&&!(await confirmAction(`${clash.message}\n\n그래도 이 기기 이름을 「${savedName}」(으)로 저장할까요? 다른 기기의 이름은 바뀌지 않습니다.`)))return false;
+      }
     }
     const next: PortalData = {
       ...data,
@@ -1875,8 +1757,9 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
       viewingDeviceId: isDeployedWeb() ? undefined : data.viewingDeviceId,
       handoffNote: isDeployedWeb() ? undefined : data.handoffNote,
     };
-    const outcome = await persist(next);
+    const outcome = await persist(next, { supabaseProjectChange: supabaseEdited.current });
     if (!outcome.localSaved) return false;
+    supabaseEdited.current = false;
     if(!isDeployedWeb()&&next.deviceId&&(next.deviceName??'')!==(data.deviceName??''))dispatchDeviceNameChanged({deviceId:next.deviceId,deviceName:next.deviceName??''});
     setShowSettings(false);
     if (outcome.cloudSynced !== false) showToast('설정 저장됨', 'success');
@@ -1905,42 +1788,17 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
     [data.categories],
   );
   useEffect(() => {
-    if (selectedCat !== 'all' && !categoryIds.has(selectedCat)) setSelectedCat('all');
+    if (!isBookmarkView(selectedCat, categoryIds)) setSelectedCat('all');
   }, [categoryIds, selectedCat]);
-  // Filtering 2,000 cards on every keystroke lagged ~0.9 s; the deferred value
+  // Filtering 2,000 bookmarks on every keystroke lagged ~0.9 s; the deferred value
   // lets the input stay responsive while the list catches up.
   const deferredSearch = useDeferredValue(search);
   const normalizedSearch = deferredSearch.trim().toLocaleLowerCase('ko-KR');
+  const treeCategories = useMemo(
+    () => sortedCategories.map(category => ({ id: category.id, name: category.name, dot: (COLORS[category.color] ?? COLORS.blue).dot })),
+    [sortedCategories],
+  );
 
-  const filteredItems = useMemo(() => bookmarkItems.filter(item => {
-    // 북마크 탭은 URL 전용 (type='web'). 레거시 folder 항목은 '프로젝트·폴더' 탭으로 이전됨.
-    const matchesCat = selectedCat === 'all' || item.category === selectedCat;
-    const matchesSearch = !normalizedSearch
-      || item.name.toLocaleLowerCase('ko-KR').includes(normalizedSearch)
-      || !!item.description?.toLocaleLowerCase('ko-KR').includes(normalizedSearch)
-      || !!item.url?.toLocaleLowerCase('ko-KR').includes(normalizedSearch);
-    return matchesCat && matchesSearch;
-  }), [bookmarkItems, selectedCat, normalizedSearch]);
-
-  const pinnedItems = filteredItems.filter(i => i.pinned);
-  const unpinnedItems = filteredItems.filter(i => !i.pinned);
-  const uncategorizedItems = unpinnedItems.filter(item => !categoryIds.has(item.category));
-  const groupedView = selectedCat === 'all' && !normalizedSearch;
-  // One render budget across 고정됨 → categories → 미분류 (or the flat list), so
-  // a large collection mounts a page of cards instead of every card at once.
-  const bookmarkGroups = groupedView
-    ? [
-        { key: 'pinned', items: pinnedItems },
-        ...sortedCategories.map(cat => ({ key: `cat:${cat.id}`, items: bookmarkItems.filter(i => i.category === cat.id && !i.pinned) })),
-        { key: 'uncategorized', items: uncategorizedItems },
-      ]
-    : [{ key: 'pinned', items: pinnedItems }, { key: 'flat', items: unpinnedItems }];
-  const bookmarkTotal = bookmarkGroups.reduce((sum, group) => sum + group.items.length, 0);
-  const bookmarkWindow = useIncrementalRender(bookmarkTotal, `${selectedCat}|${normalizedSearch}`);
-  const bookmarkSlices = new Map(sliceAcrossGroups(bookmarkGroups, bookmarkWindow.limit).map(slice => [slice.key, slice]));
-  const bookmarkGroupTotals = new Map(bookmarkGroups.map(group => [group.key, group.items.length]));
-
-  const getCat = (id: string) => data.categories.find(c => c.id === id);
   const getColor = (colorKey: ColorKey) => COLORS[colorKey] ?? COLORS.blue;
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -1978,128 +1836,27 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
   const portalUI = isVisible ? (
     <>
     <div className="portal-bookmarks">
-    <div className="portal-bookmarks__layout">
-      {/* ── Mobile category tabs ──────────────────────────────────────────────── */}
-      <nav className="portal-category-tabs md:hidden" aria-label="북마크 카테고리">
-        <button
-          onClick={() => setSelectedCat('all')}
-          aria-pressed={selectedCat === 'all'}
-          className={`portal-category-chip ${selectedCat === 'all' ? 'is-active' : ''}`}
-        >
-          <BookMarked className="w-3 h-3" />
-          전체 <span>{bookmarkItems.length}</span>
-        </button>
-        {sortedCategories.map(cat => {
-          const c = getColor(cat.color);
-          const count = categoryCounts.get(cat.id) ?? 0;
-          return (
-            <button
-              key={cat.id}
-              onClick={() => setSelectedCat(cat.id)}
-              aria-pressed={selectedCat === cat.id}
-              className={`portal-category-chip ${selectedCat === cat.id ? 'is-active' : ''}`}
-            >
-              <span className={`portal-category-dot ${c.dot}`} />
-              {cat.name} <span>{count}</span>
-            </button>
-          );
-        })}
-        <button
-          onClick={() => setShowCatModal(true)}
-          className="portal-category-chip portal-category-chip--add"
-        >
-          <Plus className="w-3 h-3" />
-          카테고리
-        </button>
-      </nav>
-
-      {/* ── Left Sidebar (desktop only) ──────────────────────────────────────── */}
-      <aside className="portal-bookmark-sidebar hidden md:flex">
-        <p className="portal-bookmark-sidebar__label">카테고리</p>
-        {/* All */}
-        <button
-          data-help-key="portal-sidebar-all"
-          onClick={() => setSelectedCat('all')}
-          aria-pressed={selectedCat === 'all'}
-          className={`portal-sidebar-category ${selectedCat === 'all' ? 'is-active' : ''}`}
-        >
-          <BookMarked className="w-3 h-3 flex-shrink-0" />
-          <span className="portal-sidebar-category__name">전체</span>
-          <span className="portal-sidebar-category__count">{bookmarkItems.length}</span>
-        </button>
-
-        {sortedCategories.map(cat => {
-          const c = getColor(cat.color);
-          const count = categoryCounts.get(cat.id) ?? 0;
-          const active = selectedCat === cat.id;
-          return (
-            <div key={cat.id} data-help-key="portal-sidebar-category" className={`portal-sidebar-category-row ${active ? 'is-active' : ''}`}>
-              <button
-                onClick={() => setSelectedCat(cat.id)}
-                aria-pressed={active}
-                className="portal-sidebar-category portal-sidebar-category--nested"
-              >
-                <span className={`portal-category-dot ${c.dot}`} />
-                <span className="portal-sidebar-category__name">{cat.name}</span>
-                <span className="portal-sidebar-category__count">{count}</span>
-              </button>
-              <button
-                type="button"
-                aria-label={`${cat.name} 카테고리 삭제`}
-                title={`${cat.name} 삭제`}
-                onClick={() => deleteCategory(cat.id)}
-                className="portal-sidebar-category__delete"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          );
-        })}
-
-        {/* Add category */}
-        <button
-          data-help-key="portal-add-category"
-          onClick={() => setShowCatModal(true)}
-          className="portal-sidebar-add-category"
-        >
-          <Plus className="w-3 h-3" />
-          카테고리 추가
-        </button>
-
-        {/* Sync status */}
-        {data.lastSynced && (
-          <p data-help-key="portal-sync-status" className="portal-bookmark-sync-status">
-            동기화: {new Date(data.lastSynced).toLocaleDateString('ko-KR')}
-          </p>
-        )}
-        <button
-          data-help-key="portal-sidebar-history"
-          onClick={openPortalHistory}
-          className="portal-sidebar-history"
-          title="올리기(Push) 기록 / 복원"
-        >
-          <Clock className="w-3 h-3 flex-shrink-0" />
-          히스토리
-        </button>
-      </aside>
-
-      {/* ── Main Content ─────────────────────────────────────────────────────── */}
-      <div className="portal-bookmark-content">
-        {/* Search row */}
-        <div className="portal-bookmark-toolbar">
-          <div className="portal-search-field">
-            <Search className="w-3.5 h-3.5" />
-            <input
-              data-help-key="portal-search"
-              type="text"
-              aria-label="북마크 검색"
-              placeholder="이름, 주소, 설명 검색"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              className="portal-search-field__input"
-            />
-          </div>
-          {viewingDeviceId && viewingDeviceId !== data.deviceId && (() => {
+    <PortalBookmarkList
+      items={bookmarkItems}
+      categories={treeCategories}
+      view={selectedCat}
+      onView={setSelectedCat}
+      search={search}
+      query={normalizedSearch}
+      onSearch={setSearch}
+      sort={bookmarkSort}
+      onSort={setBookmarkSort}
+      onOpen={openItem}
+      onEdit={openEditModal}
+      onAdd={() => openAddModal()}
+      onOpenBookmarkSettings={onOpenBookmarkSettings}
+      onAddCategory={() => setShowCatModal(true)}
+      onDeleteCategory={id => void deleteCategory(id)}
+      onReorderCategory={(id, toIndex) => void reorderCategory(id, toIndex)}
+      onMove={moveItems}
+      onPin={pinItems}
+      onDelete={deleteItems}
+      toolbarExtra={viewingDeviceId && viewingDeviceId !== data.deviceId && (() => {
             const viewedDevice = knownDevices.find(d => d.device_id === viewingDeviceId);
             return (
               <div className="portal-device-banner">
@@ -2124,109 +1881,23 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
               </div>
             );
           })()}
+      treeFooter={<>
+          {data.lastSynced && (
+            <p data-help-key="portal-sync-status" className="portal-bookmark-sync-status">
+              동기화: {new Date(data.lastSynced).toLocaleDateString('ko-KR')}
+            </p>
+          )}
           <button
-            data-help-key="portal-add-item"
-            onClick={() => openAddModal(selectedCat !== 'all' ? selectedCat : undefined)}
-            className="portal-primary-button portal-primary-button--toolbar"
+            data-help-key="portal-sidebar-history"
+            onClick={openPortalHistory}
+            className="portal-sidebar-history"
+            title="올리기(Push) 기록 / 복원"
           >
-            <Plus className="w-4 h-4" />북마크 추가
+            <Clock className="w-3 h-3 flex-shrink-0" />
+            히스토리
           </button>
-        </div>
-
-        {/* Pinned section */}
-        {pinnedItems.length > 0 && (
-          <section className="portal-bookmark-section" aria-labelledby="portal-category-pinned">
-            <div className="portal-bookmark-section__heading">
-              <Star className="portal-bookmark-section__star" />
-              <h2 id="portal-category-pinned">고정됨</h2>
-              <span className="portal-bookmark-section__count">{pinnedItems.length}</span>
-            </div>
-            <div className="portal-bookmark-grid">
-              {(bookmarkSlices.get('pinned')?.items ?? []).map(item => (
-                <ItemCard key={item.id} item={item} getCat={getCat} getColor={getColor} onOpen={openItem} onEdit={openEditModal} onDelete={deleteItem} onTogglePin={togglePin} />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Items grouped by category or flat */}
-        {groupedView ? (
-          filteredItems.length === 0 ? (
-            <BookmarkEmptyState
-              title="첫 북마크를 추가해보세요"
-              description="자주 찾는 웹사이트를 카테고리별로 한곳에서 관리할 수 있습니다."
-              actionLabel="첫 북마크 추가"
-              onAction={() => openAddModal()}
-            />
-          ) : (
-            <>
-              {sortedCategories.map(cat => {
-                const catTotal = bookmarkGroupTotals.get(`cat:${cat.id}`) ?? 0;
-                const visibleCatItems = bookmarkSlices.get(`cat:${cat.id}`)?.items ?? [];
-                if (visibleCatItems.length === 0) return null;
-                const c = getColor(cat.color);
-                return (
-                  <section key={cat.id} className="portal-bookmark-section" aria-labelledby={`portal-category-${cat.id}`}>
-                    <div className="portal-bookmark-section__heading">
-                      <span className={`portal-category-dot ${c.dot}`} />
-                      <h2 id={`portal-category-${cat.id}`}>{cat.name}</h2>
-                      <span className="portal-bookmark-section__count">{catTotal}</span>
-                      <button aria-label={`${cat.name}에 북마크 추가`} onClick={() => openAddModal(cat.id)} className="portal-icon-button portal-icon-button--subtle">
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="portal-bookmark-grid">
-                      {visibleCatItems.map(item => (
-                        <ItemCard key={item.id} item={item} getCat={getCat} getColor={getColor} onOpen={openItem} onEdit={openEditModal} onDelete={deleteItem} onTogglePin={togglePin} showCategory={false} />
-                      ))}
-                    </div>
-                  </section>
-                );
-              })}
-              {(bookmarkSlices.get('uncategorized')?.items.length ?? 0) > 0 && (
-                <section className="portal-bookmark-section" aria-labelledby="portal-category-uncategorized">
-                  <div className="portal-bookmark-section__heading">
-                    <span className="portal-category-dot bg-zinc-500" />
-                    <h2 id="portal-category-uncategorized">미분류</h2>
-                    <span className="portal-bookmark-section__count">{uncategorizedItems.length}</span>
-                  </div>
-                  <div className="portal-bookmark-grid">
-                    {(bookmarkSlices.get('uncategorized')?.items ?? []).map(item => (
-                      <ItemCard key={item.id} item={item} getCat={getCat} getColor={getColor} onOpen={openItem} onEdit={openEditModal} onDelete={deleteItem} onTogglePin={togglePin} showCategory={false} />
-                    ))}
-                  </div>
-                </section>
-              )}
-            </>
-          )
-        ) : (
-          // Flat view (filtered)
-          unpinnedItems.length > 0 ? (
-            (bookmarkSlices.get('flat')?.items.length ?? 0) > 0 && <div className="portal-bookmark-grid">
-              {(bookmarkSlices.get('flat')?.items ?? []).map(item => (
-                <ItemCard key={item.id} item={item} getCat={getCat} getColor={getColor} onOpen={openItem} onEdit={openEditModal} onDelete={deleteItem} onTogglePin={togglePin} />
-              ))}
-            </div>
-          ) : (
-            filteredItems.length === 0 && (
-              <BookmarkEmptyState
-                title={normalizedSearch ? '검색 결과가 없습니다' : '이 카테고리는 아직 비어 있습니다'}
-                description={normalizedSearch ? '검색어를 줄이거나 다른 카테고리를 확인해보세요.' : '새 북마크는 현재 선택한 카테고리에 저장됩니다.'}
-                actionLabel={normalizedSearch ? '검색어 지우기' : '북마크 추가'}
-                onAction={normalizedSearch ? () => setSearch('') : () => openAddModal()}
-              />
-            )
-          )
-        )}
-        <IncrementalListMore
-          shown={bookmarkWindow.limit}
-          total={bookmarkTotal}
-          onMore={bookmarkWindow.showMore}
-          testId="portal-bookmark-more"
-          label="북마크 더 보기"
-        />
-      </div>
-    </div>
+      </>}
+    />
     </div>
 
       {/* ── Add/Edit Item Modal ───────────────────────────────────────────────── */}
@@ -2236,7 +1907,7 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
           onClose={() => setShowItemModal(false)}
           onConfirm={saveItem}
           confirmLabel={editingItem ? '저장' : '추가'}
-          confirmDisabled={!form.name.trim() || !form.url.trim() || !resolveBookmarkCategoryId(form.category, data.categories)}
+          confirmDisabled={!form.name.trim() || !form.url.trim()}
         >
           {/* 북마크 탭은 URL 전용. 폴더는 '프로젝트·폴더' 탭에서 관리. */}
 
@@ -2269,6 +1940,7 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
             onChange={e => setForm(f => ({ ...f, category: e.target.value }))}
             className="portal-field mb-3"
           >
+            <option value="">미분류</option>
             {sortedCategories.map(cat => (
               <option key={cat.id} value={cat.id}>{cat.name}</option>
             ))}
@@ -2405,14 +2077,6 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
             />
             <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginTop:6}}>
               <p className="portal-hint portal-mono" style={{margin:0}}>Device ID: {data.deviceId ? data.deviceId.slice(0, 16) + '…' : '자동생성'}</p>
-              {onChangeDevice && (
-                <button
-                  onClick={() => { setShowSettings(false); onChangeDevice(); }}
-                  className="portal-link-button"
-                >
-                  기기 변경
-                </button>
-              )}
             </div>
           </div>
           )}
@@ -2442,7 +2106,7 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
             <input
               type="text"
               value={sbUrl}
-              onChange={e => setSbUrl(e.target.value)}
+              onChange={e => { supabaseEdited.current = true; setSbUrl(e.target.value); }}
               className="portal-field"
               style={{marginBottom:12}}
               placeholder="https://xxx.supabase.co"
@@ -2451,7 +2115,7 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
             <input
               type="password"
               value={sbKey}
-              onChange={e => setSbKey(e.target.value)}
+              onChange={e => { supabaseEdited.current = true; setSbKey(e.target.value); }}
               className="portal-field portal-mono"
               placeholder="eyJ..."
             />
@@ -2602,7 +2266,6 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
             {sbUrl && sbKey && !isDeployedWeb() && (
               <div style={{display:'flex',flexDirection:'column',gap:6,marginTop:10}}>
                 {resolvePersonalPortalUrl(data) ? (
-                  <>
                 <button
                   onClick={async () => {
                     // Always load fresh data so device ID isn't stale from localStorage fallback
@@ -2629,33 +2292,9 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
                 >
                   🔗 Vercel 포털 열기 (자동 인증)
                 </button>
-                <button
-                  onClick={async () => {
-                    // Registration link: credentials only, no device param → new device opens and registers itself
-                    const fresh = await PortalAPI.load();
-                    const p = new URLSearchParams({ url: sbUrl, key: sbKey });
-                    const portalBaseUrl = resolvePersonalPortalUrl(fresh);
-                    if (!portalBaseUrl) {
-                      showToast('개인 포털 주소 설정을 확인하세요.', 'error');
-                      return;
-                    }
-                    const regUrl = portalUrlWithParams(portalBaseUrl, p);
-                    try {
-                      await navigator.clipboard.writeText(regUrl);
-                      showToast('기기 등록 링크 복사됨 — 새 기기에서 열어 등록하세요', 'success');
-                    } catch {
-                      showToast(regUrl, 'error');
-                    }
-                  }}
-                  className="portal-mini-button portal-mini-button--info portal-mini-button--block"
-                  style={{height:32}}
-                >
-                  📋 새 기기 등록 링크 복사
-                </button>
-                  </>
                 ) : (
                   <div data-testid="personal-portal-not-configured" className="portal-banner portal-banner--warn" style={{fontSize:11}}>
-                    개인 포털 주소가 아직 연결되지 않았습니다. 포털 열기·새 기기 링크만 사용할 수 없고 로컬 기능과 Supabase 동기화는 정상 작동합니다. 포털 자동 배포를 완료하거나, 운영자가 공개 소스가 아닌 배포 환경에 <code className="portal-code">VITE_PORTAL_URL</code>을 설정하세요.
+                    개인 포털 주소가 아직 연결되지 않았습니다. 포털 열기만 사용할 수 없고 로컬 기능과 Supabase 동기화는 정상 작동합니다. 포털 자동 배포를 완료하거나, 운영자가 공개 소스가 아닌 배포 환경에 <code className="portal-code">VITE_PORTAL_URL</code>을 설정하세요.
                   </div>
                 )}
               </div>
@@ -2696,7 +2335,9 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
             <div className="portal-modal-panel__header">
               <Clock className="w-4 h-4" style={{color:'var(--accent)',flexShrink:0}} />
               <h2>올리기(Push) 기록 — 북마크</h2>
-              <button onClick={() => setShowPortalHistory(false)} className="portal-icon-button"><X className="w-4 h-4" /></button>
+              <button type="button" aria-label="북마크 히스토리 닫기" onClick={() => setShowPortalHistory(false)} className="portal-icon-button">
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
             <div className="portal-modal-panel__body portal-modal-panel__body--flush" style={{maxHeight:360}}>
               {portalHistoryLoading ? (
@@ -2739,225 +2380,6 @@ export default function PortalManager({ showToast, openSettings, onSettingsClose
         </div>
       )}
     </>
-  );
-}
-
-function BookmarkEmptyState({ title, description, actionLabel, onAction }: {
-  title: string;
-  description: string;
-  actionLabel: string;
-  onAction: () => void;
-}) {
-  return (
-    <div className="portal-bookmark-empty">
-      <div className="portal-bookmark-empty__icon"><BookMarked className="h-5 w-5" /></div>
-      <p className="portal-bookmark-empty__title">{title}</p>
-      <p className="portal-bookmark-empty__description">{description}</p>
-      <button onClick={onAction} className="portal-primary-button">
-        <Plus className="h-4 w-4" />{actionLabel}
-      </button>
-    </div>
-  );
-}
-
-// ─── ItemCard ─────────────────────────────────────────────────────────────────
-
-function getDisplayUrl(item: PortalItem, maxLen = 48): string {
-  const raw = item.type === 'web' ? (item.url || '') : (item.path || '');
-  if (!raw) return '';
-  if (raw.startsWith('/')) {
-    if (raw.length <= maxLen) return raw;
-    return raw.slice(0, 18) + '…' + raw.slice(-(maxLen - 19));
-  }
-  try {
-    const u = new URL(raw);
-    const host = u.hostname.replace(/^www\./, '');
-    const pathPart = u.pathname === '/' ? '' : u.pathname;
-    const full = host + pathPart;
-    if (full.length <= maxLen) return full;
-    return full.slice(0, maxLen - 1) + '…';
-  } catch {
-    return raw.length > maxLen ? raw.slice(0, maxLen - 1) + '…' : raw;
-  }
-}
-
-// 30px 타일. 파비콘이 있으면 중립 타일에 얹고, 없거나 폴더면 카테고리 색 타일에 이니셜/아이콘.
-function FaviconBadge({ item, tint }: { item: PortalItem; tint?: string }) {
-  const [errored, setErrored] = useState(false);
-
-  if (item.type !== 'web') {
-    return (
-      <div className={`portal-bookmark-card__icon ${tint ?? 'bg-zinc-500'}`}>
-        <Folder style={{ width: 14, height: 14 }} />
-      </div>
-    );
-  }
-
-  let host = '';
-  try { host = new URL(item.url || '').hostname; } catch {}
-
-  if (host && !errored) {
-    return (
-      <div className="portal-bookmark-card__icon portal-bookmark-card__icon--favicon">
-        <img
-          src={`https://www.google.com/s2/favicons?domain=${host}&sz=64`}
-          alt="" width={18} height={18}
-          onError={() => setErrored(true)}
-          referrerPolicy="no-referrer"
-        />
-      </div>
-    );
-  }
-
-  const ch = (item.name?.[0] || '?').toUpperCase();
-  return (
-    <div className={`portal-bookmark-card__icon ${tint ?? 'bg-zinc-500'}`}>
-      {ch}
-    </div>
-  );
-}
-
-interface CardProps {
-  item: PortalItem;
-  getCat: (id: string) => PortalCategory | undefined;
-  getColor: (k: ColorKey) => typeof COLORS[ColorKey];
-  onOpen: (item: PortalItem) => void;
-  onEdit: (item: PortalItem) => void;
-  onDelete: (id: string) => void;
-  onTogglePin: (id: string) => void;
-  /** False inside a category section: its heading already names the category. */
-  showCategory?: boolean;
-}
-
-function ItemCard({ item, getCat, getColor, onOpen, onEdit, onDelete, onTogglePin, showCategory = true }: CardProps) {
-  const cat = getCat(item.category);
-  const c = cat ? getColor(cat.color) : COLORS.teal;
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const confirmTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => () => {
-    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-  }, []);
-
-  function handleDeleteClick(e: React.MouseEvent) {
-    e.stopPropagation();
-    if (confirmDelete) {
-      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-      onDelete(item.id);
-    } else {
-      setConfirmDelete(true);
-      confirmTimerRef.current = setTimeout(() => setConfirmDelete(false), 3000);
-    }
-  }
-
-  return (
-    <article
-      data-help-key="portal-item-card"
-      data-help-passive=""
-      role="link"
-      tabIndex={0}
-      aria-label={`${item.name} 열기`}
-      onClick={() => onOpen(item)}
-      onKeyDown={event => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          onOpen(item);
-        }
-      }}
-      className="portal-bookmark-card"
-    >
-      {/* Header row: favicon + title + count + ↗ */}
-      <div className="portal-bookmark-card__header">
-        <FaviconBadge item={item} tint={c.dot} />
-        <div className="portal-bookmark-card__title">
-          {item.name}
-        </div>
-        <div className="portal-bookmark-card__meta">
-          {item.visitCount > 0 && (
-            <span className="portal-bookmark-card__visits" title={`열어본 횟수 ${item.visitCount}회`}>
-              {item.visitCount}회
-            </span>
-          )}
-          {item.pinned && <Star className="portal-bookmark-card__star" />}
-          <span className="portal-bookmark-card__external">
-            {item.type === 'web'
-              ? <ExternalLink className="h-3 w-3" />
-              : <FolderOpen className="h-3 w-3" />
-            }
-          </span>
-        </div>
-      </div>
-
-      {/* Description */}
-      {item.description && (
-        <div className="portal-bookmark-card__description">
-          {item.description}
-        </div>
-      )}
-
-      {/* URL/path */}
-      <div className="portal-bookmark-card__url" title={item.type === 'web' ? item.url : item.path}>
-        {getDisplayUrl(item)}
-      </div>
-
-      {/* Footer: category dot + name | action buttons */}
-      <div className={`portal-bookmark-card__footer ${showCategory ? '' : 'portal-bookmark-card__footer--actions-only'}`}>
-        {showCategory ? (
-          <div className="portal-bookmark-card__category">
-            <span className={`portal-category-dot ${cat ? c.dot : 'bg-zinc-500'}`} />
-            <span>{cat?.name || '미분류'}</span>
-          </div>
-        ) : <span />}
-
-        <div
-          role="group"
-          aria-label={`${item.name} 북마크 작업`}
-          className="portal-bookmark-card__actions"
-          onClick={e => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            data-help-key="portal-open"
-            onClick={e => { e.stopPropagation(); onOpen(item); }}
-            className="portal-card-action portal-card-action--open"
-            aria-label={`${item.name} 열기`}
-          >
-            {item.type === 'web' ? <ExternalLink className="h-3.5 w-3.5" /> : <FolderOpen className="h-3.5 w-3.5" />}
-            <span>{item.type === 'web' ? '열기' : '폴더'}</span>
-          </button>
-          <button
-            type="button"
-            data-help-key="portal-pin-toggle"
-            onClick={e => { e.stopPropagation(); onTogglePin(item.id); }}
-            title={item.pinned ? '고정 해제' : '고정'}
-            aria-label={item.pinned ? `${item.name} 고정 해제` : `${item.name} 고정`}
-            className={`portal-card-action ${item.pinned ? 'is-active' : ''}`}
-          >
-            <Pin className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            data-help-key="menu-edit"
-            onClick={e => { e.stopPropagation(); onEdit(item); }}
-            aria-label={`${item.name} 수정`}
-            className="portal-card-action"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            data-help-key="menu-delete"
-            onClick={handleDeleteClick}
-            title={confirmDelete ? '한 번 더 누르면 삭제됩니다' : '삭제'}
-            aria-label={confirmDelete ? `${item.name} 삭제 확인` : `${item.name} 삭제`}
-            className={`portal-card-action ${confirmDelete ? 'is-danger' : ''}`}
-          >
-            {confirmDelete ? '삭제?' : <Trash2 className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
-    </article>
   );
 }
 

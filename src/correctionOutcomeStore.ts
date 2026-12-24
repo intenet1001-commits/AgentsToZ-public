@@ -204,11 +204,15 @@ export class CorrectionOutcomeStore {
     return (this.#db.query('SELECT body FROM correction_units WHERE memory_id=? AND entry_key=? AND content_version_hash=? ORDER BY rowid LIMIT 1024')
       .all(memoryId, entryKey, contentVersionHash) as {body: string}[]).map(r => decodeUnit(r.body));
   }
-  /** Oldest first; units without a write time (always excluded) come first so they leave the queue at once. */
-  unitsWithoutOutcome(limit: number): CorrectionExposureUnit[] {
+  /**
+   * Oldest first; units without a write time (always excluded) come first so they leave the queue at once.
+   * `offset` skips units the caller already looked at and could not finalize, so they cannot hold the window forever.
+   */
+  unitsWithoutOutcome(limit: number, offset = 0): CorrectionExposureUnit[] {
     this.#validate();
-    return (this.#db.query('SELECT body FROM correction_units WHERE unit_id NOT IN (SELECT unit_id FROM correction_outcomes) ORDER BY COALESCE(written_at,\'\'),rowid LIMIT ?')
-      .all(Math.max(1, Math.min(256, limit))) as {body: string}[]).map(r => decodeUnit(r.body));
+    const skip = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+    return (this.#db.query('SELECT body FROM correction_units WHERE unit_id NOT IN (SELECT unit_id FROM correction_outcomes) ORDER BY COALESCE(written_at,\'\'),rowid LIMIT ? OFFSET ?')
+      .all(Math.max(1, Math.min(256, limit)), skip) as {body: string}[]).map(r => decodeUnit(r.body));
   }
   addObservation(unitId: string, observation: CorrectionObservation): Write {
     this.#validate();

@@ -1,7 +1,7 @@
 import {cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
-import {communityBuildConfigPlistEntry,readCommunityBuildConfig} from './communityBuildConfig';
+import {COMMUNITY_SHARED_KEYCHAIN_GROUP,communityBuildConfigPlistEntry,communityRuntimeTrustPlistEntry,readCommunityBuildConfig} from './communityBuildConfig';
 import {assertIndependentHelperSigningProfile, decodeControlSigningProfile, readComputerUseSigningProfileMetadata,
   resolveControlSigningIdentityFingerprint} from './computerUseSigningProfile';
 import {assertViewerBundleEntitlements, VIEWER_HELPER_IDENTIFIER, VIEWER_HELPER_REQUIREMENT,
@@ -11,7 +11,7 @@ export function parseViewerBuildOptions(args: readonly string[], root = resolve(
   const values = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]!;
-    if (flag === '--community-qa' && !values.has(flag)) { values.set(flag, 'true'); continue; }
+    if ((flag === '--community-qa' || flag === '--runtime-community') && !values.has(flag)) { values.set(flag, 'true'); continue; }
     if (!['--sign', '--profile', '--output', '--bundle-version', '--community-config'].includes(flag) || values.has(flag)) throw Error('Unsupported or repeated Viewer build option');
     const value = args[++i];
     if (!value || value.startsWith('--')) throw Error(`Viewer build option needs a value: ${flag}`);
@@ -25,8 +25,12 @@ export function parseViewerBuildOptions(args: readonly string[], root = resolve(
   if (!output || !isAbsolute(output) || basename(output) !== 'AgentsToZViewer.app') throw Error('Viewer needs an absolute AgentsToZViewer.app output');
   if (!isAbsolute(profile)) throw Error('Viewer profile must be an absolute path');
   if (values.has('--community-qa') && values.has('--community-config')) throw Error('Community QA and public configuration cannot be combined');
+  // Phase 1 D3: a public runtime-community Viewer carries the marker instead of a seal, never beside a seal or QA.
+  if (values.has('--runtime-community') && values.has('--community-config')) throw Error('--runtime-community and --community-config cannot be combined');
+  if (values.has('--runtime-community') && values.has('--community-qa')) throw Error('Community QA and --runtime-community cannot be combined');
   const communityConfig = values.has('--community-config') ? readCommunityBuildConfig(resolve(values.get('--community-config')!)) : undefined;
-  return {identity, version, output, profile, ...(values.has('--community-qa') ? {communityQA: true} : {}), ...(communityConfig ? {communityConfig} : {})};
+  return {identity, version, output, profile, ...(values.has('--community-qa') ? {communityQA: true} : {}), ...(communityConfig ? {communityConfig} : {}),
+    ...(values.has('--runtime-community') ? {runtimeCommunity: true as const} : {})};
 }
 
 function run(command: string[]): string {
@@ -35,13 +39,14 @@ function run(command: string[]): string {
   return result.stdout.toString();
 }
 
+/** `runtimeCommunity`: the profile must also grant the shared anchor group the runtime Viewer's entitlements name. */
 export function prepareViewerSigningProfile(identity: string,
-  profile = join(resolve(import.meta.dir, '..'), 'native/screen-control/App/AgentsToZ_Viewer_Developer_ID.provisionprofile')) {
+  profile = join(resolve(import.meta.dir, '..'), 'native/screen-control/App/AgentsToZ_Viewer_Developer_ID.provisionprofile'), runtimeCommunity = false) {
   if (!existsSync(profile)) throw Error('H1: dedicated Viewer Developer ID profile is missing; no Swift build was started');
   const profileBytes = readFileSync(profile);
   const fingerprint = resolveControlSigningIdentityFingerprint(identity, run(['security', 'find-identity', '-v', '-p', 'codesigning']));
   assertIndependentHelperSigningProfile(readComputerUseSigningProfileMetadata(decodeControlSigningProfile(profileBytes)), fingerprint,
-    {bundleId: VIEWER_HELPER_IDENTIFIER, teamId: VIEWER_HELPER_TEAM, label: 'Viewer'});
+    {bundleId: VIEWER_HELPER_IDENTIFIER, teamId: VIEWER_HELPER_TEAM, label: 'Viewer', ...(runtimeCommunity ? {sharedKeychainGroup: COMMUNITY_SHARED_KEYCHAIN_GROUP} : {})});
   return {profileBytes, fingerprint};
 }
 
@@ -53,7 +58,8 @@ export function buildViewerApp(args: readonly string[]) {
   if (existsSync(options.output)) throw Error('Viewer output already exists; choose a fresh output directory');
   const parent = dirname(options.output);
   if (!lstatSync(parent).isDirectory() || lstatSync(parent).isSymbolicLink()) throw Error('Viewer output parent must be a real directory');
-  const {profileBytes, fingerprint} = prepareViewerSigningProfile(options.identity, options.profile);
+  const runtime = options.runtimeCommunity === true;
+  const {profileBytes, fingerprint} = prepareViewerSigningProfile(options.identity, options.profile, runtime);
   const packagePath = join(root, 'native/screen-control');
   run(['swift', 'build', '-c', 'release', '--package-path', packagePath, '--product', 'AgentsToZViewer',
     ...(options.communityQA ? ['-Xswiftc', '-DSCREEN_COMMUNITY_QA'] : [])]);
@@ -63,6 +69,9 @@ export function buildViewerApp(args: readonly string[]) {
   try {
     mkdirSync(join(contents, 'MacOS'), {recursive: true});
     cpSync(join(bin, 'AgentsToZViewer'), join(contents, 'MacOS/AgentsToZViewer'));
+    const notices = join(contents, 'Resources', 'libjuice');
+    mkdirSync(notices, {recursive: true});
+    for (const file of ['LICENSE', 'UPSTREAM.md']) cpSync(join(packagePath, 'Vendor/CLibJuice', file), join(notices, file));
     writeFileSync(join(contents, 'embedded.provisionprofile'), profileBytes);
     writeFileSync(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -73,17 +82,17 @@ export function buildViewerApp(args: readonly string[]) {
 <key>CFBundleVersion</key><string>${options.version}</string>
 <key>CFBundleShortVersionString</key><string>${options.version}</string>
 ${options.communityQA ? '<key>AgentsToZScreenCommunityQA</key><true/>' : ''}
-${communityBuildConfigPlistEntry(options.communityConfig)}
+${communityBuildConfigPlistEntry(options.communityConfig)}${communityRuntimeTrustPlistEntry(runtime)}
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSLocalNetworkUsageDescription</key><string>Connect to a Mac you registered to view its screen.</string>
 <key>NSBonjourServices</key><array><string>_atzscreen._tcp</string></array>
 </dict></plist>`);
     const entitlements = join(scratch, 'entitlements.plist');
-    writeFileSync(entitlements, viewerBundleEntitlements());
+    writeFileSync(entitlements, viewerBundleEntitlements(runtime));
     run(['codesign', '--force', '--options', 'runtime', '--timestamp', '--identifier', VIEWER_HELPER_IDENTIFIER,
       '--entitlements', entitlements, '--sign', fingerprint, app]);
     run(['codesign', '--verify', '--deep', '--strict', `-R=${VIEWER_HELPER_REQUIREMENT}`, app]);
-    assertViewerBundleEntitlements(run(['codesign', '--display', '--entitlements', '-', '--xml', app]));
+    assertViewerBundleEntitlements(run(['codesign', '--display', '--entitlements', '-', '--xml', app]), runtime);
     const signature = Bun.spawnSync(['codesign', '--display', '--verbose=4', app], {stdout: 'pipe', stderr: 'pipe'});
     if (!signature.success || !/^Timestamp=/m.test(signature.stderr.toString() + signature.stdout.toString())) throw Error('Viewer signature has no secure timestamp');
     mkdirSync(options.output);

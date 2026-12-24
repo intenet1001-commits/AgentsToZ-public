@@ -5,10 +5,12 @@
  *  1. 음성 패널의 「음성 패널 닫기」·「대화 패널 닫기」가 창 위로 나가(패널 top y=-200) 누를 수 없었다. 브라우저 빌드는
  *     #root를 화면 배율(기본 125%)로 transform하는데, 패널이 100dvh와 확대된 도크 높이로 자기 위치를 잡았다.
  *  2. 「실행 도구」를 열면 목록 아래쪽(권한 우회 토글, 빌드 메뉴)이 도크(z 1000) 아래에 깔려 클릭이 도크에 먹혔다.
+ *  3. 세션 목록의 넘친 내용을 포인터 휠로 이동하고 도움말을 누를 수 있어야 한다.
+ *  4. 아젠투지 대화는 설정 메뉴를 열자마자 눌러야 한다.
  *  + 도크가 펼쳐져도(저장 알림·열린 AI 세션) 머리 띠까지 올라오지 않고, 음성 패널과 세션 목록은 한 번에 하나만 뜬다.
  *
  * 판정은 기하다: 대상의 상자가 창 안에 있고, 가운데 점의 elementFromPoint가 대상 자신(또는 그 안)이며, Playwright의
- * 실제 클릭(trial 포함)이 통과한다. 1280×800 · 1440×900 · 1920×1200을 배율 125%(기본)와 100%에서 본다.
+ * 실제 클릭(trial 포함)이 통과한다. 1024×768 · 1280×800 · 1440×900 · 1920×1200을 배율 125%(기본)와 100%에서 본다.
  *
  * 격리된 Vite 빌드 + 합성 API만 쓴다 — 실사용 사이드카(3001)·Supabase에 닿지 않는다.
  *   ./node_modules/.bin/vite build --outDir <dir> && bun tests/voice-dock-viewport.e2e.mjs <dir> [evidence-dir] [--shots]
@@ -26,7 +28,7 @@ const dist = args.find(a => !a.startsWith('--'));
 if (!dist) throw new Error('Pass an isolated Vite build directory');
 const evidence = resolve(root, args.filter(a => !a.startsWith('--'))[1] ?? '.agentstoz/maintainer/voice-dock-viewport');
 const shots = args.includes('--shots');
-const SIZES = [{width: 1280, height: 800}, {width: 1440, height: 900}, {width: 1920, height: 1200}];
+const SIZES = [{width: 1024, height: 768}, {width: 1280, height: 800}, {width: 1440, height: 900}, {width: 1920, height: 1200}];
 const ZOOMS = [null, '1']; // null = the app's default 배율 (125%)
 
 const now = Date.now(), ago = minutes => new Date(now - minutes * 60_000).toISOString();
@@ -55,7 +57,9 @@ const FIXTURE = {
 const session = (n, agent) => ({sessionId: `s-${n}`, sourceAgent: agent, cwd: PORTS[n % PORTS.length].folderPath, projectDir: null, threadSource: null,
   threadTitle: `작업 ${n}`, projectHint: null, modelId: null, modelName: agent === 'claude' ? 'Opus' : 'GPT', windowSize: 200000, usedPercent: 20 + n * 5,
   remainingPercent: 80 - n * 5, usedTokens: 1000 * n, costUsd: null, ageMs: 1000, capturedAt: ago(1), state: 'active',
-  clientLabel: agent === 'claude' ? 'Claude Code' : 'Codex CLI', surfaceKind: 'terminal', surfaceLabel: 'Terminal', surfaceDetail: null, surfacePresence: null});
+  clientLabel: agent === 'claude' ? 'Claude Code' : 'Codex CLI', surfaceKind: 'terminal', surfaceLabel: 'Terminal', surfaceDetail: null, surfacePresence: null,
+  ...(n===11?{automaticCompaction:{state:'completed',sentAt:now-65_000,
+    record:{at:ago(1),trigger:'manual',preTokens:180_000,postTokens:150_000}}}:{})});
 const BUSY = {
   '/api/context-usage': {sessions: Array.from({length: 12}, (_, n) => session(n, n % 2 ? 'claude' : 'codex')), captureInstalled: true},
   '/api/project-memory/auto-checkpoint/status': {schemaVersion: 1, settings: {enabled: true, enabledAt: ago(999), thresholds: [50, 70, 75, 90]}, running: true, recoveryCheckpoints: [],
@@ -210,6 +214,41 @@ try {
         check(`${label}: opening the voice panel folds the dock settings menu`, await page.getByTestId('voice-dock-menu').count() === 0);
         await dismissPanel(page);
       });
+      await step(label, async () => {
+        const settings = page.getByTestId('voice-dock-settings');
+        await settings.click();
+        const menu = page.getByTestId('voice-dock-menu');
+        await menu.waitFor();
+        const rooms = menu.getByTestId('voice-dock-open-rooms');
+        const info = await hitInfo(rooms);
+        record.roomsEntry = info;
+        check(`${label}: 아젠투지 대화 is immediately reachable from settings`, info.inWindow && info.self, info);
+        if (info.inWindow && info.self) {
+          const [popup] = await Promise.all([
+            context.waitForEvent('page', {timeout: 4000}),
+            page.mouse.click(info.box.x + info.box.w / 2, info.box.y + info.box.h / 2),
+          ]);
+          await popup.waitForURL(/\?agentstoz-rooms=1&room=all$/, {timeout: 4000});
+          await popup.close();
+        } else {
+          await settings.click();
+        }
+        await settings.click();
+        await menu.waitFor();
+        const caption = menu.getByTestId('voice-dock-caption-mode');
+        await caption.focus();
+        check(`${label}: captions setting remains keyboard reachable`, await caption.evaluate(el => document.activeElement === el) && (await hitInfo(caption)).self);
+        await settings.click();
+      });
+      await step(label, async () => {
+        await page.getByTestId('top-level-browser-tab').click();
+        await page.getByTestId('browser-hub-assist-toggle').click();
+        const send = page.getByTestId('browser-hub-send');
+        await send.waitFor();
+        const info = await hitInfo(send);
+        record.browserSend = info;
+        check(`${label}: Browser Hub Send sits above the voice dock`, info.inWindow && info.self, info);
+      });
       check(`${label}: no page errors`, errors.length === 0, errors);
       await context.close();
     }
@@ -220,6 +259,8 @@ try {
       await page.getByTestId('voice-dock-sessions').click();
       const sessions = page.getByTestId('voice-dock-sessions-panel');
       await sessions.locator('.az-session').first().waitFor({timeout: 10000});
+      const compaction=await sessions.getByTestId('voice-dock-automatic-compaction-outcome').textContent({timeout:5000});
+      check(`${busyLabel}: automatic compaction shows the native token measurements`, compaction?.includes('180K → 150K 토큰'));
       await page.waitForTimeout(400);
       const dock = await rectOf(page.getByTestId('voice-dock')), header = await rectOf(page.getByTestId('project-main-header'));
       record.busy = {dock, header, sessions: await rectOf(sessions)};
@@ -231,6 +272,28 @@ try {
       check(`${busyLabel}: the session list's head is on screen`, sessionsHead.inWindow && sessionsHead.self, sessionsHead);
       await step(busyLabel, () => headerUncovered(page, busyLabel));
       if (shots) await page.screenshot({path: join(evidence, `${busyLabel.replace(/[^\w.-]+/g, '_')}-sessions.png`)});
+
+      await step(busyLabel, async () => {
+        const help = sessions.getByText('세션 목록 안내', {exact: true});
+        const clip = await rectOf(sessions);
+        const initial = await sessions.evaluate(el => el.scrollTop);
+        const topSession = await rectOf(sessions.locator('.az-session').first());
+        const x = clip.left + (clip.right - clip.left) / 2;
+        // Wheel over the session rows when visible. On shorter screens start on the visible panel above them.
+        const y = topSession.top + 10 < clip.bottom - 12 ? topSession.top + 10 : (clip.top + clip.bottom) / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.wheel(0, 6000);
+        await page.waitForFunction(el => el.scrollTop > 0, await sessions.elementHandle(),
+          {timeout: 1500}).catch(() => {});
+        const afterWheel = await sessions.evaluate(el => Math.round(el.scrollTop));
+        const info = await hitInfo(help);
+        record.busy.sessionsWheel = {initial, afterWheel, help: info};
+        check(`${busyLabel}: wheel scroll exposes the session help`, afterWheel > initial && info.inWindow && info.self, record.busy.sessionsWheel);
+        if (afterWheel > initial && info.inWindow && info.self) {
+          await page.mouse.click(info.box.x + info.box.w / 2, info.box.y + info.box.h / 2);
+          check(`${busyLabel}: pointer opens session help`, await help.evaluate(el => el.parentElement.open));
+        }
+      });
       // One panel above the dock at a time: the voice panel folds the list away, and the list closes the panel.
       await step(busyLabel, () => panelCloses(page, busyLabel, 'voice-dock-call', '음성 패널 닫기', record));
       check(`${busyLabel}: opening the voice panel folded the session list`, await sessions.count() === 0);

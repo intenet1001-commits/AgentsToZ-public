@@ -30,7 +30,9 @@ public enum CommunityMobileControlPolicy {
         try authorizationDigest(auth.body)
     }
     public static func authorizationDigest(_ b:CommunityAuthorization.Body)throws->String {
-        let values: [Any] = [b.version,b.communityId,b.profileId,b.enrollmentId,b.deviceId,b.agentDeviceId as Any? ?? NSNull(),b.deviceKind.rawValue,b.name,b.hostPublicKey,b.publicKey,b.biometricPublicKey,b.controlKey as Any? ?? NSNull(),b.capabilities.map(\.rawValue),b.revision,b.keyEpoch]
+        _ = try CommunityOwnerVerificationPolicy.checked(version: b.version, authenticationPolicy: b.authenticationPolicy, kind: b.deviceKind)
+        var values: [Any] = [b.version,b.communityId,b.profileId,b.enrollmentId,b.deviceId,b.agentDeviceId as Any? ?? NSNull(),b.deviceKind.rawValue,b.name,b.hostPublicKey,b.publicKey,b.biometricPublicKey,b.controlKey as Any? ?? NSNull(),b.capabilities.map(\.rawValue),b.revision,b.keyEpoch]
+        if let policy = b.authenticationPolicy { values.append(policy) }
         return CommunityMobileControlBytes.hex(CommunityMobileControlBytes.hash(try CommunityMobileControlBytes.json(values)))
     }
     public static func useDigest(authority: ScreenCommunityAuthority, authorization auth: CommunityAuthorization, session use: CommunityUseSession) throws -> String {

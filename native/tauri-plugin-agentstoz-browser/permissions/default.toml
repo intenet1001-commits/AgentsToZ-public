@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Lets the app's own windows open, place and navigate embedded browser views. Browsers stay with the person: no AI control, cookies, scripts or DevTools are exposed."
+permissions = ["allow-action"]

@@ -24,7 +24,9 @@ export class CommunityOwnerRecovery {
   const a=this.auth(m);demand(a.deviceKind==='desktop'&&a.capabilities.includes('screen.desktop-trust')&&a.capabilities.includes(receiver?'screen.receive.control':'screen.view'),'OWNER_DESKTOP_REQUIRED');
   if(receiver)demand(a.capabilities.includes('screen.receive.view'),'OWNER_RECEIVER_REQUIRED');return a;
  }
- private source(m:Member):AccessAuthorization {return this.desktop(m);}
+ private source(m:Member):AccessAuthorization {
+  const a=this.desktop(m);demand(a.version===1,'BIOMETRIC_POLICY_REQUIRED');return a;
+ }
  private delegation(m:Member):OwnerDelegation {
   const a=this.auth(m),s=this.c.store.get<SavedDelegation>('owner-delegation:'+m.enrollmentId);
   const eligible=a.deviceKind==='desktop'&&a.capabilities.includes('screen.desktop-trust')&&a.capabilities.includes('screen.receive.control')&&a.capabilities.includes('screen.receive.view');
@@ -71,7 +73,7 @@ export class CommunityOwnerRecovery {
   if(r.op==='owner-delegation-set'){
    demand(a.length===2);exact(a[1],['version','enabled','expectedRevision']);const v=a[1],prior=this.delegation(m);
    demand(v.version===1&&typeof v.enabled==='boolean'&&integer(v.expectedRevision)&&v.expectedRevision===prior.revision,'OWNER_DELEGATION_STALE');
-   if(v.enabled){this.desktop(m,true);demand(r.at<=now+5_000,'INVALID_OWNER_APPROVAL_TIME');}
+   if(v.enabled){demand(this.desktop(m,true).version===1,'BIOMETRIC_POLICY_REQUIRED');demand(r.at<=now+5_000,'INVALID_OWNER_APPROVAL_TIME');}
    else demand(this.auth(m).deviceKind==='desktop','OWNER_DESKTOP_REQUIRED');
    key=v.enabled?m.viewerKey:m.hostKey;checkAccessProof(r,key);
    const next={enabled:v.enabled,revision:prior.revision+1,policyDigest:safetyPolicyDigest(this.auth(m))};demand(integer(next.revision));this.c.store.put('owner-delegation:'+m.enrollmentId,next);kind='owner-delegation';payload=this.delegation(m);

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A link the person tapped inside the portal page that leaves the workspace. The web view never loads it;
@@ -59,6 +60,20 @@ public enum SavedWorkspace: Sendable, Equatable {
 
     public var isLAN: Bool { if case .lan = self { true } else { false } }
 
+    public var webDataStoreIdentifier: UUID {
+        switch self {
+        case .bundled(let config): Self.dataStoreID(config.projectStorageKey)
+        case .web(let origin), .lan(let origin): Self.dataStoreID(origin)
+        }
+    }
+
+    /// Historical hash algorithm. Existing web and LAN identifiers must stay byte-for-byte stable.
+    fileprivate static func dataStoreID(_ key: String) -> UUID {
+        let bytes = Array(SHA256.hash(data: Data(("agentstoz.workroom.v1" + key).utf8)).prefix(16))
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
     /// What the first screen and the connection sheet show under its button: the hosts that tell two workspaces apart.
     public var hostLabel: String {
         switch self {
@@ -85,6 +100,7 @@ public struct WorkroomSavedWorkspaces {
     /// Before this build: the one pointer, a web OR LAN origin.
     static let originKey = "agentstoz.workroom.origin"
     static let bundledKey = "agentstoz.workroom.bundled"
+    private static let legacyNoticeKey = "agentstoz.workroom.bundled.previousProjectForReconnect"
     static let lanKey = "agentstoz.workroom.lan"
     /// Which of the two was saved last: `internet` or `lan`. Absent → internet first.
     static let lastKey = "agentstoz.workroom.last"
@@ -129,7 +145,7 @@ public struct WorkroomSavedWorkspaces {
 
     public func alternatives(to workspace: SavedWorkspace) -> [SavedWorkspace] {
         let internetSpaces = store.string(forKey: Self.internetKindKey) == "web" ? [web, bundled] : [bundled, web]
-        return (internetSpaces + [lan]).compactMap { $0 }.filter { $0 != workspace }
+        return (internetSpaces + [lan]).compactMap { $0 }.filter { $0.webDataStoreIdentifier != workspace.webDataStoreIdentifier }
     }
 
     /// Older builds removed the web pointer when a data link opened the bundled page, but did not
@@ -140,10 +156,34 @@ public struct WorkroomSavedWorkspaces {
         return .web(origin: config.portalOrigin)
     }
 
+    /// Snapshot only the last project's identity before the first post-upgrade write. If a different QR
+    /// opens first, the original user's notice still follows their project. No QR keys or sessions move.
+    private func previousProjectForNotice() -> String {
+        if let prior = store.string(forKey: Self.legacyNoticeKey) { return prior }
+        var prior = ""
+        if case .bundled(let config) = bundled { prior = config.projectStorageKey }
+        store.set(prior, forKey: Self.legacyNoticeKey)
+        return prior
+    }
+
+    /// Only for looking up whether the old store exists. The last configuration cannot prove
+    /// which projects wrote the vault on that portal. Never open it, copy it, or assign it.
+    public func previousBundledStoreForNotice(opening workspace: SavedWorkspace) -> UUID? {
+        guard case .bundled(let config) = workspace, previousProjectForNotice() == config.projectStorageKey else { return nil }
+        return SavedWorkspace.dataStoreID("bundled:" + config.portalOrigin)
+    }
+
+    @discardableResult public func finishPreviousStoreCheck(for workspace: SavedWorkspace) -> Bool {
+        guard case .bundled(let config) = workspace, previousProjectForNotice() == config.projectStorageKey else { return false }
+        store.set("", forKey: Self.legacyNoticeKey)
+        return true
+    }
+
     public func commit(_ workspace: SavedWorkspace) {
         switch workspace {
         case .bundled(let config):
             guard let data = try? JSONEncoder().encode(config) else { return }
+            _ = previousProjectForNotice()
             store.set(data, forKey: Self.bundledKey)
             store.set("bundled", forKey: Self.internetKindKey)
             store.set("internet", forKey: Self.lastKey)
@@ -158,13 +198,17 @@ public struct WorkroomSavedWorkspaces {
             if store.string(forKey: Self.originKey).map(LANClient.resumableOrigin) == true { store.removeObject(forKey: Self.originKey) }
             store.set("lan", forKey: Self.lastKey)
         }
+        pruneWorkroomPushBindings()
     }
 
     /// Forget exactly this workspace; the other one stays.
     public func forget(_ workspace: SavedWorkspace) {
         switch workspace {
         case .bundled(let config):
-            if case .bundled(let saved) = bundled, saved == config { store.removeObject(forKey: Self.bundledKey) }
+            finishPreviousStoreCheck(for: workspace)
+            if case .bundled(let saved) = bundled, saved.projectStorageKey == config.projectStorageKey {
+                store.removeObject(forKey: Self.bundledKey)
+            }
         case .web(let origin):
             if case .web(let saved) = web, saved == origin { store.removeObject(forKey: Self.originKey) }
         case .lan(let origin):
@@ -174,6 +218,12 @@ public struct WorkroomSavedWorkspaces {
         if resumeTarget == nil { store.removeObject(forKey: Self.lastKey) }
         else if workspace.isLAN { store.set("internet", forKey: Self.lastKey) }
         else if lan != nil, internet == nil { store.set("lan", forKey: Self.lastKey) }
+        pruneWorkroomPushBindings()
+    }
+
+    /// A replaced bundled configuration, or a forgotten or wiped workspace, loses which Macs its page reached.
+    private func pruneWorkroomPushBindings() {
+        WorkroomPushBindings(store: store).prune(keeping: [bundled, web].compactMap { $0 })
     }
 
     /// A portal address typed into the first screen opens the web deployment, which has its own store: a person
@@ -219,7 +269,9 @@ public struct WorkroomWipeReport: Sendable, Equatable {
         case removed
         /// The store's identifier remained, but every record in it was deleted.
         case cleared
-        /// Records may remain.
+        /// The request could not be recorded before erasure.
+        case notStarted
+        /// Records of the isolated previous generation may remain.
         case failed
 
         public static func from(removed: Bool, remainingRecords: Int?) -> Local {
@@ -234,8 +286,9 @@ public struct WorkroomWipeReport: Sendable, Equatable {
     public var message: String {
         var lines: [String] = []
         switch local {
-        case .removed, .cleared: lines.append("이 iPhone에서 이 작업 공간의 로그인·기기 연결 정보를 지웠습니다.")
-        case .failed: lines.append("이 iPhone의 연결 정보를 다 지우지 못했습니다. 앱을 완전히 닫았다가 다시 열면 남은 정보를 지웁니다.")
+        case .notStarted: return "삭제 요청을 저장할 수 없어 기존 연결을 유지했습니다. 기기의 저장 공간을 확인한 뒤 다시 시도하세요."
+        case .removed, .cleared: lines.append("이 기기에서 이 작업 공간의 로그인·기기 연결 정보를 지웠습니다.")
+        case .failed: lines.append("이 기기에서 이전 연결을 분리했습니다. 저장소 삭제를 아직 확인하지 못했습니다. 앱을 다시 열면 정리를 재시도합니다. 지금 다시 연결해도 새 연결은 유지됩니다.")
         }
         if macsConfirmed != true {
             lines.append("Mac의 연결 해제 응답은 확인하지 못했습니다. 그 Mac의 원격제어 창에서 이 기기를 해제할 수 있습니다.")

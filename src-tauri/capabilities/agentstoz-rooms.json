@@ -1,0 +1,7 @@
+{
+  "$schema":"../gen/schemas/desktop-schema.json",
+  "identifier":"agentstoz-rooms",
+  "description":"The 「아젠투지 대화」 window. Rust creates it; it hears its room switch and reads the community through the control and management commands.",
+  "windows":["agentstoz-rooms"],
+  "permissions":["core:event:allow-listen","core:event:allow-unlisten"]
+}

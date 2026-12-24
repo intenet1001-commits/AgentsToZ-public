@@ -151,7 +151,14 @@ describe('api-server wiring (source contract; the boot itself is checked separat
     const api=await Bun.file(new URL('../api-server.ts',import.meta.url)).text();
     expect(api).toContain('remoteAttachments: workroomRemoteAttachments');
     expect(api).toContain("action==='attachments.receive'||action==='attachments.status'||action==='attachments.rebind'||action==='attachments.release'");
-    expect(api.match(/historySupported: true, attachmentsSupported: true/g)?.length).toBe(2);
+    // Both QR host builds advertise it; the Screen-registered agent (createScreenWorkroomAgent) is a third, counted on its own.
+    const screenStart=api.indexOf('function createScreenWorkroomAgent('),screenEnd=api.indexOf('\n}\n',screenStart);
+    expect(screenStart).toBeGreaterThan(-1);
+    expect(screenEnd).toBeGreaterThan(screenStart);
+    const qrHostBuilds=api.slice(0,screenStart)+api.slice(screenEnd);
+    expect(qrHostBuilds.match(/historySupported: true, attachmentsSupported: true/g)?.length).toBe(2);
+    expect(api.slice(screenStart,screenEnd).match(/historySupported: true, attachmentsSupported: true/g)?.length).toBe(1);
+    expect(api.match(/historySupported: true, attachmentsSupported: true/g)?.length).toBe(3);
     // The community receiver keeps running only workroom.* actions, so attachments never reach it from another Mac.
     expect(api).toContain("if(!request.workspace.action.startsWith('workroom.'))throw new Error('다른 기기에서는 워크룸 동작만 실행할 수 있습니다.');");
   });

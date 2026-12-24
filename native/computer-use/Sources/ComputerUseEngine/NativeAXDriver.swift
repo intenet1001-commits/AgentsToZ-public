@@ -2,9 +2,10 @@ import ApplicationServices
 import ComputerUseControlCore
 import Foundation
 
-// Same exact-window primitive as the pinned SDK; no title/position matching fallback.
+// Same exact-window primitive as the pinned SDK; no title/position matching fallback. Internal: the secret entry window
+// (ScopedSecretEntry) pins its target window by the same number.
 @_silgen_name("_AXUIElementGetWindow")
-private func exactAXWindowID(_ element: AXUIElement, _ id: inout CGWindowID) -> AXError
+func exactAXWindowID(_ element: AXUIElement, _ id: inout CGWindowID) -> AXError
 
 @MainActor
 struct NativeAXDriver: ExactAXDriver {
@@ -19,6 +20,16 @@ struct NativeAXDriver: ExactAXDriver {
     private func id(_ element: AXUIElement) -> UInt32? {
         var value: CGWindowID = 0
         return exactAXWindowID(element, &value) == .success && value > 0 ? value : nil
+    }
+    static func focusedWindowID(pid: Int32) -> UInt32? {
+        let application = AXUIElementCreateApplication(pid)
+        guard AXUIElementSetMessagingTimeout(application, 0.15) == .success else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let window = value as! AXUIElement
+        var id: CGWindowID = 0
+        return exactAXWindowID(window, &id) == .success && id > 0 ? id : nil
     }
     func window() throws -> AXUIElement {
         let application = AXUIElementCreateApplication(pid)
@@ -111,11 +122,13 @@ struct NativeAXDriver: ExactAXDriver {
         var actions: CFArray?
         return AXUIElementCopyActionNames(element, &actions) == .success && (actions as? [String])?.contains(kAXPressAction) == true
     }
-    func frame(of window: AXUIElement) -> CGRect? {
-        guard belongs(window, to: window) else { return nil }
+    func frame(of window: AXUIElement) -> CGRect? { frame(of: window, in: window) }
+
+    func frame(of element: AXUIElement, in window: AXUIElement) -> CGRect? {
+        guard belongs(element, to: window) else { return nil }
         func axValue(_ name: CFString, kind: AXValueType) -> AXValue? {
             var result: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(window, name, &result) == .success,
+            guard AXUIElementCopyAttributeValue(element, name, &result) == .success,
                   let result, CFGetTypeID(result) == AXValueGetTypeID(),
                   AXValueGetType(result as! AXValue) == kind else { return nil }
             return (result as! AXValue)

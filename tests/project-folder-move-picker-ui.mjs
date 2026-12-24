@@ -44,6 +44,14 @@ const VIEWPORTS = [
   {label: 'mobile-390x844', width: 390, height: 844, isMobile: true},
 ];
 
+// The detail's project actions sit in its 「프로젝트 관리」 disclosure (a39d7da6f, 2026-12-01).
+// Open it the way a person does; choosing an action closes it again.
+async function openProjectManage(page) {
+  const manage = page.getByTestId('detail-project-manage').first();
+  await manage.waitFor({timeout: 20000});
+  if (!(await manage.evaluate(node => node.open))) await page.getByTestId('detail-project-manage-toggle').first().click();
+}
+
 let browser;
 const results = [];
 
@@ -90,6 +98,7 @@ try {
     await row.waitFor({timeout: 20000});
     await row.click();
 
+    await openProjectManage(page);
     const open = page.getByRole('button', {name: '폴더명·위치 변경', exact: false}).first();
     await open.waitFor({timeout: 20000});
     await open.scrollIntoViewIfNeeded();

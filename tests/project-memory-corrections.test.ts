@@ -1,12 +1,12 @@
 import {afterEach,expect,test} from 'bun:test';
 import {CORRECTION_OUTCOME_PROTOCOL} from '../src/projectMemoryCorrectionOutcome';
-import {mkdtempSync,rmSync,realpathSync,existsSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync,realpathSync,existsSync,readFileSync,appendFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {initializeProjectMemory,recallProjectMemory,recordProjectMemoryFeedback,writeMemoryDocument,readMemoryDocument,prepareProjectMemoryCorrectionTask,reviewProjectMemoryCorrections,detectProjectMemoryForRecall} from '../project-memory-server';
 import {parseProjectMemoryEntries,correctionRelatedness} from '../src/projectMemoryRecall';
-import {appendProjectMemoryFeedback,readProjectMemoryFeedback} from '../src/projectMemoryFeedback';
+import {appendProjectMemoryFeedback,readProjectMemoryFeedback,feedbackFile} from '../src/projectMemoryFeedback';
 import {ProjectMemoryCorrectionReview, correctionReview, CORRECTION_REVIEW_EXCLUDED} from '../src/projectMemoryCorrectionReview';
 
 const roots:string[]=[];afterEach(()=>{for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});});
@@ -199,4 +199,16 @@ test('relatedness counts terms but stores none of them',()=>{
  expect('relatedness' in recallProjectMemory({folderPath:f.root,query:'shell command',includeCommon:false}).corrections[0]!).toBe(false);
  // The validated context hash does not depend on the counts.
  expect(()=>guidance.validate()).not.toThrow();
+});
+
+
+test('a damaged correction ledger withholds current rules and keeps earlier valid evidence',()=>{
+ const f=fixture();
+ recordProjectMemoryFeedback(f.input);
+ f.write('A newer candidate still needs a complete correction search.');
+ appendFileSync(feedbackFile(f.root),'{"id":"interrupted');
+ const recalled=recallProjectMemory({folderPath:f.root,query:'shell input',includeCommon:false});
+ expect(recalled.correctionSearch.complete).toBe(false);
+ expect(recalled.hits).toEqual([]);
+ expect(readProjectMemoryFeedback(f.root)).toHaveLength(1);
 });

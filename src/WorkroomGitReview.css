@@ -1,0 +1,94 @@
+/* The Workroom's diff review and git flow (src/WorkroomGitReview.tsx). Tokens only (src/index.css). */
+.workroom-git-dialog {
+  width:min(1120px, calc(100vw - 32px)); height:min(780px, calc(100vh - 32px)); max-width:none; max-height:none; box-sizing:border-box;
+  padding:0; border:1px solid var(--border-mild); border-radius:12px; background:var(--bg-card); color:var(--text-primary);
+  box-shadow:var(--shadow); font-size:13px; overflow:hidden;
+}
+.workroom-git-dialog[open] { display:flex; flex-direction:column; }
+.workroom-git-dialog::backdrop { background:color-mix(in srgb, var(--text-primary) 28%, transparent); }
+.workroom-git-head { display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--border-mild); }
+.workroom-git-head h3 { margin:0 auto 0 0; font-size:14px; font-weight:600; }
+.workroom-git-body { flex:1 1 auto; min-height:0; display:grid; grid-template-columns:minmax(240px, 320px) minmax(0, 1fr); }
+.workroom-git-side { min-height:0; overflow:auto; padding:10px; border-right:1px solid var(--border-mild); display:flex; flex-direction:column; gap:8px; }
+.workroom-git-main { min-width:0; min-height:0; display:flex; flex-direction:column; padding:10px; }
+.workroom-git-mini, .workroom-git-buttons button, .workroom-git-tabs button {
+  min-height:28px; padding:4px 10px; border:1px solid var(--border-mild); border-radius:7px; background:transparent; color:var(--text-primary);
+  font:inherit; font-size:12px; cursor:pointer;
+}
+/* A small action next to a file name keeps its one line; the name beside it is what gets cut (C33: 「스/테/이/지」). */
+.workroom-git-mini { flex:none; white-space:nowrap; }
+.workroom-git-mini:hover:not(:disabled), .workroom-git-buttons button:hover:not(:disabled), .workroom-git-tabs button:hover { background:var(--sunken); }
+.workroom-git-mini:disabled, .workroom-git-buttons button:disabled { opacity:.5; cursor:default; }
+.workroom-git-dialog button:focus-visible, .workroom-git-dialog select:focus-visible, .workroom-git-dialog textarea:focus-visible, .workroom-diff-scroll:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.workroom-git-tabs { display:flex; gap:4px; }
+.workroom-git-tabs button[aria-selected="true"] { background:var(--sunken); border-color:var(--accent); }
+.workroom-git-branch { font-size:12px; color:var(--text-secondary); overflow-wrap:anywhere; }
+.workroom-git-branch strong { color:var(--text-primary); }
+.workroom-git-base-row { display:flex; flex-direction:column; gap:4px; }
+.workroom-git-base { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-secondary); }
+.workroom-git-base select { flex:1 1 auto; min-width:0; min-height:28px; border:1px solid var(--border-mild); border-radius:7px; background:var(--bg-card); color:var(--text-primary); font:inherit; font-size:12px; }
+.workroom-git-files { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
+.workroom-git-file-row { display:flex; align-items:center; gap:4px; }
+.workroom-git-file {
+  flex:1 1 auto; min-width:0; display:flex; align-items:baseline; gap:6px; padding:5px 6px; border:1px solid transparent; border-radius:6px;
+  background:transparent; color:inherit; font:inherit; font-size:12px; text-align:left; cursor:pointer;
+}
+.workroom-git-file:hover { background:var(--sunken); }
+.workroom-git-file[aria-current="true"] { background:var(--sunken); border-color:var(--border-mild); }
+.workroom-git-file-path { flex:1 1 auto; min-width:0; display:flex; overflow:hidden; white-space:nowrap; text-align:left; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; }
+.workroom-git-file-meta { flex:0 0 auto; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
+.workroom-git-file-note, .workroom-git-staged-tag { color:var(--text-secondary); }
+.workroom-git-staged-tag { color:var(--ok); }
+.workroom-git-letter { flex:0 0 auto; width:16px; text-align:center; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-weight:600; color:var(--warn); }
+.workroom-git-letter[data-letter="?"], .workroom-git-letter[data-letter="A"] { color:var(--ok); }
+.workroom-git-letter[data-letter="D"], .workroom-git-letter[data-letter="U"] { color:var(--danger); }
+.workroom-git-added { color:var(--ok); }
+.workroom-git-deleted { color:var(--danger); }
+.workroom-git-note { margin:0; color:var(--text-secondary); font-size:12px; line-height:1.5; }
+.workroom-git-note--refused { color:var(--warn); }
+.workroom-git-actions { flex:0 0 auto; display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:8px 12px; align-items:end; padding:10px 14px; border-top:1px solid var(--border-mild); }
+.workroom-git-message { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--text-secondary); }
+.workroom-git-message textarea { resize:vertical; min-height:40px; max-height:160px; padding:6px 8px; border:1px solid var(--border-mild); border-radius:7px; background:var(--sunken); color:var(--text-primary); font:inherit; font-size:13px; }
+.workroom-git-buttons { display:flex; gap:6px; flex-wrap:wrap; }
+.workroom-git-confirm, .workroom-git-actions > .workroom-git-note, .workroom-git-log { grid-column:1 / -1; }
+.workroom-git-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:8px 10px; border:1px solid var(--warn); border-radius:8px; background:var(--sunken); }
+.workroom-git-confirm p { margin:0; flex:1 1 320px; line-height:1.5; }
+.workroom-git-log { margin:0; padding:0 0 0 18px; max-height:84px; overflow:auto; font-size:12px; color:var(--text-secondary); }
+.workroom-git-log li[data-outcome="done"] { color:var(--ok); }
+.workroom-git-log li[data-outcome="failed"], .workroom-git-log li[data-outcome="unknown"] { color:var(--danger); }
+/* The diff */
+.workroom-diff { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; gap:6px; }
+.workroom-diff-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
+.workroom-diff-path { min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-weight:600; }
+.workroom-diff-counts { font-variant-numeric:tabular-nums; }
+.workroom-diff-against { color:var(--text-secondary); font-size:12px; }
+.workroom-diff-note { margin:0; padding:5px 8px; border-radius:6px; background:var(--sunken); color:var(--warn); font-size:12px; line-height:1.5; }
+.workroom-diff-summary { margin:0; padding:12px; border:1px dashed var(--border-mild); border-radius:8px; color:var(--text-secondary); line-height:1.5; }
+.workroom-diff-scroll { flex:1 1 auto; min-height:0; overflow:auto; border:1px solid var(--border-mild); border-radius:8px; background:var(--sunken); }
+.workroom-diff-rows { position:relative; min-width:100%; width:max-content; }
+.workroom-diff-row {
+  position:absolute; left:0; right:0; height:20px; display:grid; grid-template-columns:48px 48px 18px auto; align-items:center;
+  font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; line-height:20px; white-space:pre;
+}
+.workroom-diff-no { padding-right:6px; text-align:right; color:var(--text-secondary); font-variant-numeric:tabular-nums; user-select:none; }
+.workroom-diff-mark { text-align:center; color:var(--text-secondary); user-select:none; }
+.workroom-diff-code { padding-right:12px; font:inherit; }
+.workroom-diff-row--a { background:color-mix(in srgb, var(--ok) 16%, transparent); }
+.workroom-diff-row--a .workroom-diff-mark { color:var(--ok); }
+.workroom-diff-row--d { background:color-mix(in srgb, var(--danger) 16%, transparent); }
+.workroom-diff-row--d .workroom-diff-mark { color:var(--danger); }
+.workroom-diff-row--h { background:color-mix(in srgb, var(--accent) 12%, transparent); color:var(--text-secondary); }
+.workroom-diff-row--n { color:var(--text-secondary); font-style:italic; }
+.workroom-diff-tok--kw { color:var(--accent); }
+.workroom-diff-tok--str { color:var(--ok); }
+.workroom-diff-tok--com { color:var(--text-secondary); font-style:italic; }
+.workroom-diff-tok--num { color:var(--warn); }
+@media (max-width:760px) {
+  .workroom-git-dialog { width:calc(100vw - 16px); height:calc(100vh - 16px); }
+  .workroom-git-body { grid-template-columns:minmax(0, 1fr); grid-template-rows:minmax(120px, 40%) minmax(0, 1fr); }
+  .workroom-git-side { border-right:none; border-bottom:1px solid var(--border-mild); }
+  .workroom-git-actions { grid-template-columns:minmax(0, 1fr); }
+  .workroom-git-mini, .workroom-git-buttons button { min-height:36px; }
+}
+/* A phone-sized or touch screen would zoom into a smaller text field (iOS): 16px there. */
+@media (max-width:640px), (pointer:coarse) { .workroom-git-message textarea, .workroom-git-base select { font-size:16px; } }

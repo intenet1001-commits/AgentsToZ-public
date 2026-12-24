@@ -121,3 +121,22 @@ test('(review) an agentstoz_use instruction is typed exactly as given: no correc
   await composer.service.perform({operation: 'submission', requestId: crypto.randomUUID(), sessionId: composer.session.id, submission: {phase: 'single', id: 'composer_fixture_1', bytes: bytes.length, digest, data: bytes.toString('base64')}});
   expect(composer.writes.join('')).toContain('[관련 프로젝트 교정 · fixture]');
 });
+
+test('turn hold: an instruction the host holds for a running turn answers at once as held (not delivered, not an error)', async () => {
+  const calls: unknown[] = [];
+  const session = {id: 'held-session-01'} as any;
+  const service = {
+    wholeSubmissionSupported: () => true,
+    runningSession: () => session,
+    perform: async () => { throw Error('raw input must not be used'); },
+    submitHostInstruction: async (input: any) => {
+      calls.push(input);
+      return {state: 'waiting-for-turn' as const, held: {position: 2, heldAt: '2026-12-13T05:53:00.000Z', until: '2026-12-13T06:23:00.000Z'}, session};
+    },
+  } as any;
+  const outcome = await deliverAgentsToZUseWorkroomInstruction(service, {submissionId: 'sendsub_held_01', rawRequestId: 'held-request-01', sessionId: session.id, data: '사과\r'});
+  expect(outcome).toEqual({delivered: false, via: 'submission', session,
+    held: {state: 'waiting-for-turn', position: 2, heldAt: '2026-12-13T05:53:00.000Z', until: '2026-12-13T06:23:00.000Z'}});
+  // The MCP path asks the host not to wait for the turn: it must answer well inside the client's timeout.
+  expect(calls).toEqual([expect.objectContaining({returnWhenHeld: true, receiptOwner: AGENTSTOZ_USE_SUBMISSION_OWNER})]);
+});

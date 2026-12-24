@@ -77,6 +77,28 @@ describe('user-wide Control profile',()=>{
   await f.store.review(p.id,true,f.store.status().revision!);const file=join(f.dir,'control-profile','proposals.json'),data=JSON.parse(readFileSync(file,'utf8'));data.items[0].state='pending';writeFileSync(file,JSON.stringify(data));
   expect((await f.store.review(p.id,true,p.baseRevision)).state).toBe('saved');expect(f.saveCalls()).toBe(1);
  });
+ test('a local save interrupted after document commit resumes the original receipt',async()=>{
+  const f=fixture();await f.store.prepare();
+  const persist=f.deps.save;
+  f.deps.save=async(...args)=>{await persist(...args);throw Error('interrupted after document write');};
+  const input={requestId:'lost-response',title:'Keep a receipt',body:'Apply once',evidence:'User confirmed',expectedRevision:f.store.status().revision!};
+  await expect(f.store.propose(input)).rejects.toThrow('interrupted');
+  const pending=f.store.proposalByRequest(input.requestId);
+  expect(pending?.state).toBe('pending');
+  const saved=await f.store.propose(input);
+  expect(saved).toMatchObject({id:pending?.id,state:'saved'});
+  expect(f.saveCalls()).toBe(1);
+ });
+ test('500 reviewed candidates leave room for new proposals and remain replayable',async()=>{
+  const f=fixture();await f.store.prepare();
+  const revision=f.store.status().revision!;
+  const completed=Array.from({length:500},(_,i)=>({id:randomUUID(),requestId:`done-${i}`,title:'Reviewed',body:'Prior decision',evidence:'User',baseRevision:revision,state:'rejected' as const,createdAt:'2026-09-14T00:00:00.000Z'}));
+  writeFileSync(join(f.dir,'control-profile','proposals.json'),JSON.stringify({schemaVersion:1,items:completed}));
+  expect((await f.store.propose({requestId:'new-after-review',title:'New',body:'New decision',evidence:'User',expectedRevision:revision})).state).toBe('saved');
+  expect(f.store.proposalByRequest(completed[0]!.requestId)).toEqual(completed[0]!);
+  expect(await f.store.review(completed[0]!.id,true,revision)).toEqual(completed[0]!);
+  expect(f.saveCalls()).toBe(1);
+ });
  test('attaching an existing Control preserves both memories and refuses a nonempty operating profile',async()=>{
   const f=fixture(),first=await f.store.prepare(),oldRoot=f.store.read().binding.root,root=join(f.dir,'Existing'),memoryId=randomUUID();mkdirSync(root);
   f.memories.set(root,{memoryId,document:'# Existing decisions\n',savedAt:'2026-09-14'});f.setCandidates([{root,memoryId,projectId:'existing'}]);

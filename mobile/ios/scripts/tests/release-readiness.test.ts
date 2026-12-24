@@ -41,6 +41,12 @@ test('wrong bundle, stale manifest versions and missing executables fail the reh
   expect(assessUnsignedArchive({...facts(),...patch} as ArchiveFacts).archiveValid).toBe(false);
  }
 });
+test('the rehearsal rejects internally consistent versions from a different source build',()=>{
+ const expected=4109;
+ const matching={...facts(),buildNumber:'4109',archiveBuildNumber:'4109',marketingVersion:'4109.0.0',archiveMarketingVersion:'4109.0.0'};
+ expect(assessUnsignedArchive(matching,expected).archiveValid).toBe(true);
+ expect(assessUnsignedArchive(facts(),expected).failures).toContain('SHARED_BUILD_NUMBER_MISMATCH');
+});
 test('archive path resolver rejects traversal and symbolic links without following another project',()=>{
  const dir=mkdtempSync(join(tmpdir(),'ios-archive-test-'));temporary.push(dir);
  const archive=join(dir,'fixture.xcarchive');const app=join(archive,'Products/Applications/AgentsToZMobile.app');mkdirSync(app,{recursive:true});
@@ -54,8 +60,9 @@ test('archive path resolver rejects traversal and symbolic links without followi
  expect(readFileSync(join(outside,'untouched'),'utf8')).toBe('fixture');
 });
 test('rehearsal command suppresses signing and never performs account, export, upload or device actions',()=>{
- const args=unsignedArchiveArguments('/a project/p.xcodeproj','/private/job/a.xcarchive','/private/job/derived');
+ const args=unsignedArchiveArguments('/a project/p.xcodeproj','/private/job/a.xcarchive','/private/job/derived',4109);
  expect(args).toContain('CODE_SIGNING_ALLOWED=NO');expect(args).toContain('CODE_SIGNING_REQUIRED=NO');expect(args).toContain('CODE_SIGN_IDENTITY=');
+ expect(args).toContain('CURRENT_PROJECT_VERSION=4109');expect(args).toContain('MARKETING_VERSION=4109.0.0');
  expect(args.at(-1)).toBe('archive');expect(args[args.indexOf('-destination')+1]).toBe('generic/platform=iOS');
  expect(args.join(' ')).not.toMatch(/allowProvisioning|exportArchive|authenticationKey|DEVELOPMENT_TEAM|upload|devicectl/);
 });

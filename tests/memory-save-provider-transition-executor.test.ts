@@ -62,7 +62,7 @@ async function fixture(options:{linkedWorktree?:boolean}={}){
   if(options.linkedWorktree){const current=await detectProjectMemoryIdentity(cwd);if(current.projectRoot!==root||current.config?.memoryId!==memoryId)return null;}
   return {memoryId,canonicalRoot:root};
  };
- const original:MemorySaveExecution={root,appDataRoot:app,workspaceLease,stagingLease,saves,sessions,sources:[{source:reader.sources[0]!,binding,path,transcriptRoot}],provider:memorySaveTextProvider(host,prior),readKey:async()=>randomBytes(32),validateRegistration,preflight:async()=>{}};
+ const original:MemorySaveExecution={root,appDataRoot:app,workspaceLease,stagingLease,saves,sessions,sources:[{source:reader.sources[0]!,binding,path,transcriptRoot}],provider:memorySaveTextProvider(host,prior),readKey:async()=>randomBytes(32),validateRegistration,preflight:async()=>{},probeFreeDiskBytes:async()=>4n*1024n**3n};
  await expect(executeAutomaticMemorySave(original)).rejects.toThrow('fixture original response unknown');
  const parent=saves.openJob(memoryId)!;now+=31*60*1000;unknown=false;writeFileSync(bin,'CLI updated after ambiguous original execution');
  const c:MemoryRecoveryExecution={...original,targetId:options.linkedWorktree?'fixture-linked-target':'fixture-project',cwd,instanceId:'fixture',providerHost:host,candidates:[{key:'fixture',stamp:'1',agent:'codex',sessionId:'session',path,transcriptRoot}]};

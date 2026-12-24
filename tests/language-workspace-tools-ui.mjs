@@ -19,7 +19,7 @@ const {WorkspaceThemePicker}=await import('/src/WorkspaceThemePicker.tsx');
 const {WorkspaceTools}=await import('/src/components/WorkspaceTools.tsx');
 const {AppLanguagePicker,useAppLanguage}=await import('/src/useAppLanguage.tsx');
 const {t}=await import('/src/i18n.ts');
-window.__mode='auto';window.__desktop='recommend';window.__calls=[];window.__desktopCalls=[];window.__actions=[];
+window.__mode='auto';window.__desktop='auto';window.__calls=[];window.__desktopCalls=[];window.__actions=[];
 const request=async next=>{window.__calls.push(next??null);if(next)window.__mode=next;return window.__mode;};
 const requestDesktop=async next=>{window.__desktopCalls.push(next??null);if(next)window.__desktop=next;return window.__desktop;};
 const root={id:'fixture-root',name:'Dev projects',path:'/fixture/projects'};
@@ -39,6 +39,10 @@ for(const [engineName,engine] of Object.entries({chromium,webkit})){
    page.on('pageerror',e=>errors.push(e.message));
    await page.route('**/*',route=>{
     const url=new URL(route.request().url());
+    if(url.origin===origin && url.pathname==='/api/agent-runtime/model-auto' && route.request().method()==='POST'){
+     assert.deepEqual(route.request().postDataJSON(),{});
+     return route.fulfill({json:{mode:'off'}});
+    }
     if(url.origin!==origin||url.pathname.startsWith('/api/')){unexpected.push(url.pathname);return route.abort();}
     if(url.pathname==='/__language-tools')return route.fulfill({contentType:'text/html',body:html});
     return route.continue();
@@ -46,7 +50,7 @@ for(const [engineName,engine] of Object.entries({chromium,webkit})){
    await page.goto(origin+'/__language-tools');
    const picker=page.getByTestId('app-language'),tools=page.locator('details.workspace-tools');
    await picker.waitFor();await tools.locator(':scope > summary').click();
-   await page.getByRole('button',{name:'추천만 받기',exact:true}).click();
+   await page.getByTestId('launch-effort-recommend').click();
    await page.waitForFunction(()=>window.__mode==='recommend');
    await page.getByTestId('desktop-effort-off').click();await page.waitForFunction(()=>window.__desktop==='off');
    if(await tools.evaluate(el=>el.open))await tools.locator(':scope > summary').click();
@@ -63,9 +67,9 @@ for(const [engineName,engine] of Object.entries({chromium,webkit})){
    ]){
     await picker.selectOption(lang);
     if(!await tools.evaluate(el=>el.open))await tools.locator(':scope > summary').click();
-    const toggle=page.getByRole('switch',{name:automatic,exact:true});await toggle.waitFor();
-    assert.equal(await toggle.getAttribute('aria-checked'),'false');assert.equal(await toggle.innerText(),t(lang,'effortAdviceOnly'));
-    assert.equal(await page.getByTestId('desktop-effort-off').getAttribute('aria-checked'),'true');
+    const toggle=page.getByRole('button',{name:automatic,exact:true});await toggle.waitFor();
+    assert.equal(await toggle.getAttribute('aria-pressed'),'false');assert.equal(await toggle.innerText(),t(lang,'effortAutoDefault'));
+    assert.equal(await page.getByTestId('desktop-effort-off').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('html').getAttribute('lang'),lang);
     assert.equal(await page.getByRole('button',{name:newFolder,exact:true}).count(),1);
     assert.equal(await page.getByTestId('workspace-root-move-down-fixture-root').getAttribute('aria-label'),t(lang,'rootMoveDown',{name:'Dev projects'}));

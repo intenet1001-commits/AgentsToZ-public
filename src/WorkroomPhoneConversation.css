@@ -1,0 +1,55 @@
+/* r11 (2026-12-01): the phone's 「대화」 view. It covers the terminal box (the terminal keeps its size underneath — no PTY
+ * change) and follows the app theme through the --at-* tokens; the terminal's own always-dark colours are not used here. */
+.ai-terminal-panel .workroom-phone-conversation {
+  position: absolute; inset: 4px; z-index: 3; box-sizing: border-box;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  border: 1px solid var(--at-line-2); border-radius: 10px;
+  background: var(--at-bg); color: var(--at-ink);
+}
+.ai-terminal-panel .workroom-phone-conversation-head {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px 6px; flex: 0 0 auto;
+  padding: 6px 8px; border-bottom: 1px solid var(--at-line);
+}
+.ai-terminal-panel .workroom-phone-conversation-title { min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.25; }
+.ai-terminal-panel .workroom-phone-conversation-sub { grid-column: 1 / -1; color: var(--at-ink-3); font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
+.ai-terminal-panel .workroom-phone-conversation-head .ai-terminal-btn,
+.ai-terminal-panel .workroom-phone-conversation-jump { flex: 0 0 auto; min-height: 44px; padding: 0 12px; font-size: 13px; white-space: nowrap; touch-action: manipulation; }
+.ai-terminal-panel .workroom-phone-conversation-note { margin: 12px; color: var(--at-ink-2); font-size: 13.5px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+.ai-terminal-panel .workroom-phone-conversation-note--error { color: var(--at-danger); }
+.ai-terminal-panel .workroom-phone-conversation-list {
+  flex: 1 1 auto; min-height: 0; margin: 0; padding: 8px 10px 12px; list-style: none;
+  overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.ai-terminal-panel .workroom-phone-conversation-earlier { align-self: center; color: var(--at-ink-3); font-size: 12px; }
+.ai-terminal-panel .workroom-phone-conversation-turn { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* The person's request on the right, the AI's recorded answer on the left — the usual chat reading order. */
+.ai-terminal-panel .workroom-phone-conversation-request {
+  align-self: flex-end; max-width: 88%; box-sizing: border-box; padding: 8px 12px;
+  border: 1px solid var(--at-accent-line); border-radius: 14px 14px 4px 14px; background: var(--at-accent-soft);
+  font-size: 14.5px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere;
+}
+.ai-terminal-panel .workroom-phone-conversation-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; color: var(--at-ink-3); font-size: 12px; }
+.ai-terminal-panel .workroom-phone-conversation-outcome { padding: 1px 8px; border: 1px solid var(--at-line-2); border-radius: 999px; color: var(--at-ink-2); }
+.ai-terminal-panel .workroom-phone-conversation-outcome[data-tone="ok"] { border-color: var(--at-ok); color: var(--at-ok); }
+.ai-terminal-panel .workroom-phone-conversation-outcome[data-tone="wait"],
+.ai-terminal-panel .workroom-phone-conversation-outcome[data-tone="running"] { border-color: var(--at-accent-line); color: var(--at-accent); }
+.ai-terminal-panel .workroom-phone-conversation-outcome[data-tone="danger"] { border-color: var(--at-danger); color: var(--at-danger); }
+.ai-terminal-panel .workroom-phone-conversation-answer {
+  align-self: flex-start; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 12px;
+  border: 1px solid var(--at-line-2); border-radius: 14px 14px 14px 4px; background: var(--at-surface);
+  font-size: 14.5px; line-height: 1.55;
+}
+.ai-terminal-panel .workroom-phone-conversation-block { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.ai-terminal-panel .workroom-phone-conversation-block + .workroom-phone-conversation-block { margin-top: 6px; }
+.ai-terminal-panel .workroom-phone-conversation-block--code {
+  margin: 0; white-space: pre; overflow-wrap: normal; word-break: normal; overflow-x: auto; overscroll-behavior-x: contain;
+  padding: 6px 8px; border-radius: 6px; background: var(--at-bg); font-family: var(--at-mono); font-size: 12.5px;
+}
+.ai-terminal-panel .workroom-phone-conversation-muted { margin: 0; color: var(--at-ink-3); font-size: 12.5px; word-break: keep-all; overflow-wrap: anywhere; }
+.ai-terminal-panel .workroom-phone-conversation-answer .workroom-phone-conversation-muted { margin-top: 6px; }
+.ai-terminal-panel .workroom-phone-conversation-wait {
+  margin: 0; padding: 8px 12px; border: 1px dashed var(--at-accent-line); border-radius: 10px;
+  color: var(--at-accent); font-size: 13px; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere;
+}
+/* iOS zooms into text under 16px only for inputs; nothing here takes text input, so no 16px rule is needed. */

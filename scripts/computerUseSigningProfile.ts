@@ -1,4 +1,5 @@
 import {CONTROL_BUNDLE_ID,CONTROL_TEAM_ID} from './computerUseControlBundle';
+import {COMMUNITY_SHARED_KEYCHAIN_GROUP} from './communityBuildConfig';
 
 /** Only metadata and public certificate digests leave the decoder; certificate bytes never enter logs or errors. */
 export function readComputerUseSigningProfileMetadata(decoded:string){
@@ -23,15 +24,22 @@ export function resolveControlSigningIdentityFingerprint(identity:string, listin
   return [...candidates][0]!;
 }
 
-/** Metadata and certificate membership only; Apple/OS trust, installed validation, TCC and human approval remain separate. */
-export function assertComputerUseSigningProfile(value:unknown,signingFingerprint:string,now=Date.now()){
+/**
+ * Metadata and certificate membership only; Apple/OS trust, installed validation, TCC and human approval remain separate.
+ * `runtimeCommunity`: a `--runtime-community` Control also needs the shared anchor group (Phase 1 D4).
+ */
+export function assertComputerUseSigningProfile(value:unknown,signingFingerprint:string,now=Date.now(),runtimeCommunity=false){
   return assertIndependentHelperSigningProfile(value,signingFingerprint,
-    {bundleId:CONTROL_BUNDLE_ID,teamId:CONTROL_TEAM_ID,label:'Control'},now);
+    {bundleId:CONTROL_BUNDLE_ID,teamId:CONTROL_TEAM_ID,label:'Control',...(runtimeCommunity?{sharedKeychainGroup:COMMUNITY_SHARED_KEYCHAIN_GROUP}:{})},now);
 }
 
-/** The same admission for independent helper identities; callers supply a fixed build-time App ID. */
+/**
+ * The same admission for independent helper identities; callers supply a fixed build-time App ID. `sharedKeychainGroup` is
+ * set only for a runtime community build, whose entitlements also name that group: the profile must grant it exactly or by
+ * the team wildcard. Without it the rule is unchanged.
+ */
 export function assertIndependentHelperSigningProfile(value:unknown,signingFingerprint:string,
-  {bundleId,teamId,label}:{bundleId:string;teamId:string;label:string},now=Date.now()){
+  {bundleId,teamId,label,sharedKeychainGroup}:{bundleId:string;teamId:string;label:string;sharedKeychainGroup?:string},now=Date.now()){
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(`${label} provisioning profile metadata is invalid`);
   const p=value as Record<string,any>,ent=p.Entitlements,id=teamId+'.'+bundleId;
   if(!Array.isArray(p.TeamIdentifier)||p.TeamIdentifier.length!==1||p.TeamIdentifier[0]!==teamId)throw Error(`${label} provisioning profile must belong to the configured Developer ID team`);
@@ -43,6 +51,8 @@ export function assertIndependentHelperSigningProfile(value:unknown,signingFinge
   const groups=ent['keychain-access-groups'];
   if(!Array.isArray(groups)||!groups.every(g=>typeof g==='string')
     ||!groups.some(g=>g===id||g===teamId+'.*'))throw Error(`${label} provisioning profile does not grant its own approval keychain group`);
+  if(sharedKeychainGroup!==undefined&&!groups.some(g=>g===sharedKeychainGroup||g===teamId+'.*'))
+    throw Error(`${label} provisioning profile does not grant the shared community keychain group ${sharedKeychainGroup} a --runtime-community build needs`);
   const expiry=typeof p.ExpirationDate==='string'?Date.parse(p.ExpirationDate):NaN;
   if(!Number.isFinite(expiry)||expiry<=now)throw Error(`${label} provisioning profile is expired or has no valid expiration`);
   const certs=p.DeveloperCertificateSHA1;
@@ -66,10 +76,10 @@ export function prepareControlSigningProfile(profile:Buffer,identity:string,depe
     if(result.exitCode!==0)throw Error('Could not inspect the explicitly selected Control signing identity');
     return result.stdout.toString();
   },
-},now=Date.now()) {
+},now=Date.now(),runtimeCommunity=false) {
   const profileBytes=Buffer.from(profile);
   const decoded=dependencies.decode(profileBytes);
   const signingFingerprint=resolveControlSigningIdentityFingerprint(identity,dependencies.listIdentities());
-  assertComputerUseSigningProfile(readComputerUseSigningProfileMetadata(decoded),signingFingerprint,now);
+  assertComputerUseSigningProfile(readComputerUseSigningProfileMetadata(decoded),signingFingerprint,now,runtimeCommunity);
   return {profileBytes,signingFingerprint};
 }

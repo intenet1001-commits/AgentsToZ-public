@@ -270,6 +270,8 @@ describe('nm gate (finding 5)', () => {
     expect(evaluateGate('/x/host', 'h', '_memcpy\n_VTCompressionSessionCreate\n', otool()).passed).toBe(true);
     const injected = evaluateGate('/x/host', 'h', '_memcpy\n_CGEventPost\n', otool());
     expect(injected).toMatchObject({passed: false, requiredFound: ['CGEventPost']});
+    const realLockState = evaluateGate('/x/host', 'h', '_CGSessionCopyCurrentDictionary\n', otool());
+    expect(realLockState).toMatchObject({passed: false, extendedFound: ['CGSessionCopyCurrentDictionary']});
     const capture = evaluateGate('/x/host', 'h', '_memcpy\n', otool('\t/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit (x)\n'));
     expect(capture).toMatchObject({passed: false, forbiddenFrameworks: ['ScreenCaptureKit']});
     expect(evaluateGate('/x/host', 'h', '_OBJC_CLASS_$_LAContext\n', otool())).toMatchObject({passed: true, noted: ['LAContext']});

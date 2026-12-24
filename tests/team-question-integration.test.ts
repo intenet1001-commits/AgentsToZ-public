@@ -68,3 +68,46 @@ test('an older concurrent read cannot replace a newer question or revive it afte
  f.service.recordQuestion(f.team.id,'m1',{binding,sequence:20,available:true,observation});
  expect(f.service.questions.list(f.team.id).questions).toEqual([]);expect(f.sends).toBe(0);
 });
+// T4 D2: with a question open and no afterQuestionCursor, every wait used to return at once (the cursor defaulted to
+// '' while a question was open), so a leader whose MCP schema had no afterQuestionCursor spun for the question's whole
+// life. The service now keeps, per team, the question cursor its last wait *answer* handed out. A read by another
+// client never moves it (a last-reader cursor would let that read swallow a new question before the leader's wait).
+const changedQuestion=rows.map(row=>row==='어떤 방식으로 진행할까요?'?'다른 방식으로 진행할까요?':row);
+test('a wait without a question cursor answers an open question once, then waits for a change',async()=>{
+ const f=fixture();
+ const first=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:1000,until:'all'});
+ expect(first.timedOut).toBe(false);expect(first.reason).toBe('question');expect(first.team.questions).toHaveLength(1);
+ // The same question is still open: the next wait without a cursor no longer returns at once.
+ const second=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:150,until:'all'});
+ expect(second.timedOut).toBe(true);expect(second.reason).toBeUndefined();expect(second.team.questionCursor).toBe(first.team.questionCursor);
+ // A changed question wakes it once …
+ f.setRows(changedQuestion);
+ const third=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:1000,until:'all'});
+ expect(third.timedOut).toBe(false);expect(third.reason).toBe('question');expect(third.team.questionCursor).not.toBe(first.team.questionCursor);
+ // … and only once.
+ const fourth=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:150,until:'all'});
+ expect(fourth.timedOut).toBe(true);expect(fourth.reason).toBeUndefined();expect(f.sends).toBe(0);
+});
+test('a read_team by another client after a new question does not stop the leader\'s next wait from waking',async()=>{
+ const f=fixture();
+ const first=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:1000,until:'all'});expect(first.reason).toBe('question');
+ f.setRows(changedQuestion);
+ // Another client (a member, another AI) reads the team and sees the new question first.
+ const read=await f.service.read({op:'read',teamId:f.team.id});
+ expect(read.team?.questionCursor).not.toBe(first.team.questionCursor);
+ const leader=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:1000,until:'all'});
+ expect(leader.timedOut).toBe(false);expect(leader.reason).toBe('question');expect(leader.team.questionCursor).toBe(read.team!.questionCursor);
+});
+test('passing the view\'s questionCursor as afterQuestionCursor behaves the same and overrides the remembered one',async()=>{
+ const f=fixture(),view=await f.service.view(f.team,{git:false});
+ const waited=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:150,until:'all',afterQuestionCursor:view.questionCursor});
+ expect(waited.timedOut).toBe(true);expect(waited.reason).toBeUndefined();
+ f.setRows(changedQuestion);
+ const woke=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:1000,until:'all',afterQuestionCursor:view.questionCursor});
+ expect(woke.reason).toBe('question');
+ // The caller's own cursor wins over the one the service remembers: an older cursor wakes again.
+ const again=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:1000,until:'all',afterQuestionCursor:view.questionCursor});
+ expect(again.reason).toBe('question');
+ const current=await f.service.wait({op:'wait',teamId:f.team.id,timeoutMs:150,until:'all',afterQuestionCursor:woke.team.questionCursor});
+ expect(current.timedOut).toBe(true);
+});

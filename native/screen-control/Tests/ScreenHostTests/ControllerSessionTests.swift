@@ -87,12 +87,29 @@ final class HostPipeEnd: ScreenFrameTransport, Sendable {
 }
 
 /// One display that never delivers a picture; `failing` makes starting it fail, as a capture without permission does.
-final class QuietDisplays: DisplayCapturing, Sendable {
+final class QuietDisplays: DisplayCapturing, CaptureInterruptionReporting, Sendable {
     let failing: Bool
-    init(failing: Bool = false) { self.failing = failing }
-    func displays() async throws -> [CaptureDisplay] { [CaptureDisplay(id: 1, width: 1280, height: 800)] }
+    let starts = Recorded<Bool>()
+    let interruptions: AsyncStream<Void>
+    let interruptionSink: AsyncStream<Void>.Continuation
+    private let missingReads: OSAllocatedUnfairLock<Int>
+    init(failing: Bool = false, missingReads: Int = 0) {
+        self.failing = failing
+        self.missingReads = OSAllocatedUnfairLock(initialState: missingReads)
+        (interruptions, interruptionSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+    func displays() async throws -> [CaptureDisplay] {
+        let missing = missingReads.withLock {
+            guard $0 > 0 else { return false }
+            $0 -= 1
+            return true
+        }
+        if missing { throw HostCaptureError.noDisplay }
+        return [CaptureDisplay(id: 1, width: 1280, height: 800)]
+    }
     func start(_ display: CaptureDisplay, settings: CaptureSettings, deliver: @escaping @Sendable (CapturedPicture) -> Void) async throws {
         if failing { throw HostCaptureError.noDisplay }
+        starts.add(true)
     }
     func update(_ settings: CaptureSettings) async throws {}
     func stop() async {}
@@ -204,11 +221,17 @@ final class HostRig {
     var monitorAvailable = true
     var captureFails = false
     var authenticates = true
+    /// The production lifecycle's automatic trusted receiving (Revision 5); checks opt in.
+    var resumesTrustedReceiving = false
     var authenticationReply:(@MainActor (LAPolicy) async throws -> Bool)?
     var beforeOpenNearby:(@MainActor () async throws -> Void)?
     private(set) var policies: [LAPolicy] = []
+    /// Each prompt's reason with its policy: `raising` and `anchorConfirm` are the same LAPolicy value (Phase 1 C3).
+    private(set) var prompts: [(reason: String, policy: LAPolicy)] = []
     private(set) var opened: [QuietSource] = []
     private(set) var pairingClosed = 0
+    /// How many times the service ended the process (the live Workroom item could not be closed, contract (a)).
+    private(set) var terminated = 0
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "screen-host-checks-\(UUID().uuidString)")
@@ -220,7 +243,9 @@ final class HostRig {
     var remoteInputURL: URL { folder.appending(path: "remote-input.json") }
     var powerHoldURL: URL { folder.appending(path: "power-hold") }
 
-    func makeService(directoryAuthority:ScreenCommunityAuthority?=nil) -> ScreenService {
+    func makeService(directoryAuthority:ScreenCommunityAuthority?=nil,communityTrust:ScreenCommunityTrustCache?=nil,
+                     communityAnchorRecords:ScreenCommunityAnchorKeychain?=nil,
+                     configure: (inout ScreenServiceEnvironment) -> Void = { _ in }) -> ScreenService {
         let injected = injected, typed = typed, locked = locked, desktop = desktop, captureFails = captureFails, available = monitorAvailable
         let net = net, clock = clock, mac = mac
         let probe: PhysicalInputProbe = { PhysicalInputSnapshot(available: true) }
@@ -236,9 +261,9 @@ final class HostRig {
                                 limits: plan.limits, desktop: MarkedDesktopControls(desktop, marker: marker),
                                 captureAllowed: { !captureFails })
         }
-        let authenticate: @MainActor (String, LAPolicy) async throws -> Bool = { [weak self] _, policy in
+        let authenticate: @MainActor (String, LAPolicy) async throws -> Bool = { [weak self] reason, policy in
             guard let self else { return false }
-            self.policies.append(policy)
+            self.policies.append(policy); self.prompts.append((reason, policy))
             if let reply=self.authenticationReply { return try await reply(policy) }
             return self.authenticates
         }
@@ -254,14 +279,17 @@ final class HostRig {
             transport.map { ScreenPush(client: ScreenPushClient(endpoint: PushEndpoint("https://push.invalid/screen-push"), transport: $0),
                                        liveness: liveness) }
         }
-        let environment = ScreenServiceEnvironment(
+        var environment = ScreenServiceEnvironment(
             store: store, publishesStatus: false, observesTermination: false, resumesKeptOn: false, watchesKeptOnNetwork: false,
             flags: flags, liveness: liveness, push: push, identity: identity, authenticate: authenticate,
             sessions: ScreenSessionSystem(inputMonitor: inputMonitor, streamer: streamer, lockStates: nil,isUnlocked:{locked.value==false}),
             openNearby: openNearby,
             currentNetwork: { net.value },
             addresses: { ["192.168.0.10", "10.0.0.7", "100.64.0.1", "127.0.0.1"] },
-            remoteInputURL: remoteInputURL, powerHoldURL: powerHoldURL, now: { clock.now },communityDirectoryAuthority:directoryAuthority)
+            remoteInputURL: remoteInputURL, powerHoldURL: powerHoldURL, now: { clock.now },communityDirectoryAuthority:directoryAuthority,
+            resumesTrustedReceiving: resumesTrustedReceiving,communityTrust:communityTrust,communityAnchorRecords:communityAnchorRecords,
+            inputProtectionAvailable: { available }, terminate: { [weak self] in self?.terminated += 1 })
+        configure(&environment)
         let service = ScreenService(environment: environment)
         service.closeControllerPairing = { [weak self] in self?.pairingClosed += 1 }
         return service
@@ -662,6 +690,99 @@ final class ControllerSessionTests: XCTestCase {
         XCTAssertEqual(viewerEnding, .reason(.captureUnavailable))
     }
 
+    func testAuthenticatedLockedHostWaitsForOSUnlockAndDropsInputUntilCapture() async throws {
+        let (host, client) = HostPipeEnd.pair()
+        let toMac = SymmetricKey(size: .bits256), toClient = SymmetricKey(size: .bits256)
+        let mac = SecureConnection(framed: host, channel: SecureChannel(role: .mac, sendKey: toClient, receiveKey: toMac, version: 5))
+        let remote = SecureConnection(framed: client, channel: SecureChannel(role: .device, sendKey: toMac, receiveKey: toClient, version: 5))
+        let locked = LockBox(); locked.set(true)
+        let subscribers = Recorded<AsyncStream<Bool>.Continuation>()
+        let states: @Sendable () -> AsyncStream<Bool> = {
+            AsyncStream { sink in subscribers.add(sink); sink.yield(locked.value == true) }
+        }
+        let backend = QuietDisplays(), injected = Recorded<InputEvent>(), desktop = QuietDesktop()
+        let power = Recorded<String>()
+        let streamer = HostStreamer(connection: mac, backend: backend, input: InputReceiver(inject: injected.add),
+                                     desktop: desktop, captureAllowed: { true }, lockState: { locked.value },
+                                     wakeDisplay: {
+                                         power.add("wake")
+                                         return { power.add("release") }
+                                     })
+        let run = Task { try await streamer.run(lockStates: states, grant: .control) }
+        defer { remote.close(); run.cancel(); subscribers.all.forEach { $0.finish() } }
+
+        let parked = await read(remote, until: { $0 == .macLocked })
+        XCTAssertEqual(parked?.last, .macLocked)
+        XCTAssertEqual(power.all, ["wake"])
+        XCTAssertTrue(backend.starts.all.isEmpty)
+        try await remote.send(.input, InputCodec.encode(.pointerMove(x: 0.5, y: 0.5)))
+        try await remote.send(ControlMessage.keyboardAction(id: 31, .korean))
+        let refused = await read(remote, until: keyboardAnswer(31))
+        XCTAssertEqual(refused?.last?.isKeyboardApplied, false)
+        XCTAssertTrue(injected.all.isEmpty)
+        XCTAssertTrue(desktop.calls.all.isEmpty)
+
+        locked.set(false)
+        subscribers.all.forEach { $0.yield(false) }
+        let opened = await read(remote, until: { if case .displays = $0 { return true }; return false })
+        XCTAssertEqual(opened?.last, .displays(count: 1, current: 0))
+        XCTAssertEqual(backend.starts.all.count, 1)
+        try await remote.send(.input, InputCodec.encode(.pointerMove(x: 0.25, y: 0.75)))
+        try await remote.send(ControlMessage.keyboardAction(id: 32, .korean))
+        let applied = await read(remote, until: keyboardAnswer(32))
+        XCTAssertEqual(applied?.last?.isKeyboardApplied, true)
+        XCTAssertEqual(injected.all, [.pointerMove(x: 0.25, y: 0.75)])
+        remote.close()
+        _ = await run.result
+        XCTAssertEqual(power.all, ["wake", "release"])
+    }
+
+    func testDisplayGapRetriesAndAStoppedCaptureReleasesRemoteInput() async throws {
+        let (host, client) = HostPipeEnd.pair()
+        let toMac = SymmetricKey(size: .bits256), toClient = SymmetricKey(size: .bits256)
+        let mac = SecureConnection(framed: host, channel: SecureChannel(role: .mac, sendKey: toClient, receiveKey: toMac, version: 5))
+        let remote = SecureConnection(framed: client, channel: SecureChannel(role: .device, sendKey: toMac, receiveKey: toClient, version: 5))
+        let backend = QuietDisplays(missingReads: 2), injected = Recorded<InputEvent>()
+        let streamer = HostStreamer(connection: mac, backend: backend, input: InputReceiver(inject: injected.add),
+                                    captureAllowed: { true }, lockState: { false })
+        let run = Task { try await streamer.run(grant: .control) }
+        defer { remote.close(); run.cancel() }
+
+        let started = await read(remote, until: isStarted)
+        XCTAssertNotNil(started, "a brief display gap must not end the connection")
+        XCTAssertEqual(backend.starts.all.count, 1)
+        guard started != nil else { return }
+        let down = InputEvent.button(.left, isDown: true)
+        try await remote.send(.input, InputCodec.encode(down))
+        let pressed = await eventually { injected.all == [down] }
+        XCTAssertTrue(pressed)
+        backend.interruptionSink.yield(())
+        let ended = await ending(of: remote)
+        XCTAssertEqual(ended, .reason(.endedAtMac))
+        XCTAssertEqual(injected.all, [down, .button(.left, isDown: false)])
+        _ = await run.result
+    }
+
+    func testViewOnlySessionDoesNotWakeDisplay() async throws {
+        let (host, client) = HostPipeEnd.pair()
+        let toMac = SymmetricKey(size: .bits256), toClient = SymmetricKey(size: .bits256)
+        let mac = SecureConnection(framed: host, channel: SecureChannel(role: .mac, sendKey: toClient, receiveKey: toMac, version: 5))
+        let remote = SecureConnection(framed: client, channel: SecureChannel(role: .device, sendKey: toMac, receiveKey: toClient, version: 5))
+        let power = Recorded<String>()
+        let streamer = HostStreamer(connection: mac, backend: QuietDisplays(), input: InputReceiver(inject: { _ in }),
+                                     captureAllowed: { true }, lockState: { false }, wakeDisplay: {
+                                         power.add("wake")
+                                         return nil
+                                     })
+        let run = Task { try await streamer.run(grant: .view) }
+        defer { remote.close(); run.cancel() }
+        let started = await read(remote, until: isStarted)
+        XCTAssertNotNil(started)
+        remote.close()
+        _ = await run.result
+        XCTAssertTrue(power.all.isEmpty)
+    }
+
     // MARK: SR-33, SR-37
 
     @MainActor
@@ -842,6 +963,40 @@ final class ControllerSessionTests: XCTestCase {
         XCTAssertFalse(liveness.isLive, "and never opens it")
     }
 
+    /// 2026-11-08: a QR phone stands in for the community watcher only within that watcher's 90-second bound; the
+    /// 30-minute push gate for the older paths is unchanged.
+    @MainActor
+    func testPhoneWatchNeedsAPhoneInUseAndARoundWithinNinetySeconds() async throws {
+        let rig = try HostRig()
+        let clock = rig.clock
+        let liveness = PushLiveness(now: { clock.now })
+        let keys = ScreenPeerKeys(pushLive: { liveness.isLive }, pushWatching: { liveness.isWatching }, now: { clock.now })
+        keys.set(phones: [try rig.phone(HostTestSigner())], controllers: ScreenControllers())
+        XCTAssertFalse(keys.phoneWatchOpen, "no round has reached the relay yet")
+        liveness.noteRound(reaching: 1)
+        XCTAssertFalse(keys.phoneWatchOpen, "a QR phone that never turned on 「알림 받기」 here would neither hear nor stop a connection")
+        XCTAssertTrue(keys.pushGateOpen, "the older paths still count the phone in use")
+        liveness.noteRound(reaching: 1, watching: 1)
+        XCTAssertTrue(keys.phoneWatchOpen)
+        clock.advance(PushLiveness.watchWindow - 1)
+        XCTAssertTrue(keys.phoneWatchOpen)
+        clock.advance(2)
+        XCTAssertFalse(keys.phoneWatchOpen, "no round for 90 seconds: the phone may no longer hear or stop a connection")
+        XCTAssertTrue(keys.pushGateOpen, "the older paths keep their 30-minute gate")
+        liveness.noteRound(reaching: 1, watching: 1)
+        XCTAssertTrue(keys.phoneWatchOpen)
+        liveness.noteRound(reaching: 1, watching: 0)
+        XCTAssertFalse(keys.phoneWatchOpen, "the watching phone turned its notifications off: it closes at once")
+        XCTAssertTrue(keys.pushGateOpen)
+        liveness.noteRound(reaching: 1, watching: 1)
+        liveness.noteRound(reaching: 0, watching: 1)
+        XCTAssertFalse(keys.phoneWatchOpen, "a round with no phone in it closes it at once, whatever the relay counts")
+        liveness.noteRound(reaching: 1, watching: 1)
+        keys.set(phones: [], controllers: ScreenControllers())
+        XCTAssertFalse(keys.phoneWatchOpen, "a relay that answers for nobody's phone opens nothing")
+        XCTAssertFalse(ScreenPeerKeys(pushLive: { true }).phoneWatchOpen, "without a watching clock it never opens")
+    }
+
     @MainActor
     func testPushGateNeedsAPhoneInUse() async throws {
         let rig = try HostRig()
@@ -853,10 +1008,12 @@ final class ControllerSessionTests: XCTestCase {
         XCTAssertFalse(keys.pushGateOpen, "a relay that answers for nobody's phone opens nothing")
         keys.set(phones: [try rig.phone(HostTestSigner())], controllers: ScreenControllers())
         XCTAssertTrue(keys.pushGateOpen)
-        clock.advance(RegistrationLifetime.unused + 60)
+        clock.advance(10 * 365 * 24 * 3600)
         liveness.noteRound(reaching: 1)
         XCTAssertTrue(liveness.isLive)
-        XCTAssertFalse(keys.pushGateOpen, "the only phone expired")
+        XCTAssertTrue(keys.pushGateOpen, "D11: a phone left unused for years is still registered until it is revoked")
+        keys.set(phones: [], controllers: ScreenControllers())
+        XCTAssertFalse(keys.pushGateOpen, "the only phone was revoked")
 
         // A Mac only other Macs use: rounds reach the relay, but no phone hears a connection or can stop one.
         let lonely = try HostRig()
@@ -1058,12 +1215,10 @@ final class ControllerSessionTests: XCTestCase {
         XCTAssertTrue(service.isOn)
 
         let now = rig.clock.now
-        let state = ScreenPush.remoteStopState(onSince: now, session: nil, devices: service.devices, controllers: service.controllers, at: now)
+        let state = ScreenPush.remoteStopState(onSince: now, session: nil, devices: service.devices, controllers: service.controllers)
         XCTAssertEqual(Set(state.registeredAt.keys), [phone.fingerprint, viewer.fingerprint, other.fingerprint],
                        "a controller's row beside the phones'")
-        let expired = ScreenPush.remoteStopState(onSince: now, session: nil, devices: service.devices, controllers: service.controllers,
-                                                 at: now.addingTimeInterval(RegistrationLifetime.unused + 60))
-        XCTAssertTrue(expired.registeredAt.isEmpty, "only registrations still in use")
+        // D11: the state takes no clock; every registration stays listed until it is revoked (below).
 
         let mac = try PinnedMac(publicKey: rig.mac.publicKey, fingerprint: rig.mac.fingerprint)
         let later = now.addingTimeInterval(5)
@@ -1126,9 +1281,10 @@ final class ControllerSessionTests: XCTestCase {
         }
         XCTAssertNil(ScreenPush.controllerEvent(.controllerConnected, controller: controller, devices: [], macKey: mac.publicKey,
                                                 macName: "Mac", at: clock.now), "no phone left to tell")
-        XCTAssertNil(ScreenPush.controllerEvent(.controllerRegistered, controller: controller, devices: phones, macKey: mac.publicKey,
-                                                macName: "Mac", at: clock.now.addingTimeInterval(RegistrationLifetime.unused + 60)),
-                     "expired phones are not told")
+        let years = try XCTUnwrap(ScreenPush.controllerEvent(.controllerRegistered, controller: controller, devices: phones, macKey: mac.publicKey,
+                                                             macName: "Mac", at: clock.now.addingTimeInterval(10 * 365 * 24 * 3600)))
+        XCTAssertEqual(Set(years.recipients), [phoneA.fingerprint, phoneB.fingerprint],
+                       "D11: a phone left unused for years is still told until it is revoked")
     }
 
     // MARK: 6.3 enrolment (SR-19, SR-22, 7.6)

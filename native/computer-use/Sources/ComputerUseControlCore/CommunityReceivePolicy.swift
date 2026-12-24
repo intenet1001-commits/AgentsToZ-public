@@ -101,6 +101,48 @@ public struct CommunityReceivePolicy: Codable, Equatable, Sendable {
     public var json: [String: Any] { ["revision": revision, "allowRemote": allowRemote, "blockedDevices": blockedDevices,
         "blockedConnections": blockedConnections.map { ["deviceId": $0.deviceID, "instance": $0.instance, "until": $0.until] as [String: Any] }] }
 }
+/// This Mac's current receive identity, which Control derives from its own current community lease, never from a caller.
+public struct CommunityReceiveContext: Equatable, Sendable {
+    public let bindingKey: String, communityID: String, profileID: String, deviceID: String
+    public let revision: Int64, expiresAt: Int64
+    public init(bindingKey: String, communityID: String, profileID: String, deviceID: String, revision: Int64, expiresAt: Int64) {
+        self.bindingKey = bindingKey; self.communityID = communityID; self.profileID = profileID; self.deviceID = deviceID
+        self.revision = revision; self.expiresAt = expiresAt
+    }
+}
+/// What `community-receive-status` answers (2026-11-14, design S2). Version 1 is the exact shape an older main app reads: its
+/// reader refuses any other key or version, so `rebindable` goes only to a request that names version 2. Control and the main
+/// app are updated apart, so a newer Control answers both shapes and a newer main app reads both.
+public enum CommunityReceiveStatus {
+    /// What a request may name in `receiveProtocolVersion`. A request without the field is version 1.
+    public static let requestVersions: Set<Int64> = [2]
+    /// This Mac registered again (a new enrollment, Control key or key epoch), or the person turned receiving off before any
+    /// lease existed: the stored policy names another binding, so it allows nothing, and bootstrap never runs again because a
+    /// policy exists. Without this signal the main app refused the review, so receiving could never come back on (S2).
+    /// Only the person's approval in Control enables the new binding; `CommunityReceivePolicy.changing` keeps every block.
+    public static func rebindable(configured: Bool, context: CommunityReceiveContext?, policy: CommunityReceivePolicy?) -> Bool {
+        guard configured, let context, let policy else { return false }
+        return policy.bindingKey != context.bindingKey
+    }
+    public static func body(version: Int64, configured: Bool, available: Bool, context: CommunityReceiveContext?,
+                            policy: CommunityReceivePolicy?, now: Int64) -> [String: Any] {
+        let authorized = context != nil && policy?.bindingKey == context?.bindingKey && available
+        var out: [String: Any] = ["receiveProtocolVersion": version == 2 ? 2 : 1, "configured": configured, "authorized": authorized,
+            "communityId": context?.communityID as Any? ?? NSNull(), "profileId": context?.profileID as Any? ?? NSNull(),
+            "deviceId": context?.deviceID as Any? ?? NSNull(), "issuerRevision": context?.revision as Any? ?? NSNull(),
+            "expiresAt": context.map { min($0.expiresAt, now + 5_000) } ?? now + 5_000,
+            "policy": policy?.json as Any? ?? ["revision": 0, "allowRemote": false, "blockedDevices": [], "blockedConnections": []] as [String: Any],
+            "restorationRequiresAuthentication": true]
+        if version == 2 { out["rebindable"] = available && rebindable(configured: configured, context: context, policy: policy) }
+        return out
+    }
+    /// The reason Control's own owner prompt shows. Re-enabling after a new registration is a new consent, not a repeat.
+    public static func reviewReason(rebinding: Bool) -> String {
+        rebinding
+            ? "이 Mac을 다시 등록해 멈춘 「다른 Mac의 AI 받기」를 새 등록으로 켭니다. 막아 둔 기기는 그대로 막혀 있습니다."
+            : "공통 권한관리에서 꺼 두거나 차단한 다른 Mac AI의 원격 제어 권한을 복구합니다. 평소 화면 연결에는 이 인증을 요구하지 않습니다."
+    }
+}
 public enum CommunityReceiveStorage {
     public static let marker = Data("agentstoz.receive-policy-ready/v1".utf8)
     public static func decode(policy: Data?, marker: Data?) throws -> CommunityReceivePolicy? {

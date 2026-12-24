@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   githubRepositoryCreateArgs,
+  githubRepositoryCreateArgsWithoutPush,
   githubRepositoryNameFromProject,
 } from "../src/githubRepositoryCreate";
 
@@ -32,5 +33,21 @@ describe("GitHub repository creation contract", () => {
       "--source", "/Users/cs/work/study_finance",
       "--remote", "origin", "--push",
     ]);
+  });
+
+  test("the device backup variant creates the repository and origin but never pushes the default branch", () => {
+    const args = githubRepositoryCreateArgsWithoutPush({
+      repositoryName: "study_finance",
+      folderPath: "/Users/cs/work/study_finance",
+      visibility: "private",
+    });
+    expect(args).toEqual([
+      "repo", "create", "study_finance", "--private",
+      "--source", "/Users/cs/work/study_finance",
+      "--remote", "origin",
+    ]);
+    expect(args).not.toContain("--push");
+    expect(() => githubRepositoryCreateArgsWithoutPush({ repositoryName: "x", folderPath: "/tmp/x", visibility: "internal" as never })).toThrow();
+    expect(() => githubRepositoryCreateArgsWithoutPush({ repositoryName: "../x", folderPath: "/tmp/x", visibility: "public" })).toThrow();
   });
 });

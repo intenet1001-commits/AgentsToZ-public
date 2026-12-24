@@ -113,7 +113,9 @@ export class CommunityRelayTicket {
       || !['desktop', 'mobile'].includes(t.deviceKind as string) || !COMMUNITY_RELAY_PURPOSES.includes(t.purpose as CommunityRelayPurpose)
       || !['host', 'client'].includes(t.role as string) || !(t.sessionId === null || communityId(t.sessionId))
       || !integer(t.revision) || !integer(t.issuedAt) || !integer(t.expiresAt) || !integer(t.leaseExpiresAt)
-      || t.issuedAt > now || t.expiresAt <= now || t.expiresAt > t.issuedAt + 30_000 || t.leaseExpiresAt < t.expiresAt
+      // The same 5 s of issuer-ahead skew the reply envelope above allows; `> now` refused a fast reply from an issuer
+      // whose clock ran ahead of this Mac (3호 measured 0.38 s behind, 2026-11-06). Expiry is still checked against now.
+      || t.issuedAt > now + 5_000 || t.expiresAt <= now || t.expiresAt > t.issuedAt + 30_000 || t.leaseExpiresAt < t.expiresAt
       || t.leaseExpiresAt > t.issuedAt + 90_000 || (t.deviceKind === 'mobile' ? t.role !== 'client' || t.sessionId === null : t.sessionId !== null)
       || (COMMUNITY_MOBILE_RELAY_PURPOSES.includes(t.purpose as CommunityMobileRelayPurpose) ? t.role !== (t.deviceKind === 'mobile' ? 'client' : 'host') : t.deviceKind === 'mobile' && t.purpose !== 'screen')
       || !Object.entries(expected).every(([k, v]) => t[k] === v)) return fail('INVALID_TICKET');
@@ -130,7 +132,7 @@ export function communityAuthority(origin: string): URL {
 export function communityRequestBytes(r: Readonly<CommunityAccessRequest>): Uint8Array {
   if (!COMMUNITY_ACCESS_OPERATIONS.includes(r.operation) || !communityId(r.requestId) || !integer(r.observedAt)
     || !(r.actor === null || communityId(r.actor)) || communityBytes(r.nonce, 32).length !== 32
-    || !Array.isArray(r.args) || r.args.length > (r.operation === 'approve-management' ? 6 : 5)) return fail('INVALID_REQUEST');
+    || !Array.isArray(r.args) || r.args.length > (r.operation === 'approve-management' || r.operation === 'receiver-safety-poll' ? 6 : 5)) return fail('INVALID_REQUEST');
   const result = encoder.encode(JSON.stringify([2, r.operation, r.requestId, r.observedAt, r.nonce, r.actor, r.args]));
   if (result.length > 24_000) return fail('REQUEST_TOO_LARGE'); return result;
 }

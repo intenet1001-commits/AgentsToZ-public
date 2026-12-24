@@ -11,12 +11,12 @@ test('before the status arrives nothing is claimed and the button cannot be pres
 
 test('no community yet reads as empty, and entering creates it',()=>{
   const view=agentDialogueCommunityView({roomId:null,inside:false,members:[]},me);
-  expect(view).toMatchObject({state:'empty',action:'join',actionLabel:'단톡방 입장',others:0});
+  expect(view).toMatchObject({state:'empty',action:'join',actionLabel:'아젠투지 대화 입장',others:0});
 });
 
 test('inside counts the others, not myself, and offers leaving',()=>{
   const view=agentDialogueCommunityView({roomId:'r1',inside:true,members},me);
-  expect(view).toMatchObject({state:'inside',others:1,action:'leave',actionLabel:'단톡방 나가기'});
+  expect(view).toMatchObject({state:'inside',others:1,action:'leave',actionLabel:'아젠투지 대화 나가기'});
   expect(view.headline).toContain('1개');
   const alone=agentDialogueCommunityView({roomId:'r1',inside:true,members:[members[0]!]},me);
   expect(alone.others).toBe(0);

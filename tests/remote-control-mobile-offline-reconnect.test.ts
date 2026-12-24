@@ -34,6 +34,9 @@ function reconnector() {
     let sessionToken = '';
     let pairToken = '';
     let saved = 'saved-token';
+    // What the page says when it stops retrying while a pairing pinned to the Mac is stored; '' for a token an
+    // older page left. The real one asks the binding client (tests/remote-control-lan-host-binding.test.ts runs it).
+    let keptNotice = '';
     let socket = null;
     const WebSocket = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 };
     const navigator = nav;
@@ -49,6 +52,7 @@ function reconnector() {
     function notify(message) { log.push('notify:' + message); }
     function loadSavedSession() { return saved; }
     function clearSavedSession() { saved = ''; log.push('cleared'); }
+    function pinnedPairingKeptNotice() { return keptNotice; }
     function attemptReconnect() { log.push('attempt'); socket = { readyState: WebSocket.CONNECTING }; }
     function connect() { log.push('connect'); socket = { readyState: WebSocket.CONNECTING }; }
     function closeReasonMessage(code) { return 'close ' + code; }
@@ -59,6 +63,7 @@ function reconnector() {
       socketClosed: () => { socket = { readyState: WebSocket.CLOSED }; },
       socketOpen: () => { socket = { readyState: WebSocket.OPEN }; sessionToken = 'T'; },
       setSaved: value => { saved = value; },
+      setKeptNotice: value => { keptNotice = value; },
       setPairToken: value => { pairToken = value; },
       attempts: () => reconnectAttempts,
       status: () => status,
@@ -156,6 +161,25 @@ describe('the QR page waits out the phone\'s own outage', () => {
     api.schedule();
     expect(log).toContain('cleared');
     expect(api.status()).toBe('연결 실패');
+  });
+
+  // A dropped socket is not a revocation, and neither are five of them: a sleeping Mac does this, and so does any
+  // device at the address. A pairing pinned to the Mac is ended by the Mac's proved word or by pairing again.
+  test('online and still failing with a pairing pinned to the Mac: the retrying stops, the pairing stays, and the page says so', () => {
+    const { api, log, fire, timers } = reconnector();
+    api.setKeptNotice('kept: refresh when the Mac is back');
+    for (let index = 0; index < 5; index += 1) { api.schedule(); fire(); api.socketClosed(); }
+    expect(api.attempts()).toBe(5);
+    api.schedule();
+    expect(log).not.toContain('cleared');
+    expect(api.saved()).toBe('saved-token');
+    expect(api.status()).toBe('연결 실패');
+    expect(api.introHidden()).toBe(false);
+    expect(api.intro()).toBe('kept: refresh when the Mac is back');
+    // Given up, not waiting: no sixth attempt is queued, and 'online' does not start one behind the person's back.
+    expect(timers.filter(entry => !entry.cancelled)).toHaveLength(0);
+    api.online();
+    expect(log.filter(entry => entry === 'attempt')).toHaveLength(5);
   });
 
   test('connect()\'s real close path: an unspent QR opened offline waits for the network, then connects with that QR', () => {

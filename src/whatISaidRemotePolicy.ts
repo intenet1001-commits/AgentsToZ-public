@@ -1,7 +1,7 @@
 import { redactWhatISaidForFeed } from './whatISaidRedaction';
 import type { WhatISaidRedactionReason } from './whatISaidRedaction';
 import { whatISaidFeedProjectionHash } from './whatISaidStore';
-import type { WhatISaidPromptOrigin } from './whatISaidStore';
+import type { WhatISaidAgent, WhatISaidPromptOrigin } from './whatISaidStore';
 import type { WhatISaidSharedCapturePolicy } from './whatISaidSharedPolicy';
 
 /**
@@ -124,7 +124,7 @@ export interface WhatISaidRemoteRow {
   memory_id: string;
   project_name: string | null;
   local_seq: number;
-  agent: 'claude' | 'codex';
+  agent: WhatISaidAgent;
   prompt_origin: WhatISaidPromptOrigin;
   recorded_at: string;
   captured_at: string;
@@ -149,7 +149,7 @@ export interface WhatISaidRemoteRow {
 export interface WhatISaidRemoteProjectionInput {
   id: string;
   seq: string;
-  agent: 'claude' | 'codex';
+  agent: WhatISaidAgent;
   recordedAt: string;
   capturedAt: string;
   text: string;

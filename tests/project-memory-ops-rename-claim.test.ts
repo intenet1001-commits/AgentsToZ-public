@@ -137,18 +137,22 @@ describe('the registry lookup changes nothing else', () => {
     expect(calls.claims).toEqual([RENAMED_KEY, RENAMED_KEY, RENAMED_KEY]);
   });
 
-  test('a memory registered under an unrelated key, another owner\'s legacy repository, or no legacy lineage: no pin', async () => {
+  test('a memory registered under an unrelated key leaves the claimed repository unpinned', async () => {
     const unrelated = clone(RENAMED_URL);
     const own = configOf(unrelated).memoryId;
     await claimProjectMemoryIdentity(registry([{memory_id: own, canonical_repo_key: 'https://github.com/test-owner/elsewhere'}]).sb, unrelated, configOf(unrelated)).catch(() => undefined);
     expect(pinnedKey(unrelated)).toBe('');
+  });
 
+  test('another owner\'s legacy repository does not change or pin the current repository', async () => {
     const otherOwner = clone(RENAMED_URL);
     const other = registry([{memory_id: 'someone-else', canonical_repo_key: 'https://github.com/another-owner/agentstoz-control'}]);
     const identity = await claimProjectMemoryIdentity(other.sb, otherOwner, configOf(otherOwner));
     expect(identity.repositoryKey).toBe(RENAMED_KEY);
     expect(pinnedKey(otherOwner)).toBe('');
+  });
 
+  test('an empty registry keeps the current repository unpinned', async () => {
     const nothing = clone(RENAMED_URL);
     expect((await claimProjectMemoryIdentity(registry([]).sb, nothing, configOf(nothing))).repositoryKey).toBe(RENAMED_KEY);
     expect(pinnedKey(nothing)).toBe('');

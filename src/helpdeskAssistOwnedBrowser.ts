@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {AssistDriverUnavailable,AssistHumanControl,assistReadable,sanitizeObservation,type AssistBrowserDriver,type AssistControl,type AssistDispatch,type AssistObservation} from './helpdeskAssistBrowser';
+import {AssistDriverUnavailable,AssistHumanControl,assistReadable,sanitizeObservation,type AssistBrowserDriver,type AssistControl,type AssistDispatch,type AssistElement,type AssistObservation} from './helpdeskAssistBrowser';
 import type {WorkroomBrowserHost} from './workroomBrowserHost';
 import type {AssistDestination} from './helpdeskAssistRecipes';
 import type {BrowserWorkspace} from './workroomBrowserProtocol';
@@ -12,9 +12,11 @@ const fault=(e:unknown)=>e instanceof Error?e.message:String(e);
 export class OwnedAssistDriver implements AssistBrowserDriver {
  readonly kind='agentstoz' as const;private workspace:string|null=null;private runId='';private inputs=0;private grant:string|null=null;
  /** The observation the engine chose from: an action names its element by this observation only, or is refused. */
- private observed:{id:string;epoch:number;url:string;refs:Set<string>}|null=null;private baseline=false;
+ private observed:{id:string;epoch:number;url:string;refs:Set<string>;pointSafe:boolean}|null=null;private baseline=false;
  constructor(private host:WorkroomBrowserHost){}
- async ready(){return process.platform==='darwin'?{available:true}:{available:false,reason:'아젠투지브라우저는 이 Mac 앱에서만 열 수 있습니다.'};}
+ async ready(){return this.host.embeddedBrowserAvailable
+  ?{available:true}
+  :{available:false,reason:'이 설치본에서는 내장 브라우저를 사용할 수 없습니다.'};}
  private state(){const id=this.workspace;const s=id?this.host.trustedState(id):null;if(!s||s.connection!=='connected'||s.targetId!==this.runId)return null;return s;}
  private live(){const s=this.state();if(!s)throw new AssistDriverUnavailable('아젠투지브라우저 화면이 닫혔습니다. 다시 열어 주세요.');return s;}
  /** Idempotent for the same run and workspace: the input baseline set at the first attach stays, so the person's input
@@ -57,9 +59,14 @@ export class OwnedAssistDriver implements AssistBrowserDriver {
   this.observed=null;const {grant,epoch}=await this.lease(allow);
   const w=this.agentWorkspace(await this.host.agent({operation:'observe',workspaceId:this.workspace!,grant,epoch}));const o=w.observation;if(!o)throw Error('OBSERVE_FAILED');
   const now=this.live();if(now.epoch!==epoch||now.observationId!==o.id||!assistReadable(now.url,allow))throw new AssistHumanControl();
-  this.observed={id:o.id,epoch,url:now.url,refs:new Set(o.elements.filter(e=>!e.frame).map(e=>e.selector))};
   // Frames are left out: a recipe acts on the page it reviewed, never on an embedded document.
-  return sanitizeObservation({title:o.title,text:o.text+'\n'+(o.frames??[]).map(f=>f.text).join('\n'),elements:o.elements.filter(e=>!e.frame).map(e=>({ref:e.selector,role:e.role,name:e.name}))});
+  const text=o.text+'\n'+(o.frames??[]).map(f=>f.text).join('\n');
+  const observation=sanitizeObservation({title:o.title,text,elements:o.elements.filter(e=>!e.frame).map(e=>({ref:e.selector,role:e.role,name:e.name}))});
+  const financial=/billing|payment|checkout|credit card|결제|카드 번호|결제 수단/iu;
+  const pointSafe=!observation.secret&&!observation.truncated&&!o.signIn&&!o.truncated&&!o.unobservable?.length&&!o.frames?.length
+   &&![now.url,o.title,text,...o.elements.map(e=>e.name)].some(value=>financial.test(value));
+  this.observed={id:o.id,epoch,url:now.url,refs:new Set(o.elements.filter(e=>!e.frame).map(e=>e.selector)),pointSafe};
+  return observation;
  }
  private async act(operation:'click'|'fill',ref:string,requestId:string,text?:string):Promise<AssistDispatch>{
   // Bound to the observation the element came from: no resume or fresh observation here, so a page that changed
@@ -88,8 +95,16 @@ export class OwnedAssistDriver implements AssistBrowserDriver {
   // A navigation ended the lease; the help continues only on a reviewed address, judged before anything there is read.
   return s.url&&allowed(s.url)?'agent':'human';
  }
- async handOff(){this.grant=null;this.observed=null;if(this.state())await this.host.perform({operation:'take',workspaceId:this.workspace!}).catch(()=>{});}
- async takeBack():Promise<AssistControl>{if(!this.workspace||this.workspace!==this.host.trustedWorkspace(HELPDESK_ASSIST_SESSION))this.workspace=this.host.trustedWorkspace(HELPDESK_ASSIST_SESSION);const s=this.state();if(!s)return 'gone';this.inputs=s.inputs;this.baseline=true;this.grant=null;this.observed=null;return s.verified?'agent':'human';}
+ async handOff(point?:AssistElement){
+  const seen=this.observed,grant=this.grant,s=this.state();this.grant=null;this.observed=null;
+  if(!s||!this.workspace)return;
+  if(point){
+   if(!seen||!grant)return;
+   const canPoint=seen.pointSafe&&seen.refs.has(point.ref)&&s.url===seen.url;
+   await this.host.handOffWithPointer(this.workspace,{targetId:this.runId,epoch:seen.epoch,inputs:this.inputs,grant,observationId:seen.id,...(canPoint?{selector:point.ref}:{})});
+  }else await this.host.perform({operation:'take',workspaceId:this.workspace}).catch(()=>{});
+ }
+ async takeBack():Promise<AssistControl>{if(this.workspace)this.host.dismissAssistPointer(this.workspace,this.runId);if(!this.workspace||this.workspace!==this.host.trustedWorkspace(HELPDESK_ASSIST_SESSION))this.workspace=this.host.trustedWorkspace(HELPDESK_ASSIST_SESSION);const s=this.state();if(!s)return 'gone';this.inputs=s.inputs;this.baseline=true;this.grant=null;this.observed=null;return s.verified?'agent':'human';}
  async finish(){await this.handOff();this.workspace=null;this.baseline=false;}
 }
 export const assistRequestId=()=>randomUUID();

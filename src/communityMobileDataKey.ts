@@ -51,6 +51,10 @@ function fingerprint(key:Buffer,scope:CommunityMobileDataKeyScope):string {
   return createHash('sha256').update('agentstoz.community-mobile-control/data-key-fingerprint/v1\0').update(scopeJSON(scope)).update(key).digest('hex');
 }
 
+/** How long a failed key create keeps the next one away, per data key (like the Workroom turn store's failed key). */
+const MOBILE_DATA_KEY_CREATE_RETRY_MS=60_000;
+const createFailedAt=new Map<string,number>();
+
 /** Prepare only after Native's current receiver authorization. Never reads or initializes a dialogue endpoint.
  * The caller owns the returned 32-byte copy and must clear it after constructing the encrypted ledger. */
 export async function prepareCommunityMobileDataKey(input:{appDataDir:string;receiver:CommunityDeviceAuthorization;purpose:CommunityMobileRelayPurpose;
@@ -70,7 +74,8 @@ export async function prepareCommunityMobileDataKey(input:{appDataDir:string;rec
     try{release=await acquireOwnedFileLock(paths.lock,{label:'mobile-control-data-key',attempts:100,retryMs:20,deadOwnerRecoveryClass:'manual',canRecoverDeadOwner:()=>false});}
     catch(e:any){return fail(e?.code==='FILE_LOCK_RECOVERY_REQUIRED'?'MOBILE_DATA_KEY_RECOVERY_REQUIRED':'MOBILE_DATA_KEY_LOCKED');}
     valid();
-    const provider=input.keyProvider??createProductionPromptGuideKeyProvider({appDataDir:directory,namespace:paths.namespace});
+    // Made when the phone's request reaches this Mac, with nobody at it: never a keychain window (see backgroundCreate).
+    const provider=input.keyProvider??createProductionPromptGuideKeyProvider({appDataDir:directory,namespace:paths.namespace,backgroundCreate:true});
     const read=async()=>{try{
       const value=await provider.read();if(value!==null&&(!Buffer.isBuffer(value)||value.length!==32)){value?.fill?.(0);fail('MOBILE_DATA_KEY_MALFORMED');}return value;
     }catch(e){if(e instanceof CommunityMobileDataKeyError)throw e;return fail('MOBILE_DATA_KEY_UNAVAILABLE');}};
@@ -85,7 +90,12 @@ export async function prepareCommunityMobileDataKey(input:{appDataDir:string;rec
       // Null is a definitive absence. Locked/unavailable/malformed reads never enter this branch.
       if(recorded||pending||ledger)fail('MOBILE_DATA_KEY_MISSING');
       valid();if(marker(paths.marker,scope)||marker(paths.pending,scope)||hasHistory())fail('MOBILE_DATA_KEY_HISTORY_WITHOUT_MARKER');
-      try{key=await provider.create();}catch{return fail('MOBILE_DATA_KEY_UNAVAILABLE');}
+      // A failed create waits a minute. The host drops a failed preparation and the phone's next request (a receipt read
+      // or a new intent) prepares again, so each phone request used to try the create once more (2026-12-06).
+      const slot=[directory,paths.namespace.keychainService,paths.namespace.keychainAccount].join('\0'),failedAt=createFailedAt.get(slot);
+      if(failedAt!==undefined&&now()-failedAt<MOBILE_DATA_KEY_CREATE_RETRY_MS)return fail('MOBILE_DATA_KEY_UNAVAILABLE');
+      try{key=await provider.create();}catch{createFailedAt.set(slot,now());return fail('MOBILE_DATA_KEY_UNAVAILABLE');}
+      createFailedAt.delete(slot);
       valid();fingerprint(key,scope);
       const expected=fingerprint(key,scope);key.fill(0);key=null;
       key=await read();valid();if(!key)fail('MOBILE_DATA_KEY_MISSING');if(fingerprint(key,scope)!==expected)fail('MOBILE_DATA_KEY_MISMATCH');

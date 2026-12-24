@@ -51,6 +51,8 @@ export class PrivateRemoteTerminalGrantStore implements RemoteTerminalGrantStore
   return value.grants;
  }
  current(hostId:string,controllerId:string){return this.#read().find(g=>g.hostId===hostId&&g.controllerId===controllerId)??null;}
+ livePushGrants(now:number){return this.#read().flatMap(g=>g.hostId===this.hostId&&!g.revokedAt&&Date.parse(g.expiresAt)>now&&g.scope.kind==='targets'
+  ?[{owner:`device:${g.hostId}:${g.controllerId}`,targets:g.scope.targetIds,expiresAt:g.expiresAt}]:[]);}
  async find(hostId:string,controllerId:string){return this.current(hostId,controllerId);}
  async update(grant:RemoteTerminalGrant,expectedRevision:number|null){
   validateRemoteTerminalGrant(grant);

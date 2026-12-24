@@ -1,5 +1,9 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <IOKit/IOKitLib.h>
+#include <math.h>
+#include <unistd.h>
 
 // Host-owned native popup windows. CEF is a child view, just like the main pane.
 extern BOOL atz_popup_requested_close(void *windowPointer);
@@ -23,8 +27,15 @@ static NSString *atz_page_host(const char *url) {
     NSString *value=[NSString stringWithUTF8String:url];
     return value ? [NSURLComponents componentsWithString:value].host ?: @"" : @"";
 }
+static NSRect atz_popup_available_frame(NSWindow *owner) {
+    NSRect parent = owner.frame;
+    NSScreen *screen = owner.screen ?: NSScreen.mainScreen;
+    NSRect available = NSIntersectionRect(parent, screen.visibleFrame);
+    return NSIsEmptyRect(available) ? parent : available;
+}
 void *atz_create_popup(void *containerPointer, const char *host) {
     NSWindow *owner = ((__bridge NSView *)containerPointer).window;
+    if (!owner) return NULL;
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100,100,600,680)
         styleMask:(NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable)
         backing:NSBackingStoreBuffered defer:NO];
@@ -32,10 +43,13 @@ void *atz_create_popup(void *containerPointer, const char *host) {
     window.animationBehavior = NSWindowAnimationBehaviorNone;
     window.title = atz_page_host(host);
     NSRect parent = owner.frame;
+    NSRect available = atz_popup_available_frame(owner);
     NSRect frame = window.frame;
-    frame.size.width = MIN(frame.size.width, parent.size.width);
-    frame.size.height = MIN(frame.size.height, parent.size.height);
-    frame.origin = NSMakePoint(NSMidX(parent)-frame.size.width/2, NSMidY(parent)-frame.size.height/2);
+    frame.size.width = MIN(frame.size.width, available.size.width);
+    frame.size.height = MIN(frame.size.height, available.size.height);
+    // Stay centered on the Workroom whenever possible. Keep the full popup inside the available display area.
+    frame.origin.x = MAX(NSMinX(available), MIN(NSMidX(parent)-frame.size.width/2, NSMaxX(available)-frame.size.width));
+    frame.origin.y = MAX(NSMinY(available), MIN(NSMidY(parent)-frame.size.height/2, NSMaxY(available)-frame.size.height));
     [window setFrame:frame display:NO];
     [owner addChildWindow:window ordered:NSWindowAbove];
     ATZPopupDelegate *delegate = [ATZPopupDelegate new];
@@ -195,7 +209,19 @@ BOOL atz_container_frame(void *pointer, double x, double y, double width, double
     for (NSView *child in view.subviews) child.frame = view.bounds;
     return YES;
 }
-void atz_container_hidden(void *pointer, BOOL hidden) { [(__bridge NSView *)pointer setHidden:hidden]; }
+void atz_container_hidden(void *pointer, BOOL hidden) {
+    NSView *view = (__bridge NSView *)pointer;
+    if (view.hidden != hidden) [view setHidden:hidden];
+}
+// A CEF view created inside an already hidden parent has never received viewDidHide.
+// Announce it once after the child is created, in a single main-thread turn before drawing.
+void atz_container_announce_initial_hidden(void *pointer) {
+    NSView *view = (__bridge NSView *)pointer;
+    if (view.hidden) [view setHidden:NO];
+    [view setHidden:YES];
+}
+// The window an existing tab lives in: an AI background tab (F11) opens beside it, never in another window.
+void *atz_container_window(void *pointer) { NSView *view = (__bridge NSView *)pointer; return (__bridge void *)view.window; }
 BOOL atz_container_visible(void *pointer) { NSView *view = (__bridge NSView *)pointer; return view.window.visible && !view.hiddenOrHasHiddenAncestor && view.bounds.size.width > 1 && view.bounds.size.height > 1; }
 void atz_release_container(void *pointer) {
     NSView *view = CFBridgingRelease(pointer);
@@ -241,6 +267,64 @@ BOOL atz_container_focused(void *pointer) {
     NSResponder *responder = view.window.firstResponder;
     return [responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:view];
 }
+// Fail closed when the local console, lock state, focused view or human-idle evidence is unavailable.
+BOOL atz_credential_environment(void *pointer) {
+    NSView *view = (__bridge NSView *)pointer;
+    if (!view || !NSApp.isActive || !view.window.isKeyWindow || !view.window.isVisible || view.hiddenOrHasHiddenAncestor || !atz_container_focused(pointer)) return NO;
+    double idle = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType);
+    if (!isfinite(idle) || idle < 2.0) return NO;
+    io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
+    if (root == IO_OBJECT_NULL) return NO;
+    CFTypeRef locked = IORegistryEntryCreateCFProperty(root, CFSTR("IOConsoleLocked"), kCFAllocatorDefault, 0);
+    IOObjectRelease(root);
+    if (!locked) return NO;
+    BOOL unlocked = CFGetTypeID(locked) == CFBooleanGetTypeID() && !CFBooleanGetValue((CFBooleanRef)locked);
+    CFRelease(locked);
+    if (!unlocked) return NO;
+    CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+    if (!session) return NO;
+    CFTypeRef onConsole = CFDictionaryGetValue(session, kCGSessionOnConsoleKey);
+    CFTypeRef loginDone = CFDictionaryGetValue(session, kCGSessionLoginDoneKey);
+    CFTypeRef uid = CFDictionaryGetValue(session, kCGSessionUserIDKey);
+    int64_t sessionUid = -1;
+    BOOL okay = onConsole && CFGetTypeID(onConsole)==CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)onConsole)
+        && loginDone && CFGetTypeID(loginDone)==CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)loginDone)
+        && uid && CFGetTypeID(uid)==CFNumberGetTypeID() && !CFNumberIsFloatType((CFNumberRef)uid)
+        && CFNumberGetValue((CFNumberRef)uid,kCFNumberSInt64Type,&sessionUid) && sessionUid>=0 && (uint64_t)sessionUid==(uint64_t)getuid();
+    CFRelease(session);
+    return okay;
+}
+#if defined(ATZ_BROWSER_FIXTURES)
+// Test-only categories, no window names, input events, credentials, or session identifiers.
+uint32_t atz_qa_credential_environment_failures(void *pointer) {
+    NSView *view = (__bridge NSView *)pointer;
+    uint32_t failures = 0;
+    if (!view || !NSApp.isActive) failures |= 1;
+    if (!view || !view.window.isKeyWindow || !view.window.isVisible || view.hiddenOrHasHiddenAncestor) failures |= 2;
+    if (!view || !atz_container_focused(pointer)) failures |= 4;
+    double idle = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType);
+    if (!isfinite(idle) || idle < 2.0) failures |= 8;
+    io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
+    CFTypeRef locked = root == IO_OBJECT_NULL ? NULL : IORegistryEntryCreateCFProperty(root, CFSTR("IOConsoleLocked"), kCFAllocatorDefault, 0);
+    if (root != IO_OBJECT_NULL) IOObjectRelease(root);
+    if (!locked || CFGetTypeID(locked) != CFBooleanGetTypeID() || CFBooleanGetValue((CFBooleanRef)locked)) failures |= 16;
+    if (locked) CFRelease(locked);
+    CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+    if (!session) failures |= 32;
+    else {
+        CFTypeRef console = CFDictionaryGetValue(session, kCGSessionOnConsoleKey);
+        CFTypeRef login = CFDictionaryGetValue(session, kCGSessionLoginDoneKey);
+        CFTypeRef uid = CFDictionaryGetValue(session, kCGSessionUserIDKey);
+        int64_t value = -1;
+        if (!console || CFGetTypeID(console) != CFBooleanGetTypeID() || !CFBooleanGetValue((CFBooleanRef)console)
+            || !login || CFGetTypeID(login) != CFBooleanGetTypeID() || !CFBooleanGetValue((CFBooleanRef)login)
+            || !uid || CFGetTypeID(uid) != CFNumberGetTypeID() || CFNumberIsFloatType((CFNumberRef)uid)
+            || !CFNumberGetValue((CFNumberRef)uid,kCFNumberSInt64Type,&value) || value < 0 || (uint64_t)value != (uint64_t)getuid()) failures |= 32;
+        CFRelease(session);
+    }
+    return failures;
+}
+#endif
 // The WKWebView is resolved from the host tree, never from a CEF page. A scoped
 // event cannot become a keypress in the terminal that last held DOM focus.
 @protocol ATZTrustedBrowserScript <NSObject>
@@ -257,7 +341,7 @@ BOOL atz_forward_shortcut(void *pointer, void *eventPointer, const char *payload
     id detail = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
     if (![detail isKindOfClass:NSDictionary.class]) return NO;
     NSString *key = [(NSDictionary *)detail objectForKey:@"key"];
-    if (![key isKindOfClass:NSString.class] || ![@[@"l",@"r",@"[",@"]",@"t",@"1",@"2",@"3",@"4",@"5",@"6"] containsObject:key]) return NO;
+    if (![key isKindOfClass:NSString.class] || ![@[@"l",@"r",@"[",@"]",@"t",@"T",@"d",@"1",@"2",@"3",@"4",@"5",@"6"] containsObject:key]) return NO;
     BOOL focusAddress = [key isEqualToString:@"l"];
     NSString *dispatch = [NSString stringWithFormat:@"document.dispatchEvent(new CustomEvent('agentstoz-native-browser-shortcut',{detail:%@}));",json];
     // AppKit accepts firstResponder before WK restores document focus. Wait for that
@@ -270,6 +354,20 @@ BOOL atz_forward_shortcut(void *pointer, void *eventPointer, const char *payload
         [(id<ATZTrustedBrowserScript>)webview evaluateJavaScript:script completionHandler:nil];
     });
     return YES;
+}
+// Disposable native QA only: the person's click on Cancel in CEF's own JavaScript dialog (the button whose key
+// equivalent is Escape). Returns whether such a dialog was on screen.
+BOOL atz_qa_dialog_cancel(void) {
+    for (NSWindow *window in [NSApp windows]) {
+        if (!window.isVisible || !window.contentView) continue;
+        NSMutableArray<NSView *> *stack = [NSMutableArray arrayWithObject:window.contentView];
+        while (stack.count) {
+            NSView *view = stack.lastObject; [stack removeLastObject];
+            if ([view isKindOfClass:[NSButton class]] && [((NSButton *)view).keyEquivalent isEqualToString:@"\033"]) { [(NSButton *)view performClick:nil]; return YES; }
+            [stack addObjectsFromArray:view.subviews];
+        }
+    }
+    return NO;
 }
 // Disposable native QA only; reachable solely through fixture-feature ops.
 void atz_qa_input(void *pointer, int kind) {
@@ -287,11 +385,40 @@ void atz_qa_input(void *pointer, int kind) {
         NSEvent *up=[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:point modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:0];
         [target mouseUp:up];
     } else {
-        NSString *characters = kind==4 ? @"ㅣ" : kind==5 ? @"L" : @"l";
-        NSEventModifierFlags flags = NSEventModifierFlagCommand | (kind==5 ? NSEventModifierFlagCapsLock : 0);
-        NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:point modifierFlags:flags timestamp:0 windowNumber:window.windowNumber context:nil characters:characters charactersIgnoringModifiers:characters isARepeat:NO keyCode:37];
+        NSString *characters = kind==4 ? @"ㅣ" : kind==5 ? @"L" : kind==13 ? @"T" : @"l";
+        NSEventModifierFlags flags = NSEventModifierFlagCommand | (kind==5 ? NSEventModifierFlagCapsLock : 0) | (kind==13 ? NSEventModifierFlagShift : 0);
+        NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:point modifierFlags:flags timestamp:0 windowNumber:window.windowNumber context:nil characters:characters charactersIgnoringModifiers:characters isARepeat:NO keyCode:kind==13 ? 17 : 37];
         [window sendEvent:e];
     }
+}
+// Disposable QA only: a fixed synthetic value through the window's current native responder.
+void atz_qa_password_keys(void *pointer) {
+    ATZBrowserContainer *container = (__bridge ATZBrowserContainer *)pointer;
+    NSWindow *window = container.window;
+    if (!atz_container_focused(pointer)) return;
+    NSString *text = @"AtzFixture123";
+    const unsigned short codes[] = {0,17,6,3,34,7,17,32,15,14,18,19,20};
+    for (NSUInteger index=0; index<text.length; index++) {
+        NSString *character = [text substringWithRange:NSMakeRange(index,1)];
+        NSEventModifierFlags flags = index==0 || index==3 ? NSEventModifierFlagShift : 0;
+        for (NSNumber *kind in @[@(NSEventTypeKeyDown), @(NSEventTypeKeyUp)]) {
+            NSEvent *event=[NSEvent keyEventWithType:(NSEventType)kind.integerValue location:NSZeroPoint modifierFlags:flags
+                timestamp:0 windowNumber:window.windowNumber context:nil characters:character
+                charactersIgnoringModifiers:character.lowercaseString isARepeat:NO keyCode:codes[index]];
+            [window sendEvent:event];
+        }
+    }
+}
+// Disposable QA experiment: a single fixed text event, not exposed to a production caller.
+void atz_qa_password_one(void *pointer) {
+    ATZBrowserContainer *container = (__bridge ATZBrowserContainer *)pointer;
+    NSWindow *window = container.window;
+    if (!atz_container_focused(pointer)) return;
+    NSString *text = @"AtzFixture123";
+    NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+        timestamp:0 windowNumber:window.windowNumber context:nil characters:text charactersIgnoringModifiers:text
+        isARepeat:NO keyCode:0];
+    [window sendEvent:event];
 }
 void atz_popup_geometry(void *pointer, double *out) {
     NSWindow *window = (__bridge NSWindow *)pointer;
@@ -299,4 +426,58 @@ void atz_popup_geometry(void *pointer, double *out) {
     out[0]=r.origin.x;out[1]=r.origin.y;out[2]=r.size.width;out[3]=r.size.height;
     out[4]=p.origin.x;out[5]=p.origin.y;out[6]=p.size.width;out[7]=p.size.height;
     out[8]=[window.title isEqualToString:@"127.0.0.1"];out[9]=window.parentWindow!=nil;
+    NSRect available=atz_popup_available_frame(window.parentWindow);
+    out[10]=available.origin.x;out[11]=available.origin.y;out[12]=available.size.width;out[13]=available.size.height;
 }
+// A lent tab's held confirm, prompt or leave-page question (lib.rs `HeldDialog`), shown only once the person holds the
+// tab and it is shown: a sheet of that tab's own window, never a window of its own that could take focus elsewhere.
+// Cancel/Stay carries Escape as its key equivalent, so the person's Escape (and the native QA's cancel) answers it.
+extern void atz_held_dialog_answered(uint64_t token, BOOL ok, const char *text);
+static NSMutableDictionary<NSNumber *, NSAlert *> *heldDialogs;
+BOOL atz_present_held_dialog(void *pointer, int kind, const char *message, const char *defaultText, uint64_t token) {
+    NSView *view = (__bridge NSView *)pointer;
+    NSWindow *window = view.window;
+    if (!window || window.attachedSheet || kind < 1 || kind > 3) return NO;
+    if (!heldDialogs) heldDialogs = [NSMutableDictionary dictionary];
+    BOOL korean = [[NSLocale preferredLanguages].firstObject hasPrefix:@"ko"];
+    NSString *text = message ? [NSString stringWithUTF8String:message] : nil;
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = kind == 3 ? (korean ? @"이 페이지에서 나갈까요?" : @"Leave this page?") : (korean ? @"이 페이지가 묻습니다" : @"This page asks");
+    alert.informativeText = text ?: @"";
+    [alert addButtonWithTitle:kind == 3 ? (korean ? @"나가기" : @"Leave") : (korean ? @"확인" : @"OK")];
+    NSButton *cancel = [alert addButtonWithTitle:kind == 3 ? (korean ? @"머무르기" : @"Stay") : (korean ? @"취소" : @"Cancel")];
+    cancel.keyEquivalent = @"\033";
+    NSTextField *field = nil;
+    if (kind == 2) {
+        field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 280, 24)];
+        field.stringValue = defaultText ? ([NSString stringWithUTF8String:defaultText] ?: @"") : @"";
+        alert.accessoryView = field;
+    }
+    heldDialogs[@(token)] = alert;
+    [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+        NSAlert *mine = heldDialogs[@(token)];
+        [heldDialogs removeObjectForKey:@(token)];
+        if (mine != alert) return; // Dismissed after CEF reset the dialog: CEF already cancelled it.
+        BOOL accepted = response == NSAlertFirstButtonReturn;
+        atz_held_dialog_answered(token, accepted, accepted && field ? field.stringValue.UTF8String : NULL);
+    }];
+    return YES;
+}
+// CEF reset the question (navigation, the page went away) or the view is closing: end its sheet without an answer.
+void atz_dismiss_held_dialog(uint64_t token) {
+    NSAlert *alert = heldDialogs[@(token)];
+    if (!alert) return;
+    [heldDialogs removeObjectForKey:@(token)];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *sheet = alert.window;
+        if (sheet.sheetParent) [sheet.sheetParent endSheet:sheet returnCode:NSModalResponseCancel];
+    });
+}
+#if defined(ATZ_BROWSER_FIXTURES)
+// Disposable native QA only: how many of this app's windows (sheets included) are on screen.
+uint32_t atz_qa_window_count(void) {
+    uint32_t count = 0;
+    for (NSWindow *window in [NSApp windows]) if (window.isVisible) count++;
+    return count;
+}
+#endif

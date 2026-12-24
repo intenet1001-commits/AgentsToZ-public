@@ -38,6 +38,9 @@ const B = 'fixture-session-bravo';
 const projects = [{ targetId: 'fixture-project-alpha', label: '입력 검증 A' }, { targetId: 'fixture-project-bravo', label: '입력 검증 B' }];
 // Project A stands in for AgentsToZ DEV, where a pop-out VOC draft goes.
 const ports = projects.map((p, i) => ({ id: p.targetId, name: p.label, folderPath: `/Users/fixture/project-${i}`, ...(i === 0 ? { role: 'dev' } : {}) }));
+// Q12 (2026-12-12): this Mac's OPS project, only in the window-title case (options.ops).
+const OPS = { targetId: 'fixture-project-ops', label: 'AgentsToZ-OPS' };
+const O = 'fixture-session-ops01';
 const session = (id, targetId, agent) => ({ id, targetId, agent, state: 'running', createdAt: '2026-09-25T00:00:00.000Z', exitCode: null, cols: 100, rows: 28 });
 const popoutPath = `/?workroom-popout=1&session=${A}&target=${projects[0].targetId}&agent=codex&bypass=1`;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -66,6 +69,8 @@ const browser = await (engine==='webkit'?webkit:chromium).launch({ headless: tru
 const results = [];
 async function fixture(path, extraSessions = [], options = {}) {
   const context = await browser.newContext({ viewport: options.viewport ?? { width: 1200, height: 1000 }, serviceWorkers: 'block' });
+  // The cases press on-screen keys: open the Mac's 「키·명령」 fold (T8, closed by default) as a person would once.
+  await context.addInitScript(()=>{try{localStorage.setItem('portmanager-workroom-keys-open','1');}catch{}});
   if (options.fontSize) await context.addInitScript(size => {if(location.protocol==='http:')localStorage.setItem('portmanager-workroom-font-size', String(size));}, options.fontSize);
   const state = { sessions: options.sessions ?? [session(A, projects[0].targetId, 'codex'), session(B, projects[1].targetId, 'claude'), ...extraSessions], requests: [], scheduleReads: [], vocPosts: [], unexpected: [], errors: [] };
   await context.route('**/*', async route => {
@@ -77,13 +82,18 @@ async function fixture(path, extraSessions = [], options = {}) {
     const respond = body => route.fulfill({ json: body });
     // The VOC journey needs its explicit synthetic DEV project; other Workroom
     // fixtures use the shared empty suggestions list instead.
-    if (url.pathname === '/api/ports' && request.method() === 'GET') return respond(ports);
+    if (url.pathname === '/api/ports' && request.method() === 'GET') return respond(options.ops ? [...ports, { id: OPS.targetId, name: OPS.label, folderPath: '/Users/fixture/AgentsToZ-OPS', role: 'ops' }] : ports);
     if (url.pathname === '/api/agent-runtime/workroom-schedules') state.scheduleReads.push(request.postDataJSON());
     const background = workroomBackgroundResponse(url.pathname, request.method(), request.postDataJSON());
     if (background) return respond(background);
-    if (url.pathname === '/api/agent-runtime/targets') return respond({ protocolVersion: 'agentstoz-tasks-v2', complete: true, targets: projects.map(p => ({ ...p, projectTargetId: p.targetId, scope: 'main', branch: 'main', locked: false, worktreeCapable: true })) });
+    if (url.pathname === '/api/agent-runtime/targets') return respond({ protocolVersion: 'agentstoz-tasks-v2', complete: true, targets: [...projects, ...(options.ops ? [OPS] : [])].map(p => ({ ...p, projectTargetId: p.targetId, scope: 'main', branch: 'main', locked: false, worktreeCapable: true })) });
     if (url.pathname === '/api/agent-runtime/terminals/access') return respond({ connections: [] });
     // VOC in the pop-out: the fixture stores nothing; a save answers like a local-only sidecar.
+    // The pop-out checks whether this device can present notifications.
+    if (url.pathname === '/api/agent-runtime/weekly-usage' && request.method() === 'POST') {
+      const body = request.postDataJSON();
+      if (Object.keys(body).length === 1 && body.operation === 'device-banner') return respond({banner:{available:false}});
+    }
     // The session footer reads the Codex weekly allowance; the fixture reports none.
     if (url.pathname === '/api/ai-usage/codex') return respond({ rateLimits: null });
     if (url.pathname === '/api/voc/access') return respond({ blocked: false });
@@ -92,10 +102,21 @@ async function fixture(path, extraSessions = [], options = {}) {
     if (url.pathname === '/api/voc' && request.method() === 'POST') { state.vocPosts.push(request.postDataJSON()); return respond({ success: true, file: '2026-09-27-1200-fixture.json', id: 'fixture', attachments: [], delivery: { status: 'local' } }); }
     if (url.pathname === '/api/agent-runtime/terminals/memory') return respond({ jobs: [] });
     // The pop-out asks once for this Mac's restart offer (w14, WorkroomRestartBanner); the fixture has none.
-    if (url.pathname === '/api/agent-runtime/terminals/history') return respond({ protocolVersion: 'workroom-history-v1', storeInstanceId: 'popout-history-store-001', restart: null });
+    if (url.pathname === '/api/agent-runtime/terminals/history') {
+      // Q12: the sessions' own names (「지난 대화」 titles), when the case gives them; options.titles may change mid-case (a rename).
+      const body = request.postDataJSON();
+      if (options.titles && body?.operation === 'sessions.get') return respond({ protocolVersion: 'workroom-history-v1', storeInstanceId: 'popout-history-store-001',
+        records: body.sessions.filter(item => options.titles[item.sessionId]).map(item => ({ id: `conversation-${item.sessionId}`, targetId: item.targetId,
+          agent: state.sessions.find(s => s.id === item.sessionId)?.agent ?? 'codex', accountId: 'host-default', accountLabel: '현재 CLI 계정', title: options.titles[item.sessionId],
+          createdAt: '2026-09-25T00:00:00.000Z', updatedAt: '2026-09-25T00:00:00.000Z', revision: 1, archived: false, state: 'running', sessionId: item.sessionId, binding: 'verified' })) });
+      return respond({ protocolVersion: 'workroom-history-v1', storeInstanceId: 'popout-history-store-001', restart: null });
+    }
     // The regression includes the real three-device header. The other journeys omit the community row.
-    if (url.pathname === '/api/agent-dialogue/control') return respond({ success:true, inside: !!options.devices?.length, deviceId: 'fixture-device', devices: options.devices??[], unread: 0, lastMessageAt: null });
+    if (url.pathname === '/api/agent-dialogue/control') { (state.controlCalls ??= []).push(request.postDataJSON()); return respond({ success:true, inside: !!options.devices?.length, deviceId: 'fixture-device', devices: options.devices??[], unread: 0, lastMessageAt: null }); }
     if (url.pathname === '/api/agent-runtime/voice-settings') return respond({ supported: true, configured: false, model: 'gemini-3.8-live', checkedAt: null, checkedModel: null });
+    // r5 br-waits: the desktop rail reads the host's browser Spaces (operation 'spaces', read-only) for its waiting badges.
+    // No browser waits here; any other browser operation stays unexpected.
+    if (url.pathname === '/api/agent-runtime/workroom-browser' && request.postDataJSON()?.operation === 'spaces') return respond({ spaces: [] });
     if (url.pathname !== '/api/agent-runtime/terminals') { state.unexpected.push(`${request.method()} ${url.pathname}`); return route.fulfill({ status: 503, json: { error: 'Unmocked fixture API' } }); }
     const body = request.postDataJSON();
     // The pop-out owns its window's activity long-poll (src/useWorkroomActivity.ts): answer it like an idle host.
@@ -117,6 +138,29 @@ async function fixture(path, extraSessions = [], options = {}) {
   return { context, page, state };
 }
 const selectedTab = page => page.getByRole('tab', { selected: true }).textContent();
+// ux-a (2026-12-01): on a wide desktop Workroom the session tools live in the header's 「⋯」 menu. Clicking one through
+// the menu reaches the same control (same test id) the older header showed directly.
+async function viaMenu(page, testId) {
+  const direct = page.getByTestId(testId).first();
+  if (await direct.isVisible().catch(() => false)) return direct;
+  const more = page.getByTestId('workroom-header-menu');
+  if (await more.count()) { if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click(); }
+  await direct.waitFor();
+  return direct;
+}
+async function closeMenu(page) {
+  const more = page.getByTestId('workroom-header-menu');
+  if (await more.count() && (await more.getAttribute('aria-expanded')) === 'true') await more.click();
+}
+// The new-session card holds the device row and, under 「고급」, the account picker.
+async function openNewSession(page) {
+  const rail = page.getByTestId('workroom-rail-new-session');
+  if (!(await rail.isVisible().catch(() => false))) return false;
+  await rail.click();
+  await page.getByTestId('workroom-new-task-sheet').waitFor();
+  return true;
+}
+
 async function run(name, path, execute, extraSessions, options) {
   const f = await fixture(path, extraSessions, options);
   try {
@@ -138,14 +182,13 @@ async function run(name, path, execute, extraSessions, options) {
 try {
   await run('agentstoz-unfinished-work-prepares-a-request-without-sending-or-replacing-a-draft', popoutPath, async ({page,state}) => {
     const composer=page.getByRole('textbox',{name:'워크룸 입력'});
-    const button=page.getByTestId('workroom-unfinished-work');
-    await button.waitFor();
+    await composer.waitFor();
     const sentBefore=state.requests.filter(request=>['input','submit'].includes(request.operation)).length;
     await composer.fill('작성 중인 요청');
-    await button.click();
+    await (await viaMenu(page,'workroom-unfinished-work')).click();
     assert.equal(await composer.inputValue(),'작성 중인 요청','A pending draft is never overwritten');
     await composer.fill('');
-    await button.click();
+    await (await viaMenu(page,'workroom-unfinished-work')).click();
     assert.equal(await composer.inputValue(),'agentstoz-unfinished-work 스킬을 사용해 이 프로젝트의 미처리 업무를 확인해 주세요.');
     assert.equal(state.requests.filter(request=>['input','submit'].includes(request.operation)).length,sentBefore,'The user must explicitly send the prepared request');
   });
@@ -154,13 +197,18 @@ try {
     await composer.waitFor();
     assert.equal(await page.getByTestId('workroom-schedule-card').count(),0);
     assert.deepEqual(state.scheduleReads,[], 'A closed schedule panel does not query its host');
-    const opener=page.getByTestId('workroom-schedule-open');
-    await opener.click();
-    await page.getByTestId('workroom-schedule-card').waitFor();
+    const manageReservations=await viaMenu(page,'workroom-schedule-open');
+    assert.equal((await manageReservations.innerText()).trim(),'예약 관리');
+    await manageReservations.click();
+    await page.getByRole('region',{name:'워크룸 예약 관리'}).waitFor();
     await until(()=>state.scheduleReads.length>0,'Opening schedule controls reads this exact session');
     // The real app uses StrictMode, which can replay a mount read in development. Every read stays scoped.
     for(const request of state.scheduleReads)assert.deepEqual(request,{operation:'list',sessionId:A});
-    await opener.click();
+    await (await viaMenu(page,'workroom-schedule-open')).click();
+    await page.getByTestId('workroom-schedule-card').waitFor({state:'detached'});
+    // Q7 (2026-12-12): the card's own 닫기 folds it the same way.
+    await (await viaMenu(page,'workroom-schedule-open')).click();
+    await page.getByTestId('workroom-schedule-close').click();
     await page.getByTestId('workroom-schedule-card').waitFor({state:'detached'});
     const closedReads=state.scheduleReads.length;await wait(50);assert.equal(state.scheduleReads.length,closedReads,'Closing schedule controls stops its reads');
     const rect=await composer.boundingBox();
@@ -169,9 +217,11 @@ try {
   await run('laptop-popup-keeps-composer-visible-with-ended-session-and-font16', popoutPath, async ({page,state}) => {
     await page.getByTestId('workroom-popout-window').waitFor();
     await until(async () => (await selectedTab(page))?.includes('입력 검증 A'), 'The actual popup selects its active session');
-    assert.equal(await page.getByTestId('workroom-font-size').textContent(),'16','The saved real-Mac terminal preference is applied');
+    assert.equal(await (await viaMenu(page,'workroom-font-size')).textContent(),'16','The saved real-Mac terminal preference is applied');
+    await closeMenu(page);
     await page.getByRole('button',{name:'종료된 세션 보기 (1)',exact:true}).waitFor();
-    await page.getByTestId('workroom-device-tabs').waitFor();
+    if(await openNewSession(page)){await page.getByTestId('workroom-device-tabs').waitFor();await page.keyboard.press('Escape');await page.getByTestId('workroom-new-task-sheet').waitFor({state:'detached'});}
+    else await page.getByTestId('workroom-device-tabs').waitFor();
     const composer=page.getByRole('textbox',{name:'워크룸 입력'}),send=page.getByRole('button',{name:'현재 세션에 전송',exact:true});
     const initiallyVisible=async()=>{
       for(const control of [composer,send,page.getByTestId('workroom-command-composer')]){const rect=await control.boundingBox();assert.ok(rect&&rect.y>=0&&rect.y+rect.height<=780,'The composer and send button are fully visible on the initial laptop screen without scrolling: '+JSON.stringify(rect));}
@@ -180,11 +230,12 @@ try {
     await initiallyVisible();
     // 팀 작전 opens from the session's own controls, in sight without scrolling; on the usage line under the terminal it
     // was out of sight in a short window (2026-10-25). The builder opens under the terminal and is brought into view.
-    const teamOpen=page.locator('.ai-terminal-view-controls').getByTestId('workroom-team-open'),teamBox=await teamOpen.boundingBox();
-    assert.ok(teamBox&&teamBox.y>=0&&teamBox.y+teamBox.height<=780,'The team opener is visible on the first screen: '+JSON.stringify(teamBox));
-    await page.setViewportSize({width:1120,height:587});await teamOpen.click();
+    // ux-a: it is one 「⋯」 away, and that menu sits in the header's first row.
+    const more=page.getByTestId('workroom-header-menu'),moreBox=await more.boundingBox();
+    assert.ok(moreBox&&moreBox.y>=0&&moreBox.y+moreBox.height<=780,'The 「⋯」 holding 팀 작전 is visible on the first screen: '+JSON.stringify(moreBox));
+    await page.setViewportSize({width:1120,height:587});await (await viaMenu(page,'workroom-team-open')).click();
     await until(async()=>{const box=await page.getByTestId('workroom-team-builder').boundingBox();return !!box&&box.y>=0&&box.y<587;},'The opened team builder is scrolled into a short window');
-    await teamOpen.click();await until(async()=>await page.getByTestId('workroom-team-builder').count()===0,'The opener closes the builder again');
+    await (await viaMenu(page,'workroom-team-open')).click();await until(async()=>await page.getByTestId('workroom-team-builder').count()===0,'The opener closes the builder again');
     await page.setViewportSize({width:1120,height:780});await page.locator('.ai-terminal-panel').evaluate(node=>node.scrollTo(0,0));
     await page.getByRole('button',{name:'종료된 세션 보기 (1)',exact:true}).click();
     await until(async()=>await page.getByRole('tab').count()===2,'Active and ended sessions remain accessible');
@@ -192,9 +243,12 @@ try {
     const terminalHost=await page.locator('.ai-terminal-screen').elementHandle();
     assert.ok((await terminalHost.boundingBox()).height>=200,'The visible terminal has room for at least ten lines at font16');
     await composer.fill('작은 Mac 화면에서 한글 초안을 그대로 입력합니다.');
+    const sheet=await openNewSession(page);
+    if(sheet)await page.locator('[data-testid="workroom-new-task-advanced"] > summary').click();
     await page.getByRole('button',{name:'계정 관리',exact:true}).click();
     const accountName=page.getByRole('textbox',{name:'추가할 CLI 계정 이름'});await accountName.scrollIntoViewIfNeeded();assert.ok(await accountName.isVisible(),'Account management remains reachable in the same popup');
     await page.getByRole('button',{name:'계정 관리',exact:true}).click();
+    if(sheet){await page.getByTestId('workroom-new-task-close').click();await page.getByTestId('workroom-new-task-sheet').waitFor({state:'detached'});}
     await page.locator('.ai-terminal-panel').evaluate(node=>node.scrollTo(0,0));
     await initiallyVisible();assert.equal(await composer.inputValue(),'작은 Mac 화면에서 한글 초안을 그대로 입력합니다.');
     assert.equal(await terminalHost.evaluate(node=>node.isConnected&&node===document.querySelector('.ai-terminal-screen')),true,'Showing settings never unmounts the live terminal');
@@ -203,6 +257,22 @@ try {
     await page.screenshot({path:new URL('workroom-popout-font16-session-tabs.png',output).pathname,fullPage:false});
     return {engine,fontSize:16,viewport:{width:1120,height:780},terminalHeight:Math.round((await terminalHost.boundingBox()).height),composer:(await composer.boundingBox()).y};
   },[],{viewport:{width:1120,height:780},fontSize:16,devices:[{endpointId:'fixture-endpoint-two',deviceId:'fixture-device-two',displayName:'아젠투지2호',kind:'ops',lastSeenAt:null},{endpointId:'fixture-endpoint-three',deviceId:'fixture-device-three',displayName:'아젠투지3호',kind:'ops',lastSeenAt:null}],sessions:[session(A,projects[0].targetId,'codex'),{...session(B,projects[1].targetId,'claude'),state:'exited',exitCode:0}]});
+  // 2026-11-30: 2호 is a Windows PC. Picking it in the 기기 row only came back as a red 「커뮤니티 등록·승인」 error; it now
+  // stays in the row as 「준비 중」, cannot be picked, and is never asked for its Workroom.
+  await run('device-row-shows-windows-pc-as-not-ready', popoutPath, async ({page,state}) => {
+    await page.getByRole('textbox',{name:'워크룸 입력'}).waitFor();
+    await openNewSession(page);
+    await page.getByTestId('workroom-device-tabs').waitFor();
+    const windowsTab=page.getByTestId('workroom-device-tab-fixture-device-windows');
+    await windowsTab.waitFor();
+    assert.equal(await windowsTab.isDisabled(),true,'A Windows PC cannot be picked as the Workroom device');
+    assert.ok((await windowsTab.textContent()).includes('준비 중'),'It says 준비 중');
+    assert.equal(await page.locator('[data-testid="workroom-device-error"]').count(),0,'No red error is shown for it');
+    assert.equal(await page.getByTestId('workroom-device-tab-fixture-device-three').isDisabled(),false,'A Mac stays selectable');
+    await page.getByTestId('workroom-device-tab-fixture-device-three').click();
+    await page.getByTestId('workroom-device-remote-note').or(page.getByTestId('workroom-device-loading')).or(page.getByTestId('workroom-device-error')).first().waitFor();
+    assert.equal((state.controlCalls??[]).filter(call=>call?.targetEndpointId==='fixture-endpoint-windows').length,0,'The Windows PC is never asked');
+  },[],{viewport:{width:1120,height:780},devices:[{endpointId:'fixture-endpoint-windows',deviceId:'fixture-device-windows',displayName:'아젠투지2호',kind:'ops',lastSeenAt:null,platform:'win32'},{endpointId:'fixture-endpoint-three',deviceId:'fixture-device-three',displayName:'아젠투지3호',kind:'ops',lastSeenAt:null,platform:'darwin'}],sessions:[session(A,projects[0].targetId,'codex')]});
   await run('popup-viewport-keeps-output-and-controls-reachable', popoutPath, async ({page}) => {
     await page.getByTestId('workroom-popout-window').waitFor();
     await until(async () => (await selectedTab(page))?.includes('입력 검증 A'), 'The popup opens on the selected session');
@@ -234,13 +304,15 @@ try {
     await page.evaluate(()=>document.querySelector('.ai-terminal-panel').scrollTo(0,0));
     const initialComposer=await page.getByTestId('workroom-command-composer').boundingBox();
     assert.ok(initialComposer&&initialComposer.y>=0&&initialComposer.y+initialComposer.height<=780,'The initial laptop popup shows the whole composer without scrolling');
+    // ux-a: the memory drawer is not on the everyday screen; 「⋯ → 기억 상태·설정」 opens it unfolded.
+    assert.equal(await page.getByTestId('workroom-memory-purpose').isVisible(),false,'Dedicated views start with secondary memory settings folded');
+    await page.getByTestId('workroom-header-menu').waitFor();
+    await (await viaMenu(page,'workroom-memory-drawer-open')).click();
     const memoryDrawer=page.getByTestId('workroom-memory-drawer');
-    assert.equal(await memoryDrawer.getAttribute('open'),null,'Dedicated views start with secondary memory settings folded');
-    assert.equal(await page.getByTestId('workroom-memory-purpose').isVisible(),false);
-    await memoryDrawer.locator(':scope > summary').click();
     assert.equal(await page.getByTestId('workroom-memory-purpose').isVisible(),true,'Opening the drawer restores the existing memory status and settings');
     await memoryDrawer.locator(':scope > summary').click();
-    await page.getByTestId('workroom-composer-toggle').click();
+    await memoryDrawer.waitFor({state:'detached'});
+    if(!(await openNewSession(page)))await page.getByTestId('workroom-composer-toggle').click();
     const prompt = page.getByRole('textbox', {name:'터미널에 전달할 작업'});
     await prompt.scrollIntoViewIfNeeded();
     await prompt.fill('크기가 작은 화면에서도 작성칸을 유지합니다.');
@@ -284,7 +356,7 @@ try {
     // 「세션 기억하기」 must not silently vanish in a pop-out. Session B is Claude, which has the
     // slash command, so the button types it into that live CLI (CLAUDE.md 2026-10-04) — the draft
     // path stays for codex/agy. Either way the pop-out acts on its own window's session.
-    assert.equal(await page.getByTestId('workroom-remember-session').textContent(), '이 세션에서 기억하기');
+    assert.equal(await (await viaMenu(page, 'workroom-remember-session')).textContent(), '이 세션에서 기억하기');
     await page.getByTestId('workroom-remember-session').click();
     await until(() => state.requests.some(r => r.operation === 'input' && r.sessionId === B && String(r.data).includes('remember-session')),
       'Remember-session acts on this pop-out window\'s session');
@@ -293,12 +365,33 @@ try {
     return { title: await page.title() };
   });
 
+  // Q12 (C30·C31, 2026-12-12): the window title says the session's own name and follows a rename; 「총괄」 only on the OPS session.
+  const titleCase = { ops: true, titles: { [A]: '로그인 문구 손질' } };
+  titleCase.sessions = [session(A, projects[0].targetId, 'codex'), session(B, projects[1].targetId, 'claude'), session(O, OPS.targetId, 'claude')];
+  await run('popout-title-names-the-session-and-says-총괄-only-for-ops', popoutPath, async ({ page }) => {
+    const titles = [];
+    const seen = async (expected, message) => { await until(async () => (await page.title()) === expected, `${message}: ${await page.title()}`); titles.push(expected); };
+    await seen('로그인 문구 손질 — 입력 검증 A · Codex CLI', 'A named session leads with its own name');
+    await page.screenshot({ path: new URL('workroom-popout-title-named.png', output).pathname });
+    titleCase.titles[A] = '로그인 오류 문구';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await seen('로그인 오류 문구 — 입력 검증 A · Codex CLI', 'The title follows a rename');
+    await page.getByRole('tab').filter({ hasText: '입력 검증 B' }).click();
+    await seen('입력 검증 B · Claude Code — 워크룸', 'A project session without a name: project · AI, and no 총괄');
+    await page.getByRole('tab').filter({ hasText: 'AgentsToZ-OPS' }).click();
+    await until(async () => (await page.title()).endsWith('총괄 · AgentsToZ-OPS · Claude Code — 워크룸'), `Only the OPS session says 총괄: ${await page.title()}`);
+    titles.push(await page.title());
+    await page.screenshot({ path: new URL('workroom-popout-title-ops.png', output).pathname });
+    assert.ok(titles.slice(0, 3).every(title => !title.includes('총괄')), 'No project session title says 총괄');
+    return { titles };
+  }, [], titleCase);
+
   await run('button-opens-several-independent-windows', '/__popout-harness', async ({ page, context, state }) => {
-    const button = page.getByTestId('workroom-popout');
-    await button.waitFor();
+    await page.getByRole('textbox', { name: '워크룸 입력' }).waitFor();
+    const button = await viaMenu(page, 'workroom-popout');
     assert.equal(await button.getAttribute('aria-disabled'), 'false');
     const [first] = await Promise.all([context.waitForEvent('page'), button.click()]);
-    const [second] = await Promise.all([context.waitForEvent('page'), button.click()]);
+    const [second] = await Promise.all([context.waitForEvent('page'), (await viaMenu(page, 'workroom-popout')).click()]);
     for (const popup of [first, second]) {
       await popup.waitForLoadState();
       const url = new URL(popup.url());
@@ -323,7 +416,8 @@ try {
     const sent = state.requests.slice(from).filter(r => r.operation === 'input' && r.sessionId === A);
     assert.deepEqual(sent.map(r => r.data).sort(), ['main-window-line\r', 'popout-window-line\r']);
     assert.notEqual(sent[0].requestId, sent[1].requestId, 'Request ids are per window and never collide');
-    // Raw terminal input is per window.
+    // Raw terminal input is per window (ux-a: the key strip that holds it is folded until 「키 줄」 opens it).
+    for (const win of [first, page]) { const keys = win.getByTestId('workroom-keys-row-toggle'); if (await keys.isVisible().catch(() => false) && (await keys.getAttribute('aria-pressed')) !== 'true') await keys.click(); }
     await first.getByRole('button', { name: '터미널 직접 입력' }).click();
     assert.equal(await first.getByRole('button', { name: '직접 입력 끄기' }).getAttribute('aria-pressed'), 'true');
     assert.equal(await page.getByRole('button', { name: '터미널 직접 입력' }).getAttribute('aria-pressed'), 'false', 'Raw input in one window must not switch on another');

@@ -298,10 +298,121 @@ struct ControlChecks {
             try check(decide(source: 77, poster: ControlBarPoster(identifier: agent, team: "TEAM", apple: agent.hasPrefix("com.apple."))) == "poster-not-remote-desktop",
                       "\(agent) never hands back")
         }
-        try check(ControlBarText.title(.agent, callerLane: "remote", label: "원격 3호 (1234) / 연결 567890ab · 전체 Mac") == "원격 · 3호 (1234)", "remote owner and device are visible")
-        try check(ControlBarText.title(.agent, callerLane: "connection", label: "원격 fake / 연결 1") == "AI가 사용 중", "a local caller cannot pose as remote")
-        try check(ControlBarText.title(.agent, callerLane: "remote", label: "malformed") == "원격 AI가 사용 중", "malformed label does not hide remote state")
-        try check(ControlBarText.title(.person, callerLane: "remote", label: "원격 3호 / 연결 1") == "직접 사용 중", "person ownership remains clear")
+        try check(ControlBarText.title(.agent) == "AZ use", "the agent ownership label is shared by both status surfaces")
+        let displays: [(id: UInt32, bounds: CGRect)] = [
+            (1, CGRect(x: 0, y: 0, width: 100, height: 80)),
+            (2, CGRect(x: 100, y: 0, width: 100, height: 80)),
+        ]
+        try check(ControlBarOccupancy.displayIDs(displays: displays, windows: nil) == [1, 2], "desktop scope marks both screens")
+        try check(ControlBarOccupancy.displayIDs(displays: displays, windows: []) == [], "a hidden app marks no screen")
+        try check(ControlBarOccupancy.displayIDs(displays: displays, windows: [CGRect(x: 110, y: 10, width: 20, height: 20)]) == [2],
+                  "an app marks only the display with its visible window")
+        let occupied = CGRect(x: 100, y: 100, width: 400, height: 300), screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let ring = ControlBarOccupancy.outline(window: occupied, visible: screen, tag: CGSize(width: 83, height: 28))
+        try check(ring.edges.count == 4 && ring.edges.allSatisfy { !$0.intersects(occupied) },
+                  "the outline never covers the occupied window")
+        try check(ring.edges.allSatisfy { !$0.insetBy(dx: -1, dy: -1).intersection(occupied).isNull }, "each edge touches the window it marks")
+        try check(ring.tag.map { !$0.intersects(occupied) && $0.minY >= occupied.maxY } == true, "the tag sits above the window")
+        let top = ControlBarOccupancy.outline(window: CGRect(x: 100, y: 500, width: 400, height: 290), visible: screen, tag: CGSize(width: 83, height: 28))
+        try check(top.tag == CGRect(x: 97, y: 469, width: 83, height: 28), "a window at the top carries its tag below its lower left")
+        let full = ControlBarOccupancy.outline(window: screen, visible: screen, tag: CGSize(width: 83, height: 28))
+        try check(full.tag == CGRect(x: 6, y: 6, width: 83, height: 28) && full.edges.allSatisfy { !$0.intersects(screen) },
+                  "a full-screen window keeps its tag inside its lower left")
+        // 3호 2026-11-21: the Viewer at the top of a 1512×982 screen (AppKit y up) had 「AZ use」 over its close/minimize buttons.
+        let display = CGRect(x: 0, y: 44, width: 1512, height: 905), viewer = CGRect(x: 116, y: 83, width: 1280, height: 852)
+        for window in [viewer, display, CGRect(x: 0, y: 44, width: 1512, height: 905 - 20), CGRect(x: 300, y: 100, width: 600, height: 849)] {
+            let mark = ControlBarOccupancy.outline(window: window, visible: display, tag: CGSize(width: 83, height: 28))
+            let titleBar = CGRect(x: window.minX, y: window.maxY - ControlBarOccupancy.titleBand, width: window.width, height: ControlBarOccupancy.titleBand)
+            try check(mark.tag.map { !$0.intersects(titleBar) && display.contains($0) } ?? true, "the tag never covers a window's title bar \(window)")
+        }
+        let partlyOffscreen = ControlBarOccupancy.outline(window: CGRect(x: -40, y: 200, width: 400, height: 420), visible: screen, tag: CGSize(width: 83, height: 28))
+        try check(partlyOffscreen.tag.map { screen.contains($0) && $0.minX == 0 } == true, "the label stays visible when the left edge is offscreen")
+        // The shield over a held window sits directly above it; a person's window may lie above both.
+        try check(!ControlBarOccupancy.shieldNeedsOrdering([7, 9, 4, 2], shield: 9, window: 4), "the shield right above its window stays")
+        try check(ControlBarOccupancy.shieldNeedsOrdering([7, 4, 9, 2], shield: 9, window: 4), "a window raised over its shield gets it back on top")
+        try check(ControlBarOccupancy.shieldNeedsOrdering([9, 7, 4, 2], shield: 9, window: 4), "a shield above another window goes back to its own")
+        try check(ControlBarOccupancy.shieldNeedsOrdering([7, 4, 2], shield: 9, window: 4), "a shield not on screen is ordered")
+        try check(!ControlBarOccupancy.shieldNeedsOrdering([7, 2], shield: 9, window: 4), "a window off screen needs nothing")
+        // The edges and the tag sit with the shield directly above the held window, under the person's windows (2026-11-22).
+        try check(!ControlBarOccupancy.outlineNeedsOrdering([7, 21, 20, 9, 4, 2], window: 4, shield: 9, marks: [20, 21]), "marks just above the shield stay")
+        try check(!ControlBarOccupancy.outlineNeedsOrdering([7, 20, 21, 9, 4, 2], window: 4, shield: 9, marks: [21, 20]), "the marks' own order does not matter")
+        try check(ControlBarOccupancy.outlineNeedsOrdering([20, 21, 7, 9, 4, 2], window: 4, shield: 9, marks: [20, 21]), "marks above the person's window go back down")
+        try check(ControlBarOccupancy.outlineNeedsOrdering([7, 21, 9, 4, 20, 2], window: 4, shield: 9, marks: [20, 21]), "a mark under the held window comes back up")
+        try check(ControlBarOccupancy.outlineNeedsOrdering([7, 21, 20, 4, 9, 2], window: 4, shield: 9, marks: [20, 21]), "a window raised over its marks gets them back")
+        try check(ControlBarOccupancy.outlineNeedsOrdering([7, 21, 9, 4, 2], window: 4, shield: 9, marks: [20, 21]), "a mark not on screen is ordered")
+        try check(ControlBarOccupancy.outlineNeedsOrdering([21, 9, 4], window: 4, shield: 9, marks: [0, 21]), "a mark with no window number yet is ordered")
+        try check(ControlBarOccupancy.outlineNeedsOrdering([20, 9, 4], window: 4, shield: 9, marks: [20, 21]), "more marks than room above is ordered")
+        try check(!ControlBarOccupancy.outlineNeedsOrdering([7, 9, 4], window: 4, shield: 9, marks: []), "no marks: the shield alone decides")
+        try check(!ControlBarOccupancy.outlineNeedsOrdering([7, 2], window: 4, shield: 9, marks: [20]), "a held window off screen needs nothing")
+        let badge = CGSize(width: 83, height: 28)
+        try check(ControlBarOccupancy.badgeOrigin(visible: display, size: badge, titleBars: []) == CGPoint(x: 12, y: 911),
+                  "with nothing in the way the badge sits at the upper left")
+        let topLeftWindow = CGRect(x: 0, y: 949 - 52, width: 700, height: 52)
+        try check(ControlBarOccupancy.badgeOrigin(visible: display, size: badge, titleBars: [topLeftWindow]) == CGPoint(x: 1417, y: 911),
+                  "a window's title bar at the upper left moves the badge to the upper right")
+        let wide = CGRect(x: 0, y: 949 - 52, width: 1512, height: 52)
+        try check(ControlBarOccupancy.badgeOrigin(visible: display, size: badge, titleBars: [wide]) == CGPoint(x: 12, y: 54),
+                  "a title bar across the top sends the badge to the lower left")
+        try check(ControlBarOccupancy.badgeOrigin(visible: display, size: badge, titleBars: [topLeftWindow], current: CGPoint(x: 12, y: 54)) == CGPoint(x: 12, y: 54),
+                  "a clear corner the badge is already in is kept, so it does not jump")
+        try check(ControlBarOccupancy.onScreen(CGRect(x: 1220, y: -30, width: 528, height: 52), visible: display) == CGRect(x: 984, y: 44, width: 528, height: 52),
+                  "a bar half off the display comes back wholly onto it")
+        let placed = CGRect(x: 400, y: 62, width: 528, height: 52)
+        try check(ControlBarOccupancy.onScreen(placed, visible: display) == placed, "a bar the person placed on screen stays where it is")
+        // Live 2026-12-01 (1600×900, AppKit y up): the bar at the bottom centre lay over Antigravity's pickers; a click at
+        // CG (744,804) is AppKit (744,96). The bar steps aside to the top centre instead of taking the click.
+        let liveVisible = CGRect(x: 0, y: 70, width: 1600, height: 805), liveBar = CGRect(x: 536, y: 88, width: 528, height: 52)
+        let picker = CGPoint(x: 744, y: 96)
+        let moved = ControlBarOccupancy.yieldOrigin(bar: liveBar, points: [picker], visible: liveVisible)
+        try check(moved == CGPoint(x: 536, y: 805), "a click on the bar moves it to the top centre")
+        try check(moved.map { !CGRect(origin: $0, size: liveBar.size).insetBy(dx: -8, dy: -8).contains(picker) && liveVisible.contains(CGRect(origin: $0, size: liveBar.size)) } == true,
+                  "the moved bar is clear of the click and wholly on the display")
+        try check(ControlBarOccupancy.yieldOrigin(bar: liveBar, points: [CGPoint(x: 744, y: 400)], visible: liveVisible) == nil,
+                  "a click elsewhere leaves the bar where it is")
+        try check(ControlBarOccupancy.yieldOrigin(bar: liveBar, points: [CGPoint(x: 530, y: 90)], visible: liveVisible) != nil,
+                  "a point just outside the bar's edge still counts as on it")
+        let atTop = CGRect(x: 536, y: 805, width: 528, height: 52)
+        try check(ControlBarOccupancy.yieldOrigin(bar: atTop, points: [CGPoint(x: 800, y: 830)], visible: liveVisible) == CGPoint(x: 536, y: 88),
+                  "a bar that already moved to the top goes back down when the next click lands on it there")
+        let dragPath = [CGPoint(x: 800, y: 110), CGPoint(x: 800, y: 830)]
+        try check(ControlBarOccupancy.yieldOrigin(bar: liveBar, points: dragPath, visible: liveVisible) == CGPoint(x: 18, y: 88),
+                  "a drag from bottom to top sends the bar to a corner clear of both ends")
+        let everywhere = stride(from: 0, through: 1600, by: 10).flatMap { x in stride(from: 70, through: 875, by: 10).map { CGPoint(x: CGFloat(x), y: CGFloat($0)) } }
+        try check(ControlBarOccupancy.yieldOrigin(bar: liveBar, points: everywhere, visible: liveVisible) == nil,
+                  "with no clear place the bar stays and the guard refuses the point as before")
+        try check(ControlBarOccupancy.barRegion(bar: CGRect(x: 536, y: 760, width: 528, height: 52), display: CGRect(x: 0, y: 0, width: 1600, height: 900))
+                  == CGRect(x: 536, y: 760, width: 528, height: 52), "the observed bar region is display-relative")
+        try check(ControlBarOccupancy.barRegion(bar: CGRect(x: 2136, y: 760, width: 528, height: 52), display: CGRect(x: 1600, y: 0, width: 1920, height: 1080))
+                  == CGRect(x: 536, y: 760, width: 528, height: 52), "on a second display too")
+        try check(ControlBarOccupancy.barRegion(bar: CGRect(x: 536, y: 760, width: 528, height: 52), display: CGRect(x: 1600, y: 0, width: 1920, height: 1080)) == nil,
+                  "a display without the bar has no region")
+        let picked = ControlBarOccupancy.outlinedWindows([(1, CGRect(x: 0, y: 0, width: 20, height: 20))] + (2...7).map { (UInt32($0), occupied) })
+        try check(picked.map(\.id) == [2, 3, 4, 5], "tiny windows are skipped and at most four are outlined, front first")
+        let stack: [(id: UInt32, pid: Int32, bounds: CGRect)] = [
+            (10, 900, CGRect(x: 0, y: 0, width: 300, height: 30)),      // Control's own strip
+            (11, 501, CGRect(x: 50, y: 50, width: 400, height: 300)),   // KakaoTalk, in front
+            (12, 502, CGRect(x: 0, y: 0, width: 800, height: 600)),     // a browser behind it
+            (13, 502, CGRect(x: 900, y: 0, width: 10, height: 10)),     // the browser's tooltip
+        ]
+        try check(ControlBarOccupancy.targetWindow(stack, pid: nil, point: CGPoint(x: 100, y: 100), own: 900).map(\.id) == 11,
+                  "a click marks the topmost window under its point")
+        try check(ControlBarOccupancy.targetWindow(stack, pid: nil, point: CGPoint(x: 600, y: 500), own: 900).map(\.id) == 12,
+                  "a click beside the front window marks the one behind")
+        try check(ControlBarOccupancy.targetWindow(stack, pid: 502, point: nil, own: 900).map(\.id) == 12,
+                  "typing marks its app's front real window, not a tooltip")
+        try check(ControlBarOccupancy.targetWindow(stack, pid: nil, point: CGPoint(x: 10, y: 10), own: 900).map(\.id) == 12,
+                  "Control's own windows are never the target")
+        try check(ControlBarOccupancy.targetWindow(stack, pid: 777, point: nil, own: 900) == nil, "an app with no window marks nothing")
+        try check(ControlBarOccupancy.targetWindow(stack, pid: 502, point: CGPoint(x: 100, y: 100), own: 900)?.id == 12,
+                  "a coordinate marks only the process validated by native input")
+        try check(ControlBarOccupancy.targetWindow(stack, pid: 777, point: CGPoint(x: 100, y: 100), own: 900) == nil,
+                  "a disappearing coordinate target cannot mark another app")
+        try check(ControlBarText.title(.person) == "직접 사용 중", "person ownership remains clear")
+        try check(ControlBarText.remoteSource(callerLane: "remote", label: "원격 3호 (1234) / 연결 567890ab · 전체 Mac") == "원격 · 3호 (1234)", "remote device remains visible in the detail line")
+        try check(ControlBarText.remoteSource(callerLane: "connection", label: "원격 fake / 연결 1") == nil, "a local caller cannot pose as remote")
+        for malformed in ["malformed", "원격 / 연결 1", "원격 \u{202E}spoof / 연결 1"] {
+            try check(ControlBarText.remoteSource(callerLane: "remote", label: malformed) == "원격", "malformed label does not hide remote state")
+        }
         for text in [ControlConsentText.standingOffer, ControlConsentText.standingOff, ControlConsentText.standingOn(since: Date(timeIntervalSince1970: 0))] {
             try check(text.contains("커뮤니티") && text.contains("다른 Mac AI") && text.contains("받기 설정"), "standing copy describes remote AI and its separate receive setting")
         }
@@ -663,7 +774,17 @@ struct ControlChecks {
     }
 
     static var all: [(String, (ControlChecks) -> () throws -> Void)] { [
+        ("Control updates only to a strictly higher, readable bundle version", { _ in ControlBundleUpdateChecks.testOnlyAStrictlyHigherReadableVersionIsAnUpdate }),
+        ("Control reads its installed Info.plist bounded and closed", { _ in ControlBundleUpdateChecks.testInfoPlistIsBoundedAndClosed }),
+        ("Control restarts into an update only when every signal is quiet", { _ in ControlBundleUpdateChecks.testRestartWaitsForEveryQuietSignal }),
+        ("Control's quiet period ignores repeated status reads and identity exchanges but not work", { _ in ControlBundleUpdateChecks.testStatusReadsDoNotHoldTheQuietPeriod }),
+        ("A ready Control update names what it waits for", { _ in ControlBundleUpdateChecks.testWaitingForNamesEachBlocker }),
+        ("A ready Control update ends only an idle grant of the standing allowance; others still wait", { _ in ControlBundleUpdateChecks.testIdleStandingGrantIsWaivedOthersWait }),
+        ("A grant's update hold follows its standing key, holder, slot and last agent request", { _ in ControlBundleUpdateChecks.testGrantHoldFollowsTheGrantsUse }),
+        ("Control opens only the installed, signed Viewer at its fixed place", { _ in ControlViewerLaunchChecks.testOnlyTheInstalledSignedCopyAtAFixedPlaceOpens }),
+        ("Control's Viewer rule is the Viewer's own and its refusals name the button", { _ in ControlViewerLaunchChecks.testTheRuleIsTheViewersAndTheButtonSaysOneSentence }),
         ("community lease verifies issuer, request and separate signature domain", { _ in CommunityControlChecks.testIssuerRequestAndDomain }),
+        ("community owner policy is versioned, desktop-only and distinct from BIO", { _ in CommunityControlChecks.testOwnerPresencePolicyVersioning }),
         ("mobile host signs only a verified current 24-field controller episode", { _ in CommunityControlChecks.testMobileHostGoldenAndStrictPeers }),
         ("issuer names preserve UTF8 120-byte and Cc/Cf parity", { _ in CommunityControlChecks.testIssuerNameParity }),
         ("community software golden matches TypeScript policy hashes and role-bound handshake bytes", { _ in CommunityControlChecks.testSharedSoftwareGolden }),
@@ -672,20 +793,56 @@ struct ControlChecks {
         ("receive restoration is revision-bound and rejects late approval", { _ in CommunityReceiveChecks.testReviewCASAndBlocks }),
         ("receive policy migration and storage failure preserve negative state", { _ in CommunityReceiveChecks.testMigrationAndStorageFailure }),
         ("receive connection blocks expire only by the chosen duration", { _ in CommunityReceiveChecks.testTimedConnectionBlock }),
+        ("receive policy rebinds a new registration only by approval and keeps every block", { _ in CommunityReceiveChecks.testRebindKeepsBlocksAndNeedsApproval }),
+        ("receive status answers an older main app in version 1 and a newer one in version 2", { _ in CommunityReceiveChecks.testStatusShapesForOldAndNewMainApps }),
+        ("every Control keychain query, add and key-attribute set names Control's group in the data-protection keychain", { _ in CommunityTrustAnchorChecks.testEveryQueryNamesControlsGroup }),
+        ("a shadow item in the shared group never reaches Control", { _ in CommunityTrustAnchorChecks.testShadowItemNeverReachesControl }),
+        ("the runtime entitlement check accepts only [own, shared]", { _ in CommunityTrustAnchorChecks.testEntitlementOrder }),
+        ("golden file: Control's anchor core", { _ in CommunityTrustAnchorChecks.testGolden }),
+        ("compare-and-swap: racing adds from absent produce one record; a stale generation writes nothing", { _ in CommunityTrustAnchorChecks.testCompareAndSwap }),
+        ("the anchor resolver: a seal, no marker or a malformed one reads nothing; runtime resolves only a pinned record", { _ in CommunityTrustAnchorChecks.testResolverReadsNothingForASeal }),
+        ("a seal means zero anchor reads", { _ in CommunityAnchorGateChecks.testSealMeansZeroAnchorReads }),
+        ("runtime resolution table", { _ in CommunityAnchorGateChecks.testRuntimeResolutionTable }),
+        ("gate table", { _ in CommunityAnchorGateChecks.testGateTable }),
+        ("community-status keys are exactly the v3 set", { _ in CommunityAnchorGateChecks.testStatusKeys }),
+        ("a binding without anchorDigest encodes as today and old JSON decodes", { _ in CommunityAnchorGateChecks.testBindingEncodingUnchanged }),
+        ("anchorDigest validation and mismatch refusal", { _ in CommunityAnchorGateChecks.testAnchorDigestValidationAndRefusal }),
+        ("cache: one generation read per request; no full read when the generation is unchanged; a failed read never upgrades", { _ in CommunityAnchorGateChecks.testCache }),
+        ("propose: one pending, never replaced", { _ in CommunityAnchorFlowChecks.testOnePendingNeverReplaced }),
+        ("propose: 3 per rolling hour, persisted across a restart; the 4th is refused; accepted again once the oldest is 3600 s old", { _ in CommunityAnchorFlowChecks.testRollingHourPersistsAcrossRestart }),
+        ("propose: a pending proposal expires after 600 s", { _ in CommunityAnchorFlowChecks.testPendingExpires }),
+        ("propose refusals in order (sealed, unsupported, invalid, unavailable, mismatch, already-confirmed) open nothing and do not count", { _ in CommunityAnchorFlowChecks.testRefusalsInOrderOpenNothingAndDoNotCount }),
+        ("confirm records exactly [.biometricsOrWatch]; reset records exactly [.deviceOwner]; a denied or cancelled prompt writes nothing", { _ in CommunityAnchorFlowChecks.testPromptsAndDenial }),
+        ("a generation or digest change during the prompt aborts without a pin", { _ in CommunityAnchorFlowChecks.testChangeDuringPromptAborts }),
+        ("reset writes the tombstone first and deletes pin, binding and key only after it commits; a failed compare-and-swap deletes nothing", { _ in CommunityAnchorFlowChecks.testResetOrder }),
+        ("status in sealed or none mode makes zero reads", { _ in CommunityAnchorFlowChecks.testStatusReadsNothingUnlessRuntime }),
+        ("community-anchor-status is a status read; a pending proposal keeps a ready update from restarting", { _ in ControlBundleUpdateChecks.testAnchorStatusIsAReadAndAPendingProposalWaits }),
         ("community lease rejects malformed identities, scope and lifetime", { _ in CommunityControlChecks.testShapesAndLifetime }),
         ("community candidate and foreign key grant no authority", { _ in CommunityControlChecks.testCandidateIsNotAuthorityAndLocalBinding }),
         ("community purpose preserves owner, human hold and dual-clock expiry", { _ in CommunityControlChecks.testPurposeOwnerHoldAndDeadline }),
+        ("community lease from an issuer clock ahead of this Mac installs, local use stays 90 s", { _ in CommunityControlChecks.testIssuerClockAheadOfThisMacStillInstalls }),
+        ("a locked first community read recovers after unlock", { _ in CommunityStoreLoadChecks.testALockedLoadRecoversOnTheNextRequest }),
+        ("community operations refuse an unread binding", { _ in CommunityStoreLoadChecks.testLockedRequestsRefuse }),
+        ("unreadable community records and deliberate fences stay closed", { _ in CommunityStoreLoadChecks.testPermanentFailuresStayPermanent }),
+        ("a locked community store retries at a bounded rate", { _ in CommunityStoreLoadChecks.testRetriesAreBounded }),
+        ("an older community refresh arriving after a newer one is superseded, never installed", { _ in CommunityControlChecks.testOlderRefreshAfterNewerIsSupersededNotRefused }),
         ("community local off and revision rollback stay fenced after restart", { _ in CommunityControlChecks.testRollbackAndLocalOffSurviveRestart }),
+        ("community off stored by another Control process is adopted and never lifted", { _ in CommunityControlChecks.testStoredOffFenceIsAdoptedNeverLifted }),
         ("community renewal needs no new presence but storage failure fails closed", { _ in CommunityControlChecks.testRenewalAndStorageFailure }),
         ("community protocol is management-only with exact closed shapes", { _ in CommunityControlChecks.testManagementProtocolIsClosed }),
         ("component signatures bind only enrolled purposes and exact server request subjects", { _ in CommunityControlChecks.testComponentSigningHasClosedPurposeAndSubject }),
+        ("approval challenge bytes match the Mac's golden and are closed", { _ in CommunityControlChecks.testApprovalChallengeBytesMatchTheMacGoldenAndAreClosed }),
         ("component handshake binds both certificates, portal identities and the signer role", { _ in CommunityControlChecks.testComponentHandshakeBindsBothCertificatesAndPortalIDs }),
         ("scope v2 decoding is strict and channel-scoped", { _ in ScopeProtocolChecks.testStrictV2Shapes }),
         ("scope excludes security surfaces while allowing agent apps", { _ in ScopeProtocolChecks.testProtectedTargets }),
-        ("the standing allowance label is exact and desktop only", { _ in ScopeProtocolChecks.testStandingAllowanceLabel }),
+        ("the standing allowance label is exact and covers the desktop and named unprotected apps", { _ in ScopeProtocolChecks.testStandingAllowanceLabel }),
+        ("「중단」 pauses the standing allowance for 10 minutes and a bad record never shortens it", { _ in ScopeProtocolChecks.testStandingPause }),
         ("protected targets equal the golden list shared with TypeScript", { checks in
             { try ScopeProtocolChecks.testProtectedTargetsMatchGolden(fixturePath: checks.fixturePath) } }),
         ("scope state fences legacy and records unknown before dispatch", { _ in ScopeStateChecks.testFencesAndReceipts }),
+        ("stop cancels both waiting and signed unopened approvals", { _ in ScopeStateChecks.testStopCancelsWaitingAndUnopenedApprovals }),
+        ("a pause or replaced standing key fences its open and unopened grants", { _ in ScopeStateChecks.testStandingAuthorityFencesSignedAndOpenGrants }),
+        ("Live keeps independent app occupancy after closing its scoped input grant", { _ in ScopeStateChecks.testLiveOccupancyOutlastsInputAuthorityUntilAppSpecificTakeback }),
         ("completed scope transmission needs a new observation and cannot replay", { _ in ScopeStateChecks.testCompletedUnverifiedRequiresFreshObservation }),
         ("takeover diagnostics exclude private values without unhalting", { _ in ScopeStateChecks.testTakeoverDiagnosticsExcludePrivateValues }),
         ("guard readings are bounded and never change a receipt's state, reason or halt", { _ in ScopeStateChecks.testGuardSamplesAreBoundedAndOnlyExplainTheReceipt }),
@@ -695,7 +852,40 @@ struct ControlChecks {
         ("current human hold is lost when its grant ends (known gap)", { _ in ScopeStateChecks.testCurrentPersonHoldIsLostWhenItsGrantEnds }),
         ("the person holds a scope grant from the control bar without ending it", { _ in ScopeStateChecks.testThePersonHoldsTheGrantFromTheBarWithoutEndingIt }),
         ("the control bar hands back only a person's click", { $0.testControlBarHandsBackOnlyAPersonsClick }),
+        ("a secret entry gives the AI one result string and its receipt carries no value", { _ in SecretEntryChecks.testResultsAreOneStringAndReceiptsCarryNoValue }),
+        ("a secret entry's purpose is short text and its target must be a password field", { _ in SecretEntryChecks.testPurposeIsShortTextAndTheFieldMustBeAPasswordField }),
+        ("a secret entry re-checks its pinned target in a fixed order before typing", { _ in SecretEntryChecks.testTheRecheckListRefusesInAFixedOrder }),
+        ("a secret entry types printable ASCII as key codes and names what it cannot type", { _ in SecretEntryChecks.testKeysTypeOnlyPrintableASCIIAsKeyCodes }),
+        ("a secret entry's value is wiped in place", { _ in SecretEntryChecks.testTheValueIsWipedInPlace }),
+        ("a secret entry window takes only the person's own keys, click and Return", { _ in SecretEntryChecks.testOnlyThePersonsOwnInputActuatesTheWindow }),
+        ("a secret entry asks once; the same request ID reads only its receipt", { _ in SecretEntryChecks.testStateAsksOnceAndRepeatsOnlyTheReceipt }),
+        ("a secret entry yields to the person and frees its slot when the grant ends", { _ in SecretEntryChecks.testThePersonHoldingTheMacOrAnEndedGrantFreesTheSlot }),
+        ("the secret entry's native path keeps the value in Control and types key codes only", { _ in SecretEntryChecks.testTheNativePathKeepsTheValueInControl }),
+        ("a secret entry into a page goes only to an https origin on a public name", { _ in SecretEntryChecks.testTheDestinationIsAnHTTPSOriginOnAPublicName }),
+        ("a secret entry's target is signed by Apple, for the Mac App Store or with a Developer ID", { _ in SecretEntryChecks.testTheSignerIsAppleTheAppStoreOrADeveloperID }),
+        ("a secret entry refuses a browser with its developer tools open or JavaScript from Apple Events on", { _ in SecretEntryChecks.testDeveloperToolsAndAppleEventJavaScriptAreRefused }),
+        ("a secret entry refuses an app started for debugging or automation, or under its owner", { _ in SecretEntryChecks.testLaunchArgumentsForDebuggingOrAutomationAreRefused }),
+        ("a secret entry window cleans the app's words and names the receiver Control read", { _ in SecretEntryChecks.testAppTextIsCleanedAndTheWindowNamesTheReceiver }),
+        ("a secret entry window takes the keyboard only from an idle person and 「입력」 only after their input", { _ in SecretEntryChecks.testTheWindowTakesTheKeyboardOnlyWhenThePersonIsIdle }),
+        ("a secret entry window drops keys only after it took the keyboard itself, never after the person's click", { _ in SecretEntryChecks.testKeysAreDroppedOnlyAfterTheWindowTookTheKeyboardItself }),
+        ("a secret entry confirms every key in the field before the next", { _ in SecretEntryChecks.testEveryKeyIsConfirmedBeforeTheNext }),
+        ("a secret entry clears only a password manager's pasted copy and writes nothing", { _ in SecretEntryChecks.testOnlyAPasswordManagersCopyIsClearedAndNothingIsWritten }),
+        ("a secret entry's keyboard layout is compared as a whole table", { _ in SecretEntryChecks.testANewKeyboardLayoutIsAnotherTable }),
+        ("a protected approval presses only an Apple consent alert of text and buttons, never a credential, Gatekeeper or self-escalating one", { _ in ProtectedApprovalChecks.testOnlyAnAppleConsentAlertOfTextAndButtonsQualifies }),
+        ("a protected approval gives the AI one word and only an unknown outcome halts", { _ in ProtectedApprovalChecks.testResultsAreOneWordAndOnlyUnknownHalts }),
+        ("a protected approval is the person's own click in Control's window, a second after it appeared", { _ in ProtectedApprovalChecks.testOnlyThePersonsOwnClickApproves }),
+        ("a protected approval presses once per request ID and only this grant's reading of that alert", { _ in ProtectedApprovalChecks.testOnePressPerRequestIdAndOnlyForThisGrantsReading }),
+        ("a protected approval's native path presses by Accessibility only after the person's click", { _ in ProtectedApprovalChecks.testTheNativePathPressesOnlyAfterThePersonsClick }),
         ("scope safety refuses unverified state, overlays and changed targets", { _ in ScopedSafetyChecks.testUnknownEvidenceFailsClosed }),
+        ("an app's accessibility tree: Electron's own switch first, VoiceOver's only when that is not offered", { _ in AccessibilityTreeSwitchChecks.testElectronsOwnSwitchFirstAndTheFallbackOnlyWhenItIsNotOffered }),
+        ("an app's accessibility tree is turned on only with empty focus, a known generation and not twice", { _ in AccessibilityTreeSwitchChecks.testEveryGateIsRequired }),
+        ("a notImplemented set may have turned the tree on, and only a switch that took effect is kept", { _ in AccessibilityTreeSwitchChecks.testNotImplementedMayHaveTurnedItOnAndOnlyAProvenSwitchIsKept }),
+        ("a stop turns off exactly the switches this process turned on, per switch and process generation", { _ in AccessibilityTreeSwitchChecks.testRestoreTurnsOffExactlyWhatThisProcessTurnedOnPerSwitchAndGeneration }),
+        ("the engine turns a tree on through these rules before reading it and restores on stop", { _ in AccessibilityTreeSwitchChecks.testTheEngineUsesTheDecisionsAndTheSessionRestoresOnStop }),
+        ("an insert lets keys follow only when the field's value proved unchanged", { _ in TextEntryEvidenceChecks.testOnlyAProvenUnchangedValueLetsKeysFollow }),
+        ("text landed only when the value changed to hold it; any other change stops the retry", { _ in TextEntryEvidenceChecks.testLandedNeedsTheTextAndAnyOtherChangeStopsTheRetry }),
+        ("sent text is confirmed only when the value holds it and is never reported refused", { _ in TextEntryEvidenceChecks.testOnlyLandedIsConfirmedAndNothingSentIsRefused }),
+        ("the engine sends keys after a dropped insert only through the evidence, to the same focused field", { _ in TextEntryEvidenceChecks.testTheEngineFallsBackOnlyThroughTheEvidence }),
         ("review presentation requires every OS signal", { $0.testReviewPresentationRequiresEveryOSSignal }),
         ("review opens on the display the person clicked and is confirmed only there", { $0.testReviewOpensOnTheDisplayThePersonClicked }),
         ("review polling stops on an unrelated foreground or replaced owner", { $0.testReviewPollingStopsWhenTheUserChangesApps }),

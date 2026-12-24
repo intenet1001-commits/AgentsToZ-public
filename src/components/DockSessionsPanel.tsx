@@ -7,7 +7,7 @@ import {useAppLanguage} from '../useAppLanguage';
 import {dockSessionsCopy} from '../i18n';
 import {projectMemoryApi} from '../ProjectMemoryPanel';
 import {visibleContextSessions} from '../contextSessionVisibility';
-import {canBulkDismissContextSession,contextSnapshotKey,dismissContextSessions,restoreContextSessions,useContextDismissals,withoutDismissedContextSessions} from '../contextSessionCleanup';
+import {bulkContextCleanupLabel,bulkContextCleanupPlan,canBulkDismissContextSession,contextSnapshotKey,dismissContextSessions,restoreContextSessions,useContextDismissals,withoutDismissedContextSessions} from '../contextSessionCleanup';
 import {acknowledgeContextCommand,checkContextCommand,contextCommandAttempts,contextCommandBindings,syncAndRunContextCommand,syncAndRunOrcaContextCommand} from '../contextSessionCommandClient';
 import type {ContextCommand,ContextCommandBinding} from '../contextSessionCommand';
 import {contextCommandAvailability,contextCommandButtonState,contextCommandManualGuide} from '../contextSessionCommandAvailability';
@@ -20,7 +20,7 @@ import {PROJECT_ROOT_MISSING,dockSyncButtonState,sessionMemoryAction,type Sessio
 import {contextSessionMemoryPath,contextSessionProjectPath,voiceProjectMemoryIsBlocked,type ContextSession} from '../contextSessionMemoryPath';
 import {pauseBackgroundCheck,publishUnsaved,saveTargets,useUnsavedSessionMemory,type SaveItem,type UnsavedProject} from '../unsavedSessionMemory';
 import {measuredContextPercent} from '../contextUsageReading';
-import {advanceContextCommandTrack,contextCommandOutcomeView,contextCommandTrackHome,pruneContextCommandTracks,readContextCommandTracks,startContextCommandTrack,writeContextCommandTracks,type ContextCommandTrack} from '../contextCommandOutcome';
+import {advanceContextCommandTrack,automaticCompactionOutcomeView,contextCommandOutcomeView,contextCommandTrackHome,pruneContextCommandTracks,readContextCommandTracks,startContextCommandTrack,writeContextCommandTracks,type ContextCommandTrack} from '../contextCommandOutcome';
 
 /**
  * 「열린 AI 세션」 — the dock's expandable list of open project + agent sessions (VOC 2026-10-24).
@@ -156,11 +156,18 @@ export function DockSessionsPanel(){
   const pinnedIds=new Set([...fencedIds,...tracks.map(trackHome)]);
   const fenced=(sessions??[]).filter(s=>pinnedIds.has(s.sessionId)).map(s=>listed.includes(s)?s:{...s,surfacePresence:'gone' as const});
   const current=[...withoutDismissedContextSessions(listed.filter(s=>!pinnedIds.has(s.sessionId)),dismissed),...fenced];
-  const clearable=current.filter(s=>!pinnedIds.has(s.sessionId)&&canBulkDismissContextSession(s));
+  // 「지난 목록 정리」 keeps a row whose project still has work to save (or whose state is not read yet): hidden, it would
+  // also leave the unsaved check and silence 「모두 저장」 (src/contextSessionCleanup.ts).
+  const cleanupFolderOf=(s:ContextSession)=>voiceProjectMemoryIsBlocked(s)?null:contextSessionMemoryPath(s);
+  const cleanupNeedsSave=(folder:string)=>{const state=memory[folder];if(!state||state.kind==='checking')return null;if(state.kind==='error')return state.code===PROJECT_ROOT_MISSING?false:null;return needsRemember(state);};
+  const cleanupCandidates=current.filter(s=>!pinnedIds.has(s.sessionId));
+  const cleanupPlan=bulkContextCleanupPlan(cleanupCandidates,cleanupFolderOf,cleanupNeedsSave);
+  const clearable=cleanupPlan.clear;
   // Pinned rows first, so the row limit never cuts away the one place its fence can be checked or its result read.
   const reading=(s:ContextSession)=>measuredContextPercent(s)??-1;
   const rows=[...current].sort((a,b)=>Number(pinnedIds.has(b.sessionId))-Number(pinnedIds.has(a.sessionId))||reading(b)-reading(a)).slice(0,ROW_LIMIT);
-  const folders=[...new Set(rows.flatMap(s=>{const f=voiceProjectMemoryIsBlocked(s)?null:contextSessionMemoryPath(s);return f?[f]:[];}))];
+  // Rows on screen first, then the folders cleanup must know about (bounded: the visible window is a few hours of sessions).
+  const folders=[...new Set([...rows,...cleanupCandidates.filter(canBulkDismissContextSession)].flatMap(s=>{const f=cleanupFolderOf(s);return f?[f]:[];}))].slice(0,ROW_LIMIT*2);
   const folderKey=folders.join('\n');
   // One probe at a time (each is blocking filesystem/git work in the local API), cached for 30s.
   useEffect(()=>{
@@ -270,7 +277,7 @@ export function DockSessionsPanel(){
     </header>
     <DockWeeklyUsage/>
     <div className="az-sessions__cleanup">
-      <button type="button" disabled={saving||!!busy||!clearable.length} data-testid="voice-dock-sessions-clear" title="활동 중이거나 실행 중임이 확인된 세션을 제외하고 최근 목록에서 숨깁니다. 대화와 장기기억은 보존합니다." onClick={()=>clearRows(clearable)}>지난 목록 정리{clearable.length?` (${clearable.length})`:''}</button>
+      <button type="button" disabled={saving||!!busy||!clearable.length} data-testid="voice-dock-sessions-clear" title="활동 중이거나 실행 중임이 확인된 세션과, 저장할 새 활동이 있는(또는 아직 확인 중인) 프로젝트의 세션을 제외하고 최근 목록에서 숨깁니다. 대화와 장기기억은 보존합니다." onClick={()=>clearRows(clearable)}>{bulkContextCleanupLabel(cleanupPlan)}</button>
       {cleanup?.keys.length? <span role="status">{cleanup.keys.length}개 정리 <button type="button" data-testid="voice-dock-sessions-undo" onClick={()=>{try{restoreContextSessions(cleanup.keys);setCleanup(null);}catch{setCleanup({...cleanup,error:'목록 복원을 저장하지 못했습니다. 다시 시도하세요.'});}}}>실행 취소</button></span>:null}
     </div>
     {cleanup?.error&&<p className="az-sessions__error" role="alert">{cleanup.error}</p>}
@@ -283,6 +290,7 @@ export function DockSessionsPanel(){
       const pct=measuredContextPercent(s),zeroReading=pct===null&&typeof s.usedPercent==='number';
       const level=pct===null?'none':pct>=90?'danger':pct>=70?'warn':'ok';
       const shown=tracks.filter(t=>trackHome(t)===s.sessionId);
+      const automaticCompaction=s.automaticCompaction?automaticCompactionOutcomeView(s.automaticCompaction):null;
       const ready=state?.kind==='ready'?state:null;
       const localAt=ready?(ready.status.modifiedAt||ready.status.config?.lastUpdatedAt||null):null;
       const backupAt=ready?(ready.remote.kind==='ready'?ready.remote.status.createdAt:ready.status.config?.lastBackedUpAt||null):null;
@@ -340,6 +348,7 @@ export function DockSessionsPanel(){
           <button type="button" disabled={!!busy||saving} data-testid="voice-dock-session-command-acknowledge" title={pending.surface==='orca'?`Orca 화면에서 /${pending.command} 결과를 직접 확인한 뒤에만 누르세요. 이 요청 하나의 미확정 표시만 해제하며 명령을 다시 보내지 않습니다.`:`워크룸 세션이 닫힌 뒤에만 해제됩니다. 닫힌 세션에는 더 이상 전달되지 않으며 명령을 다시 보내지 않습니다.`} onClick={()=>void run(s,async()=>{const state=await acknowledgeContextCommand(pending);void loadSessions();if(state==='written')return `/${pending.command} 전송이 이미 확인돼 있습니다. ${pending.surface==='orca'?'Orca':'워크룸'}에서 처리 결과를 확인하세요.`;if(state==='rejected')return '명령을 보내기 전에 중단된 요청이었습니다. 필요하면 다시 실행할 수 있습니다.';if(state==='closed')return `워크룸 세션이 닫혀 이 /${pending.command} 요청은 더 전달될 수 없습니다. 미확정 표시를 해제했고 다시 보내지 않았습니다.`;return '미확정 표시를 해제했습니다. 필요하면 다시 실행할 수 있습니다.';})}>{pending.surface==='orca'?'직접 확인함 · 미확정 해제':'창 닫힘 확인 · 미확정 해제'}</button></div>}
         {saveResult&&<p className={saveResult.ok?'az-session__result':'az-session__result az-session__result--error'} role="status" data-testid="voice-dock-session-save-result">{saveResult.message}</p>}
         {result&&<p className={result.ok?'az-session__result':'az-session__result az-session__result--error'} role="status">{result.message}</p>}
+        {automaticCompaction&&<p className={`az-session__result az-session__result--${automaticCompaction.tone}`} role="status" data-testid="voice-dock-automatic-compaction-outcome">{automaticCompaction.text}</p>}
         {shown.map(t=>{const view=contextCommandOutcomeView(t,Date.now(),sessions??[]);return <p key={t.id} className={`az-session__result az-session__result--${view.tone}`} role="status" data-testid="voice-dock-session-command-outcome" data-outcome={view.tone} data-command={t.command}>{view.text}</p>;})}
       </li>;})}</ul>}
     {current.length>ROW_LIMIT&&<p className="az-sessions__hint">컨텍스트 사용량이 높은 {ROW_LIMIT}개를 표시합니다.</p>}

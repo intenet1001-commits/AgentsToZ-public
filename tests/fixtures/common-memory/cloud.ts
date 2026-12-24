@@ -28,10 +28,20 @@ export class CommonCloud {
   rpc(name:string,p:any){let signal:AbortSignal|undefined;const q:any={abortSignal(v?:AbortSignal){signal=v;return q;},then:(ok:any,no:any)=>{this.calls.push({kind:'rpc',name});return this.answer(signal,()=>{if(this.error)return {data:null,error:this.error};if(name==='portmgr_resolve_project_memory_id')return this.resolve(p.p_memory_id);
     if(name==='portmgr_list_project_memory_head_page')return {data:this.tables.portmgr_project_memory_heads!.filter(h=>!p.p_after_memory_id||h.memory_id>p.p_after_memory_id).sort((a,b)=>a.memory_id.localeCompare(b.memory_id)).slice(0,p.p_limit).map(h=>this.tables.portmgr_project_memory_revisions!.find(r=>r.id===h.head_revision_id)),error:null};
     if(name==='portmgr_bind_common_memory'){const old=this.tables.portmgr_common_memory_bindings!.find(r=>r.project_memory_id===p.p_memory_id);if((old?.version??0)!==p.p_expected_version)return {error:{message:'COMMON_MEMORY_VERSION_CHANGED'},data:null};const row={project_memory_id:p.p_memory_id,version:p.p_expected_version+1,project_goal:p.p_project_goal,selections:p.p_selections};if(old)Object.assign(old,row);else this.tables.portmgr_common_memory_bindings!.push(row);return {data:{version:row.version},error:null};}
-    if(name!=='portmgr_write_common_memory')throw Error('unknown RPC '+name);
+    const autoRefresh=name==='portmgr_refresh_common_memory';
+    if(name!=='portmgr_write_common_memory'&&!autoRefresh)throw Error('unknown RPC '+name);
     const groups=this.tables.portmgr_common_memories!,old=groups.find(r=>r.group_id===p.p_group_id),receipt=this.tables.portmgr_common_memory_operations!.find(r=>r.group_id===p.p_group_id&&r.request_id===p.p_request_id);
     if(receipt)return receipt.request_hash===p.p_request_hash?{data:{state:old.state,version:old.version,replayed:true,committedVersion:receipt.result.version},error:null}:{data:null,error:{message:'COMMON_MEMORY_REQUEST_CONFLICT'}};
     if((old?.version??0)!==p.p_expected_version)return {data:null,error:{message:'COMMON_MEMORY_VERSION_CHANGED'}};
+    if(autoRefresh){
+      this.beforePublish?.();
+      for(const h of p.p_source_heads){
+        const row=this.tables.portmgr_project_memory_heads!.find(r=>r.memory_id===h.memoryId);
+        const revision=this.tables.portmgr_project_memory_revisions!.find(r=>r.id===row?.head_revision_id);
+        if(!revision||revision.id!==h.revisionId||revision.content_hash!==h.contentHash||this.aliases.has(h.memoryId)
+          ||this.tables.portmgr_project_memory_trash!.some(r=>r.memory_id===h.memoryId))return {error:{message:'COMMON_MEMORY_SOURCE_CHANGED'},data:null};
+      }
+    }
     const state=structuredClone(p.p_state),pub=state.publication;
     if(pub&&pub.id!==old?.state.publication?.id){this.beforePublish?.();for(const h of pub.sourceHeads){const head=this.tables.portmgr_project_memory_heads!.find(r=>r.memory_id===h.memoryId),rev=this.tables.portmgr_project_memory_revisions!.find(r=>r.id===head?.head_revision_id);if(rev?.id!==h.revisionId||rev.content_hash!==h.contentHash)return {data:null,error:{message:'COMMON_MEMORY_SOURCE_CHANGED'}};}this.tables.portmgr_common_memory_revisions!.push({group_id:state.id,revision_id:pub.id,payload:pub,created_at:new Date().toISOString()});}
     const row={group_id:state.id,state,version:p.p_expected_version+1};if(old)Object.assign(old,row);else groups.push(row);this.tables.portmgr_common_memory_operations!.push({group_id:state.id,request_id:p.p_request_id,request_hash:p.p_request_hash,result:{version:row.version}});return {data:{state,version:row.version},error:null};}).then(ok,no);}};return q;}

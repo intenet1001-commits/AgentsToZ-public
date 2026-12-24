@@ -1,0 +1,33 @@
+#!/usr/bin/expect -f
+# scripts/tart/ssh-bootstrap.exp IP PUBKEY_FILE — install the harness's public key in a fresh VM, once per golden.
+#
+# Uses the PUBLIC default login of the cirruslabs vanilla image (user admin, password admin — documented on tart.run),
+# typed only into that VM's own sshd. Every later command uses the key (vm.sh exec). Nothing is logged: log_user is off.
+# The password can be overridden with ATZ_VM_PASSWORD for a different throwaway image.
+set timeout 60
+if {[llength $argv] != 2} { puts stderr "usage: ssh-bootstrap.exp IP PUBKEY_FILE"; exit 2 }
+set ip [lindex $argv 0]
+set fh [open [lindex $argv 1] r]
+set pub [string trim [read $fh]]
+close $fh
+if {[info exists env(ATZ_VM_PASSWORD)]} { set pw $env(ATZ_VM_PASSWORD) } else { set pw "admin" }
+log_user 0
+set ok 0
+spawn /usr/bin/ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  -o PreferredAuthentications=keyboard-interactive,password -o PubkeyAuthentication=no -o ConnectTimeout=15 \
+  admin@$ip "umask 077; mkdir -p ~/.ssh && grep -qxF '$pub' ~/.ssh/authorized_keys 2>/dev/null || printf '%s\\n' '$pub' >> ~/.ssh/authorized_keys; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys; echo ATZ-KEY-OK"
+set tries 0
+expect {
+  -re {[Pp]assword:} {
+    incr tries
+    if {$tries > 2} { puts stderr "password rejected"; exit 3 }
+    send -- "$pw\r"
+    exp_continue
+  }
+  "ATZ-KEY-OK" { set ok 1; exp_continue }
+  timeout { puts stderr "ssh bootstrap timed out"; exit 3 }
+  eof
+}
+if {$ok == 1} { puts "ssh key installed"; exit 0 }
+puts stderr "ssh bootstrap failed"
+exit 1

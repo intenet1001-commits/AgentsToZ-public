@@ -6,22 +6,20 @@ import LocalAuthentication
 import ComputerUseApproval
 import ComputerUseControlCore
 
-struct CommunityReceiveContext {
-    let bindingKey: String, communityID: String, profileID: String, deviceID: String
-    let revision: Int64, expiresAt: Int64
-}
 /// A separate item prevents older community-binding writers from dropping a persisted receive restriction.
 private enum CommunityReceiveKeychain {
-    static var query: [String: Any] { [kSecClass as String: kSecClassGenericPassword,
-        kSecUseDataProtectionKeychain as String: true, kSecAttrService as String: "com.intenet.agentstozbycs.control.community-receive-policy.v1", kSecAttrAccount as String: "policy"] }
-    static func read() throws -> CommunityReceivePolicy? {
+    /// The policy item; `ready` is the same service's other account. Both in Control's own group (ControlKeychainQuery).
+    static var query: [String: Any] { ControlKeychainQuery.receivePolicy }
+    static func readClassified() throws -> CommunityReceivePolicy? {
         func item(_ account: String) throws -> Data? {
-            var q = query; q[kSecAttrAccount as String] = account; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
-            var value: CFTypeRef?; let code = SecItemCopyMatching(q as CFDictionary, &value)
-            if code == errSecItemNotFound { return nil }
-            guard code == errSecSuccess, let data = value as? Data, data.count <= 65_536 else { throw ControlError.refuse("receive-store-unavailable") }; return data
+            var q = query; q[kSecAttrAccount as String] = account
+            return try CommunityStoreItem.data(q, limit: 65_536, items: SystemControlKeychainItems())
         }
         return try CommunityReceiveStorage.decode(policy: item("policy"), marker: item("ready"))
+    }
+    static func read() throws -> CommunityReceivePolicy? {
+        do { return try readClassified() }
+        catch { throw ControlError.refuse("receive-store-unavailable") }
     }
     static func write(_ policy: CommunityReceivePolicy, expected: Int64?) throws {
         guard policy.valid, try read()?.revision == expected else { throw ControlError.refuse("receive-policy-changed") }
@@ -45,6 +43,7 @@ private enum CommunityReceiveKeychain {
 @MainActor final class CommunityReceiveService {
     static let shared = CommunityReceiveService()
     private var state: CommunityReceiveState?
+    private var initialLoad = CommunityStoreLoad()
     private var unavailable = false
     private struct Review {
         let id: String, owner: ControlOwner, context: CommunityReceiveContext, expected: Int64, change: CommunityReceiveChange, deadline: Int64, startedTick: TimeInterval, deadlineTick: TimeInterval
@@ -53,33 +52,42 @@ private enum CommunityReceiveKeychain {
     private var reviews: [String: Review] = [:]
     private var retired = Set<String>()
     private var authentications: [String: LAContext] = [:]
-    private init() { do { state = try CommunityReceiveState(policy: CommunityReceiveKeychain.read()) } catch { unavailable = true } }
+    private init() { loadPolicy() }
+    private func loadPolicy() {
+        initialLoad.load(tick: ProcessInfo.processInfo.systemUptime) {
+            state = try CommunityReceiveState(policy: CommunityReceiveKeychain.readClassified())
+        }
+    }
     private func synchronize() throws {
         guard !unavailable else { throw ControlError.refuse("receive-store-unavailable") }
+        if !initialLoad.loaded {
+            loadPolicy()
+            try initialLoad.require("receive-store-unavailable")
+            return
+        }
         let latest = try CommunityReceiveKeychain.read()
         guard (latest?.revision ?? 0) >= (state?.policy?.revision ?? 0) else { unavailable = true; throw ControlError.refuse("receive-policy-rollback") }
         if latest != state?.policy { state = try CommunityReceiveState(policy: latest) }
     }
     private func context(_ owner: ControlOwner) throws -> CommunityReceiveContext { try CommunityControlService.shared.receiveContext(owner: owner) }
-    func status(owner: ControlOwner, legacyRestricted: Bool) throws -> [String: Any] {
+    /// Version 1 is the exact shape an older main app reads; version 2 adds `rebindable` (CommunityReceiveStatus).
+    func status(owner: ControlOwner, legacyRestricted: Bool, version: Int64) throws -> [String: Any] {
         try synchronize()
         let ctx = try? context(owner), configured = CommunityControlAuthority.configured?.origin != nil
+        // Only the first policy is created here. A policy for another binding (this Mac registered again) is never
+        // bootstrapped again: it reports `rebindable`, and only the person's approval in `review` enables the new binding.
         if let ctx, let state, state.policy == nil {
             try state.bootstrap(bindingKey: ctx.bindingKey, legacyRestricted: legacyRestricted) { try CommunityReceiveKeychain.write($0, expected: nil) }
         }
-        let p = state?.policy, matches = ctx != nil && p?.bindingKey == ctx?.bindingKey
-        return ["receiveProtocolVersion": 1, "configured": configured, "authorized": matches && !unavailable,
-            "communityId": ctx?.communityID as Any? ?? NSNull(), "profileId": ctx?.profileID as Any? ?? NSNull(), "deviceId": ctx?.deviceID as Any? ?? NSNull(),
-            "issuerRevision": ctx?.revision as Any? ?? NSNull(), "expiresAt": ctx.map { min($0.expiresAt, nowMs() + 5_000) } ?? nowMs() + 5_000,
-            "policy": p?.json as Any? ?? ["revision": 0, "allowRemote": false, "blockedDevices": [], "blockedConnections": []],
-            "restorationRequiresAuthentication": true]
+        return CommunityReceiveStatus.body(version: version, configured: configured, available: !unavailable, context: ctx, policy: state?.policy, now: nowMs())
     }
     func restrict(_ raw: [String: Any], owner: ControlOwner) throws -> [String: Any] {
+        let change = try CommunityReceiveChange.decode(raw, restoring: false, now: nowMs())
         // End native remote grants before touching durable state; a failed storage operation can never leave input alive.
         ScopedControlShared.service.endRemoteReception()
         do {
             try synchronize(); guard let state else { throw ControlError.refuse("receive-store-unavailable") }
-            let change = try CommunityReceiveChange.decode(raw, restoring: false, now: nowMs()), key = (try? context(owner))?.bindingKey, expected = state.policy?.revision
+            let key = (try? context(owner))?.bindingKey, expected = state.policy?.revision
             try state.restrict(change, bindingKey: key, now: nowMs()) { try CommunityReceiveKeychain.write($0, expected: expected) }
         }
         catch { unavailable = true; CommunityControlService.shared.receiveStorageFailed(); throw error }
@@ -96,6 +104,8 @@ private enum CommunityReceiveKeychain {
         while reviews.count >= 16 { if let key = reviews.first(where: { $0.value.state != "pending" })?.key { reviews.removeValue(forKey: key); retired.insert(key) } else { throw ControlError.refuse("receive-review-busy") } }
         guard retired.count < 128 else { throw ControlError.refuse("receive-review-capacity") }
         reviews[requestID] = Review(id: requestID, owner: owner, context: ctx, expected: expected, change: change, deadline: nowMs() + 60_000, startedTick: ProcessInfo.processInfo.systemUptime, deadlineTick: ProcessInfo.processInfo.systemUptime + 60)
+        // A policy for another binding: this approval enables the new registration (a new consent, never a repeat).
+        let reason = CommunityReceiveStatus.reviewReason(rebinding: state?.policy.map { $0.bindingKey != ctx.bindingKey } ?? false)
         Task { @MainActor [weak self] in
             NSApplication.shared.activate(ignoringOtherApps: true)
             let authentication = LAContext()
@@ -105,7 +115,7 @@ private enum CommunityReceiveKeychain {
                 if var pending = self?.reviews[requestID], pending.state == "pending" { pending.state = "expired"; self?.reviews[requestID] = pending; self?.authentications.removeValue(forKey: requestID)?.invalidate() }
             }
             let authenticated = await withCheckedContinuation { continuation in
-                authentication.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "공통 권한관리에서 꺼 두거나 차단한 다른 Mac AI의 원격 제어 권한을 복구합니다. 평소 화면 연결에는 이 인증을 요구하지 않습니다.") { okay, _ in continuation.resume(returning: okay) }
+                authentication.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { okay, _ in continuation.resume(returning: okay) }
             }
             guard let self, var review = self.reviews[requestID], review.state == "pending" else { return }
             self.authentications.removeValue(forKey: requestID)

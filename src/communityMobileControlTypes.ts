@@ -3,6 +3,8 @@ import type {CommunityDeviceAuthorization,CommunityMobileAuthority,CommunityMobi
 import type {MobileControlTranscript} from './communityMobileControlProtocol';
 
 export interface CommunityMobileHostIdentity {
+  /** True once the pinned Native lineage ended (NativeCommunityMobileIdentity.ended); the host then never keeps a link. */
+  readonly ended?:boolean;
   context():Promise<{authority:Readonly<CommunityMobileAuthority>;communityId:string;profileId:string;enrollmentId:string;deviceId:string;controlKey:string;agentDeviceId:string|null;revision:number;capabilities:readonly string[]}>;
   authorization(purpose:CommunityMobileRelayPurpose):Promise<CommunityDeviceAuthorization>;
   directory(purpose:CommunityMobileRelayPurpose):Promise<CommunityDeviceAuthorization[]>;

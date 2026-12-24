@@ -1,0 +1,58 @@
+.workroom-device-access-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  max-width: max-content;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 12px;
+}
+.workroom-device-access {
+  width: min(560px, calc(100% - 28px));
+  max-height: calc(100dvh - 36px);
+  overflow: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--bg);
+  font-size: 14px;
+}
+.workroom-device-access::backdrop { background: #10182780; }
+.workroom-device-access header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.workroom-device-access :is(h2,p) { margin: 0; }
+.workroom-device-access h2 { font-size: 18px; font-weight: 650; }
+.workroom-device-access p { font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+.workroom-device-access-body,
+.workroom-device-access-status { display: grid; gap: 12px; }
+.workroom-device-access-body { padding: 16px 18px; }
+.workroom-device-access-status,
+.workroom-device-access-options { border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.workroom-device-access-options[open] summary { margin-bottom: 12px; }
+.workroom-device-access-options > :not(summary) { margin-top: 8px; }
+.workroom-device-access summary { cursor: pointer; font-weight: 600; }
+.workroom-device-access label { display: grid; gap: 5px; }
+.workroom-device-access fieldset { display: grid; gap: 7px; padding: 0; border: 0; }
+.workroom-device-access fieldset label { display: flex; align-items: center; gap: 7px; }
+.workroom-device-access :is(button,select) {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.workroom-device-access button { justify-self: start; }
+.workroom-device-access :disabled { opacity: .55; cursor: default; }
+.workroom-device-access .workroom-device-access-primary { color: var(--accent-strong); font-weight: 650; }
+.workroom-device-access [role=alert] { color: var(--danger); }

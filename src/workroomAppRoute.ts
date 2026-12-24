@@ -182,6 +182,8 @@ export interface WorkroomAppDispatchResult {
   taskApplied?: 'prefilled' | false;
   taskReason?: string;
   reusedActiveSession?: boolean;
+  /** The app that received it runs an older version than it has installed or downloaded (src/desktopAppFreshness.ts). */
+  staleAppNotice?: string;
 }
 
 /** 서버 응답을 화면이 믿을 수 있는 모양으로 줄인다. 모르는 값은 버린다(주장하지 않는다). */
@@ -200,6 +202,7 @@ export function normalizeWorkroomAppDispatchResult(status: number, body: unknown
     ...(value.taskApplied === 'prefilled' || value.taskApplied === false ? {taskApplied: value.taskApplied} : {}),
     ...(text('taskReason') ? {taskReason: text('taskReason')} : {}),
     ...(typeof value.reusedActiveSession === 'boolean' ? {reusedActiveSession: value.reusedActiveSession} : {}),
+    ...(text('staleAppNotice') ? {staleAppNotice: text('staleAppNotice')} : {}),
   };
 }
 
@@ -277,5 +280,6 @@ export function workroomAppReceipt(input: {
   }
   if (input.bypassRequested && agent !== 'claude') parts.push(`권한 우회는 Claude 앱에만 적용됩니다 — ${name}에는 적용되지 않았습니다.`);
   if (input.droppedReferences) parts.push(REFERENCE_NOTE);
+  if (result.staleAppNotice) parts.push(result.staleAppNotice);
   return parts.join(' ');
 }

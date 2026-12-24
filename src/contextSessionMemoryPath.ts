@@ -1,4 +1,4 @@
-import type { ClaudeCompaction, NextClaudeConversation } from './contextCommandEvidence';
+import type { AutomaticCompactionOutcome, ClaudeCompaction, NextClaudeConversation } from './contextCommandEvidence';
 import type { ContextSurfacePresence } from './contextSessionPresence';
 import type { ContextSessionProjectHint } from './contextSessionMetadata';
 import type { ProjectCodexVoiceBindingState } from './projectCodexVoice';
@@ -45,6 +45,7 @@ export interface ContextSession {
    *  the same Workroom or Orca pane (after /clear). What the dock reads to tell a /compact·/clear outcome
    *  (src/contextCommandEvidence.ts). */
   lastCompaction?: ClaudeCompaction | null;
+  automaticCompaction?: AutomaticCompactionOutcome;
   nextConversation?: NextClaudeConversation | null;
   /** Project binding for a ChatGPT Desktop `realtime_voice` rollout. This is
    * independent of whether the Voice rollout emitted a token-count event. */

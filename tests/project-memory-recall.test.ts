@@ -225,6 +225,94 @@ describe("project-memory bounded recall", () => {
     expect(rewrittenHit?.promotionState).toBe("candidate");
   });
 
+  describe("ranking in a memory too large to read (2026-12-19)", () => {
+    const filler = Array.from({ length: 30 }, (_, i) =>
+      `### Release note ${i}\nIt is ok to open the app on the Mac and then check it. 화면을 다시 확인하고 결과를 기록한다. 항목 ${i}.\n`).join("\n");
+    const big = `## Key Decisions\n\n${filler}\n`
+      + "### 내장 브라우저는 원격 디버깅 포트를 열지 않는다\n상속 소켓으로만 연결한다.\n\n"
+      + "### 워크트리의 node_modules 링크\n링크로 연결하면 화면 검사가 실패한다. 실제 폴더를 설치한다.\n\n"
+      + "### Support portal wording\nA supported reporter imports the report.\n\n"
+      + "## Contested / Review Queue\n\n### 원격 변경 원문: 내장 브라우저는 원격 디버깅 포트를 열지 않는다 (1/2)\n내장 브라우저 원격 디버깅 포트 원격 디버깅 포트.\n";
+    const titles = (query: string, limit = 5) => recallProjectMemoryEntries(big, query, { limit }).map(hit => hit.title);
+
+    test("function words do not outrank what the question is about, and an English question finds a Korean note", () => {
+      expect(titles("Is it OK to open a remote debugging port on the embedded browser?")[0]).toBe("내장 브라우저는 원격 디버깅 포트를 열지 않는다");
+      expect(titles("is it ok to the and")).toEqual([]);
+    });
+
+    test("Korean particles and endings do not hide the note", () => {
+      expect(titles("워크트리를 만들고 링크로 연결했더니 검사가 실패해")[0]).toBe("워크트리의 node_modules 링크");
+    });
+
+    test("a mixed-script term preserves its Korean subject", () => {
+      const notes = "## Key Decisions\n\n### iOS 서버\niOS server configuration.\n\n"
+        + "### iOS 설치\niOS installation guide.\n\n"
+        + "### MCP 설치\nMCP installation guide.\n\n"
+        + "### MCP 서버\nMCP server configuration.\n";
+      const titles = (query: string) => recallProjectMemoryEntries(notes, query).map(hit => hit.title);
+      expect(titles("iOS설치")[0]).toBe("iOS 설치");
+      expect(titles("MCP서버")[0]).toBe("MCP 서버");
+      expect(titles("iOS설치에서")[0]).toBe("iOS 설치");
+    });
+
+    test("a short English word matches a word, not a part of one", () => {
+      expect(titles("port")).not.toContain("Support portal wording");
+    });
+
+    test("weak matches are left out instead of filling the limit, and a raw conflict copy follows the settled note", () => {
+      const hits = titles("내장 브라우저 원격 디버깅 포트 확인", 8);
+      expect(hits[0]).toBe("내장 브라우저는 원격 디버깅 포트를 열지 않는다");
+      expect(hits.some(title => title.startsWith("Release note"))).toBe(false);
+      expect(hits.length).toBeLessThanOrEqual(2);
+    });
+
+    test("a contested note cannot raise the relevance floor above a matching settled rule", () => {
+      const settled = `## Key Decisions\n\n${filler}\n### Deploy\nRequire a receipt.\n`;
+      const contested = "\n## Contested Entries\n\n### Deploy release signing receipt\nDeploy release signing receipt. Deploy release signing receipt.\n";
+      const query = "Deploy release signing receipt";
+      expect(recallProjectMemoryEntries(settled, query).map(hit => hit.title)).toContain("Deploy");
+      expect(recallProjectMemoryEntries(settled + contested, query).map(hit => hit.title)).toContain("Deploy");
+    });
+
+    test("an exact-title contested note follows a relevant settled rule", () => {
+      const notes = "## Key Decisions\n\n### Deployment rule\nMCP server installation requires a receipt.\n\n"
+        + "## Contested Entries\n\n### MCP server installation\nMCP server installation may proceed without review.\n";
+      expect(recallProjectMemoryEntries(notes, "MCP server installation").map(hit => hit.title))
+        .toEqual(["Deployment rule", "MCP server installation"]);
+    });
+
+    test("at least one matching settled rule survives a full page of contested copies", () => {
+      const settled = `## Key Decisions\n\n${filler}\n### Deploy\nRequire a receipt.\n`;
+      const contested = "\n## Contested Entries\n\n" + Array.from({length:6},(_,i) =>
+        `### Deploy release signing receipt ${i}\nDeploy release signing receipt.\n\n`).join("");
+      const hits = recallProjectMemoryEntries(settled + contested,"Deploy release signing receipt",{limit:5});
+      expect(hits).toHaveLength(5);
+      expect(hits.some(hit => hit.title === "Deploy")).toBe(true);
+    });
+
+    test("NOT is searchable in an explicit prohibition", () => {
+      const rule = `## Key Decisions\n\n${filler}\n### Do not deploy\nNever ship unreviewed code.\n`;
+      expect(recallProjectMemoryEntries(rule,"not").map(hit=>hit.title)).toContain("Do not deploy");
+    });
+
+    test("OFF is searchable as an operational setting rather than discarded as a filler word", () => {
+      const options = `## Active Constraints\n\n${filler}\n### Auto OFF\nKeep automatic adjustment disabled.\n\n### Auto ON\nKeep automatic adjustment enabled.\n`;
+      expect(recallProjectMemoryEntries(options, "off").map(hit => hit.title)).toContain("Auto OFF");
+    });
+
+    test("a search for reported corrections keeps weak matches", () => {
+      expect(recallProjectMemoryEntries(big, "내장 브라우저 원격 디버깅 포트 확인", { limit: 8, keepWeak: true })).toHaveLength(8);
+    });
+
+    test("feedback orders the hits but does not decide which ones are relevant", () => {
+      const note = parseProjectMemoryEntries(big).find(entry => entry.title === "Release note 3")!;
+      const feedback = { [projectMemoryFeedbackScopeKey(note.entryKey, note.contentVersionHash)]: { applied: 500, confirmed: 500, corrected: 0, contradicted: 0 } };
+      const hits = recallProjectMemoryEntries(big, "내장 브라우저 원격 디버깅 포트 확인", { limit: 5, feedback });
+      expect(hits.map(hit => hit.title)).not.toContain(note.title);
+      expect(hits.length).toBeGreaterThan(0);
+    });
+  });
+
   test("empty or generic-only queries do not dump the whole memory", () => {
     expect(recallProjectMemoryEntries(memory, "")).toEqual([]);
     expect(recallProjectMemoryEntries(memory, "프로젝트 기억 작업")).toEqual([]);

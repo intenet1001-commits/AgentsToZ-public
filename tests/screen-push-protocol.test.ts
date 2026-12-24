@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { createPrivateKey } from 'node:crypto';
 import {
@@ -204,8 +204,22 @@ test('every signature is checked before a rate budget, a nonce or Apple is touch
   const poll = kit.fetchMessage({ mac, deviceIDs: [device.fingerprint], results: [real, forged], issuedAt: now, nonce: kit.nonceOf(5) });
   ({ calls, handler } = fakeDeps({ portmgr_screen_push_sync: [{ message: 'bQ==', signature: 'cw==' }] }, apns, now));
   response = await handler(post(await signedBody('fetch', poll, mac)));
-  expect(await response.json()).toEqual({ ok: true, commands: [{ message: 'bQ==', signature: 'cw==' }] });
+  expect(await response.json()).toEqual({ ok: true, commands: [{ message: 'bQ==', signature: 'cw==' }], watching: 0 });
   expect(calls[1]!.args).toEqual({ p_mac: hex(mac.fingerprint), p_devices: [hex(device.fingerprint)], p_results: [{ command_id: '09'.repeat(32), result: base64(real) }] });
+  expect(calls[2]).toEqual({ name: 'portmgr_screen_push_targets', args: { p_mac: hex(mac.fingerprint), p_devices: [hex(device.fingerprint)] } });
+  // `watching` counts the named devices holding a token for this Mac and an app this relay pushes to, each once.
+  const token = 'ab'.repeat(32);
+  ({ calls, handler } = fakeDeps({ portmgr_screen_push_sync: [], portmgr_screen_push_targets: [
+    { deviceID: hex(device.fingerprint), token, environment: 'production', topic: TOPIC },
+    { deviceID: hex(device.fingerprint), token: 'cd'.repeat(32), environment: 'production', topic: TOPIC },
+    { deviceID: hex(other.fingerprint), token, environment: 'production', topic: TOPIC },
+    { deviceID: hex(device.fingerprint), token, environment: 'production', topic: 'com.example.app' },
+  ] }, apns, now));
+  response = await handler(post(await signedBody('fetch', kit.fetchMessage({ mac, deviceIDs: [device.fingerprint], results: [], issuedAt: now, nonce: kit.nonceOf(15) }), mac)));
+  expect(await response.json()).toEqual({ ok: true, commands: [], watching: 1 });
+  ({ calls, handler } = fakeDeps({ portmgr_screen_push_sync: [] }, apns, now));
+  response = await handler(post(await signedBody('fetch', kit.fetchMessage({ mac, deviceIDs: [], results: [], issuedAt: now, nonce: kit.nonceOf(16) }), mac)));
+  expect([await response.json(), calls.map(c => c.name)]).toEqual([{ ok: true, commands: [], watching: 0 }, ['portmgr_screen_push_admit', 'portmgr_screen_push_sync']]);
   // Only the Mac reads its commands or changes its device list: a poll signed by anyone else touches nothing.
   ({ calls, handler } = fakeDeps({ portmgr_screen_push_sync: [{ message: 'bQ==', signature: 'cw==' }] }, apns, now));
   response = await handler(post(await signedBody('fetch', poll, other)));
@@ -288,6 +302,7 @@ test('end to end through PostgreSQL: register, notify, remote stop and the Mac\'
     // The deployed entry point, with Deno stood in: same handler, service key only upstream.
     let handler: (request: Request) => Promise<Response> = async () => { throw Error('not served'); };
     const pushed: { url: string; body: string }[] = [];
+    let appleReply: (url: string) => Response = () => new Response(null, { status: 200 });
     const env: Record<string, string> = { SUPABASE_URL: 'https://project.supabase.co', PORTMGR_SERVICE_SECRET_KEY: 'service-secret-fixture', APNS_TOPICS: TOPIC };
     const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
     env.APNS_KEY_P8 = privateKeyPem(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
@@ -295,7 +310,10 @@ test('end to end through PostgreSQL: register, notify, remote stop and the Mac\'
     env.APNS_TEAM_ID = 'TEAMID1234';
     globals.Deno = { env: { get: (name: string) => env[name] }, serve: (value: typeof handler) => { handler = value; } };
     globalThis.fetch = (async (url: string, init: RequestInit) => {
-      if (String(url).startsWith('https://api.')) { pushed.push({ url: String(url), body: String(init.body) }); return new Response(null, { status: 200 }); }
+      if (String(url).startsWith('https://api.')) {
+        pushed.push({ url: String(url), body: String(init.body) });
+        return appleReply(String(url));
+      }
       const headers = new Headers(init.headers);
       expect(headers.get('apikey')).toBe('service-secret-fixture');
       const name = new URL(String(url)).pathname.split('/').at(-1)!;
@@ -310,11 +328,13 @@ test('end to end through PostgreSQL: register, notify, remote stop and the Mac\'
     const call = async (body: unknown) => { const r = await handler(post(body)); const text = await r.text(); expect(text).not.toContain('service-secret-fixture'); return { status: r.status, body: JSON.parse(text) }; };
     const poll = async (results: Uint8Array[] = []) => call(await signedBody('fetch', kit.fetchMessage({ mac, deviceIDs: [phone.fingerprint, ipad.fingerprint], results, issuedAt: now(), nonce: kit.nonceOf(n++) }), mac));
 
-    expect((await poll()).body).toEqual({ ok: true, commands: [] });
+    expect((await poll()).body).toEqual({ ok: true, commands: [], watching: 0 });
     for (const [device, fill] of [[phone, 1], [ipad, 2]] as const) {
       const registration = kit.registration({ mac, device, token: new Uint8Array(32).fill(fill), production: true, topic: TOPIC, issuedAt: now(), nonce: kit.nonceOf(n++) });
       expect((await call(await signedBody('register', registration, device))).body).toEqual({ ok: true });
     }
+    // Both turned on 「알림 받기」 for this Mac, so both are counted as watching it.
+    expect((await poll()).body).toEqual({ ok: true, commands: [], watching: 2 });
 
     // The iPad connects: the phone hears about it, the iPad does not.
     const event = kit.event({ mac, kind: 1, eventAt: now(), macName: '사무실 Mac', actorID: ipad.fingerprint, actorName: '아이패드', recipients: [phone.fingerprint], issuedAt: now(), nonce: kit.nonceOf(n++) });
@@ -334,6 +354,29 @@ test('end to end through PostgreSQL: register, notify, remote stop and the Mac\'
     expect((await call(usageBody)).body).toEqual({ ok: true, sent: 2 });
     expect(pushed.map(p => JSON.parse(p.body).aps.alert.body)).toEqual(Array(2).fill('‘사무실 Mac’에서 확인한 Claude 주간 사용량을 모두 썼습니다.'));
     expect(await call(usageBody)).toEqual({ status: 409, body: { error: 'replayed' } });
+
+    // The deployed entry point emits one redacted cloud log for a signed Workroom event.
+    const activity = kit.workroomActivity({ mac, macName: '사무실 Mac', kind: 2, session: new Uint8Array(16).fill(3), turn: 1,
+      label: 'private workspace', observedAt: now(), recipients: [phone.fingerprint, ipad.fingerprint], issuedAt: now(), nonce: kit.nonceOf(n++) });
+    const activityBody = await signedBody('workroom-activity', activity, mac);
+    const logs: unknown[] = [];
+    const log = spyOn(console, 'log').mockImplementation(value => { logs.push(JSON.parse(String(value))); });
+    appleReply = url => url.endsWith('01'.repeat(32))
+      ? Response.json({ reason: 'BadEnvironmentKeyIdInToken', apnsID: 'private provider ID' }, { status: 403 })
+      : new Response(null, { status: 200 });
+    pushed.length = 0;
+    try {
+      expect(await call(activityBody)).toEqual({
+        status: 200, body: { ok: true, sent: 1, delivery: { attempted: 2, rejected: 1, unconfirmed: 0 } },
+      });
+      expect(await call(activityBody)).toEqual({ status: 409, body: { error: 'replayed' } });
+    } finally {
+      log.mockRestore();
+    }
+    expect(pushed).toHaveLength(2);
+    expect(logs).toEqual([{ event: 'workroom-apns-delivery', requested: 2, accepted: 1, attempted: 2,
+      rejected: 1, unconfirmed: 0, rejectionCodes: { '403/BadEnvironmentKeyIdInToken': 1 } }]);
+    expect((await poll()).body).toEqual({ ok: true, commands: [], watching: 2 });
 
     // The phone stops it: queued, handed to the Mac, answered with the Mac's signature, read back by the phone.
     const stop = kit.command({ macFingerprint: mac.fingerprint, device: phone, action: 1, issuedAt: now(), nonce: kit.nonceOf(n++) });

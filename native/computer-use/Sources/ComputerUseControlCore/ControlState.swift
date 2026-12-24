@@ -47,9 +47,17 @@ public struct Receipt: Equatable, Sendable {
     public var guardSamples: ScopedGuardSamples? = nil
     /// v2 refused only: the native guard check that refused it (a code, never a message), beside the generic `reason`.
     public var guardReason: String? = nil
+    /// v2 secret entry only (SecretEntry.swift): the one result the AI gets (`waiting` while the person's window is up).
+    /// Never a value, a length or a character of it.
+    public var secret: String? = nil
+    /// v2 protected approval only (ProtectedApproval.swift): the one result the AI gets (`waiting` while Control's window is
+    /// up). Never what the person saw or chose beyond that word.
+    public var approval: String? = nil
     public var json: [String: Any] {
         var out: [String: Any] = ["requestId": requestId, "state": state.rawValue]
         if let reason { out["reason"] = reason }
+        if let secret { out["secret"] = secret }
+        if let approval { out["approval"] = approval }
         if let guardReason { out["guardReason"] = guardReason }
         if let guardSamples { out["guardSamples"] = guardSamples.json }
         return out
@@ -158,7 +166,7 @@ public final class ControlState {
                        expiresAt: Int64, owner: ControlOwner) throws {
         prune()
         guard approvals[approvalId] == nil else { throw ControlError.invalid }
-        guard !RefusedTargets.refuses(target) else { throw ControlError("target-refused") }
+        guard caller.lane == LiveHandsTarget.lane ? LiveHandsTarget.allows(target) : !RefusedTargets.refuses(target) else { throw ControlError("target-refused") }
         let t = now()
         guard expiresAt > t, expiresAt <= t + ControlLimits.approvalMs + ControlLimits.skewMs else { throw ControlError("approval-expired") }
         guard pending.count < ControlLimits.pendingApprovals else { throw ControlError("approval-limit") }
@@ -203,6 +211,10 @@ public final class ControlState {
     /// the requesting main process generation only.
     @discardableResult public func revokeSession(_ sessionId: String, owner: ControlOwner) -> (revoked: [String], cancelled: Int) {
         end(owner) { $0.sessionId == sessionId }
+    }
+
+    public func revokeCaller(_ caller: ControlCaller, owner: ControlOwner) -> (revoked: [String], cancelled: Int) {
+        end(owner) { $0 == caller }
     }
     /// Revocation only: the main app's sidecar channel ended. Every request and grant of this main process
     /// generation ends; other generations and anything this owner did not hold are untouched.

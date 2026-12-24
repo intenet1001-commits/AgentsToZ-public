@@ -9,6 +9,9 @@
     "type": "git",
     "url": "https://github.com/intenet1001-commits/AgentsToZ-public.git"
   },
+  "patchedDependencies": {
+    "node-pty@1.1.0": "patches/node-pty@1.1.0.patch"
+  },
   "scripts": {
     "dev": "bun dev.ts",
     "api": "bun api-server.ts",
@@ -25,14 +28,18 @@
     "benchmark:codex-conversation": "bun benchmark-codex-conversation.ts --live",
     "benchmark:voice-remote": "bun benchmark-voice-remote.ts",
     "typecheck": "tsc --noEmit",
+    "mcp:surface": "bun scripts/mcp-surface.ts",
+    "mcp:bless": "bun scripts/mcp-surface.ts --bless",
     "test": "bun test --cwd tests --max-concurrency=1",
     "test:rust": "bun run build:sidecar && cd src-tauri && cargo test",
+    "test:screen-community": "cd src-tauri/screen-community && cargo test",
     "test:maintainer": "python3 -m unittest discover -s tests/maintainer -v",
-    "test:tester": "bun test ./tests/tester-agent-client.test.ts ./tests/tester-agent-host.test.ts ./tests/tester-agent-api.test.ts ./tests/tester-mobile.test.ts ./tests/tester-overview.test.ts ./tests/remote-control-relay-controller.test.ts && tsx scripts/check-maintainer-web.ts tester && bun tests/tester-mobile-ui.mjs",
-    "test:voice": "bun test --cwd tests --max-concurrency=1 voice-credentials.test.ts voice-history.test.ts voice-input-monitor.test.ts voice-provider.test.ts voice-runtime.test.ts voice-session.test.ts voice-media-client.test.ts gemini-pcm-client.test.ts gemini-live-provider.test.ts gemini-voice-settings.test.ts project-codex-voice-launch.test.ts project-codex-voice-pending-move.test.ts project-codex-voice.test.ts project-voice-scope-honesty.test.ts voice-preferences.test.ts && bun scripts/check-voice-keychain.ts && bun scripts/check-voice-media.ts && bun scripts/check-voice-history-ui.ts && node tests/voice-settings.e2e.mjs",
-    "test:memory-corrections": "bun test ./tests/project-memory-corrections.test.ts ./tests/project-memory-correction-outcome.test.ts ./tests/project-memory-api-integration.test.ts ./tests/project-memory-recall-integration.test.ts ./tests/project-memory-entry-identity.test.ts ./tests/control-profile-surface-api.test.ts && bun tests/project-memory-corrections-ui.mjs",
+    "eval": "bun scripts/agentstoz-eval.ts",
+    "test:tester": "bun test ./tests/eval-judge.test.ts ./tests/official-guidance-follow-up.test.ts ./tests/tester-agent-client.test.ts ./tests/tester-agent-host.test.ts ./tests/tester-agent-api.test.ts ./tests/tester-fresh-set-host.test.ts ./tests/tester-mobile.test.ts ./tests/tester-overview.test.ts ./tests/remote-control-relay-controller.test.ts && tsx scripts/check-maintainer-web.ts tester && bun tests/tester-mobile-ui.mjs",
+    "test:voice": "bun test --cwd tests --max-concurrency=1 live-hands.test.ts live-hands-positions.test.ts live-hands-jev-performance.test.ts live-hands-prototype.test.ts voice-credentials.test.ts voice-history.test.ts voice-input-monitor.test.ts voice-provider.test.ts voice-runtime.test.ts voice-ops-async-validation.test.ts control-profile-snapshot.test.ts control-profile-store.test.ts voice-session.test.ts agent-waiting-question.test.ts voice-media-client.test.ts gemini-pcm-client.test.ts gemini-live-provider.test.ts delegated-phone.test.ts delegated-phone-gemini.test.ts delegated-phone-pilot.test.ts delegated-phone-clone.test.ts delegated-phone-native.test.ts delegated-phone-sim.test.ts delegated-phone-smooth.test.ts delegated-phone-readiness.test.ts gemini-voice-settings.test.ts project-codex-voice-launch.test.ts project-codex-voice-pending-move.test.ts project-codex-voice.test.ts project-voice-scope-honesty.test.ts voice-preferences.test.ts voice-orchestration.test.ts mobile-agents.test.ts context-orca-command.test.ts && bun scripts/check-voice-keychain.ts && bun scripts/check-voice-media.ts && bun scripts/check-voice-history-ui.ts && node tests/voice-settings.e2e.mjs && bun tests/voice-paired-invocation.e2e.mjs --recovery-only && bun run test:beeper && bun scripts/check-delegated-phone.ts && bun scripts/check-delegated-phone-sim.ts",
+    "test:memory-corrections": "bun test ./tests/project-memory-corrections.test.ts ./tests/project-memory-correction-outcome.test.ts ./tests/project-memory-task-outcome.test.ts ./tests/project-memory-api-integration.test.ts ./tests/project-memory-recall-integration.test.ts ./tests/project-memory-entry-identity.test.ts ./tests/control-profile-surface-api.test.ts && bun tests/project-memory-corrections-ui.mjs",
     "maintainer": "python3 scripts/agentstoz-maintainer.py",
-    "verify": "bun run test:maintainer && bun run typecheck && bun run test && bun run test:rust",
+    "verify": "bun run test:maintainer && bun run typecheck && bun run test && bun run test:rust && bun run test:screen-community",
     "test:resources": "bun test --cwd tests --max-concurrency=1 frontend-observation-lifecycle.test.ts project-memory-journal-cache.test.ts project-memory-journal-stream.test.ts project-memory-feedback-cache.test.ts session-transcript-stream.test.ts session-transcript.test.ts what-i-said-transcript-collector.test.ts terminal-resource-lifecycle.test.ts ai-terminal-scheduling.test.ts terminal-memory-queue.test.ts memory-save-store.test.ts memory-save-observation.test.ts memory-save-incremental-observation.test.ts memory-observation-coordinator.test.ts memory-observation-status.test.ts auto-save-policy-v2.test.ts memory-save-disk-admission.test.ts memory-emergency-reserve.test.ts memory-save-host-commit.test.ts memory-save-input-store.test.ts memory-save-input-materializer.test.ts memory-save-input-key-provider.test.ts memory-save-key-lifecycle.test.ts memory-save-key-management.test.ts memory-save-executor.test.ts memory-save-dispatcher.test.ts memory-save-dispatch-api.test.ts memory-save-selection.test.ts memory-save-provider.test.ts memory-save-automatic-host.test.ts memory-save-maintenance.test.ts project-memory-run-with-timeout.test.ts remote-control-lan-resource.test.ts remote-control-transport-integration.test.ts codex-auto-remember-project-resolver.test.ts local-api-slow-startup.test.ts worktree-port-discovery.test.ts",
     "publish": "bun scripts/publish.ts",
     "build:portal": "vite build --config vite.portal.config.ts",
@@ -58,13 +65,15 @@
     "test:smoke:mobile": "VIEWPORT=mobile TARGET=vercel node tests/smoke.mjs",
     "test:performance:web": "node tests/perf-measure.mjs",
     "perf:baseline": "bun scripts/perf/run-baseline.ts",
+    "perf:journeys": "bun scripts/perf/journeys/run-journeys.ts",
     "test:windows:e2e": "tsx tests/windows-e2e.spec.ts",
     "install:api-agent": "bash scripts/install-api-launch-agent.sh",
     "sdk:export": "bun export-runtime-sdk.ts",
     "test:ios": "bun mobile/ios/scripts/check-native.ts",
     "test:screen-control": "bun scripts/check-screen-control.ts",
     "preflight:ios": "bun mobile/ios/scripts/preflight.ts",
-    "install:ios:development": "bun mobile/ios/scripts/install-development.ts"
+    "install:ios:development": "bun mobile/ios/scripts/install-development.ts",
+    "test:beeper": "bun test ./tests/beeper-host.test.ts ./tests/beeper-local-protocol.test.ts ./tests/beeper-workroom.test.ts ./tests/voice-call-protocol.test.ts ./tests/voice-call-host.test.ts ./tests/voice-call-media-window.test.ts && bun scripts/check-beeper-inbox.ts"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",
@@ -100,6 +109,7 @@
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/manrope": "^5.3.0",
+    "@getpaseo/client": "0.17.5",
     "@noble/hashes": "2.4.0",
     "@supabase/supabase-js": "^2.112.3",
     "@tauri-apps/api": "2.10.1",

@@ -120,7 +120,8 @@ export class OnboardingGithubHost {
  async close(){this.disposed=true;this.abort?.abort();this.stopLogin?.();await this.task;this.code=null;}
 }
 
-const cleanEnv=()=>({HOME:homedir(),PATH:'/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',LANG:'en_US.UTF-8',LC_ALL:'C',GH_PROMPT_DISABLED:'1',GH_HOST:'github.com',GH_NO_UPDATE_NOTIFIER:'1',GH_NO_EXTENSION_UPDATE_NOTIFIER:'1',NO_COLOR:'1'});
+// GitHub commands select the host explicitly. With GH_HOST set, gh reports a synthetic account for an empty config.
+const cleanEnv=()=>({HOME:homedir(),PATH:'/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',LANG:'en_US.UTF-8',LC_ALL:'C',GH_PROMPT_DISABLED:'1',GH_NO_UPDATE_NOTIFIER:'1',GH_NO_EXTENSION_UPDATE_NOTIFIER:'1',NO_COLOR:'1'});
 function command(exe:string,args:string[],timeout=3000):Promise<{ok:boolean;stdout:string;output:string;timedOut:boolean}>{
  return new Promise(resolve=>execFile(exe,args,{cwd:'/',env:cleanEnv(),timeout,maxBuffer:65536,encoding:'utf8'},(error:any,stdout,stderr)=>resolve({ok:!error,stdout,output:`${stdout}\n${stderr}`,timedOut:!!error?.killed})));
 }

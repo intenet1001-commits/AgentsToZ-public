@@ -1,10 +1,10 @@
-import {test,expect} from 'bun:test';
+import {describe,test,expect} from 'bun:test';
 import {Database} from 'bun:sqlite';
 import {createCipheriv,createHash,randomBytes,randomUUID} from 'node:crypto';
 import {mkdtempSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {CommunityControlLedger,communityControlId,communityControlIdTime,type CommunityControlRow} from '../src/authenticatedCommunityTransport';
+import {CommunityControlLedger,communityControlId,communityControlIdTime,COMMUNITY_CONTROL_UNANSWERED_KEEP_MS,COMMUNITY_CONTROL_UNCOLLECTED_KEEP_MS,type CommunityControlRow} from '../src/authenticatedCommunityTransport';
 
 function fixture(){
   const root=mkdtempSync(join(tmpdir(),'control-ledger-')),profile=randomUUID(),device=randomUUID(),key=randomBytes(32);let now=Date.now();
@@ -77,4 +77,45 @@ test('bounded consumption retry rotates past sixteen old offline-peer records an
     expect(new Set([...first,...next].map(row=>row.id)).size).toBe(20);expect(next.some(row=>row.toDevice===live)).toBe(true);
     for(const row of rows)expect(f.ledger.get(row.id)).toEqual(row);
   }finally{f.close();}
+});
+
+// 2026-11-08: 1호 held 512 `out` rows its peers never answered (503 `unknown`, 7 `prepared`, 2 `pending`, sent over one night), so
+// every request 3호 sent it was dropped on arrival — receiving shared the one 512-row budget — and 3호 saw only time-outs.
+describe('a Mac whose own sends went unanswered still receives',()=>{
+  const unanswered=(f:ReturnType<typeof fixture>,state:'unknown'|'prepared'|'pending')=>f.row({direction:'out',state,response:null,request:{requestId:randomUUID()},toDevice:randomUUID(),fromDevice:f.device});
+  test('512 unanswered sends leave the receiving budget whole',()=>{
+    const f=fixture();try{
+      for(let i=0;i<512;i++){f.ledger.put(unanswered(f,i<503?'unknown':i<510?'prepared':'pending'));f.advance(30_000);}
+      const incoming=f.row({state:'pending',response:null,request:{requestId:randomUUID()}});
+      f.ledger.put(incoming);expect(f.ledger.get(incoming.id)).toEqual(incoming);
+    }finally{f.close();}
+  });
+  test('a full send budget refuses while its rows are young, then drops the oldest unanswered ones, never an unread answer',()=>{
+    const f=fixture();try{
+      const answer=f.row({direction:'out',state:'done',response:{ok:true},toDevice:randomUUID(),fromDevice:f.device});f.ledger.put(answer);
+      const rows:CommunityControlRow[]=[];
+      for(let i=1;i<512;i++){const row=unanswered(f,'unknown');rows.push(row);f.ledger.put(row);f.advance(1000);}
+      expect(()=>f.ledger.put(unanswered(f,'unknown'))).toThrow('COMMUNITY_CONTROL_STORE_FULL');
+      for(const row of rows.slice(0,3))expect(f.ledger.get(row.id)).toEqual(row);
+      f.advance(COMMUNITY_CONTROL_UNANSWERED_KEEP_MS);
+      const next=unanswered(f,'unknown');f.ledger.put(next);expect(f.ledger.get(next.id)).toEqual(next);
+      expect(f.ledger.get(rows[0]!.id)).toBeUndefined();expect(f.ledger.get(rows[31]!.id)).toBeUndefined();expect(f.ledger.get(rows[32]!.id)).toEqual(rows[32]!);
+      expect(f.ledger.get(answer.id)).toEqual(answer);
+      // Gone, but not reopened: the ID is past the retired mark, so a late copy or a receipt read cannot bring it back.
+      expect(communityControlIdTime(rows[0]!.id)!).toBeLessThan(f.ledger.retiredBefore);
+    }finally{f.close();}
+  });
+  test('the receiving budget drops only answers kept for a day, never work that may still be running',()=>{
+    const f=fixture();try{
+      const running=[f.row({state:'pending',response:null,request:{a:1}}),f.row({state:'taken',response:null,request:{a:2}})];
+      for(const row of running)f.ledger.put(row);
+      const kept:CommunityControlRow[]=[];for(let i=2;i<512;i++){const row=f.row();kept.push(row);f.ledger.put(row);}
+      expect(()=>f.ledger.put(f.row())).toThrow('COMMUNITY_CONTROL_STORE_FULL');
+      f.advance(COMMUNITY_CONTROL_UNANSWERED_KEEP_MS);expect(()=>f.ledger.put(f.row())).toThrow('COMMUNITY_CONTROL_STORE_FULL');
+      f.advance(COMMUNITY_CONTROL_UNCOLLECTED_KEEP_MS);
+      const fresh=f.row({state:'pending',response:null,request:{a:3}});f.ledger.put(fresh);expect(f.ledger.get(fresh.id)).toEqual(fresh);
+      for(const row of running)expect(f.ledger.get(row.id)).toEqual(row);
+      expect(kept.filter(row=>f.ledger.get(row.id)===undefined).length).toBe(32);
+    }finally{f.close();}
+  });
 });

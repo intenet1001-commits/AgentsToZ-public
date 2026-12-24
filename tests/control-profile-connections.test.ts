@@ -2,7 +2,7 @@ import {test,expect,afterEach} from 'bun:test';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createControlProfileConnections} from '../src/controlProfileConnections';
+import {claudeAppConfigPath,createControlProfileConnections} from '../src/controlProfileConnections';
 import {configuredHermesInvocationHomes,installAgentsToZInvocation} from '../src/agentstozInvocationInstaller';
 const dirs:string[]=[];afterEach(()=>{for(const d of dirs.splice(0))rmSync(d,{recursive:true,force:true});});
 function home(){const h=mkdtempSync(join(tmpdir(),'control-connections-'));dirs.push(h);return h;}
@@ -11,6 +11,29 @@ test('Claude connection preserves unrelated MCP settings and is idempotent',asyn
  const host=createControlProfileConnections({home:h,appDataDir:h,executable:'/fixture/agentstoz-use-mcp',agents:{claude:'/fixture/claude'},run:async()=>({stdout:'',exitCode:1})});
  expect((await host.install('claude')).connection.state).toBe('configured');expect((await host.install('claude')).changed).toBe(false);
  const data=JSON.parse(readFileSync(path,'utf8'));expect(data.theme).toBe(before.theme);expect(data.mcpServers.other).toEqual(before.mcpServers.other);expect(data.mcpServers.agentstoz_use).toEqual({command:'/fixture/agentstoz-use-mcp',args:[]});
+});
+// 2026-12-11: the Claude desktop app's chat reads claude_desktop_config.json, not ~/.claude.json — the owner's app had five
+// other MCPs and no agentstoz_use. Its row registers there, keeps the other servers and app preferences, and says a restart is needed.
+test('Claude app connection writes only its own config, keeps the other servers and asks for a restart',async()=>{
+ const h=home(),path=join(h,'Claude','claude_desktop_config.json');mkdirSync(join(h,'Claude'));
+ const before={preferences:{sidebarMode:'chat'},mcpServers:{plaud:{command:'/fixture/plaud',args:['serve'],env:{A:'1'}}}};writeFileSync(path,JSON.stringify(before));
+ const host=createControlProfileConnections({home:h,appDataDir:h,executable:'/fixture/agentstoz-use-mcp',agents:{'claude-app':'/Applications/Claude.app'},claudeAppConfigPath:path,run:async()=>({stdout:'',exitCode:1})});
+ const listed=await host.list();
+ expect(listed.map(c=>c.agent)).toEqual(['codex','claude','claude-app','hermes','agy']);
+ expect(listed.find(c=>c.agent==='claude-app')?.state).toBe('not-configured');
+ const installed=await host.install('claude-app');
+ expect(installed.connection.state).toBe('configured');expect(installed.connection.message).toContain('Claude 앱을 완전히 종료');
+ expect((await host.install('claude-app')).changed).toBe(false);
+ const data=JSON.parse(readFileSync(path,'utf8'));
+ expect(data.preferences).toEqual(before.preferences);expect(data.mcpServers.plaud).toEqual(before.mcpServers.plaud);
+ expect(data.mcpServers.agentstoz_use).toEqual({command:'/fixture/agentstoz-use-mcp',args:[]});
+ expect(()=>readFileSync(join(h,'.claude.json'),'utf8')).toThrow();   // the CLI's file is not the app's
+ // No app on this Mac: unavailable, and nothing is written.
+ const none=createControlProfileConnections({home:h,appDataDir:h,executable:'/fixture/agentstoz-use-mcp',agents:{},claudeAppConfigPath:join(h,'none.json'),run:async()=>({stdout:'',exitCode:1})});
+ expect((await none.inspect('claude-app'))).toMatchObject({state:'unavailable',message:'이 Mac에 Claude 앱이 없습니다.'});
+ await expect(none.install('claude-app')).rejects.toThrow();
+ expect(claudeAppConfigPath('/Users/x','darwin')).toBe('/Users/x/Library/Application Support/Claude/claude_desktop_config.json');
+ expect(claudeAppConfigPath('C:\\Users\\x','win32','C:\\Users\\x\\AppData\\Roaming')).toContain('claude_desktop_config.json');
 });
 test('custom Hermes homes and configured profiles receive the same invocation without changing model choices',async()=>{
  const h=home(),primary=join(h,'.hermes'),profile=join(primary,'profiles','writer'),custom=join(h,'custom-hermes');
@@ -125,5 +148,44 @@ test('one AI is inspected alone, read-only, with the verdict list() gives (팀 �
   expect((await connections.list()).find(entry => entry.agent === 'agy')!.state).toBe('not-configured');
   // A CLI that is not installed is `unavailable` — not the same as a known-missing connection.
   expect((await connections.inspect('hermes')).state).toBe('unavailable');
+  expect(readFileSync(path, 'utf8')).toBe(raw);
+});
+
+test('Windows per-user 설치 경로(백슬래시)로 적힌 Claude 항목은 충돌이 아니라 올릴 것이다 (2026-12-06)', async () => {
+  // 실측한 Windows PC의 `.claude.json` 모양: type·빈 env가 있고 명령은 per-user 설치 경로다.
+  const dir = home(), path = join(dir, '.claude.json');
+  const perUser = 'C:\\Users\\u\\AppData\\Local\\AgentsToZ_byCS\\resources\\agentstoz-use-mcp.exe';
+  const perMachine = 'C:\\Program Files\\AgentsToZ_byCS\\resources\\agentstoz-use-mcp.exe';
+  writeFileSync(path, JSON.stringify({ theme: 'dark', mcpServers: {
+    agentstoz_use: { type: 'stdio', command: perUser, args: [], env: {} },
+  } }));
+  const connections = createControlProfileConnections({
+    home: dir, appDataDir: join(dir, 'data'), executable: perMachine, bundledExecutable: perMachine,
+    agents: { claude: '/fixture/claude' }, run: async () => ({ stdout: '', exitCode: 1 }),
+  });
+  const listed = (await connections.list()).find(entry => entry.agent === 'claude')!;
+  expect(listed.state).toBe('configured');
+  expect(listed.upgradable).toBe(true);
+  expect((await connections.install('claude')).changed).toBe(true);
+  const data = JSON.parse(readFileSync(path, 'utf8'));
+  expect(data.theme).toBe('dark');
+  expect(data.mcpServers.agentstoz_use).toEqual({ command: perMachine, args: [] });
+  const after = (await connections.list()).find(entry => entry.agent === 'claude')!;
+  expect(after.state).toBe('configured');
+  expect(after.upgradable).toBeFalsy();
+  expect((await connections.install('claude')).changed).toBe(false);
+});
+
+test('Windows의 남이 만든 연결은 여전히 충돌이고 파일을 건드리지 않는다 (2026-12-06)', async () => {
+  const dir = home(), path = join(dir, '.claude.json');
+  const perMachine = 'C:\\Program Files\\AgentsToZ_byCS\\resources\\agentstoz-use-mcp.exe';
+  writeFileSync(path, JSON.stringify({ mcpServers: { agentstoz_use: { command: 'C:\\tools\\agentstoz-use-mcp.exe', args: [] } } }));
+  const raw = readFileSync(path, 'utf8');
+  const connections = createControlProfileConnections({
+    home: dir, appDataDir: join(dir, 'data'), executable: perMachine, bundledExecutable: perMachine,
+    agents: { claude: '/fixture/claude' }, run: async () => ({ stdout: '', exitCode: 1 }),
+  });
+  expect((await connections.list()).find(entry => entry.agent === 'claude')!.state).toBe('needs-attention');
+  await expect(connections.install('claude')).rejects.toMatchObject({ code: 'CONTROL_CONNECTION_CONFLICT' });
   expect(readFileSync(path, 'utf8')).toBe(raw);
 });

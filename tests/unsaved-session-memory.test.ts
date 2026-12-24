@@ -124,6 +124,25 @@ test('a provider failure never copies CLI headers, prompts, paths or secrets int
   expect(item.message!.length).toBeLessThan(160);expect(item).toMatchObject({problem:'agent'});
 });
 
+test('shared OPS memory save reports review required without claiming a new candidate or a write',async()=>{
+  for(const response of [
+    {code:'CONTROL_PROFILE_REVIEW_REQUIRED',automaticMemory:{failure:{code:'PROJECT_MEMORY_AGENT_FAILED'}}},
+    {automaticMemory:{failure:{code:'CONTROL_PROFILE_REVIEW_REQUIRED'}}},
+  ]){
+    saveReply=async()=>json({...response,error:'PRIVATE_HOST_TEXT'},500);
+    memory[B]!.needs=true;
+    await saveTargets([{folder:B,name:'AgentsToZ-OPS',agent:'codex'}]);
+    const item=peek().run!.items[0]!;
+    expect(item).toMatchObject({status:'failed',problem:'control-review',code:'CONTROL_PROFILE_REVIEW_REQUIRED'});
+    expect(item.message).toContain('후보를 만들기 전에 중단됐습니다');
+    expect(item.message).not.toContain('PRIVATE_HOST_TEXT');
+    expect(memory[B]!.needs).toBe(true);
+    clearSaveRun();
+  }
+  expect(calls.filter(c=>c.path==='/api/project-memory/session-end')).toHaveLength(2);
+  expect(calls.some(c=>/control-profile|memory-save-recovery/.test(c.path))).toBe(false);
+});
+
 test('a backup that failed after the local save still counts as saved, and says how to retry it',async()=>{
   saveReply=async()=>json({success:false,localSaved:true,remoteBackedUp:false,backupError:'네트워크'});
   await saveTargets([{folder:A,name:'앱',agent:'claude'}]);

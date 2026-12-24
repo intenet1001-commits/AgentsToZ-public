@@ -33,10 +33,10 @@ private final class FirstFrameSoftwareClock: Sendable {
 
 /// Pure RAM keys, encrypted in-memory frame pipes and synthetic video; no sockets, OS permissions or biometrics.
 final class ViewerFirstFrameDeadlineTests: XCTestCase {
-    private func pair(version: UInt16 = 6) -> (ScreenViewer, SecureConnection) {
+    private func pair(version: UInt16 = 6, quality: ScreenVideoQuality? = nil) -> (ScreenViewer, SecureConnection) {
         let (viewerEnd, macEnd) = framePipe()
         let toMac = SymmetricKey(data: Data(repeating: 0x31, count: 32)), toViewer = SymmetricKey(data: Data(repeating: 0x72, count: 32))
-        return (ScreenViewer(connection: SecureConnection(framed: viewerEnd, channel: SecureChannel(role: .device, sendKey: toMac, receiveKey: toViewer, version: version))),
+        return (ScreenViewer(connection: SecureConnection(framed: viewerEnd, channel: SecureChannel(role: .device, sendKey: toMac, receiveKey: toViewer, version: version)), firstPictureVideoQuality: quality),
                 SecureConnection(framed: macEnd, channel: SecureChannel(role: .mac, sendKey: toViewer, receiveKey: toMac, version: version)))
     }
     private func keyframe() throws -> VideoFrame {
@@ -60,6 +60,32 @@ final class ViewerFirstFrameDeadlineTests: XCTestCase {
             hearing.cancel(); await viewer.close(); mac.close()
         }
     }
+    func testAuthenticatedLockWaitsOnceAndStartsAFreshFirstFrameDeadlineAfterUnlock() async throws {
+        let (viewer, mac) = pair(), budgets = Collector<Duration>(), notices = Collector<ScreenNotice>(), frames = Collector<ScreenPicture>()
+        let hearing = Task { for await notice in viewer.notices { notices.add(notice) } }
+        let watching = Task {
+            for try await picture in viewer.pictures(firstFrameTimeout: .seconds(20), sleep: {
+                budgets.add($0); try await Task.sleep(for: .seconds(60))
+            }) { frames.add(picture) }
+        }
+        defer { hearing.cancel(); watching.cancel(); mac.close() }
+        try await waitUntil { budgets.all == [.seconds(20)] }
+        try await mac.send(.macLocked)
+        try await waitUntil { budgets.all == [.seconds(20), .seconds(180)] }
+        try await mac.send(.macLocked)
+        try await waitUntil { notices.all.count == 2 }
+        XCTAssertEqual(budgets.all, [.seconds(20), .seconds(180)])
+        try await mac.send(.macUnlocked)
+        try await waitUntil { budgets.all == [.seconds(20), .seconds(180), .seconds(20)] }
+        try await mac.send(.macLocked)
+        try await waitUntil { notices.all.count == 4 }
+        XCTAssertEqual(budgets.all.count, 3, "lock toggles cannot extend the opening indefinitely")
+        try await mac.send(.video, try keyframe().encoded())
+        try await waitUntil { frames.all.count == 1 }
+        await viewer.close()
+        _ = await watching.result
+    }
+
     func testFirstValidPictureDisarmsEvenALateCancelledTimeout() async throws {
         let (viewer, mac) = pair(), clock = FirstFrameSoftwareClock(), pictures = Collector<ScreenPicture>(), frame = try keyframe()
         let watching = Task { for try await picture in viewer.pictures(firstFrameTimeout: .seconds(20), sleep: { await clock.sleep($0) }) { pictures.add(picture) } }
@@ -81,6 +107,27 @@ final class ViewerFirstFrameDeadlineTests: XCTestCase {
         catch let error as TransportError { XCTAssertEqual(error, .timedOut) }
         await viewer.close(); mac.close()
     }
+    func testRelayQualityWaitsForTheFirstUsablePictureAndSendsOnlyOnce() async throws {
+        let (viewer, mac) = pair(quality: .saver)
+        let delta = try VideoFrame(isKeyframe: false, timestamp: 1, parameterSets: [], data: Data([0,0,0,3,0x41,0x88,0x84]))
+        let frame = try keyframe()
+        let pictures = Collector<ScreenPicture>()
+        let watching = Task { for try await picture in viewer.pictures() { pictures.add(picture) } }
+        defer { watching.cancel(); mac.close() }
+        try await mac.send(.video, delta.encoded())
+        let first = try await within(2) { try await mac.receive() }
+        XCTAssertEqual(try ControlMessage(decoding: first.payload, version: 6), .requestKeyframe)
+        try await mac.send(.video, frame.encoded())
+        let quality = try await within(2) { try await mac.receive() }
+        XCTAssertEqual(try ControlMessage(decoding: quality.payload, version: 6), .setVideoQuality(.saver))
+        try await mac.send(.video, frame.encoded())
+        try await waitUntil { pictures.all.count == 2 }
+        viewer.input(.key(code: 0, isDown: true, modifiers: []))
+        let next = try await within(2) { try await mac.receive() }
+        XCTAssertEqual(next.type, .input, "later frames must not request another capture restart")
+        await viewer.close()
+    }
+
     func testEmptyOrMalformedVideoFailsWithATypedErrorBeforeCompletingTheFirstPicture() async throws {
         for payload in [Data(),Data([1,0,0,0,0,0,0,0,0,0])] {
             let (viewer, mac) = pair(), clock = FirstFrameSoftwareClock(), pictures = Collector<ScreenPicture>()

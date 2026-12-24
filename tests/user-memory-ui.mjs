@@ -37,6 +37,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
      if(op==='status')return respond({success:true,profile:{state:'ready',profileId:'fixture-profile',memoryId:'ops-memory',backend:'app-data',projectId:null,sync:{state:'not-configured'}}});
      if(op==='pending')return respond({success:true,proposals:[]});
      if(op==='connections')return respond({success:true,connections:[]});
+     // An empty connection list still draws the Grok Bot row, which reads its own status (3b9525a8). Read only.
+     if(op==='dot-local' && req.method()==='POST' && req.postDataJSON().operation==='status')return respond({success:true,dot:{state:'off',revision:'initial'}});
+     if(op==='grok-bot'&&req.method()==='GET')return respond({success:true,grokBot:{state:'unavailable',message:'Grok Bot이 이 Mac에 없습니다.'}});
      if(op==='controls')return respond({success:true,controls:[]});
      if(op==='launch-preference')return respond({success:true,preference:null});
      if(op==='tester-results')return respond({success:true,overview:{entries:[],complete:true,hostName:'시험 Mac',checkedAt:at(0),total:0,nextOffset:null}});
@@ -97,7 +100,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     await panel.getByText('운영 기억 준비됨 · 이 Mac 전용',{exact:true}).waitFor();
     const savedMemory=panel.getByTestId('control-profile-saved-memory');
     await savedMemory.getByRole('alert').filter({hasText:'저장된 운영 기억을 읽지 못했습니다. 「상태 다시 확인」을 누르세요.'}).waitFor();
-    assert.ok((await panel.innerText()).includes('내 지시는 「내가 한 말」에서'));
+    // 2026-11-13: the guide's sentence lives in its folded body (textContent, not the visible innerText).
+    assert.ok((await panel.getByTestId('control-profile-guide').textContent()).includes('내 지시는 「내가 한 말」에서'));
     entriesBroken=false;await panel.getByRole('button',{name:'상태 다시 확인',exact:true}).click();
     await panel.getByRole('button',{name:'상태 다시 확인',exact:true}).waitFor({state:'visible'});
     await savedMemory.getByText('아직 저장된 운영 기억이 없습니다.',{exact:false}).waitFor();

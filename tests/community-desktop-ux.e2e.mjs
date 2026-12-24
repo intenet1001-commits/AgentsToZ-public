@@ -19,10 +19,15 @@ try{
    // including its separate draft, while a task composer owns this short viewport.
    const phone=await browser.newContext({viewport:{width:428,height:440},serviceWorkers:'block'});
    try{
+    await phone.addInitScript(()=>{
+     localStorage.setItem('portmanager-voice-preferences',JSON.stringify({provider:'gemini',interactionMode:'text',textConsent:{gemini:true}}));
+    });
     await phone.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
     const page=await phone.newPage();await page.goto(`${origin}/tests/fixtures/community-desktop/index.html?portal=1&empty=1`);
     const dock=page.getByTestId('voice-dock');await dock.waitFor();
     const ops=page.getByRole('textbox',{name:'아젠투지에게 입력',exact:true});await ops.fill('보관할 총괄 초안');
+    await page.getByRole('button',{name:'커뮤니티',exact:true}).click();
+    await dock.waitFor({state:'hidden'});
     await page.getByRole('button',{name:'새 업무',exact:true}).click();
     const draft=page.getByRole('textbox',{name:'프로젝트에 맡길 업무',exact:true});await draft.fill('실기 키보드 회귀 초안');
     assert.equal(await dock.isVisible(),false,`${engineName}: idle OPS dock must leave the task composer usable with the phone keyboard`);
@@ -31,10 +36,24 @@ try{
     assert.equal(await send.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true,'The task submit button receives the touch');
     await page.getByRole('button',{name:'홈',exact:true}).click();assert.equal(await dock.isVisible(),true);assert.equal(await ops.inputValue(),'보관할 총괄 초안','Hiding the dock preserves its mounted draft');
     await page.getByRole('button',{name:'커뮤니티',exact:true}).click();assert.equal(await draft.inputValue(),'실기 키보드 회귀 초안');assert.equal(await dock.isVisible(),false);
-    await dock.evaluate(el=>el.setAttribute('data-active','true'));assert.equal(await dock.isVisible(),true,'An active conversation keeps its controls');
-    await dock.evaluate(el=>el.setAttribute('data-active','false'));
+    await page.getByRole('button',{name:'홈',exact:true}).click();
+    await page.getByTestId('voice-dock-call').click();
+    const stop=page.getByTestId('voice-dock-stop');
+    await stop.waitFor();
+    const receipt=page.getByTestId('voice-dock-notice');
+    assert.match(await receipt.textContent(),/Paseo 요청 ID 5104ffaa-dce2-4034-9106-b9cc9352c641/);
+    await page.getByRole('button',{name:'커뮤니티',exact:true}).click();
+    await stop.waitFor();
+    assert.equal(await draft.inputValue(),'실기 키보드 회귀 초안');
+    assert.match(await receipt.textContent(),/Paseo 요청 ID 5104ffaa-dce2-4034-9106-b9cc9352c641/);
+    await page.getByTestId('voice-dock-stop').click();
+    await dock.waitFor({state:'hidden'});
     await page.setViewportSize({width:428,height:926}); // Dismiss the simulated keyboard before returning to the list.
-    await page.getByRole('button',{name:'업무 목록',exact:true}).click();assert.equal(await dock.isVisible(),true,'Returning to the task list restores the idle dock');
+    await page.getByRole('button',{name:'업무 목록',exact:true}).click();
+    assert.equal(await dock.isVisible(),false,'The idle dock stays on Home while browsing the task list');
+    await page.getByRole('button',{name:'홈',exact:true}).click();
+    await dock.waitFor();
+    assert.equal(await ops.inputValue(),'보관할 총괄 초안');
     assert.equal(await page.evaluate(()=>communityFixture.requests.some(r=>r.workspace.action==='workroom.threads.create')),false);
    }finally{await phone.close();}
    for(const [width,theme,zoom] of [[940,'gray',1],[1440,'dark',1],[1280,'gray',1.25],[390,'gray',1]]){
@@ -112,3 +131,4 @@ try{
  }
 }finally{await vite.close();await rm(scratch,{recursive:true,force:true});}
 await checkCommunityDeviceRegistration();
+await import('./screen-viewer-windows.e2e.mjs');

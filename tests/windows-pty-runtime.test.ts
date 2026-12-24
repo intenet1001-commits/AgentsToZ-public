@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { stageWindowsPtyRuntime } from '../build-sidecar';
+import { windowsPtyRuntimeDigest } from '../src/windowsPtyRuntimeDigest';
 import { join, win32 } from 'node:path';
 
 import {
@@ -87,29 +90,83 @@ test('the installed package actually carries what the build stages', () => {
   }
 });
 
+test('Windows staging copies both verified terminal patches and rejects a missing patch', () => {
+  const project = join(import.meta.dir, '..');
+  const dependency = join(project, 'node_modules', 'node-pty');
+  const fixture = mkdtempSync(join(tmpdir(), 'agentstoz-windows-pty-stage-'));
+  const resources = join(fixture, 'resources');
+  const worker = 'lib/worker/conoutSocketWorker.js';
+  const agent = 'lib/windowsPtyAgent.js';
+  try {
+    const digest = stageWindowsPtyRuntime(project, resources);
+    const runtime = join(resources, WINDOWS_PTY_RUNTIME_DIR);
+    const staged = join(runtime, 'node-pty');
+    const snapshot = join(fixture, 'owner-runtime');
+    cpSync(runtime, snapshot, {recursive: true});
+    expect(windowsPtyRuntimeDigest(snapshot)).toBe(digest);
+    const packagedFile = join(snapshot, 'node-pty', 'package.json');
+    writeFileSync(packagedFile, readFileSync(packagedFile, 'utf8') + '\n');
+    expect(windowsPtyRuntimeDigest(snapshot)).not.toBe(digest);
+    expect(readFileSync(join(staged, worker), 'utf8')).toContain('conoutSocket.pause();');
+    expect(readFileSync(join(staged, agent), 'utf8')).not.toContain('_getConsoleProcessList');
+
+    const unpatched = join(fixture, 'node_modules', 'node-pty');
+    mkdirSync(join(unpatched, 'lib', 'worker'), { recursive: true });
+    const workerSource = readFileSync(join(dependency, worker), 'utf8');
+    writeFileSync(join(unpatched, worker), workerSource.replace('conoutSocket.pause();', ''));
+    expect(() => stageWindowsPtyRuntime(fixture, resources)).toThrow(worker);
+    writeFileSync(join(unpatched, worker), workerSource);
+    expect(() => stageWindowsPtyRuntime(fixture, resources)).toThrow(agent);
+    expect(readFileSync(join(staged, worker), 'utf8')).toBe(workerSource);
+
+    // A Windows checkout with core.autocrlf gives Bun a CRLF patch, so the added lines end in CRLF.
+    // That is the same patched code and must pass on every platform, as must the LF form above.
+    const agentSource = readFileSync(join(dependency, agent), 'utf8');
+    const crlfAdded = (source: string, added: string[]) =>
+      source.replace(/\r\n/g, '\n').split('\n').map((line) => (added.includes(line.trim()) ? `${line}\r` : line)).join('\n');
+    writeFileSync(join(unpatched, worker), crlfAdded(workerSource, [
+      '// Preserve startup bytes while the parent is busy and has not attached yet.',
+      'conoutSocket.pause();',
+    ]));
+    writeFileSync(join(unpatched, agent), agentSource);
+    cpSync(join(dependency, 'package.json'), join(unpatched, 'package.json'));
+    const prebuild = windowsPtyPrebuildDir('win32');
+    mkdirSync(join(unpatched, prebuild), { recursive: true });
+    for (const file of WINDOWS_PTY_NATIVE_FILES) cpSync(join(dependency, prebuild, file), join(unpatched, prebuild, file));
+    expect(() => stageWindowsPtyRuntime(fixture, resources)).not.toThrow();
+    expect(readFileSync(join(resources, WINDOWS_PTY_RUNTIME_DIR, 'node-pty', worker), 'utf8')).toContain('conoutSocket.pause();\r\n');
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
 test('the build stages the runtime and the bundle ships it', () => {
   const build = readFileSync(join(import.meta.dir, '..', 'build-sidecar.ts'), 'utf8');
   expect(build).toContain('stageWindowsPtyRuntime');
   // Staging must stay win32-only: the macOS and Linux Workrooms use Bun's own
-  // PTY and would otherwise carry an unused addon into their bundles. Asserted on
-  // the guard rather than on one formatting of it -- the containment launcher was
-  // later added to the same block, which is correct and broke a literal match.
-  const win32Block = build.slice(build.indexOf("if (process.platform === 'win32') {"));
-  expect(win32Block.slice(0, win32Block.indexOf('}'))).toContain('stageWindowsPtyRuntime(');
+  // PTY and would otherwise carry an unused addon into their bundles.
+  expect(build).toMatch(/process\.platform === 'win32'\s*\? stageWindowsPtyRuntime\(projectRoot, plan\.resourceDir\) : undefined/);
+  expect(build).toContain("if (ptyDigest) args.splice(3, 0, '--define', `__AGENTSTOZ_WINDOWS_PTY_RUNTIME_DIGEST__=");
   // The definition and exactly one call site.
   expect(build.split('stageWindowsPtyRuntime(').length - 1).toBe(2);
+  // A fresh Windows checkout has no matching resources until the sidecars and kmsg notice exist.
+  expect(build).toMatch(/await buildDutyKmsg\(plan\.projectRoot\);[\s\S]*?if \(process\.platform === 'win32'\) \{\s*buildWindowsCommunityAuthority\(projectRoot, plan\.resourceDir, options\.env\);\s*buildWindowsContainmentLauncher\(projectRoot, plan\.resourceDir\);/);
+  expect(build.split('buildWindowsContainmentLauncher(').length - 1).toBe(2);
 
   // Windows-only resources live in tauri.windows.conf.json (merged only on Windows). In the shared config they
   // broke the macOS build: Tauri fails a resource entry that matches nothing, and only Windows stages them.
   const read = (name: string) => JSON.parse(readFileSync(join(import.meta.dir, '..', 'src-tauri', name), 'utf8'));
   const base: string[] = read('tauri.conf.json').bundle.resources;
   const windows: string[] = read('tauri.windows.conf.json').bundle.resources;
-  for (const windowsOnly of [`resources/${WINDOWS_PTY_RUNTIME_DIR}/`, 'resources/agentstoz-windows-contain*']) {
+  for (const windowsOnly of [`resources/${WINDOWS_PTY_RUNTIME_DIR}/`, 'resources/agentstoz-windows-contain*', 'resources/agentstoz-community-authority.exe']) {
     expect(windows).toContain(windowsOnly);
     expect(base).not.toContain(windowsOnly);
   }
-  // The platform file replaces the array (JSON Merge Patch), so it must keep everything the base ships.
-  for (const shared of base) expect(windows).toContain(shared);
+  // The Windows file replaces the array. Keep the shared resources and omit the macOS-only helper.
+  const macOnly = 'resources/agentstoz-codex-accessibility-helper';
+  expect(base).toContain(macOnly);
+  expect(windows).not.toContain(macOnly);
+  for (const shared of base.filter(resource => resource !== macOnly)) expect(windows).toContain(shared);
 
   // The launcher is its own package, never a bin of the app crate: Tauri bundles every app bin into the app,
   // which put it in the macOS bundle and broke the signature check. The Windows build targets that package.

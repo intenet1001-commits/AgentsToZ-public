@@ -20,7 +20,9 @@ final class InputForwarder {
     private let session: ViewerSession
     private var monitor: Any?
     private var resignObserver: NSObjectProtocol?
-    /// The keyboard focus is on the locked-Mac entry: its keys are its own (SecureEntryView), never B's input.
+    /// A click that only brought this window to the front was not sent to B; its release is not sent either.
+    private var activatingClick: Set<UInt16> = []
+    /// A local text entry owns its keyboard events, including the key-up of a key that may still be held on B.
     var entryHasFocus: () -> Bool = { false }
 
     init(window: NSWindow, video: VideoView, session: ViewerSession) {
@@ -42,7 +44,10 @@ final class InputForwarder {
         }
         resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window,
                                                                 queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.session.releaseHeld() }
+            MainActor.assumeIsolated {
+                self?.session.releaseHeld()
+                self?.session.pointer(overPicture: false)
+            }
         }
     }
 
@@ -55,10 +60,19 @@ final class InputForwarder {
 
     /// True consumes the event here; otherwise it goes on to the Viewer's own controls.
     private func consumes(_ event: NSEvent) -> Bool {
-        guard let window, event.window === window, window.isKeyWindow, !session.isOver else { return false }
+        guard let window else { return false }
+        let here = event.window === window
+        // The release of a click that only brought this window forward: whatever the focus is now, B never saw the press.
+        if here, let down = Self.activatingDown(event.type), activatingClick.remove(down) != nil { return false }
+        // Several session windows each have a forwarder; only the one whose window has the keyboard focus sends (Revision 7).
+        guard ViewerInputRoute.forwards(eventInThisWindow: here, thisWindowIsKey: window.isKeyWindow, sessionOver: session.isOver) else {
+            if here, Self.isPress(event.type) { activatingClick.insert(UInt16(event.type.rawValue)) }
+            return false
+        }
+        if Self.isPress(event.type) { activatingClick.remove(UInt16(event.type.rawValue)) }
         switch event.type {
         case .keyDown, .keyUp:
-            if entryHasFocus() { return false }
+            if entryHasFocus() { session.releaseHeld(); return false }
             let modifiers = Self.modifiers(event.modifierFlags)
             switch ViewerKeyRoute.route(keyCode: event.keyCode, isDown: event.type == .keyDown, modifiers: modifiers) {
             case .endSession:
@@ -71,7 +85,7 @@ final class InputForwarder {
                 return true
             }
         case .flagsChanged:
-            if entryHasFocus() { return false }
+            if entryHasFocus() { session.releaseHeld(); return false }
             guard let flag = Self.modifierFlag(forKeyCode: event.keyCode) else { return true }
             deliver(event, .key(code: event.keyCode, isDown: event.modifierFlags.contains(flag),
                                 modifiers: Self.modifiers(event.modifierFlags)))
@@ -84,6 +98,8 @@ final class InputForwarder {
             return true
         default:
             let button = Self.button(event)
+            // Drawn here in B's shape only while over the picture (ViewerSession.pointer(overPicture:)).
+            session.pointer(overPicture: pointer(for: event) != nil)
             if let point = pointer(for: event) {
                 deliver(event, .pointerMove(x: point.x, y: point.y))
                 if let button { deliver(event, .button(button.0, isDown: button.1)) }
@@ -103,9 +119,16 @@ final class InputForwarder {
         }
     }
 
-    /// Sends when the hardware check passes and the session takes input; a dropped event is told once per session.
+    /// Sends when the hardware check passes and the session takes input; a dropped event is told once per session. A
+    /// device-trust session takes no per-event proof, but still never passes on what AgentsToZ Screen injected here.
     private func deliver(_ event: NSEvent, _ input: InputEvent) {
-        if session.isTrustedDeviceSession { session.sendTrusted(input);return }
+        if session.isTrustedDeviceSession {
+            let read = ViewerEvent.read(event)
+            guard ViewerInputRoute.trustedAccepts(sourcePid: read.sourcePid, ownPid: ViewerEvent.ownPid, screenPid: ViewerEvent.screenPid()) else {
+                session.noteDroppedInput(); return
+            }
+            session.sendTrusted(input);return
+        }
         switch HumanActions.forwardProof(for: event) {
         case .human(let proof): session.send(input, proof: proof)
         case .refused: session.noteDroppedInput()
@@ -113,7 +136,7 @@ final class InputForwarder {
     }
 
     private func pointer(for event: NSEvent) -> (x: Double, y: Double)? {
-        guard let video else { return nil }
+        guard let video, !video.isHidden else { return nil }
         let point = video.convert(event.locationInWindow, from: nil)
         let rect = video.videoRect
         // AppKit's y grows upward; B's display is counted from the top.
@@ -124,12 +147,24 @@ final class InputForwarder {
 
     /// The nearest point of the picture, for a button or drag B holds while the pointer is outside it.
     private func edgePointer(for event: NSEvent) -> (x: Double, y: Double)? {
-        guard let video else { return nil }
+        guard let video, !video.isHidden else { return nil }
         let point = video.convert(event.locationInWindow, from: nil)
         let rect = video.videoRect
         guard let unit = ViewerPointer.clampedUnit(x: point.x, y: point.y, videoX: rect.minX, videoY: rect.minY,
                                                    videoWidth: rect.width, videoHeight: rect.height) else { return nil }
         return (unit.x, 1 - unit.y)
+    }
+
+    private static func isPress(_ type: NSEvent.EventType) -> Bool { [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(type) }
+
+    /// The press a release belongs to, as `NSEvent.EventType` raw values.
+    private static func activatingDown(_ type: NSEvent.EventType) -> UInt16? {
+        switch type {
+        case .leftMouseUp: UInt16(NSEvent.EventType.leftMouseDown.rawValue)
+        case .rightMouseUp: UInt16(NSEvent.EventType.rightMouseDown.rawValue)
+        case .otherMouseUp: UInt16(NSEvent.EventType.otherMouseDown.rawValue)
+        default: nil
+        }
     }
 
     private static func isDrag(_ event: NSEvent) -> Bool {

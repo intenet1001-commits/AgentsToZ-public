@@ -2,7 +2,8 @@ import {describe, expect, test} from 'bun:test';
 import {readFileSync, readdirSync} from 'node:fs';
 import {
   WORKROOM_POPOUT_LABEL_GLOB, buildWorkroomPopoutQuery, buildWorkroomPopoutUrl, isWorkroomPopoutLabel,
-  parseWorkroomPopout, workroomPopoutAvailability, workroomPopoutTitle,
+  parseWorkroomPopout, workroomPopoutAvailability, workroomPopoutTitle, workroomPopoutWindowTitle,
+  WORKROOM_SELECT_EVENT, WORKROOM_SELECT_PENDING, deliverWorkroomSelect, takePendingWorkroomSelect, workroomSelectRequest,
 } from '../src/workroomPopout';
 import {isUsableRootPath, workroomProjectsFromPorts} from '../src/workroomProjects';
 import {workroomPopoutSize} from '../src/workroomPopoutClient';
@@ -26,6 +27,15 @@ describe('Workroom pop-out route (shared golden with Rust)', () => {
     expect(parseWorkroomPopout('?' + buildWorkroomPopoutQuery({...route, agent: 'claude', bypassPermissions: false})))
       .toEqual({...route, agent: 'claude', bypassPermissions: false});
   });
+  test('the browser view rides as one optional key and round-trips; nothing else is a view', () => {
+    const query = buildWorkroomPopoutQuery({...route, view: 'browser'});
+    expect(query).toBe(golden.queries[0]!.query + '&view=browser');
+    expect(golden.queries.some(entry => entry.query === query && entry.valid)).toBe(true);
+    expect(parseWorkroomPopout('?' + query)).toEqual({...route, view: 'browser'});
+    // Without it the route has no `view` key at all, so the five-key route stays exactly as before.
+    expect('view' in parseWorkroomPopout('?' + buildWorkroomPopoutQuery(route))!).toBe(false);
+    expect(() => buildWorkroomPopoutQuery({...route, view: 'terminal' as never})).toThrow();
+  });
   test('the builder refuses anything that is not an opaque id', () => {
     expect(() => buildWorkroomPopoutQuery({...route, targetId: '/Users/me/project'})).toThrow();
     expect(() => buildWorkroomPopoutQuery({...route, sessionId: 'x'})).toThrow();
@@ -47,6 +57,26 @@ describe('Workroom pop-out route (shared golden with Rust)', () => {
     expect(workroomPopoutTitle('a\u0000b\nc', 'claude')).toBe('a b c · Claude Code — 워크룸');
     expect(workroomPopoutTitle('', 'agy')).toBe('프로젝트 · Antigravity — 워크룸');
     expect(workroomPopoutTitle('x'.repeat(500), 'hermes').length).toBeLessThanOrEqual(120);
+  });
+  test('a named session puts its own name first; 총괄 only for an OPS session (C30·C31, 2026-12-12)', () => {
+    expect(workroomPopoutTitle('AgentsToZ_byCS', 'claude', 'bench-r2-B')).toBe('bench-r2-B — AgentsToZ_byCS · Claude Code');
+    expect(workroomPopoutTitle('AgentsToZ_byCS', 'claude', '  ')).toBe('AgentsToZ_byCS · Claude Code — 워크룸');
+    expect(workroomPopoutTitle('p', 'codex', 'n\u0000a\nme')).toBe('n a me — p · Codex CLI');
+    expect(workroomPopoutTitle('x'.repeat(500), 'hermes', 'y'.repeat(500)).length).toBeLessThanOrEqual(120);
+    // A project session: no 총괄, even on a Mac with a device name (the pop-out used to prefix 「총괄(이 Mac)」 to every session).
+    expect(workroomPopoutWindowTitle({id: 's', label: 'AgentsToZ_byCS', agent: 'claude'})).toBe('AgentsToZ_byCS · Claude Code — 워크룸');
+    expect(workroomPopoutWindowTitle({id: 's', label: 'AgentsToZ_byCS', agent: 'claude', name: 'bench-r2-B'}, '● 응답 필요 · '))
+      .toBe('● 응답 필요 · bench-r2-B — AgentsToZ_byCS · Claude Code');
+    expect(workroomPopoutWindowTitle({id: 's', label: 'AgentsToZ-OPS', agent: 'codex', owner: '총괄(아젠투지 1호)'}))
+      .toBe('총괄(아젠투지 1호) · AgentsToZ-OPS · Codex CLI — 워크룸');
+    expect(workroomPopoutWindowTitle(null)).toBe('워크룸');
+  });
+  test('the pop-out and the panel say 총괄 only from the OPS target, never from the device name alone', () => {
+    const popout = readFileSync(new URL('../src/WorkroomPopoutApp.tsx', import.meta.url), 'utf8');
+    expect(popout).not.toMatch(/총괄\(\$\{|validateDeviceName/);
+    expect(popout).toContain('opsTargetId={opsTargetId}');
+    const panel = readFileSync(new URL('../src/AiTerminalPanel.tsx', import.meta.url), 'utf8');
+    expect(panel).toContain('activeSession&&sessionIsOps(activeSession.targetId)?sessionOwner(activeSession.targetId):undefined');
   });
   test('remote transports cannot be shared across windows, so the button explains instead of opening', () => {
     const remote = workroomPopoutAvailability({remote: true, tauri: false});
@@ -86,6 +116,16 @@ describe('Workroom pop-out Tauri capability scoping', () => {
       expect({file, jsReveal: /getCurrentWindow\(\)\.(show|setFocus)\(/.test(source)}).toEqual({file, jsReveal: false});
     }
   });
+  test('the browser window gets no core permission at all, and no other capability names it', () => {
+    const browser = read('agentstoz-browser.json');
+    expect(browser.windows).toEqual(['agentstoz-browser']);
+    expect(browser.permissions).toEqual([]);
+    expect(browser.remote).toBeUndefined();
+    for (const file of readdirSync(dir).filter(name => name.endsWith('.json') && name !== 'agentstoz-browser.json')) {
+      const text = readFileSync(new URL(file, dir), 'utf8');
+      expect({file, names: text.includes('agentstoz-browser')}).toEqual({file, names: false});
+    }
+  });
   test('pop-outs can confirm an action and set their own title, without file or window creation privileges', () => {
     const popout = read('workroom-popout.json');
     expect(popout.windows).toEqual([WORKROOM_POPOUT_LABEL_GLOB]);
@@ -119,5 +159,38 @@ describe('Workroom project list shared by the main window and pop-outs', () => {
     expect(isUsableRootPath('/Users/me')).toBe(true);
     expect(isUsableRootPath('relative/path')).toBe(false);
     expect(isUsableRootPath('')).toBe(false);
+  });
+});
+
+describe('selecting a session in an open Workroom window', () => {
+  const detail = {sessionId: 'fixture-session-bravo', targetId: 'fixture-project-alpha', agent: 'codex' as const};
+  const fakeWindow = () => Object.assign(new EventTarget(), {CustomEvent}) as unknown as Window;
+  test('a request sent before the window mounted its listener waits on the window and is applied once', () => {
+    const target = fakeWindow();
+    deliverWorkroomSelect(target, detail);
+    expect(takePendingWorkroomSelect(target)).toEqual(detail);
+    expect(takePendingWorkroomSelect(target)).toBeNull();
+    expect(WORKROOM_SELECT_PENDING in target).toBe(false);
+  });
+  test('a mounted listener handles the event and leaves nothing pending', () => {
+    const target = fakeWindow();
+    const seen: unknown[] = [];
+    target.addEventListener(WORKROOM_SELECT_EVENT, event => { takePendingWorkroomSelect(target); seen.push(workroomSelectRequest((event as CustomEvent).detail)); });
+    deliverWorkroomSelect(target, detail);
+    expect(seen).toEqual([detail]);
+    expect(takePendingWorkroomSelect(target)).toBeNull();
+  });
+  test('the browser view rides as the one optional key; a malformed pending request is dropped', () => {
+    expect(workroomSelectRequest({...detail, view: 'browser'})).toEqual({...detail, view: 'browser'});
+    expect(workroomSelectRequest({...detail, view: 'other'})).toEqual(detail);
+    const target = fakeWindow();
+    (target as unknown as Record<string, unknown>)[WORKROOM_SELECT_PENDING] = {sessionId: '../x'};
+    expect(takePendingWorkroomSelect(target)).toBeNull();
+  });
+  test('the pop-out keeps a new-session draft when it is asked to select a session, and applies a waiting request on mount', () => {
+    const source = readFileSync(new URL('../src/WorkroomPopoutApp.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('setEntry({nonce: ++entryNonce.current, keepDraft: true, ...request});');
+    expect(source).toContain('const pending = takePendingWorkroomSelect(window);');
+    expect(source).toContain("if (view === 'browser') requestInitialBrowserView(request.sessionId);");
   });
 });

@@ -19,6 +19,7 @@ export const AGENT_DIALOGUE_CONTROL_MIGRATION='20261005010000_agent_dialogue_con
  * 원시 코드로 조용히 거절되고, 화면에는 무엇을 해야 하는지 없는 문구가 그대로 떴다.
  */
 export const AGENT_DIALOGUE_COMMUNITY_IDLE_MIGRATION='20261005020000_agent_dialogue_community_idle.sql';
+export const AGENT_DIALOGUE_ANNOUNCEMENT_MIGRATION='20261114145033_community_announcements.sql';
 export const AGENT_DIALOGUE_ROOM_INACTIVE='AGENT_DIALOGUE_ROOM_INACTIVE';
 
 /** DB 함수가 추가된 뒤에만 아는 동작들. */
@@ -53,6 +54,10 @@ export function isAgentDialogueRoomIdleRefusal(error:unknown):boolean{
 /** 새 기능의 동작이 DB에서 거절됐으면 안내 문구로 바꾸고, 그 밖에는 원래 오류를 그대로 돌려준다. */
 export function describeAgentDialogueRpcError(operation:string,error:unknown):
   {code:string;message:string}|null{
+  if(operation.startsWith('announcement-')&&isAgentDialogueOperationUnknown(error)){
+    return {code:AGENT_DIALOGUE_DATABASE_OUTDATED,
+      message:`연결된 Supabase에 공지 기능이 아직 설치되지 않았습니다. 마이그레이션 ${AGENT_DIALOGUE_ANNOUNCEMENT_MIGRATION}을 적용한 뒤 다시 시도하세요.`};
+  }
   if(operation.startsWith('community')&&isAgentDialogueRoomIdleRefusal(error)){
     return {code:AGENT_DIALOGUE_DATABASE_OUTDATED,
       message:'커뮤니티는 나가지 않는 한 계속 유지되는데 연결된 Supabase가 유휴로 거절했습니다. '

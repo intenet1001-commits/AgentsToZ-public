@@ -105,7 +105,9 @@ test('a zero Claude reading is 「not measured」, never 0% — in the dock rows
 
 test('the context list carries the evidence on Claude rows only, computed before rows without a reading are dropped',()=>{
   const api=readFileSync(new URL('../api-server.ts',import.meta.url),'utf8');
-  const handler=api.slice(api.indexOf('url.pathname === "/api/context-usage"'));
+  // The route body lives in readContextUsageSnapshot since project_status openSessions reads the same rows (2026-11-07).
+  expect(api.slice(api.indexOf('url.pathname === "/api/context-usage"'))).toContain('await readContextUsageSnapshot()');
+  const handler=api.slice(api.indexOf('async function readContextUsageSnapshot()'));
   expect(handler.indexOf('nextClaudeConversations(claudeSnapshots')).toBeGreaterThan(0);
   expect(handler.indexOf('nextClaudeConversations(claudeSnapshots')).toBeLessThan(handler.indexOf('const claudeSnapshotRows = claudeSnapshots.filter(({ session }) => session.usedPercent !== null)'));
   expect(handler).toContain('...(metadata?.lastCompaction ? { lastCompaction: metadata.lastCompaction } : {})');

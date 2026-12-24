@@ -59,7 +59,7 @@ const id = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9_-]{8,128}$/.tes
 export const COMPUTER_USE_REFUSED_BUNDLES: readonly string[] = [
   'com.intenet.agentstozbycs',
   'com.openai.codex', 'com.openai.atlas', 'com.anthropic.claudefordesktop', 'com.nousresearch.hermes',
-  'com.google.antigravity', 'com.stablyai.orca', 'com.cmuxterm.app', 'com.googlecode.iterm2', 'com.apple.Terminal',
+  'com.google.antigravity', 'com.stablyai.orca', 'sh.paseo.desktop', 'com.cmuxterm.app', 'com.googlecode.iterm2', 'com.apple.Terminal',
   'com.apple.systempreferences', 'com.apple.keychainaccess', 'com.apple.Passwords', 'com.apple.loginwindow',
   'com.apple.SecurityAgent', 'com.apple.SecurityAgentHelper.arm64', 'com.apple.SecurityAgentHelper.x86_64',
   'com.apple.authorizationhost', 'com.apple.WindowServer', 'com.apple.UserNotificationCenter',
@@ -74,7 +74,11 @@ export function isRefusedComputerTarget(t: {bundleId: string; teamId: string}) {
     || COMPUTER_USE_REFUSED_BUNDLE_PREFIXES.some(p => bundle.startsWith(p.toLowerCase()))
     || COMPUTER_USE_REFUSED_TEAMS.includes(t.teamId);
 }
-export function parseComputerTarget(v: unknown): ComputerTarget {
+export const LIVE_HANDS_LANE = 'live-hands';
+export const LIVE_HANDS_BUNDLE = 'com.openai.codex';
+export const LIVE_HANDS_TEAM = '2DC432GLL2';
+
+export function parseComputerTarget(v: unknown, lane?: string): ComputerTarget {
   if (!plain(v) || Object.keys(v).some(k => !['bundleId','teamId','codeHash','pid','processStart','windowId'].includes(k))
     || !bounded(v.bundleId, 200) || !/^[A-Za-z0-9.-]+$/.test(v.bundleId as string)
     || typeof v.teamId !== 'string' || !/^(?:[A-Z0-9]{10})?$/.test(v.teamId)
@@ -83,7 +87,9 @@ export function parseComputerTarget(v: unknown): ComputerTarget {
     || typeof v.processStart !== 'string' || !/^[1-9][0-9]{0,19}$/.test(v.processStart)
     || !Number.isSafeInteger(v.windowId) || Number(v.windowId) <= 0 || Number(v.windowId) > 0xffffffff)
     throw Error('컴퓨터 제어 대상을 다시 선택하세요.');
-  if (isRefusedComputerTarget(v as {bundleId: string; teamId: string}))
+  const liveHands = lane === LIVE_HANDS_LANE;
+  if (liveHands ? v.bundleId !== LIVE_HANDS_BUNDLE || v.teamId !== LIVE_HANDS_TEAM
+    : isRefusedComputerTarget(v as {bundleId: string; teamId: string}))
     throw Error('이 앱은 컴퓨터 제어 대상으로 허용하지 않습니다.');
   return v as unknown as ComputerTarget;
 }

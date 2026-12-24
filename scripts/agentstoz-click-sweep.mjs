@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// agentstoz-click-sweep 1.1.0
+// agentstoz-click-sweep 1.1.2
 /**
  * AgentsToZ 전수 클릭 세트 — 공통 엔진. 화면의 버튼·탭·링크를 하나씩 다 눌러 보고, 그 목록을 이력으로 남긴다.
  *
@@ -25,7 +25,7 @@ import {createRequire} from 'node:module';
 import {dirname, isAbsolute, join, resolve, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-export const ENGINE_VERSION = '1.1.0';
+export const ENGINE_VERSION = '1.1.2';
 export const CONFIG_PATH = '.agentstoz/click-sweep.json';
 export const EVIDENCE_ROOT = '.agentstoz/maintainer/click-sweep';
 
@@ -156,7 +156,8 @@ function enumerateTargets(crashTexts) {
         const name = clean(p.getAttribute('aria-label')) || (p.getAttribute('aria-labelledby') ? clean(document.getElementById(p.getAttribute('aria-labelledby'))?.textContent) : '') || clean(p.querySelector('h1,h2,h3')?.textContent);
         parts.unshift(`dialog(${p.getAttribute('data-testid') || name || '?'})`);
       } else if (p.getAttribute('data-testid')) parts.unshift(p.getAttribute('data-testid'));
-      else if (p.id && !/^(:|radix-|headlessui-)/.test(p.id) && !/\d{3,}/.test(p.id)) parts.unshift('#' + p.id);
+      // React 19 useId can put a generated ARIA relationship ID on an otherwise unchanged container.
+      else if (p.id && !/^(:|radix-|headlessui-)/.test(p.id) && !/^_[rR]_[a-z0-9]+_$/.test(p.id) && !/\d{3,}/.test(p.id)) parts.unshift('#' + p.id);
     }
     return parts.join('/') || 'page';
   };
@@ -225,7 +226,7 @@ function enumerateTargets(crashTexts) {
     const scope = scopeOf(el);
     let key = testid ? `${scope}>#${testid}${backdrop ? ':backdrop' : ''}` : `${scope}>${backdrop ? 'backdrop' : role}:${name}`;
     if (!testid && !name) key = `${scope}>${role}:(unnamed ${++unnamed})`;
-    const disabled = el.disabled === true || el.getAttribute('aria-disabled') === 'true';
+    const disabled = el.matches(':disabled') || el.disabled === true || el.getAttribute('aria-disabled') === 'true';
     const state = [el.getAttribute('aria-selected'), el.getAttribute('aria-pressed'), el.getAttribute('aria-expanded'), el.getAttribute('aria-checked'), el.checked, tag === 'summary' ? el.parentElement?.open : null].join(',');
     const existing = items.get(key);
     if (existing) { existing.count++; existing.state += '|' + state; continue; }

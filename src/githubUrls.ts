@@ -83,6 +83,16 @@ export const githubRepositoryUrlFields = (value: unknown): GitHubUrlFields => {
     : { githubUrl: undefined, githubUrls: undefined };
 };
 
+/**
+ * A stored `githubUrls` that is not a string array (seen: a bare URL string in ports.json) fails the
+ * upload metadata check and stops Supabase auto sync for every project. Repair the shape on read.
+ */
+export const repairGitHubUrlsShape = <T extends { githubUrls?: unknown }>(row: T): T => {
+  const value = row.githubUrls;
+  if (value == null || (Array.isArray(value) && value.every(item => typeof item === 'string'))) return row;
+  return { ...row, githubUrls: parseGitHubRepositoryUrls(value) };
+};
+
 /** Append a detected remote without replacing URLs the user already entered. */
 export const appendGitHubRepositoryUrl = (value: unknown, next: string): string =>
   parseGitHubRepositoryUrls([

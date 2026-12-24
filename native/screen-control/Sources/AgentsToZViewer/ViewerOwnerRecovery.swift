@@ -49,17 +49,18 @@ final class ViewerOwnerStore:@unchecked Sendable {
     private(set) var targetLocalGeneration:String?
     private(set) var targetEnabled:Bool?
     private(set) var status="입력 보류 해제 위임은 별도 선택입니다. 이 Mac의 OS 인증을 다른 Mac이 대신하지 않습니다."
+    private(set) var statusTargetEnrollmentID: String?
     private(set) var busy=false
     var changed:()->Void={}
     init(authority:ScreenCommunityAuthority,store:ViewerOwnerStore?=nil){self.authority=authority;self.store=store ?? ViewerOwnerStore();self.injectedStore=store != nil}
     private func selectSubject(_ own:CommunityAuthorization) {
         guard subject != own.body.enrollmentId else {return}
-        cancel();subject=own.body.enrollmentId;coordinator=nil;records=[];targets=[];targetStatus=nil;targetEnabled=nil;targetLocalGeneration=nil
+        cancel();subject=own.body.enrollmentId;coordinator=nil;records=[];targets=[];targetStatus=nil;targetEnabled=nil;targetLocalGeneration=nil;statusTargetEnrollmentID=nil
         if !injectedStore {store=ViewerOwnerStore(backend:KeychainTargets(account:"owner-recovery-v1."+own.body.enrollmentId))}
         // Former enrollment evidence remains in its original protected account; it is never reused for a new member.
     }
     func cancel(){generation &+= 1}
-    func failed(_ message:String){status=message;changed()}
+    func failed(_ message:String,targetEnrollmentID:String?=nil){status=message;statusTargetEnrollmentID=targetEnrollmentID;changed()}
     private func transport()throws->CommunityAccessCoordinator {
         if let coordinator{return coordinator}
         let store=store,c=CommunityAccessCoordinator(authority:authority,pending:try store.read().pending,save:{pending in try store.update{$0.pending=pending}});coordinator=c;return c
@@ -122,22 +123,25 @@ final class ViewerOwnerStore:@unchecked Sendable {
         } catch {targetStatus=nil;targetEnabled=nil;targetLocalGeneration=nil;status="위임 상태·원래 요청 결과 조회가 필요합니다(\(String(describing:error))). 미확정 요청은 자동으로 다시 보내지 않습니다."}
         changed()
     }
-    func request(target:CommunityAuthorization,own:CommunityAuthorization,signer:any TranscriptSigner)async {
+    func request(target:CommunityAuthorization,own:CommunityAuthorization,signer:any TranscriptSigner,
+                 whileCurrent: @MainActor () -> Bool = { true })async {
         guard !busy,target.body.deviceId != own.body.deviceId else{return};selectSubject(own);busy=true;defer{busy=false;changed()}
         do {
             _=try CommunityDesktopScreenTrust.verified(authority:authority,controller:own,receiver:target)
             let t=try transport();guard await t.snapshot()==nil else {throw ScreenCommunityError.service("RECOVER_EXISTING_REQUEST")}
+            guard whileCurrent() else { return }
+            statusTargetEnrollmentID = target.body.enrollmentId
             let reply=try await t.request(.ownerRequest,actor:own.body.enrollmentId,argumentsJSON:CommunityOwnerWire.value([own.body.communityId,target.body.enrollmentId]),signer:signer,mutation:true)
             let r=try CommunityOwnerRecord.verify(reply.envelope,authority:authority,communityId:own.body.communityId,requestId:reply.requestId)
             guard r.body.sourceEnrollmentId==own.body.enrollmentId,r.body.targetEnrollmentId==target.body.enrollmentId else {throw ScreenCommunityError.wrongCommunity}
             try store.update{$0.tracked=Array(([$0.tracked.first(where:{$0==r.body.requestId}) ?? r.body.requestId]+$0.tracked.filter{$0 != r.body.requestId}).prefix(4))}
             try await saveResult(reply,transport:t);records.removeAll{$0.body.requestId==r.body.requestId};records.insert(r,at:0)
             status="대상 Mac에 입력 보류 상태 확인을 요청했습니다. 아직 해제·승인이 완료된 것은 아닙니다."
-        } catch {status="요청 결과를 확인하지 못했습니다. 원래 요청 번호를 보존하고 조회합니다: \(error)"}
+        } catch {statusTargetEnrollmentID=target.body.enrollmentId;status="요청 결과를 확인하지 못했습니다. 원래 요청 번호를 보존하고 조회합니다: \(error)"}
     }
     func enable(own:CommunityAuthorization,biometric:@MainActor (String)async throws->any TranscriptSigner)async {
         guard !busy,let delegation=targetStatus?.delegation,let local=targetLocalGeneration else{return}
-        busy=true;let epoch=generation;defer{busy=false;changed()}
+        busy=true;statusTargetEnrollmentID=nil;let epoch=generation;defer{busy=false;changed()}
         do {
             let t=try transport();guard await t.snapshot()==nil else {throw ScreenCommunityError.service("RECOVER_EXISTING_REQUEST")}
             let signer=try await biometric("이 Mac의 입력 보류 해제만 현재 자격 있는 커뮤니티 Mac에 위임합니다. 요청마다 그 Mac에서 생체 승인합니다")
@@ -151,21 +155,24 @@ final class ViewerOwnerStore:@unchecked Sendable {
             try await saveResult(reply,transport:t);targetEnabled=true;status="이 Mac의 입력 보류 해제 위임을 켰습니다. Screen 켜기·수신 보류·OS 권한은 바꾸지 않았습니다."
         } catch {status="위임 설정·기기 반영 결과를 확인하지 못했습니다. 자동 재시도하지 않습니다: \(error)"}
     }
-    func approve(_ record:CommunityOwnerRecord,own:CommunityAuthorization,biometric:@MainActor (String)async throws->any TranscriptSigner)async {
+    func approve(_ record:CommunityOwnerRecord,own:CommunityAuthorization,biometric:@MainActor (String)async throws->any TranscriptSigner,
+                 whileCurrent: @MainActor () -> Bool = { true })async {
         guard !busy,record.body.state == .ready,let intent=record.body.intent,record.body.sourceEnrollmentId==own.body.enrollmentId,let target=targets.first(where:{$0.body.enrollmentId==record.body.targetEnrollmentId}) else{return}
         busy=true;let epoch=generation,binding=record.reviewBinding;defer{busy=false;changed()}
         do {
             _=try CommunityDesktopScreenTrust.verified(authority:authority,controller:own,receiver:target)
             guard try CommunityMobileControlPolicy.authorizationDigest(own)==intent.sourcePolicyDigest,try CommunityMobileControlPolicy.authorizationDigest(target)==intent.targetPolicyDigest else {throw ScreenCommunityError.staleRevision}
             let t=try transport();guard await t.snapshot()==nil else {throw ScreenCommunityError.service("RECOVER_EXISTING_REQUEST")}
+            guard whileCurrent() else { return }
+            statusTargetEnrollmentID = target.body.enrollmentId
             let signer=try await biometric("‘\(target.body.name)’의 현재 입력 보류만 위임 승인으로 해제합니다. 대상 Mac의 OS 인증을 대신하지 않습니다")
-            guard epoch==generation,own.isCurrent(),records.contains(where:{$0.reviewBinding==binding}),intent.expiresAt>Int64(Date().timeIntervalSince1970*1000),ScreenCommunityRequest.base64(signer.publicKey.x963Representation)==own.body.biometricPublicKey else {throw ScreenCommunityError.expired}
+            guard whileCurrent(),epoch==generation,own.isCurrent(),records.contains(where:{$0.reviewBinding==binding}),intent.expiresAt>Int64(Date().timeIntervalSince1970*1000),ScreenCommunityRequest.base64(signer.publicKey.x963Representation)==own.body.biometricPublicKey else {throw ScreenCommunityError.expired}
             let reply=try await t.request(.ownerApprove,actor:own.body.enrollmentId,argumentsJSON:CommunityOwnerWire.value([own.body.communityId,record.body.requestId,try intent.value()]),signer:signer,mutation:true)
             let approved=try CommunityOwnerRecord.verify(reply.envelope,authority:authority,communityId:own.body.communityId,requestId:reply.requestId)
             guard approved.body.requestId==record.body.requestId,approved.body.intent==intent else {throw ScreenCommunityError.wrongCommunity}
             try await saveResult(reply,transport:t);records.removeAll{$0.body.requestId==record.body.requestId};records.append(approved)
             status="위임 승인을 제출했습니다. 대상 Mac의 실제 적용 영수증을 기다립니다."
-        } catch {status="위임 승인 결과를 확인하지 못했습니다. 원래 요청만 조회합니다: \(error)"}
+        } catch {statusTargetEnrollmentID=target.body.enrollmentId;status="위임 승인 결과를 확인하지 못했습니다. 원래 요청만 조회합니다: \(error)"}
     }
 }
 #endif

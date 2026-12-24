@@ -1,4 +1,4 @@
-import {afterAll, beforeAll, describe, expect, test} from 'bun:test';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, test} from 'bun:test';
 import {createServer, type Server} from 'node:http';
 import {BrowserContextHost} from '../src/browserContextHost';
 import {fetchBrowserDocument,isPublicBrowserIpv4,readBrowserContextRequest,resolveBrowserUrl} from '../src/browserContextPolicy';
@@ -92,37 +92,53 @@ test('one aggregate opening deadline aborts a slow page without publishing a lat
  await own.dispose();delayed.closeAllConnections();await new Promise<void>(resolve=>delayed.close(()=>resolve()));
 },2000);
 
-test('read deadline closes only its session and retains unsettled read admission',async()=>{
- const own=new BrowserContextHost({packaged:false,registeredPorts:async()=>[port],readTimeoutMs:80});
- const first=await own.perform({operation:'open',url:`http://127.0.0.1:${port}/`});
- const second=await own.perform({operation:'open',url:`http://127.0.0.1:${port}/`});
- const id=(first.session as {sessionId:string}).sessionId,other=(second.session as {sessionId:string}).sessionId;
- type InspectedSession={page:import('playwright').Page;context:import('playwright').BrowserContext;busy:boolean};
- const state=own as unknown as {sessions:Map<string,InspectedSession>;reads:Map<string,Promise<void>>};
- const session=state.sessions.get(id)!;let rejectEvaluation!:(error:Error)=>void;
- session.page.evaluate=()=>new Promise<never>((_,reject)=>{rejectEvaluation=reject;});
- await expect(own.perform({operation:'read',sessionId:id,screenshot:false})).rejects.toThrow('읽기 시간이');
- expect(session.busy).toBe(true);expect(state.reads.has(id)).toBe(true);
- expect(state.sessions.has(id)).toBe(false);expect(state.sessions.has(other)).toBe(true);
- await expect(own.perform({operation:'open',url:`http://127.0.0.1:${port}/`})).rejects.toThrow('세션 한도');
- const settled=state.reads.get(id)!;rejectEvaluation(new Error('controlled renderer settlement'));await settled;
- expect(state.reads.has(id)).toBe(false);expect(session.busy).toBe(false);
- await own.dispose();
-},12000);
+describe('isolated browser session cleanup',()=>{
+ let own:BrowserContextHost;
+ let id:string,other:string,url:string;
+ // Each real open has its own 15 second product deadline. Keep fixture setup outside the cleanup test's deadline.
+ beforeEach(async()=>{
+  own=new BrowserContextHost({packaged:false,registeredPorts:async()=>[port],readTimeoutMs:80});
+  url=`http://127.0.0.1:${port}/`;
+  const first=await own.perform({operation:'open',url});
+  const second=await own.perform({operation:'open',url});
+  id=(first.session as {sessionId:string}).sessionId;
+  other=(second.session as {sessionId:string}).sessionId;
+ },35000);
+ afterEach(async()=>{await own.dispose();},12000);
 
-test('closing contexts retain quota and duplicate close joins the same actual cleanup',async()=>{
- const own=new BrowserContextHost({packaged:false,registeredPorts:async()=>[port]});
- const one=await own.perform({operation:'open',url:`http://127.0.0.1:${port}/`});
- await own.perform({operation:'open',url:`http://127.0.0.1:${port}/`});
- const id=(one.session as {sessionId:string}).sessionId;
- const state=own as unknown as {sessions:Map<string,{context:import('playwright').BrowserContext}>;closing:Map<string,Promise<void>>};
- const context=state.sessions.get(id)!.context,actualClose=context.close.bind(context);
- let release!:()=>void,calls=0;const deferred=new Promise<void>(resolve=>{release=resolve;});
- context.close=async()=>{calls++;await deferred;await actualClose();};
- const first=own.perform({operation:'close',sessionId:id});
- const second=own.perform({operation:'close',sessionId:id});
- expect(state.closing.has(id)).toBe(true);expect(calls).toBe(1);
- await expect(own.perform({operation:'open',url:`http://127.0.0.1:${port}/`})).rejects.toThrow('세션 한도');
- release();await Promise.all([first,second]);expect(state.closing.has(id)).toBe(false);expect(calls).toBe(1);
- await own.dispose();
-},12000);
+ test('read deadline closes only its session and retains unsettled read admission',async()=>{
+  type InspectedSession={page:import('playwright').Page;context:import('playwright').BrowserContext;busy:boolean};
+  const state=own as unknown as {sessions:Map<string,InspectedSession>;reads:Map<string,Promise<void>>};
+  const session=state.sessions.get(id)!;
+  let rejectEvaluation:((error:Error)=>void)|undefined;
+  session.page.evaluate=()=>new Promise<never>((_,reject)=>{rejectEvaluation=reject;});
+  try{
+   await expect(own.perform({operation:'read',sessionId:id,screenshot:false})).rejects.toThrow('읽기 시간이');
+   expect(session.busy).toBe(true);expect(state.reads.has(id)).toBe(true);
+   expect(state.sessions.has(id)).toBe(false);expect(state.sessions.has(other)).toBe(true);
+   await expect(own.perform({operation:'open',url})).rejects.toThrow('세션 한도');
+  }finally{
+   const settled=state.reads.get(id);
+   rejectEvaluation?.(new Error('controlled renderer settlement'));
+   await settled;
+  }
+  expect(state.reads.has(id)).toBe(false);expect(session.busy).toBe(false);
+ },12000);
+
+ test('closing contexts retain quota and duplicate close joins the same actual cleanup',async()=>{
+  const state=own as unknown as {sessions:Map<string,{context:import('playwright').BrowserContext}>;closing:Map<string,Promise<void>>};
+  const context=state.sessions.get(id)!.context,actualClose=context.close.bind(context);
+  let release!:()=>void,calls=0;const deferred=new Promise<void>(resolve=>{release=resolve;});
+  context.close=async()=>{calls++;await deferred;await actualClose();};
+  const first=own.perform({operation:'close',sessionId:id});
+  const second=own.perform({operation:'close',sessionId:id});
+  try{
+   expect(state.closing.has(id)).toBe(true);expect(calls).toBe(1);
+   await expect(own.perform({operation:'open',url})).rejects.toThrow('세션 한도');
+  }finally{
+   release();
+   await Promise.all([first,second]);
+  }
+  expect(state.closing.has(id)).toBe(false);expect(calls).toBe(1);
+ },12000);
+});

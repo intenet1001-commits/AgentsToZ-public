@@ -72,6 +72,12 @@ test.skipIf(!address || process.platform === 'win32')('a submission committed ju
   const listed = await remote(phone, {operation: 'list', capabilities: true});
   expect(listed.ok).toBe(true);
   expect(listed.body.features).toContain('terminal-submission-v1');
+  // terminal-activity-v1 over LAN: the 4th and last slot of the list, and the snapshot answers on its own.
+  expect(listed.body.features).toContain('terminal-activity-v1');
+  expect(listed.body.features).toHaveLength(4);
+  const activity = await remote(phone, {operation: 'activity', waitMs: 0});
+  expect(activity.ok).toBe(true);
+  expect(Object.keys(activity.body)).toEqual(['activity']);
   const begun = await remote(phone, {operation: 'start', targetId: ready.projects[0].controlId, agent: 'claude', cols: 80, rows: 24});
   expect(begun.ok).toBe(true);
   const sessionId: string = begun.body.session.id;

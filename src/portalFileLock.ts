@@ -33,6 +33,8 @@ export interface PortalFileLockOptions {
   canRecoverDeadOwner?: (owner: string) => boolean;
   /** Optional recovery policy encoded into newly-created v3 owner records. */
   deadOwnerRecoveryClass?: 'guarded' | 'manual';
+  /** For portal settings, the Bun and Tauri writers never execute from macOS system directories. */
+  recoverReusedMacSystemPid?: boolean;
   label?: string;
 }
 
@@ -183,6 +185,29 @@ export function portalFileLockOwnerProcessAlive(owner: string): boolean {
     if (error?.code === 'ESRCH') return false;
     // Unknown OS/process errors are not deletion authority. Fail closed.
     return true;
+  }
+}
+
+/** A PID may now belong to an Apple system executable that could not have written portal settings. */
+function isMacSystemProcess(pid: number): boolean {
+  if (process.platform !== 'darwin' || pid > 0x7fffffff) return false;
+  try {
+    const { dlopen, FFIType, ptr } = require('bun:ffi') as typeof import('bun:ffi');
+    const libproc = dlopen('/usr/lib/libproc.dylib', {
+      proc_pidpath: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+    });
+    try {
+      const path = Buffer.alloc(4096);
+      const length = libproc.symbols.proc_pidpath(pid, ptr(path), path.length);
+      const end = path.indexOf(0);
+      return length > 0 && end > 0 && end <= length
+        && /^\/(?:System\/Library|bin)\//.test(path.toString('utf8', 0, end));
+    } finally {
+      libproc.close();
+    }
+  } catch {
+    // An unavailable or ambiguous kernel path does not establish that a PID was reused.
+    return false;
   }
 }
 
@@ -338,7 +363,9 @@ export async function acquireOwnedFileLock(
             const ownerIdentity = parsePortalFileLockOwner(observedOwner);
             const hasPidIdentity = ownerIdentity !== null;
             const ownerAlive = portalFileLockOwnerProcessAlive(observedOwner);
-            if (ownerIdentity && !ownerAlive) {
+            const recycledMacSystemPid = options.recoverReusedMacSystemPid === true && stale && ownerAlive
+              && ownerIdentity?.recoveryClass === 'legacy' && isMacSystemProcess(ownerIdentity.pid);
+            if (ownerIdentity && (!ownerAlive || recycledMacSystemPid)) {
               const observedAtMonotonicMs = performance.now();
               if (observedDeadOwner !== observedOwner) {
                 observedDeadOwner = observedOwner;

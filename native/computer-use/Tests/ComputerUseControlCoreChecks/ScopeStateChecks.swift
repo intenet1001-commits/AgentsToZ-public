@@ -5,6 +5,132 @@ import ComputerUseApproval
 #endif
 
 struct ScopeStateChecks {
+    static func testLiveOccupancyOutlastsInputAuthorityUntilAppSpecificTakeback() throws {
+        let time: Int64 = 100_000
+        let owner = ControlOwner(pid: 10, start: 1234)
+        let other = ControlOwner(pid: 11, start: 2345)
+        let caller = ControlCaller(sessionId: "session_1", lane: "leader", generation: String(repeating: "a", count: 32))
+        let appA = ScopeApplicationIdentity(bundleId: "com.example.appA", teamId: "TEAM123456",
+                                            codeHash: String(repeating: "a", count: 40), pid: 20, processStart: "2000")
+        let appB = ScopeApplicationIdentity(bundleId: "com.example.appB", teamId: "TEAM123456",
+                                            codeHash: String(repeating: "b", count: 40), pid: 30, processStart: "3000")
+        let claimA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        let claimB = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        var aAlive = true
+        var nextGrant = 0
+        let state = ScopeControlState(now: { time }, newId: {
+            nextGrant += 1
+            return String(format: "%032x", nextGrant)
+        }, ownerAlive: { _ in true }, applicationAlive: { $0 != appA || aAlive })
+        func approve(_ digit: String, scope: ScopeApprovalScope, owner: ControlOwner, standing: Bool = false) throws -> String {
+            let id = String(repeating: digit, count: 64), end = time + 120_000
+            try state.submit(approvalId: id, scope: scope, caller: caller, label: "Live", expiresAt: end, owner: owner)
+            let signedCaller = ScopeApprovalCaller(sessionId: caller.sessionId, lane: caller.lane, generation: caller.generation)
+            let payload = ScopeApprovalPayload(approvalId: id, scope: scope, caller: signedCaller,
+                owner: ScopeApprovalOwner(pid: owner.pid, start: String(owner.start)), issuedAt: time, expiresAt: end)
+            try state.approve(id, signed: ScopedSignedApproval(payload: payload, signature: Data([1]),
+                publicKey: Data(repeating: 4, count: 65)), legacyActive: false, standing: standing)
+            return id
+        }
+
+        let first = try state.open(approve("1", scope: .application(appA), owner: owner),
+                                   scope: .application(appA), caller: caller, owner: owner, legacyActive: false)
+        let retired = try state.retireApplicationGrant(first.id, caller: caller, owner: owner, occupancyId: claimA)
+        try check(retired.revoked && !retired.person && state.grant == nil, "Live closes the input grant when it parks its app")
+        try check(state.applicationOccupancies[claimA]?.application == appA, "the occupancy remains on the original process")
+        try expectCode("grant-unknown") { _ = try state.access(first.id, caller: caller, owner: owner) }
+
+        let foreign = try approve("2", scope: .application(appA), owner: other)
+        try expectCode("application-occupied") {
+            _ = try state.open(foreign, scope: .application(appA), caller: caller, owner: other,
+                               legacyActive: false, occupancyId: claimA)
+        }
+        state.releaseApplication(claimA, owner: other, takeBack: false)
+        try check(state.applicationOccupancies[claimA] != nil, "a different signed owner cannot release the parked app")
+
+        let second = try state.open(approve("3", scope: .application(appB), owner: other, standing: true),
+                                    scope: .application(appB), caller: caller, owner: other, legacyActive: false)
+        try check(state.takeBackApplication(claimA), "the person can take back app A while B is active")
+        try check(try state.access(second.id, caller: caller, owner: other).scope == .application(appB),
+                  "app B's active input grant stays independent")
+        _ = try state.retireApplicationGrant(second.id, caller: caller, owner: other, occupancyId: claimB)
+        try check(state.applicationOccupancies[claimA]?.person == true && state.applicationOccupancies[claimB]?.person == false,
+                  "the native status distinguishes the exact app taken back")
+
+        let retry = try approve("4", scope: .application(appA), owner: owner)
+        try expectCode("person-has-control") {
+            _ = try state.open(retry, scope: .application(appA), caller: caller, owner: owner,
+                               legacyActive: false, occupancyId: claimA)
+        }
+        state.fenceStanding(currentPublicKey: nil)
+        try check(state.applicationOccupancies[claimB] == nil && state.applicationOccupancies[claimA] != nil,
+                  "revoking standing approval drops only the occupancy it authorized")
+        aAlive = false
+        state.prune()
+        try check(state.applicationOccupancies[claimA] == nil, "a dead or replaced target process drops its occupancy")
+    }
+
+    static func testStandingAuthorityFencesSignedAndOpenGrants() throws {
+        let time: Int64 = 100_000, expires = time + 120_000
+        let owner = ControlOwner(pid: 10, start: 1234)
+        let caller = ControlCaller(sessionId: "session_1", lane: "leader", generation: String(repeating: "a", count: 32))
+        let state = ScopeControlState(now: { time }, newId: { String(repeating: "c", count: 32) }, ownerAlive: { _ in true })
+        let key = Data(repeating: 4, count: 65), replacement = Data(repeating: 5, count: 65)
+        func approve(_ digit: String, standing: Bool) throws -> String {
+            let id = String(repeating: digit, count: 64)
+            try state.submit(approvalId: id, scope: .desktop, caller: caller, label: "test", expiresAt: expires, owner: owner)
+            let payload = ScopeApprovalPayload(approvalId: id, scope: .desktop,
+                caller: ScopeApprovalCaller(sessionId: caller.sessionId, lane: caller.lane, generation: caller.generation),
+                owner: ScopeApprovalOwner(pid: owner.pid, start: String(owner.start)), issuedAt: time, expiresAt: expires)
+            try state.approve(id, signed: ScopedSignedApproval(payload: payload, signature: Data([1]), publicKey: key),
+                              legacyActive: false, standing: standing)
+            return id
+        }
+        let unopened = try approve("b", standing: true)
+        let active = try approve("d", standing: true)
+        let manual = try approve("e", standing: false)
+        let grant = try state.open(active, scope: .desktop, caller: caller, owner: owner, legacyActive: false)
+        try state.recordObservation(grant.id, caller: caller, owner: owner, snapshotId: "snap-1")
+        let ticket = try state.beginMutation(grant.id, caller: caller, owner: owner, requestId: "request_123", snapshotId: "snap-1")
+        state.fenceStanding(currentPublicKey: key)
+        try check(state.hasStandingAuthority && state.grant?.halted == false, "the exact still-authorized key keeps its grant")
+        state.fenceStanding(currentPublicKey: replacement)
+        try check(state.entry(unopened, caller: caller, owner: owner)?.state == .cancelled, "a replaced key retires unopened approvals")
+        try check(!state.hasStandingAuthority && state.grant?.halted == true, "a replaced key halts its live grant")
+        state.finishMutation(ticket, result: .unknown)
+        try check(try state.receipt(grant.id, caller: caller, owner: owner, requestId: "request_123")?.state == .unknown,
+                  "a halted grant retains its actual receipt")
+        state.fenceStanding(currentPublicKey: key)
+        try expectCode("worker-halted") { _ = try state.access(grant.id, caller: caller, owner: owner) }
+        _ = try state.revoke(grant.id, caller: caller, owner: owner)
+        let paused = try approve("f", standing: true)
+        state.fenceStanding(currentPublicKey: nil)
+        try check(state.entry(paused, caller: caller, owner: owner)?.state == .cancelled, "a pause or absent key retires standing authority")
+        let ownerGrant = try state.open(manual, scope: .desktop, caller: caller, owner: owner, legacyActive: false)
+        state.fenceStanding(currentPublicKey: nil)
+        try check(try state.access(ownerGrant.id, caller: caller, owner: owner).standingPublicKey == nil,
+                  "a separate one-time owner approval remains a distinct authority")
+    }
+    static func testStopCancelsWaitingAndUnopenedApprovals() throws {
+        let time: Int64 = 100_000, expires = time + 120_000
+        let owner = ControlOwner(pid: 10, start: 1234)
+        let caller = ControlCaller(sessionId: "session_1", lane: "leader", generation: String(repeating: "a", count: 32))
+        let state = ScopeControlState(now: { time }, newId: { String(repeating: "c", count: 32) }, ownerAlive: { _ in true })
+        let signedId = String(repeating: "b", count: 64), waitingId = String(repeating: "e", count: 64)
+        for id in [signedId, waitingId] {
+            try state.submit(approvalId: id, scope: .desktop, caller: caller, label: "test", expiresAt: expires, owner: owner)
+        }
+        let payload = ScopeApprovalPayload(approvalId: signedId, scope: .desktop,
+            caller: ScopeApprovalCaller(sessionId: caller.sessionId, lane: caller.lane, generation: caller.generation),
+            owner: ScopeApprovalOwner(pid: owner.pid, start: String(owner.start)), issuedAt: time, expiresAt: expires)
+        try state.approve(signedId, signed: ScopedSignedApproval(payload: payload, signature: Data([1]),
+                          publicKey: Data(repeating: 4, count: 65)), legacyActive: false)
+        state.stop()
+        for id in [signedId, waitingId] {
+            let entry = state.entry(id, caller: caller, owner: owner)
+            try check(entry?.state == .cancelled && entry?.signed == nil, "stop retires the approval even if it was signed")
+        }
+    }
     /// Regression evidence, not a safety guarantee: the current implementation ties human hold to the grant. Keep this
     /// executable evidence until a separately reviewed, process-wide durable hold intentionally changes the contract.
     static func testCurrentPersonHoldIsLostWhenItsGrantEnds() throws {
@@ -363,15 +489,23 @@ struct ScopeStateChecks {
         try check(state.grant?.spent.contains("request_1") == true && state.grant?.spent.contains("request_3") == false,
                   "a refused stale action is not spent; earlier IDs stay spent")
         try expectCode("process-busy", notDispatched: true) { try state.handToAgent() }
-        // A take during a running action: the action's own guard decides, and a takeover halts as before.
+        // An admitted action cannot dispatch after handoff. Keep the shield until the in-flight slot is released.
         try state.recordObservation(grant.id, caller: caller, owner: owner, snapshotId: "snap-4")
         let running = try state.beginMutation(grant.id, caller: caller, owner: owner, requestId: "request_4", snapshotId: "snap-4")
         try check(state.handToPerson(), "the person may take while an action runs")
-        _ = try state.access(grant.id, caller: caller, owner: owner, allowPerson: true)
+        try check(state.finishingHandoff, "occupied window remains protected while the action releases input")
         try expectCode("person-has-control", notDispatched: true) { _ = try state.access(grant.id, caller: caller, owner: owner) }
         try expectCode("process-busy", notDispatched: true) { try state.handToAgent() }
-        state.finishMutation(running, result: .humanTakeover, diagnosticReason: "human-active-events")
-        try check(state.grant?.halted == true, "a takeover still halts")
+        state.finishMutation(running, result: .refused("person-has-control"))
+        try check(!state.finishingHandoff && state.grant?.halted == false, "undispatched action releases the shield without a halt")
+        let refused = try state.receipt(grant.id, caller: caller, owner: owner, requestId: "request_4")
+        try check(refused?.state == .refused && refused?.reason == "person-has-control", "handoff preserves the exact refusal receipt")
+        try state.handToAgent()
+        try state.recordObservation(grant.id, caller: caller, owner: owner, snapshotId: "snap-5")
+        let partial = try state.beginMutation(grant.id, caller: caller, owner: owner, requestId: "request_5", snapshotId: "snap-5")
+        try check(state.handToPerson() && state.finishingHandoff, "partial dispatch also closes the gate")
+        state.finishMutation(partial, result: .humanTakeover, diagnosticReason: "person-has-control")
+        try check(!state.finishingHandoff && state.grant?.halted == true, "partial dispatch releases the shield and still halts")
         try expectCode("grant-unknown") { try state.handToAgent() }
         try check(!state.handToPerson(), "a halted grant is not held")
     }

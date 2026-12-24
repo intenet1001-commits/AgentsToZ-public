@@ -26,6 +26,20 @@ function resolution(): MacOSRuntimeProductionBuildIdentityResolution {
 }
 
 describe('sidecar build plan', () => {
+  test('the Windows publisher pin is an explicit build mode for the API sidecar alone', () => {
+    const publisherSha256 = Buffer.alloc(32, 7).toString('base64');
+    const mode = {kind: 'windows-publisher-pinned', publisherSha256} as const;
+    const marker = `__AGENTSTOZ_WINDOWS_MAIN_PUBLISHER_SHA256__="${publisherSha256}"`;
+    const windows = {platform: 'win32', arch: 'x64'} as const;
+    const plan = planSidecarBuild(mode, windows);
+    expect(plan.commands[0]!.args).toContain(marker);
+    expect(plan.commands[1]!.args).not.toContain(marker);
+    expect(plan.commands[2]!.args).not.toContain(marker);
+    expect(planSidecarBuild({kind: 'development'}, windows).commands[0]!.args).not.toContain(marker);
+    expect(() => planSidecarBuild(mode, {platform: 'darwin', arch: 'arm64'})).toThrow();
+    expect(() => planSidecarBuild({...mode, publisherSha256: 'invalid'}, windows)).toThrow();
+  });
+
   test('development builds contain no production Team ID define', () => {
     const plan = planSidecarBuild(
       { kind: 'development' },
@@ -41,8 +55,11 @@ describe('sidecar build plan', () => {
     expect(plan.commands[0]!.entrypoint).toBe('api-sidecar-entry.ts');
     expect(plan.commands[0]!.args).toContain('--no-compile-autoload-dotenv');
     expect(plan.commands[0]!.args).toContain('--no-compile-autoload-bunfig');
-    expect(plan.nativeCommands).toHaveLength(2);
+    expect(plan.nativeCommands).toHaveLength(3);
     expect(plan.nativeCommands[0]!.args).toContain('/usr/bin/clang');
+    for (const file of ['main.c', 'omher_terminal.c', 'omher_match.c']) {
+      expect(plan.nativeCommands[0]!.args).toContain(join('/private/tmp/agentstoz-source', 'src-tauri/native/codex-accessibility-helper', file));
+    }
     // `join` uses the host's separator, so a '/'-anchored suffix failed on a
     // Windows checkout even though the plan was correct. Naming the whole path
     // is both separator-correct and a stronger assertion than the suffix was.
@@ -54,6 +71,7 @@ describe('sidecar build plan', () => {
     expect(plan.nativeCommands[1]!.args).toContain('Security');
     expect(plan.nativeCommands[1]!.args).toContain('CoreFoundation');
     expect(plan.nativeCommands[1]!.args).toContain('-lbsm');
+    expect(plan.nativeCommands[2]!.args).toContain('__info_plist');
     expect(plan.commands.flatMap(command => command.args).join('\n'))
       .not.toContain('__AGENTSTOZ_MACOS_RUNTIME_PRODUCTION_TEAM_IDENTIFIER__');
   });

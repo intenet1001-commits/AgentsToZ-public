@@ -77,11 +77,18 @@ const PRIVATE_DEPLOYMENT_PATTERNS: Array<{ name: string; re: RegExp }> = [
  * 「앱으로만 원격제어」의 기본 주소는 이 Mac의 개인 포털이라, 공개판에는 운영자가 소유한
  * 공개 설명서 origin을 넣는다(남이 등록할 수 있는 주소를 넣으면 QR 조각이 그쪽으로 열린다).
  */
+const privatePortalOrigin = `https://${privatePortalProjectPrefix}.${["vercel", "app"].join(".")}`;
+
 const PUBLIC_SNAPSHOT_REWRITES: readonly PublicSnapshotRewrite[] = [
   {
     path: "src/defaultRemoteControllerOrigin.ts",
-    from: `'https://${privatePortalProjectPrefix}.${["vercel", "app"].join(".")}'`,
+    from: `'${privatePortalOrigin}'`,
     to: "'https://agentstoz-guide.vercel.app'",
+  },
+  {
+    path: "mobile/ios/App/LANWorkroomView.swift",
+    from: `private static let developerVocWebOrigin: String? = "${privatePortalOrigin}"`,
+    to: "private static let developerVocWebOrigin: String? = nil",
   },
 ];
 
@@ -109,6 +116,15 @@ const PRIVATE_ONLY_PATHS = {
     "docs/plans/voice-remote-growth-2026-10-15/VERIFICATION-791.json",
     "docs/plans/voice-remote-growth-2026-10-15/CODEX-RETURN.md",
     "docs/plans/voice-remote-growth-2026-10-15/SESSION-2026-10-15.md",
+    // These internal runbooks and handoffs record live infrastructure or private repositories.
+    "docs/claude/build-release.md",
+    "docs/claude/remote-control.md",
+    "docs/claude/voc-and-deploy.md",
+    "docs/claude/windows.md",
+    "docs/handoff/2026-11-09-goal-1109-perf/HANDOFF.md",
+    "docs/plans/handoff-2026-12-04-vooy-ops.md",
+    "docs/plans/worktree-recovery-2026-11-29/INVENTORY.md",
+    "docs/plans/worktree-recovery-2026-11-29/PLAN.md",
     // Supabase consolidation notes name live project refs and carry migration logs with user ids.
     "docs/plans/supabase-portmanagement-meokgo-consolidation-2026-10-28.md",
   ]),

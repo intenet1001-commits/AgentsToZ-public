@@ -1,0 +1,76 @@
+/* M3 (2026-12-05): the phone's progress strip at the top of an open session (src/WorkroomLiveStrip.tsx). It follows the app
+ * theme through the --at-* tokens. On a tall portrait phone it sits above the terminal box, outside the scroller, and the
+ * terminal box gives up the strip's height, staying above the session view's bounds (review M3-10, below). The PTY's size is
+ * never touched by it: the phone resizes the PTY only just before input. */
+.ai-terminal-panel .workroom-live-strip {
+  flex: 0 0 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; margin: 4px 8px 0; padding: 6px 10px;
+  border: 1px solid var(--at-line-2); border-radius: 10px; background: var(--at-surface); color: var(--at-ink);
+}
+.ai-terminal-panel .workroom-live-strip[data-state="needs-answer"] { border-color: var(--at-accent-line); background: var(--at-accent-soft); }
+.ai-terminal-panel .workroom-live-strip-head { display: flex; align-items: baseline; gap: 6px; margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; }
+.ai-terminal-panel .workroom-live-strip-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--at-ink-3); transform: translateY(-1px); }
+.ai-terminal-panel .workroom-live-strip[data-state="working"] .workroom-live-strip-dot,
+.ai-terminal-panel .workroom-live-strip[data-state="needs-answer"] .workroom-live-strip-dot { background: var(--at-accent); }
+.ai-terminal-panel .workroom-live-strip[data-state="turn-finished"] .workroom-live-strip-dot { background: var(--at-ok); }
+/* The C5 glance (2026-12-07): the non-zero counts, one line under the headline; 「자세히」 still opens the whole line. */
+.ai-terminal-panel .workroom-live-strip-glance { margin: 0; overflow: hidden; color: var(--at-ink-2); font-size: 12.5px; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
+.ai-terminal-panel .workroom-live-strip-note { display: -webkit-box; margin: 0; overflow: hidden; color: var(--at-ink-2); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.ai-terminal-panel .workroom-live-strip-age { color: var(--at-ink-3); font-size: 12px; }
+.ai-terminal-panel .workroom-live-strip-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.ai-terminal-panel .workroom-live-strip-more { min-height: 44px; padding: 0 12px; font-size: 13px; touch-action: manipulation; }
+/* 「변경 보기」 (2026-12-07): the files entry's trigger, sized like the row's other buttons. */
+.ai-terminal-panel .workroom-live-strip-tools > .ai-terminal-mobile-files-trigger { min-height: 44px; padding: 0 12px; font-size: 13px; touch-action: manipulation; }
+.ai-terminal-panel .workroom-live-strip-counts { min-width: 0; color: var(--at-ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
+/* C7: a written follow-up waiting for its turn, and the 「내 요청」 tag on that turn. */
+.ai-terminal-panel .workroom-live-strip-follow { margin: 0; color: var(--at-ink-2); font-size: 13px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; }
+.ai-terminal-panel .workroom-live-strip-mine { flex: 0 0 auto; padding: 0 6px; border: 1px solid var(--at-accent-line); border-radius: 6px; color: var(--at-ink); font-size: 12px; font-weight: 600; }
+
+/* Review M3-10 — the strip keeps the session view's layout contracts (docs/claude/ui-ux.md, tests/remote-phone-layout.e2e.mjs
+ * 「tp-strip-layout」). A short portrait phone (the SE): the headline and the note one line each (the note gives way to a
+ * follow-up line), so the terminal keeps ≥50% of 568px with 「자세히」 still there. */
+@media (orientation: portrait) and (max-height: 700px) {
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip { padding-block: 4px; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip-head { min-width: 0; white-space: nowrap; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip-follow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip-note { -webkit-line-clamp: 1; line-clamp: 1; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip:has(.workroom-live-strip-follow) .workroom-live-strip-note { display: none; }
+  /* The glance takes no row of its own here: it sits beside 「자세히」 (2026-12-07 — under the headline it cost the SE 20px of
+   * terminal, under the 50% bound). Opened, the whole line says it, so the glance steps aside. */
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip { flex-flow: row wrap; align-items: center; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip > :not(.workroom-live-strip-glance, .workroom-live-strip-tools) { flex: 1 1 100%; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip > .workroom-live-strip-tools { order: 1; flex: 0 0 auto; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip > .workroom-live-strip-glance { order: 2; flex: 1 1 0; min-width: 0; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip:has(.workroom-live-strip-counts) > .workroom-live-strip-tools { flex: 1 1 100%; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip:has(.workroom-live-strip-counts) > .workroom-live-strip-glance { display: none; }
+}
+/* One line — the headline (with 「내 요청」) or, alone, the follow-up line — while the keyboard is up and on a short landscape
+ * screen; the note and the buttons wait for the keyboard to close or the phone to turn (the answer stays in 「대화」).
+ * An open 「변경 보기」 dialog is a child of the tools row: hiding the row would take the dialog's box yet keep it modal (the
+ * page inert, its search field unfocusable). So a row holding an open dialog stays, with only its buttons hidden — the
+ * dialog sits in the top layer, so the row takes no height (review 2026-12-07). */
+.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] .workroom-live-strip { gap: 0; margin-top: 2px; padding: 3px 10px; }
+.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] .workroom-live-strip-head { align-items: center; min-width: 0; white-space: nowrap; }
+.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] .workroom-live-strip-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] .workroom-live-strip-follow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] :is(.workroom-live-strip-note, .workroom-live-strip-glance, .workroom-live-strip-tools:not(:has(dialog[open]))),
+.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] .workroom-live-strip-tools:has(dialog[open]) > :not(dialog),
+.ai-terminal-panel.ai-terminal-session-view[data-keyboard="open"] .workroom-live-strip:not([data-state="follow-up"]) .workroom-live-strip-follow { display: none; }
+/* A short landscape screen (an iPhone in landscape, the app's 832×330 web view): that line lies over the terminal's top-right
+ * corner instead of taking a row, so the terminal keeps the height it has without the strip and the composer stays above the
+ * keyboard. It has no buttons there and lets taps through to the terminal; it stays under the 「⋯」 menu (z 8). */
+@media (orientation: landscape) and (max-height: 500px) {
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip { gap: 0; margin-top: 2px; padding: 3px 10px; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip-head { align-items: center; min-width: 0; white-space: nowrap; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip-follow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .ai-terminal-panel.ai-terminal-session-view :is(.workroom-live-strip-note, .workroom-live-strip-glance, .workroom-live-strip-tools:not(:has(dialog[open]))),
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip-tools:has(dialog[open]) > :not(dialog),
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip:not([data-state="follow-up"]) .workroom-live-strip-follow { display: none; }
+  /* The strip lets taps through here; an open 「변경 보기」 dialog (in the top layer) takes its own. */
+  .ai-terminal-panel.ai-terminal-session-view .workroom-live-strip dialog { pointer-events: auto; }
+  .ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-body { position: relative; }
+  .ai-terminal-panel.ai-terminal-session-view .ai-terminal-session-view-body > .workroom-live-strip {
+    position: absolute; top: 4px; right: 14px; z-index: 5; max-width: min(60%, 460px); margin: 0; pointer-events: none;
+  }
+}

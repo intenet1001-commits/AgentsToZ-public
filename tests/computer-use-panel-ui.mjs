@@ -56,12 +56,12 @@ for(const[name,engine]of[['chromium',chromium],['webkit',webkit]]){
   await load('scope-entry-ready');await page.getByTestId('computer-use-entry-remote').getByText('받을 준비됨',{exact:true}).waitFor();
   await page.screenshot({path:evidence+'/'+name+'-'+width+'-entry-ready.png',fullPage:true});
   assert.equal(await page.evaluate(()=>window.fixtureCalls.some(c=>c.operation==='scope-access-set'||c.operation==='scope-remote-set'||c.native==='review'||c.native==='open')),false,'opening the overview never turns on permission or opens approval');
-  await page.getByTestId('computer-use-entry-standing').getByRole('button').click();
+  await page.getByTestId('computer-use-entry-main').getByRole('button',{name:/Control에서/}).click();
   assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(c=>c.native==='open').length),1,'standing next step opens Control once without enabling standing');
   assert.equal(await page.evaluate(()=>window.fixtureCalls.some(c=>c.operation==='scope-access-set'||c.operation==='scope-remote-set')),false);
   await page.getByTestId('computer-use-entry-registration').getByRole('button').click();
   await page.getByTestId('computer-use-registration-guide').waitFor();
-  assert.equal(await page.getByTestId('computer-use-entry-registration').getByText('등록 창에서 확인',{exact:true}).count(),1,'community membership is not inferred as feature enrollment');
+  assert.equal(await page.getByTestId('computer-use-entry-registration').getByText('확인 안 됨',{exact:true}).count(),1,'community membership is not inferred as feature enrollment');
   for(const kind of ['scope-entry-standing','scope-entry-profile','scope-entry-native']){
     await load(kind);await page.getByTestId('computer-use-entry-remote').getByText('켜짐 · 받을 준비 필요',{exact:true}).waitFor();
     assert.equal(await page.getByTestId('computer-use-entry-remote').getByText('받을 준비됨',{exact:true}).count(),0,kind+' never advertises receiving readiness');

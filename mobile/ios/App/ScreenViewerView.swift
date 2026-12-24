@@ -31,6 +31,15 @@ struct ScreenViewerView: View {
     let mac: SavedScreenMac
     var route: ScreenConnectionRoute = .automatic
     var communityTarget: CommunityAuthorization? = nil
+    /// This phone's QR registration of the same Mac (same fingerprint) when it opens as a community row: its
+    /// 「알림 받기」 is the one fix a refused Cloudflare connection offers on this screen.
+    var qrMac: SavedScreenMac? = nil
+    /// False for the row's 「Cloudflare로 열기」: the community route only, skipping the QR registration (which the Mac may
+    /// no longer accept). `qrMac` still names this phone's alert switch on the refusal screen.
+    var nearbyFirst = true
+    /// The refusal screen's 「다시 열기」 (`ScreenViewerReopening`): a fresh viewer, so a new connection with its own Face ID.
+    /// Called only from that button; nil where the screen has none, and then the sentence says to close and open again.
+    var reopen: (() -> Void)? = nil
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -44,6 +53,11 @@ struct ScreenViewerView: View {
     /// ⌘⌥⌃⇧ chosen on the bar, applied to the next special key or single letter, then cleared.
     @State private var latched: KeyModifiers = []
     @State private var secret = SecretFieldController()
+    @State private var unlockSecret = SecretFieldController()
+    /// A preference only: whether a typed Mac password is offered for saving behind Face ID after it unlocks the Mac.
+    @AppStorage("screenControl.rememberMacPassword") private var rememberMacPassword = true
+    @State private var macPasswordSaved = false
+    @State private var autoUnlockTried = false
     @State private var zoomed = false
     @State private var zoomReset = 0
     @State private var toolbarHidden = false
@@ -59,18 +73,84 @@ struct ScreenViewerView: View {
     /// The bounded wait this decision armed; its task carries the token back so a stale deadline decides nothing.
     @State private var graceToken: UInt64?
     @State private var textFocused = false
+    /// The refusal screen's 「알림 받기」: what it answered when it could not turn the alerts on.
+    @State private var refusalAlertNotice: String?
 
     enum Panel { case none, keyboard, password, scroll }
+
+    /// How this phone stands as the refusing Mac's safety watcher, read live so the screen follows the switch.
+    private var refusalWatch: ScreenCommunityRefusal.Watch {
+        guard ScreenPushConfig.isEnabled else { return .pushUnavailable }
+        guard let qrMac else { return .notRegistered }
+        let center = ScreenPushCenter.shared
+        return center.subscribed.contains(qrMac.pushKey) && !center.stale.contains(qrMac.pushKey) ? .watching : .alertsOff
+    }
+
+    private var refusalAlertButton: String { "이 Mac의 \(CommunityApprovalGuide.phoneAlertAction) · \(BiometricApproval.methodName)" }
+    /// How long a Mac takes to see a watcher that just turned its alerts on: one of its push rounds.
+    private static let macPushRoundSeconds = Int(RemoteStopPoller.interval.components.seconds)
+
+    /// When 「다시 열기」 becomes active, while the Mac may not have counted alerts this phone turned on for it shortly before
+    /// the refusal, here or from the list (`ScreenCommunityRefusal.isSettling`). Nil once another gate is the likely cause.
+    private var refusalReopenAt: Date? {
+        guard refusalWatch == .watching, let qrMac, let refusedAt = model.refusedAt,
+              let turnedOnAt = ScreenPushCenter.shared.turnedOnAt[qrMac.pushKey],
+              ScreenCommunityRefusal.isSettling(turnedOnAt: turnedOnAt, refusedAt: refusedAt, waitSeconds: Self.macPushRoundSeconds) else { return nil }
+        return ScreenCommunityRefusal.reopenAt(turnedOnAt: turnedOnAt, waitSeconds: Self.macPushRoundSeconds)
+    }
+
+    /// A community connection the Mac's Screen closed before answering names the fix on this screen
+    /// (`ScreenCommunityRefusal`); every other ending keeps the model's own sentence.
+    private var endedStatus: String? {
+        guard model.ended, let code = model.refusalCode else { return model.status }
+        if refusalReopenAt != nil {
+            return ScreenCommunityRefusal.settling(name: mac.macName, code: code, waitSeconds: Self.macPushRoundSeconds,
+                                                   reopenAction: reopen == nil ? nil : ScreenCommunityRefusal.reopenAction)
+        }
+        return ScreenCommunityRefusal.message(name: mac.macName, watch: refusalWatch, code: code, labels: .init(
+            macQRAction: CommunityApprovalGuide.qrAction, phoneScanAction: CommunityApprovalGuide.phoneScanAction, alertButton: refusalAlertButton),
+            waitSeconds: Self.macPushRoundSeconds)
+    }
 
     private var screenContent: some View {
         VStack(spacing: 0) {
             macSignalBand
             ZStack {
                 ScreenSurface(model: model, mode: inputMode, zoomReset: zoomReset, keepsTextFocus: panel == .keyboard || panel == .password) { zoomed = $0 }
-                if let status = model.status {
+                if showsUnlockCard { unlockCard }
+                if let status = endedStatus {
                     VStack(spacing: 12) {
                         Text(status).foregroundStyle(.white).multilineTextAlignment(.center)
                         if model.ended {
+                            // One tap fixes the refusal seen on real devices: this phone watching that Mac. Never retries the connection.
+                            if model.refusalCode != nil, let qrMac, ScreenCommunityRefusal.offersAlerts(refusalWatch) {
+                                Button(refusalAlertButton, systemImage: "bell") {
+                                    Task {
+                                        guard let notice = await model.turnOnAlerts(for: qrMac) else { return }
+                                        // Turned on: the sentence above now says to wait for the Mac's round instead.
+                                        refusalAlertNotice = refusalWatch == .watching ? nil : notice
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent).disabled(model.authenticating)
+                                .accessibilityIdentifier("screenRefusedTurnOnAlerts")
+                            }
+                            if model.refusalCode != nil, let refusalAlertNotice {
+                                Text(refusalAlertNotice).font(.caption).foregroundStyle(.white).multilineTextAlignment(.center)
+                            }
+                            // Active one push round after the alerts went on. Only this tap opens again; nothing retries by itself.
+                            if model.refusalCode != nil, let reopen, let reopenAt = refusalReopenAt {
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    Button(ScreenCommunityRefusal.reopenAction, systemImage: "arrow.clockwise") { reopen() }
+                                        .buttonStyle(.borderedProminent)
+                                        .disabled(model.authenticating || context.date < reopenAt)
+                                        .accessibilityIdentifier("screenRefusedReopen")
+                                }
+                            }
+                            if model.canReconnect, let reopen {
+                                Button("같은 Mac에 다시 연결", systemImage: "arrow.clockwise", action: reopen)
+                                    .buttonStyle(.borderedProminent).disabled(model.authenticating)
+                                    .accessibilityIdentifier("screenConnectionRetry")
+                            }
                             if model.needsBiometricRecovery {
                                 Button("\(BiometricApproval.methodName) 잠김 해제") { Task { await model.recoverBiometricLockout() } }
                                     .buttonStyle(.borderedProminent).disabled(model.authenticating)
@@ -140,7 +220,7 @@ struct ScreenViewerView: View {
             }
             guard !Task.isCancelled, lifecycle.hasStarted else { return }
             model.hideMacCursor(inputMode == .trackpad)
-            await model.run(mac: mac, route: route, communityTarget: communityTarget)
+            await model.run(mac: mac, route: route, communityTarget: communityTarget, qrMac: nearbyFirst ? qrMac : nil)
         }
         .task(id: graceToken) {
             // A scene that is not active yet is tolerated for this long and no longer. Cancelled with the view, and
@@ -176,6 +256,13 @@ struct ScreenViewerView: View {
         .onChange(of: model.macState.currentDisplay) { _, current in
             if model.macState.choosesDisplay { hint = "지금 보는 디스플레이: \(current + 1)/\(model.macState.displayCount)" }
         }
+        .onChange(of: model.waitingForRemoteUnlock) { _, waiting in
+            if waiting, panel == .password {
+                secret.clear()
+                panel = .none
+            }
+        }
+        .onChange(of: model.inputReady) { _, ready in if !ready { closePanels() } }
         .onDisappear { apply(lifecycle.viewDisappeared()) }
         .onChange(of: scenePhase) { _, phase in apply(lifecycle.sceneChanged(to: .init(phase))) }
         .onChange(of: model.authenticating) { _, asking in
@@ -261,50 +348,60 @@ struct ScreenViewerView: View {
 
     private func toolbarActions(showLabels: Bool) -> some View {
         HStack(spacing: showLabels ? 10 : 4) {
-            Button { toolbarHidden = true } label: { Image(systemName: "chevron.compact.up") }
+            Button { toolbarHidden = true } label: { Image(systemName: "chevron.compact.up").screenToolbarHit() }
                 .accessibilityLabel("도구 막대 접기")
             if zoomed {
-                Button { zoomReset += 1 } label: { Image(systemName: "arrow.down.right.and.arrow.up.left") }
+                Button { zoomReset += 1 } label: { Image(systemName: "arrow.down.right.and.arrow.up.left").screenToolbarHit() }
                     .accessibilityLabel("확대 원래대로")
             }
-            Button {
-                inputMode = inputMode == .touch ? .trackpad : .touch
-                hint = inputMode.hint
-            } label: {
-                Label(inputMode.title, systemImage: inputMode.symbol).labelStyle(.titleAndIcon).font(.subheadline)
+            // Input buttons: nothing reaches the Mac before a viewer exists (Face ID, key exchange). The white foreground does not
+            // dim a disabled button by itself, so the opacity says it.
+            Group {
+                Button {
+                    inputMode = inputMode == .touch ? .trackpad : .touch
+                    hint = inputMode.hint
+                } label: {
+                    Label(inputMode.title, systemImage: inputMode.symbol).labelStyle(.titleAndIcon).font(.subheadline).screenToolbarHit()
+                }
+                .accessibilityLabel("입력 방식: \(inputMode.title)")
+                .accessibilityHint("누르면 \(inputMode == .touch ? ScreenInputMode.trackpad.title : ScreenInputMode.touch.title)(으)로 바꿉니다")
+                Button { show(.password) } label: { Image(systemName: panel == .password ? "key.fill" : "key").screenToolbarHit() }
+                    .accessibilityLabel("암호 입력")
+                    .accessibilityHint(model.waitingForRemoteUnlock ? "Mac에서 잠금을 푼 뒤에 쓸 수 있습니다" : "")
+                    .disabled(model.waitingForRemoteUnlock)
+                    // Dimmed like the group below: a Mac locked before its first picture takes no password from here.
+                    .opacity(model.waitingForRemoteUnlock ? 0.4 : 1)
+                Button { show(.keyboard) } label: {
+                    if showLabels {
+                        Label("텍스트 입력", systemImage: panel == .keyboard ? "keyboard.fill" : "keyboard")
+                            .font(.subheadline).screenToolbarHit()
+                    } else { Image(systemName: panel == .keyboard ? "keyboard.fill" : "keyboard").screenToolbarHit() }
+                }
+                .accessibilityLabel("텍스트 입력 · 키보드")
+                Button { show(.scroll) } label: {
+                    if showLabels { Label("스크롤", systemImage: "arrow.up.and.down.and.arrow.left.and.right").font(.subheadline).screenToolbarHit() }
+                    else { Image(systemName: "arrow.up.and.down.and.arrow.left.and.right").screenToolbarHit() }
+                }
+                .accessibilityLabel("스크롤 버튼 열기")
+                .accessibilityIdentifier("screenScrollPad")
             }
-            .accessibilityLabel("입력 방식: \(inputMode.title)")
-            .accessibilityHint("누르면 \(inputMode == .touch ? ScreenInputMode.trackpad.title : ScreenInputMode.touch.title)(으)로 바꿉니다")
-            Button { show(.password) } label: { Image(systemName: panel == .password ? "key.fill" : "key") }
-                .accessibilityLabel("암호 입력")
-            Button { show(.keyboard) } label: {
-                if showLabels {
-                    Label("텍스트 입력", systemImage: panel == .keyboard ? "keyboard.fill" : "keyboard")
-                        .font(.subheadline)
-                } else { Image(systemName: panel == .keyboard ? "keyboard.fill" : "keyboard") }
-            }
-            .accessibilityLabel("텍스트 입력 · 키보드")
-            Button { show(.scroll) } label: {
-                if showLabels { Label("스크롤", systemImage: "arrow.up.and.down.and.arrow.left.and.right").font(.subheadline) }
-                else { Image(systemName: "arrow.up.and.down.and.arrow.left.and.right") }
-            }
-            .accessibilityLabel("스크롤 버튼 열기")
-            .accessibilityIdentifier("screenScrollPad")
+            .disabled(!model.inputReady)
+            .opacity(model.inputReady ? 1 : 0.4)
             Button {
                 panel = .none
                 textIsComposing = false
                 textFocused = false
                 showingControlsGuide = true
             } label: {
-                if showLabels { Label("조작법", systemImage: "questionmark.circle").font(.subheadline) }
-                else { Image(systemName: "questionmark.circle") }
+                if showLabels { Label("조작법", systemImage: "questionmark.circle").font(.subheadline).screenToolbarHit() }
+                else { Image(systemName: "questionmark.circle").screenToolbarHit() }
             }
             .accessibilityLabel("Mac 화면 조작법")
             .accessibilityIdentifier("screenControlsGuide")
             if model.macState.choosesDisplay {
                 Button { model.nextDisplay() } label: {
                     Label("\(model.macState.currentDisplay + 1)/\(model.macState.displayCount)", systemImage: "display.2")
-                        .labelStyle(.titleAndIcon).font(.subheadline)
+                        .labelStyle(.titleAndIcon).font(.subheadline).screenToolbarHit()
                 }
                 .accessibilityLabel("디스플레이 \(model.macState.currentDisplay + 1)/\(model.macState.displayCount)")
                 .accessibilityHint("누르면 다음 디스플레이를 봅니다")
@@ -319,7 +416,7 @@ struct ScreenViewerView: View {
                         }
                         Button("전체 Spaces · Mission Control", systemImage: "rectangle.3.group") { model.navigateSpace(.missionControl) }
                         Text("Mac의 활성 화면과 Mission Control 단축키 설정을 따릅니다. 여러 디스플레이에서는 원하는 화면을 먼저 클릭하세요.")
-                    } label: { Image(systemName: "rectangle.3.group") }
+                    } label: { Image(systemName: "rectangle.3.group").screenToolbarHit() }
                     .accessibilityLabel("Spaces 전환")
                     .accessibilityIdentifier("screenSpaces")
                     .disabled(!model.macState.canSendInput || model.macState.locked != false)
@@ -339,15 +436,25 @@ struct ScreenViewerView: View {
                         }
                         .pickerStyle(.inline)
                     }
-                    Button(role: .destructive) { confirmingTurnOff = true } label: {
-                        Label("Mac 화면 제어 끄기…", systemImage: "power")
+                    // A community (Cloudflare) session never turns this Mac's screen control off: the item and its
+                    // confirmation were offered there and the request was refused every time, before any Face ID.
+                    if model.canTurnOffFromPhone {
+                        Button(role: .destructive) { confirmingTurnOff = true } label: {
+                            Label("Mac 화면 제어 끄기…", systemImage: "power")
+                        }
+                    } else {
+                        Button {} label: {
+                            Label { Text("Mac 화면 제어 끄기"); Text("공통 화면 연결에서는 Mac에서 직접 끕니다") } icon: { Image(systemName: "power") }
+                        }
+                        .disabled(true)
+                        .accessibilityIdentifier("screenTurnOffUnavailable")
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis.circle").screenToolbarHit()
                 }
                 .accessibilityLabel("더 보기")
             }
-            Button { model.end(); dismiss() } label: { Image(systemName: "xmark") }
+            Button { model.end(); dismiss() } label: { Image(systemName: "xmark").screenToolbarHit() }
                 .accessibilityLabel("닫기")
         }
         .frame(minHeight: 44)
@@ -393,6 +500,12 @@ struct ScreenViewerView: View {
                         keyboardAfterGuide = true
                         showingControlsGuide = false
                     }
+                    .disabled(!model.inputReady)
+                    // This sheet opens before a connection and after one ends; the text panel reaches nothing then.
+                    if !model.inputReady {
+                        Text(model.ended ? "연결이 끝나 지금은 Mac에 입력할 수 없습니다." : "Mac에 연결된 뒤에 열 수 있습니다.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
             }
             .navigationTitle("Mac 화면 조작법")
@@ -403,21 +516,34 @@ struct ScreenViewerView: View {
     }
 
     private func show(_ next: Panel) {
+        // No viewer, no input: a panel opened now would draw keys that reach nothing (`ScreenViewerModel.send`).
+        guard model.inputReady else { return closePanels() }
         panel = panel == next ? .none : next
         if panel != .keyboard { textIsComposing = false }
         textFocused = panel == .keyboard
     }
 
+    /// Closes whichever input panel is open and drops what only it held. Run when input can no longer reach the Mac:
+    /// neither ending path touches `panel`, so the text bar or scroll pad stayed up over the ended box, keys drawn live.
+    /// The composed text stays, as it does when the panel is closed by hand.
+    private func closePanels() {
+        if panel == .password { secret.clear() }
+        panel = .none
+        textIsComposing = false
+        textFocused = false
+        latched = []
+    }
+
     private var scrollPad: some View {
         VStack(spacing: 8) {
             Text("스크롤할 Mac 창을 먼저 클릭하세요").font(.caption)
-            Button("위로", systemImage: "arrow.up") { model.send(.scroll(dx: 0, dy: 160)) }
+            Button("위로", systemImage: "arrow.up") { model.send(.scroll(dx: 0, dy: 160)) }.disabled(!model.inputReady)
             HStack(spacing: 24) {
-                Button("왼쪽", systemImage: "arrow.left") { model.send(.scroll(dx: 160, dy: 0)) }
+                Button("왼쪽", systemImage: "arrow.left") { model.send(.scroll(dx: 160, dy: 0)) }.disabled(!model.inputReady)
                 Button("닫기") { panel = .none }
-                Button("오른쪽", systemImage: "arrow.right") { model.send(.scroll(dx: -160, dy: 0)) }
+                Button("오른쪽", systemImage: "arrow.right") { model.send(.scroll(dx: -160, dy: 0)) }.disabled(!model.inputReady)
             }
-            Button("아래로", systemImage: "arrow.down") { model.send(.scroll(dx: 0, dy: -160)) }
+            Button("아래로", systemImage: "arrow.down") { model.send(.scroll(dx: 0, dy: -160)) }.disabled(!model.inputReady)
         }
         .buttonStyle(.bordered)
         .frame(minWidth: 280)
@@ -477,7 +603,7 @@ struct ScreenViewerView: View {
                             latched = []
                         }
                         .buttonStyle(.bordered)
-                        .disabled(textIsComposing || model.textReturnWaiting || model.textReturnUncertain)
+                        .disabled(!model.inputReady || textIsComposing || model.textReturnWaiting || model.textReturnUncertain)
                     }
                 }
             }
@@ -485,6 +611,80 @@ struct ScreenViewerView: View {
         .padding(10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .padding(8)
+    }
+
+    private var showsUnlockCard: Bool {
+        endedStatus == nil && model.macState.locked == true && model.sessionControls == true && model.unlockPhase != .unlocked
+    }
+
+    /// Unlocking the Mac's lock screen (Jump Desktop style): Face ID with the password saved for this Mac, or the
+    /// password typed once and remembered behind Face ID after the Mac itself says it unlocked. Beside the picture's
+    /// own lock screen, never drawn from it: it shows only while the Mac's authenticated signal says it is locked.
+    private var unlockCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("\(mac.macName)이(가) 잠겨 있습니다", systemImage: "lock.fill").font(.headline)
+            let busy = model.unlockPhase == .authenticating || model.unlockPhase == .sending || model.unlockPhase == .waiting
+            if macPasswordSaved {
+                Button {
+                    Task { await model.unlockWithSavedPassword(macID: mac.id, macName: mac.macName) }
+                } label: {
+                    Label("\(BiometricApproval.methodName)로 잠금 해제", systemImage: "faceid").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(busy || !model.canUnlock)
+                .accessibilityIdentifier("screenUnlockSaved")
+            }
+            HStack {
+                SecretTextField(controller: unlockSecret, placeholder: macPasswordSaved ? "다른 암호로 해제" : "Mac 로그인 암호") { submitUnlock() }
+                    .frame(height: 36)
+                    .accessibilityIdentifier("screenUnlockPassword")
+                Button("잠금 해제") { submitUnlock() }
+                    .buttonStyle(.bordered)
+                    .disabled(busy || unlockSecret.isEmpty || !model.canUnlock)
+                    .accessibilityIdentifier("screenUnlockSubmit")
+            }
+            Toggle("\(BiometricApproval.methodName)로 다음에 바로 해제(이 기기에만 저장)", isOn: $rememberMacPassword)
+                .font(.caption)
+            switch model.unlockPhase {
+            case .authenticating: Text("\(BiometricApproval.methodName)를 확인하는 중…").font(.caption)
+            case .sending, .waiting:
+                HStack(spacing: 6) { ProgressView(); Text("Mac 잠금을 해제하는 중…").font(.caption) }
+            case let .failed(message):
+                Text(message).font(.caption).foregroundStyle(.orange)
+                if macPasswordSaved, model.unlockFromSaved {
+                    Button("저장된 암호 지우기", role: .destructive) {
+                        ScreenMacPasswordVault.delete(for: mac.id)
+                        macPasswordSaved = false
+                        model.forgetUnlockFailure()
+                    }
+                    .font(.caption)
+                }
+            case .idle, .unlocked: EmptyView()
+            }
+            if !model.canUnlock, model.unlockPhase == .idle {
+                Text(model.macState.grant == .view ? "보기 전용 연결이라 잠금을 해제할 수 없습니다." : "Mac이 잠금 화면 입력을 아직 받지 않습니다. 잠시 기다리거나 Mac 앱을 업데이트하세요.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 380)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding()
+        .onAppear { macPasswordSaved = ScreenMacPasswordVault.hasPassword(for: mac.id); autoUnlock() }
+        .onChange(of: model.canUnlock) { _, _ in autoUnlock() }
+    }
+
+    /// Once per connection, a saved password unlocks with Face ID as soon as the Mac can take it: connect and control.
+    private func autoUnlock() {
+        guard macPasswordSaved, !autoUnlockTried, model.canUnlock, model.unlockPhase == .idle else { return }
+        autoUnlockTried = true
+        Task { await model.unlockWithSavedPassword(macID: mac.id, macName: mac.macName) }
+    }
+
+    private func submitUnlock() {
+        let typed = unlockSecret.take()
+        guard !typed.isEmpty else { return }
+        model.unlock(password: typed, rememberFor: rememberMacPassword ? mac.id : nil)
     }
 
     /// The Mac's lock screen or a login field: typed as characters, never pasted, gone from the phone once sent. The
@@ -515,7 +715,7 @@ struct ScreenViewerView: View {
     private var lockLine: (text: String, symbol: String, warns: Bool)? {
         switch (model.sessionControls, model.macState.locked) {
         case (nil, _): nil
-        case (false?, _): ("이 Mac은 잠김 상태를 알려 주지 않습니다. 화면의 잠금 화면이 진짜인지 이 휴대폰에서는 확인할 수 없습니다.", "lock.slash", true)
+        case (false?, _): ("이 Mac은 잠김 상태를 알려 주지 않습니다. 화면의 잠금 화면이 진짜인지 이 기기에서는 확인할 수 없습니다.", "lock.slash", true)
         case (true?, true?): ("Mac이 잠겨 있습니다. Mac이 직접 알려 온 상태입니다.", "lock.fill", false)
         case (true?, false?): ("Mac은 잠겨 있지 않습니다. 화면에 잠금 화면이 보이면 가짜일 수 있으니 Mac 암호를 입력하지 마세요.", "exclamationmark.triangle", true)
         case (true?, nil): ("Mac의 잠김 상태를 아직 받지 못했습니다.", "lock.trianglebadge.exclamationmark", true)
@@ -558,6 +758,11 @@ struct ScreenViewerView: View {
     private func sendSecret(thenReturn: Bool) {
         let typed = secret.take()
         guard !typed.isEmpty else { return }
+        // On the Mac's own lock screen the password goes the one way that screen takes it (D-3).
+        if thenReturn, model.macState.locked == true, model.canUnlock {
+            model.unlock(password: typed, rememberFor: nil)
+            return
+        }
         model.type(typed)
         if thenReturn { model.press(SpecialKey.returnKey) }
     }
@@ -623,6 +828,9 @@ enum ScreenTextReturnCompletion: Equatable {
 
 enum ScreenTextReturnSubmission { case refused, sent, waiting(UInt32) }
 
+/// Where unlocking the Mac's lock screen from this phone is.
+enum ScreenUnlockPhase: Equatable { case idle, authenticating, sending, waiting, unlocked, failed(String) }
+
 enum ScreenComposeRules {
     static func maySend(isComposing: Bool, waiting: Bool, uncertain: Bool, admitted: Bool = true) -> Bool {
         !isComposing && !waiting && !uncertain && admitted
@@ -674,6 +882,17 @@ struct SpecialKey {
     static let modifiers: [(label: String, flag: KeyModifiers)] = [("⌘", .command), ("⌥", .option), ("⌃", .control), ("⇧", .shift)]
 }
 
+/// The community row's full-screen viewer with the refusal screen's 「다시 열기」: a new viewer identity, so a new model,
+/// lifecycle and Face ID through the same start as a tap on the row. The count changes only when the person taps it.
+struct ScreenViewerReopening: View {
+    let make: (_ reopen: @escaping () -> Void) -> ScreenViewerView
+    @State private var attempt = 0
+
+    var body: some View {
+        make { attempt &+= 1 }.id(attempt)
+    }
+}
+
 @MainActor @Observable
 final class ScreenViewerModel {
     let layer = AVSampleBufferDisplayLayer()
@@ -681,6 +900,12 @@ final class ScreenViewerModel {
     private(set) var connectionPath: String?
     private(set) var connectionPhase = ScreenConnectionPhase.approval
     private(set) var ended = false
+    private(set) var canReconnect = false
+    /// The public code of a community connection the Mac's Screen closed before answering (`.refused`), for the
+    /// refusal screen's own sentence and its one-tap fix.
+    private(set) var refusalCode: String?
+    /// When that refusal arrived, to tell a Mac that has not counted this phone's new alerts yet from another gate.
+    private(set) var refusedAt: Date?
     private(set) var needsBiometricRecovery = false
     private var recoveryAttempt: UUID?
     /// What the Mac tells beside the picture: a pause while someone uses it, and from a version-2 Mac its lock state and
@@ -697,9 +922,29 @@ final class ScreenViewerModel {
     private var textReturnDeadline: Task<Void, Never>?
     private(set) var textReturnCompletion: ScreenTextReturnCompletion?
     private(set) var textReturnUncertain = false
+    /// Unlocking the Mac's own lock screen from this phone (D-3): the password goes once as text and Return, and only
+    /// the Mac's own 「unlocked」 signal says it worked.
+    private(set) var unlockPhase = ScreenUnlockPhase.idle
+    private(set) var unlockFromSaved = false
+    private var unlockPending: UInt32?
+    private var unlockDeadline: Task<Void, Never>?
+    /// The password to remember behind Face ID once the Mac says it unlocked; dropped on any other outcome.
+    private var unlockRemember: (password: String, macID: String)?
     private var capsPress = ScreenCapsLockPress()
     var keyboardPending: Bool { keyboardFence.pending != nil }
+    var canUnlock: Bool {
+        guard let viewer else { return false }
+        return macState.canTypeOnLockScreen && viewer.protocolVersion >= 4 && unlockPending == nil && textReturnPending == nil
+            && (commonUse == nil || commonUse?.isUsable == true)
+    }
     var textReturnWaiting: Bool { textReturnPending != nil }
+    /// 「Mac 화면 제어 끄기」 can be asked for: the Mac takes it (version 2) and this is not a community (Cloudflare)
+    /// session, which `turnOffScreenControl` refuses before any Face ID. The menu offers the item only then.
+    var canTurnOffFromPhone: Bool { commonUse == nil && sessionControls == true }
+    var waitingForRemoteUnlock: Bool { !ended && connectionPhase == .firstFrame && macState.locked == true }
+    /// Input can reach the Mac: a viewer exists and the Mac is authenticated. During Face ID and the key exchange the toolbar's input
+    /// buttons drew as live though a tap did nothing (TestFlight 3921); they are dimmed and disabled until this holds.
+    var inputReady: Bool { viewer != nil && !ended && (connectionPhase == .firstFrame || connectionPhase == .displaying) }
     var canSendText: Bool {
         viewer != nil && macState.canSendInput && !keyboardPending && !textReturnWaiting && !textReturnUncertain
     }
@@ -730,55 +975,62 @@ final class ScreenViewerModel {
 
     init() { layer.videoGravity = .resizeAspect }
 
-    func run(mac: SavedScreenMac, route: ScreenConnectionRoute = .automatic, communityTarget: CommunityAuthorization? = nil) async {
+    func run(mac: SavedScreenMac, route: ScreenConnectionRoute = .automatic, communityTarget: CommunityAuthorization? = nil,
+             qrMac: SavedScreenMac? = nil) async {
         guard let pinned = mac.pinned else { return finish("등록 정보가 손상되었습니다. 다시 등록해 주세요.") }
-        if communityTarget == nil, route == .internet, mac.relay?.matches(fingerprint: pinned.fingerprint) != true {
-            return finish("이 Mac에는 자체 중계 경로가 없습니다. 밖에서는 ‘사설망 · Cloudflare’, 가까이에서는 근거리 경로를 선택하세요.")
-        }
-        if communityTarget == nil, route == .privateNetwork, mac.privateNetwork == nil {
-            return finish("이 Mac의 사설망 경로가 없습니다. Mac 목록에서 길게 눌러 ‘사설망 연결 설정’을 열고, Cloudflare One Agent에 등록한 뒤 연결하세요.")
-        }
+        // One route choice covers every Mac, but private-network and relay paths are per Mac: a Mac without the chosen
+        // path connects automatically instead of being refused before anything was tried.
+        let route = route.resolved(hasPrivateNetwork: mac.privateNetwork != nil,
+                                   hasRelay: mac.relay?.matches(fingerprint: pinned.fingerprint) == true)
         // This attempt's generation: `end()` abandons it, so neither Face ID nor the key exchange can come back and
         // hand a live Mac session to a view that is already gone.
         let attempt = gate.start()
+        // A community row's QR key exchange is under way: if it fails, the row's 「Cloudflare로 열기」 is the way left.
+        var mergedQRExchange = false
         do {
-            let viewer: ScreenViewer, internet: Bool
-            if let communityTarget {
-                let center = MobileScreenCommunity.shared
-                let credentials: (CommunityAuthorization, CommunityUseSession)
-                if center.unified.useSession.isUsable { credentials = try await center.requireUnifiedUse() }
-                else { credentials = try await withBiometrics(.connection) { try await center.requireUnifiedUse() } }
-                guard gate.owns(attempt), !Task.isCancelled, let authority = ScreenCommunityAuthority.configured else { return }
-                let fresh = try await center.unified.screenTarget(deviceID: communityTarget.body.deviceId)
-                guard fresh.peer.body.enrollmentId == communityTarget.body.enrollmentId,
-                      fresh.peer.body.hostPublicKey == communityTarget.body.hostPublicKey else { throw ScreenCommunityError.wrongCommunity }
-                connectionPhase = .community; status = connectionPhase.progressMessage
-                let signer = try center.unified.useSession.signer(for: .screenView)
-                let connected = try await CommunityScreenConnector.connect(authority: authority, own: credentials.0, session: credentials.1,
-                    target: fresh.peer, signer: signer, ticketProvider: { try await center.screenTicket(connectionId: $0) },
-                    signerProvider: {
-                        _ = try await center.unified.useSession.currentSession(for: .screenView)
-                        return try await MainActor.run { try center.unified.useSession.signer(for: .screenView) }
-                    })
-                viewer = connected.viewer; internet = true; commonUse = center.unified.useSession
-                commonUse?.inputSuspended = { [weak self] in
-                    self?.finish("입력을 중단하고 화면 연결을 닫았습니다. 잠금·만료 전에는 Mac을 다시 골라도 추가 인증하지 않습니다.")
-                }
-            } else {
+            // The QR registration this row may use: its own Mac, or a community row's QR registration of the same Mac
+            // (same fingerprint), which always connects automatically. A row has at most one of each route.
+            let qr: (mac: SavedScreenMac, pinned: PinnedMac, route: ScreenConnectionRoute)? = communityTarget == nil
+                ? (mac, pinned, route) : qrMac.flatMap { saved in saved.pinned.map { (saved, $0, ScreenConnectionRoute.automatic) } }
+            var reached: (viewer: ScreenViewer, internet: Bool)?
+            var viaCommunity = false
+            if let qr, ScreenRowRoute.first(hasQR: true, hasCommunity: communityTarget != nil) == .qr {
+                // This Mac's one-time QR approval lives only in this block. If the path cannot be opened it is dropped
+                // unused (its context is invalidated on release); it never reaches the community route.
                 let signer = try await withBiometrics(.connection) {
-                    try await FaceIDApprovedSigner.approve(dataRepresentation: mac.deviceKey, reason: "\(mac.macName) 화면에 연결합니다", authentication: mac.authentication)
+                    // The Workroom's Face ID for this Mac a moment ago covers this too (FaceIDApprovalWindow: 5 min, foreground only).
+                    try await FaceIDApprovedSigner.approve(dataRepresentation: qr.mac.deviceKey, reason: "\(qr.mac.macName) 화면에 연결합니다",
+                                                           authentication: qr.mac.authentication, window: .shared)
                 }
                 guard gate.owns(attempt), !Task.isCancelled else { return }
-                let connected = try await Self.connect(mac: mac, pinned: pinned, signer: signer, route: route) { phase in
+                let progress: (ScreenConnectionPhase) throws -> Void = { phase in
                     guard self.gate.owns(attempt), !Task.isCancelled else { throw CancellationError() }
                     self.connectionPhase = phase; self.status = phase.progressMessage
                 }
-                viewer = connected.0; internet = connected.1
+                var path: (transport: any ScreenFrameTransport, internet: Bool)?
+                do { path = try await Self.openPath(mac: qr.mac, pinned: qr.pinned, route: qr.route, progress: progress) }
+                catch {
+                    // Only this call is covered: nothing was signed yet. The key exchange below is outside it.
+                    let stop: ScreenRowRoute.QRStop = error is CancellationError || Task.isCancelled || !gate.owns(attempt) ? .cancelled : .beforeKeyExchange
+                    guard ScreenRowRoute.next(after: stop, hasCommunity: communityTarget != nil) == .community else { throw error }
+                }
+                if let path {
+                    // From here the one-use biometric signer is committed to this transport. Never another route.
+                    mergedQRExchange = communityTarget != nil
+                    reached = (try await Self.authenticate(over: path.transport, pinned: qr.pinned, signer: signer, progress: progress), path.internet)
+                    mergedQRExchange = false
+                }
             }
+            if reached == nil, let communityTarget {
+                guard let connected = try await connectCommunity(communityTarget, attempt: attempt, afterNearby: qr != nil) else { return }
+                reached = (connected, true); viaCommunity = true
+            }
+            guard let reached else { return }
+            let viewer = reached.viewer, internet = reached.internet
             // The session arrived for an attempt nobody owns any more: close the Mac's session instead of keeping it.
             guard gate.accepts(attempt), !Task.isCancelled else { return await viewer.close() }
             self.viewer = viewer
-            connectionPath = communityTarget != nil ? "커뮤니티 · Cloudflare" : route == .privateNetwork ? "사설망 · Cloudflare" : internet ? "자체 중계" : "근거리"
+            connectionPath = viaCommunity ? "커뮤니티 · Cloudflare" : qr?.route == .privateNetwork ? "사설망 · Cloudflare" : internet ? "자체 중계" : "근거리"
             sessionControls = viewer.macHasSessionControls
             desktopControls = viewer.protocolVersion >= 3
             if desktopControls, internet { try viewer.desktopControl(.setVideoQuality(.balanced)) }
@@ -813,12 +1065,55 @@ final class ScreenViewerModel {
                 status = nil
             }
             guard gate.owns(attempt) else { return }
+            canReconnect = viewer.endReason == nil
             finish(Self.message(for: viewer.endReason))
         } catch {
             guard gate.owns(attempt) else { return }
+            if let transportError = error as? TransportError {
+                switch transportError {
+                case .closed, .timedOut: canReconnect = true
+                case .failed: canReconnect = viewer != nil
+                case .badFrame: break
+                }
+            }
             needsBiometricRecovery = (error as? LAError)?.code == .biometryLockout
-            finish(connectionPhase.transportFailure(error) ?? Self.message(for: error))
+            if let refused = error as? CommunityScreenConnectError, refused.reason == .refused { refusalCode = refused.code; refusedAt = Date() }
+            // A community attempt names why the Mac did not take it, with the Mac's own name (2026-11-08: 「연결이 끊겼습니다」
+            // was all the iPhone 17 Pro said while 3호 refused it for having no watching management phone).
+            let reason = nearbyFailure(error, hasCommunity: communityTarget != nil) ?? connectionPhase.transportFailure(error)
+                ?? (error as? CommunityScreenConnectError)?.message(name: mac.macName)
+                ?? (communityTarget == nil ? nil : ScreenConnectionPhase.communityFailure(error)) ?? Self.message(for: error)
+            // The key exchange never moves to Cloudflare by itself; a QR registration the Mac no longer accepts would
+            // otherwise leave a merged row that cannot be opened on the same Wi‑Fi.
+            finish(mergedQRExchange && !(error is CancellationError)
+                ? ScreenRowRoute.afterQRKeyExchange(reason, action: ScreenRowRoute.communityOnlyAction) : reason)
         }
+    }
+
+    /// A QR-only row that could not reach its Mac nearby names the Mac list's control that opens the community
+    /// (Cloudflare) route, for where this phone stands. A row with a community target already moved there itself.
+    private func nearbyFailure(_ error: Error, hasCommunity: Bool) -> String? {
+        guard connectionPhase == .nearby, error is TransportError, !hasCommunity else { return nil }
+        let unified = MobileScreenCommunity.shared.unified
+        // Read before the first refresh answered, a nil authorization is not an answer: 「확인 중」, never 「등록하세요」.
+        let standing = ScreenRowRoute.standing(hasPlan: unified.hasEnrollmentPlan, readSinceLaunch: unified.standingRead,
+                                               joined: unified.authorization != nil, useOpen: unified.useSession.isUsable,
+                                               waiting: unified.isWaitingForApproval)
+        return ScreenRowRoute.nearbyFailure(standing: standing, startUseAction: MobileScreenCommunity.startUseAction,
+                                            joinAction: MobileScreenCommunity.joinAction)
+    }
+
+    /// The refusal screen's 「알림 받기」 for this phone's QR registration of the refusing Mac (`ScreenPushCenter.subscribe`,
+    /// with its own Face ID). Like the lockout recovery, its system prompt is tolerated and it opens nothing: the failed
+    /// connection stays ended and is never retried; the person taps 「다시 열기」 once it is active, or closes and opens again.
+    func turnOnAlerts(for qrMac: SavedScreenMac) async -> String? {
+        guard ended, refusalCode != nil, !authenticating else { return nil }
+        authPurpose = .connection
+        authenticating = true
+        let notice = await ScreenPushCenter.shared.subscribe(qrMac)
+        lastApproval = .failed
+        authenticating = false
+        return notice
     }
 
     /// Recovery grants no Mac authority. Keep the failed connection ended; the person must close this view and
@@ -851,11 +1146,11 @@ final class ScreenViewerModel {
         recoveryAttempt = nil
     }
 
-    /// The address from registration first; the Bonjour host name when the Mac's address has changed. A second try
-    /// only follows a failure before the key exchange, where the one-time Face ID approval is still unused.
-    private static func connect(mac: SavedScreenMac, pinned: PinnedMac, signer: FaceIDApprovedSigner,
-                                route: ScreenConnectionRoute,
-                                progress: (ScreenConnectionPhase) throws -> Void) async throws -> (ScreenViewer, Bool) {
+    /// Opens the network path only: the address from registration first; the Bonjour host name when the Mac's address
+    /// has changed; then a saved relay. Nothing here signs, so every failure is before the key exchange, where the
+    /// one-time Face ID approval is still unused (the only failures a second try or `ScreenRowRoute` may follow).
+    private static func openPath(mac: SavedScreenMac, pinned: PinnedMac, route: ScreenConnectionRoute,
+                                 progress: (ScreenConnectionPhase) throws -> Void) async throws -> (transport: any ScreenFrameTransport, internet: Bool) {
         let transport: any ScreenFrameTransport
         var internet = false
         if route == .privateNetwork {
@@ -889,15 +1184,54 @@ final class ScreenViewerModel {
             }
         }
         guard !Task.isCancelled else { transport.cancel(); throw CancellationError() }
+        return (transport, internet)
+    }
+
+    /// The key exchange over an opened path. From this point the one-use biometric signer is committed to this
+    /// transport: a failure here never falls back to another path or route.
+    private static func authenticate(over transport: any ScreenFrameTransport, pinned: PinnedMac, signer: FaceIDApprovedSigner,
+                                     progress: (ScreenConnectionPhase) throws -> Void) async throws -> ScreenViewer {
         do { try progress(.authenticatingMac) }
         catch { transport.cancel(); throw error }
-        // From this point the one-use biometric signer is committed to this transport. Never fall back on auth failure.
-        return (try await ScreenViewer.connect(over: transport, mac: pinned, signer: signer), internet)
+        return try await ScreenViewer.connect(over: transport, mac: pinned, signer: signer)
+    }
+
+    /// The community (Cloudflare) route to a community Mac, with the community use session's own credentials. After the
+    /// nearby route could not be reached, one line says so first, and says when a second Face ID follows. Nil when the
+    /// attempt was abandoned.
+    private func connectCommunity(_ target: CommunityAuthorization, attempt: UInt64, afterNearby: Bool) async throws -> ScreenViewer? {
+        let center = MobileScreenCommunity.shared
+        let needsApproval = !center.unified.useSession.isUsable
+        if afterNearby {
+            connectionPhase = .approval
+            status = ScreenRowRoute.fallbackNotice(needsApproval: needsApproval, method: BiometricApproval.methodName)
+        }
+        let credentials: (CommunityAuthorization, CommunityUseSession)
+        if !needsApproval { credentials = try await center.requireUnifiedUse() }
+        else { credentials = try await withBiometrics(.connection) { try await center.requireUnifiedUse() } }
+        guard gate.owns(attempt), !Task.isCancelled, let authority = ScreenCommunityAuthority.configured else { return nil }
+        let fresh = try await center.unified.screenTarget(deviceID: target.body.deviceId)
+        guard fresh.peer.body.enrollmentId == target.body.enrollmentId,
+              fresh.peer.body.hostPublicKey == target.body.hostPublicKey else { throw ScreenCommunityError.wrongCommunity }
+        connectionPhase = .community; status = connectionPhase.progressMessage
+        let signer = try center.unified.useSession.signer(for: .screenView)
+        let connected = try await CommunityScreenConnector.connect(authority: authority, own: credentials.0, session: credentials.1,
+            target: fresh.peer, signer: signer, ticketProvider: { try await center.screenTicket(connectionId: $0) },
+            signerProvider: {
+                _ = try await center.unified.useSession.currentSession(for: .screenView)
+                return try await MainActor.run { try center.unified.useSession.signer(for: .screenView) }
+            })
+        commonUse = center.unified.useSession
+        commonUse?.inputSuspended = { [weak self] in
+            self?.finish("입력을 중단하고 화면 연결을 닫았습니다. 잠금·만료 전에는 Mac을 다시 골라도 추가 인증하지 않습니다.")
+        }
+        return connected.viewer
     }
 
     func send(_ event: InputEvent) {
         guard commonUse == nil || commonUse?.isUsable == true else { return }
-        guard macState.canSendInput else { return }
+        // The lock screen holds Secure Event Input itself; a click or key there still goes (choosing the user, Escape).
+        guard macState.canSendInput || macState.canTypeOnLockScreen else { return }
         guard let events = keyboardFence.submit(event) else { finish("한영 전환 중 입력이 너무 많이 쌓여 연결을 끝냈습니다. 새로 연결해 주세요."); return }
         for event in events { viewer?.input(event) }
     }
@@ -908,6 +1242,27 @@ final class ScreenViewerModel {
             keyboardDeadline?.cancel(); keyboardDeadline = nil; keyboardFence.cancel(); capsPress.cancel()
         }
         switch notice {
+        case let .textAndReturnResult(id, result) where id == unlockPending:
+            switch result {
+            case .posted: unlockPhase = .waiting
+            case .blocked: failUnlock("Mac이 잠금 화면 입력을 받지 않았습니다. Mac의 AgentsToZ Screen을 최신으로 업데이트하고 손쉬운 사용 권한을 확인하세요.")
+            case .unknown: failUnlock("암호 전달 결과를 알 수 없습니다. Mac 화면을 확인한 뒤 다시 시도하세요.")
+            }
+        case .macUnlocked where unlockPhase == .sending || unlockPhase == .waiting:
+            unlockDeadline?.cancel(); unlockDeadline = nil; unlockPending = nil
+            if let remember = unlockRemember { try? ScreenMacPasswordVault.save(remember.password, for: remember.macID) }
+            unlockRemember = nil
+            unlockPhase = .unlocked
+            desktopNotice = "Mac 잠금을 해제했습니다. 바로 조작할 수 있습니다."
+        case .macLocked where unlockPhase == .unlocked:
+            unlockPhase = .idle
+        case .macLocked where connectionPhase == .firstFrame:
+            // A Mac that was already locked sends no picture and takes no input, the lock password included, until it is
+            // unlocked there (HostStreamer waits to start capture; VideoPump answers `.blocked`). So this names the one
+            // step that works and the wait's own limit (`ScreenViewer.pictures`), and offers no entry on this screen.
+            status = "잠긴 Mac에 연결했습니다. Mac에서 계정 인증을 완료하면 이 연결에서 화면과 허용된 조작이 열립니다. 3분 안에 완료하지 않으면 이 연결은 끝납니다."
+        case .macUnlocked where connectionPhase == .firstFrame:
+            status = connectionPhase.progressMessage
         case let .textAndReturnResult(id, result) where id == textReturnPending:
             textReturnDeadline?.cancel(); textReturnDeadline = nil; textReturnPending = nil
             switch result {
@@ -1039,6 +1394,62 @@ final class ScreenViewerModel {
         return .waiting(id)
     }
 
+    /// Types `password` on the Mac's lock screen and presses Return, once. Only the Mac's own 「unlocked」 signal (not
+    /// the picture) counts as success; `rememberFor` saves it behind Face ID only then. Never retried by itself.
+    func unlock(password: String, rememberFor macID: String?, fromSaved: Bool = false) {
+        recordHumanActivity(.action, observedAt: Date())
+        guard canUnlock, let viewer else {
+            unlockPhase = .failed("지금은 Mac 잠금 화면에 입력할 수 없습니다. Mac의 잠김·권한 상태를 확인하세요.")
+            return
+        }
+        guard !password.isEmpty, password.utf8.count <= InputCodec.maxTextBytes,
+              !password.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
+              textReturnSequence < UInt32.max else {
+            unlockPhase = .failed("암호는 256바이트 이내로 입력하고 제어 문자를 제외해 주세요.")
+            return
+        }
+        textReturnSequence += 1
+        let id = textReturnSequence
+        unlockPending = id
+        unlockFromSaved = fromSaved
+        unlockRemember = macID.map { (password, $0) }
+        unlockPhase = .sending
+        viewer.input(.textAndReturn(id: id, text: password))
+        unlockDeadline?.cancel()
+        unlockDeadline = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(12))) != nil, let self, self.unlockPending == id else { return }
+            self.failUnlock(self.unlockFromSaved
+                ? "Mac이 아직 잠겨 있습니다. Mac 암호가 바뀌었다면 저장된 암호를 지우고 새로 입력하세요."
+                : "Mac이 아직 잠겨 있습니다. 암호가 맞는지 확인한 뒤 다시 시도하세요.")
+        }
+    }
+
+    /// Reads this Mac's saved password with Face ID, then `unlock`s with it.
+    func unlockWithSavedPassword(macID: String, macName: String) async {
+        guard canUnlock, !authenticating else { return }
+        authenticating = true
+        unlockPhase = .authenticating
+        defer { authenticating = false }
+        do {
+            let password = try await ScreenMacPasswordVault.read(for: macID, reason: "\(macName)의 잠금을 해제합니다.")
+            guard canUnlock else { unlockPhase = .idle; return }
+            unlock(password: password, rememberFor: nil, fromSaved: true)
+        } catch ScreenMacPasswordVault.VaultError.cancelled {
+            unlockPhase = .idle
+        } catch ScreenMacPasswordVault.VaultError.notSaved {
+            unlockPhase = .failed("저장된 암호가 없습니다. Mac 암호를 입력하세요.")
+        } catch {
+            unlockPhase = .failed("저장된 암호를 읽지 못했습니다. 얼굴 정보를 다시 등록했다면 Mac 암호를 새로 입력하세요.")
+        }
+    }
+
+    func forgetUnlockFailure() { if case .failed = unlockPhase { unlockPhase = .idle } }
+
+    private func failUnlock(_ message: String) {
+        unlockDeadline?.cancel(); unlockDeadline = nil; unlockPending = nil; unlockRemember = nil
+        unlockPhase = .failed(message)
+    }
+
     /// Composed text in pieces the Mac accepts (256 bytes each, split between characters, no control characters —
     /// the Mac ends the session on a malformed piece).
     func type(_ text: String) {
@@ -1100,6 +1511,7 @@ final class ScreenViewerModel {
         keyboardDeadline?.cancel(); keyboardDeadline = nil
         if let id = textReturnPending { textReturnCompletion = .uncertain(id); textReturnUncertain = true }
         textReturnDeadline?.cancel(); textReturnDeadline = nil; textReturnPending = nil
+        unlockDeadline?.cancel(); unlockDeadline = nil; unlockPending = nil; unlockRemember = nil; unlockPhase = .idle
         keyboardFence.cancel(); capsPress.cancel()
         desktopNotice = nil
         connectionPath = nil
@@ -1200,15 +1612,16 @@ final class ScreenViewerModel {
         case is LAError:
             "기기 인증으로 승인하지 못했습니다. 등록한 인증 방식을 확인해 주세요."
         case TransportError.timedOut, TransportError.failed:
-            "Mac에 연결하지 못했습니다. Mac의 AgentsToZ Screen과 두 기기의 Wi‑Fi가 켜져 있는지 확인해 주세요. 밖에서는 Cloudflare One Agent 연결과 사설망 경로를 확인해 주세요."
+            "Mac에 연결하지 못했습니다. 같은 Wi‑Fi라면 Mac의 AgentsToZ Screen이 켜져 있는지 확인해 주세요. 밖에서는 커뮤니티(Cloudflare) 경로로 여세요."
         case ScreenRelayError.offline: "자체 중계에서 대기 중인 Mac을 찾지 못했습니다. Mac의 「고급 · 자체 중계 서버」와 새 QR로 저장한 경로를 확인해 주세요."
         case ScreenRelayError.busy: "다른 기기가 이 Mac의 자체 중계 화면 연결을 사용 중입니다."
         case ScreenRelayError.unavailable: "화면 중계에 연결할 수 없거나 사용량 한도에 도달했습니다. 잠시 뒤 다시 연결해 주세요."
         case HandshakeError.unknownDevice:
-            // The Mac answers both the same way on purpose.
-            "Mac에서 이 기기의 등록이 해지되었거나 90일 동안 쓰지 않아 만료되었습니다. Mac 앞에서 다시 등록해 주세요."
+            // Older Macs and Windows can still reject expired registrations.
+            "Mac에서 이 기기의 등록을 확인할 수 없습니다. Mac 앞에서 다시 등록해 주세요."
         case HandshakeError.badSignature, HandshakeError.badConfirmation:
             "등록한 Mac이 아닙니다. 연결하지 않았습니다."
+        case let error as CommunityScreenConnectError: error.message(name: "Mac")
         default:
             "연결이 끊겼습니다."
         }
@@ -2019,5 +2432,13 @@ private extension ScreenInputAvailability {
         // Version 5 only; a phone session never reads them (SR-36).
         case .viewOnly, .notificationsUnconfirmed, .controlNotInThisBuild: "화면 보기만 가능합니다."
         }
+    }
+}
+
+private extension View {
+    /// A toolbar glyph's touch area: 36×44pt around it, the whole frame tappable (real iPhone 13 Pro Max, 2026-12-19:
+    /// 「도구 막대 접기」 took taps on 22×8pt, 「닫기」 on 20×19pt and 「암호 입력」 on 18×28pt). The look stays the same.
+    func screenToolbarHit() -> some View {
+        frame(minWidth: 36, minHeight: 44).contentShape(Rectangle())
     }
 }

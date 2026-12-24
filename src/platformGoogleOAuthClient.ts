@@ -18,8 +18,9 @@ export function parseGoogleDesktopClient(value:unknown):string {
     ||typeof c.client_id!=='string'||!c.client_id.trim()||c.client_id.length>512||/[\s\x00-\x1f]/.test(c.client_id)
     ||typeof c.client_secret!=='string'||!c.client_secret.trim()||c.client_secret.length>4096||/[\x00-\x1f]/.test(c.client_secret)
     ||c.auth_uri!=='https://accounts.google.com/o/oauth2/auth'||c.token_uri!=='https://oauth2.googleapis.com/token'
-    ||c.project_id!==undefined&&(typeof c.project_id!=='string'||!/^[-a-zA-Z0-9_]{1,128}$/.test(c.project_id)))throw invalid();
-  return JSON.stringify({installed:{client_id:c.client_id,client_secret:c.client_secret,auth_uri:c.auth_uri,token_uri:c.token_uri,...(c.project_id?{project_id:c.project_id}:{})}});
+    ||c.project_id!==undefined&&(typeof c.project_id!=='string'||!/^[-a-zA-Z0-9_]{0,128}$/.test(c.project_id)))throw invalid();
+  // The CLI requires a string field even though explicit scopes do not require a project ID.
+  return JSON.stringify({installed:{client_id:c.client_id,client_secret:c.client_secret,auth_uri:c.auth_uri,token_uri:c.token_uri,project_id:c.project_id??''}});
 }
 
 export class PlatformGoogleOAuthClient {

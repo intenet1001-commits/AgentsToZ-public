@@ -26,6 +26,8 @@ import XCTest
             XCTAssertEqual(surface.value as? String, "연결됨", "An expired session is never revived by the input stage.")
         }
         if !surface.exists {
+            let menu = app.buttons["workroomMacMenu"]
+            if menu.waitForExistence(timeout: 4), menu.isHittable { menu.tap() }
             let screens = app.buttons["workroomScreenMacs"]
             if screens.waitForExistence(timeout: 4), screens.isHittable { screens.tap() }
             let rows = app.buttons.matching(identifier: "openScreen")

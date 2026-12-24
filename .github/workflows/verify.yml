@@ -29,10 +29,11 @@ jobs:
           RANGE: ${{ github.event_name == 'push' && format('{0}..{1}', github.event.before, github.sha) || '' }}
         run: bun scripts/check-commit-authors.ts "$RANGE"
 
-  # TypeScript 쪽은 시스템 의존성이 없어 그냥 돈다.
+  # Run the complete Bun suite where its fixtures can use the macOS implementations
+  # of lockf, plutil and lsof. Keep the existing check name for branch protection.
   js:
     name: typecheck + bun test
-    runs-on: ubuntu-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -44,15 +45,20 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # remote-control integration tests open a real loopback listener and ask
-      # the production status path to discover it. Ubuntu runners do not
-      # guarantee lsof is preinstalled, while macOS does.
-      - name: Install listener inspection dependency
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y lsof
+      - name: Install Screen community worker dependencies
+        working-directory: cloud/screen-community
+        run: bun install --frozen-lockfile
+
+      - name: Check native fixture dependencies
+        run: test -x /usr/sbin/lsof && test -x /usr/bin/lockf && test -x /usr/bin/plutil
+
+      # The Helpdesk fixture exercises both engines; the lockfile pins their version.
+      - name: Install Playwright browser fixtures
+        run: bun node_modules/playwright/cli.js install chromium webkit
 
       - name: Typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: bun run typecheck
 
       - name: Python-first maintainer regressions
@@ -60,6 +66,27 @@ jobs:
 
       - name: Unit tests
         run: bun run test
+
+  # The executable guard uses the actual host platform to select the ELF fixture.
+  linux-runtime-executable:
+    name: Linux runtime and transcript fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Check Linux executable identity
+        run: bun test ./tests/codex-runtime-executable.test.ts
+
+      - name: Install transcript fixture dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check Linux Workroom completion evidence
+        run: bun test ./tests/ai-terminal-activity.test.ts --test-name-pattern 'completion witness'
 
   # Rust 는 별도 job 이다. src-tauri 가 tauri 2 에 의존하므로 리눅스에서
   # 컴파일하려면 webkit2gtk 계열 시스템 라이브러리가 필요하다 (macOS 로컬에서는
@@ -156,6 +183,16 @@ jobs:
 
       - name: Swift contract regressions
         run: swift test --package-path mobile/ios/AgentsToZCore
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Build the bundled iPhone portal
+        run: |
+          bun install --frozen-lockfile
+          bun --env-file=/dev/null mobile/ios/scripts/build-portal-web.ts
 
       - name: Build the iPhone app without signing credentials
         run: |

@@ -27,6 +27,9 @@
 .workroom-team__management{display:inline-flex;align-items:center;min-height:22px;padding:1px 8px;border:1px solid var(--line);border-radius:999px;color:var(--ink-2);white-space:nowrap;}
 .workroom-team__management[data-management="managed"]{border-color:var(--accent);color:var(--accent);}
 .workroom-team__reason{flex:1 1 100%;min-width:0;color:var(--ink-3);line-height:1.45;}
+/* A place that cannot take the brief by itself, and a member that runs without approval: said in the row, in tokens. */
+.workroom-team__manual-send,.workroom-team__bypass-on{display:inline-flex;align-items:center;min-height:22px;padding:1px 8px;border:1px solid var(--warn,var(--accent));border-radius:999px;color:var(--warn,var(--accent));white-space:nowrap;}
+.workroom-team__bypass-on{border-color:var(--danger,var(--accent));color:var(--danger,var(--accent));}
 .workroom-team__index{color:var(--ink-3);font-variant-numeric:tabular-nums;}
 .workroom-team__add,.workroom-team__actions button{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:4px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink);}
 .workroom-team__add{align-self:flex-start;}

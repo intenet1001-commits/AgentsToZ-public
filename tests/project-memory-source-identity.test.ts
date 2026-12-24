@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, mkdtempSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { detectProjectMemoryIdentity } from '../project-memory-server';
@@ -39,5 +39,36 @@ describe('identity-only source enumeration', () => {
     try { await Promise.all(Array.from({ length: 20 }, () => detectProjectMemoryIdentity(root))); }
     finally { clearInterval(timer); }
     expect(ticks).toBeGreaterThan(0);
+  });
+  test.skipIf(process.platform === 'win32')('a blocked configuration stream cannot freeze other identity reads', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'memory-identity-blocked-')); roots.push(root);
+    const blocked = join(root, 'blocked');
+    const healthy = join(root, 'healthy');
+    mkdirSync(join(blocked, '.agent-memory'), { recursive: true });
+    memory(healthy, 'healthy');
+    const blockedConfig = join(blocked, '.agent-memory/config.json');
+    expect(Bun.spawnSync(['mkfifo', blockedConfig]).exitCode).toBe(0);
+    const writer = openSync(blockedConfig, constants.O_RDWR | constants.O_NONBLOCK);
+    try {
+      const server = new URL('../project-memory-server.ts', import.meta.url).href;
+      const child = Bun.spawn([process.execPath, '-e', `
+        import { detectProjectMemoryIdentity } from ${JSON.stringify(server)};
+        const blocked = detectProjectMemoryIdentity(${JSON.stringify(blocked)}).then(
+          () => 'unexpected-success', error => error.code,
+        );
+        const healthy = await detectProjectMemoryIdentity(${JSON.stringify(healthy)});
+        console.log(JSON.stringify([healthy.config?.memoryId, await blocked]));
+      `], { stdout: 'pipe', stderr: 'inherit' });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 3500);
+      try {
+        const output = await new Response(child.stdout).text();
+        expect(await child.exited).toBe(0);
+        expect(JSON.parse(output)).toEqual(['healthy', 'PROJECT_MEMORY_IDENTITY_UNAVAILABLE']);
+      } finally {
+        clearTimeout(timer);
+      }
+    } finally {
+      closeSync(writer);
+    }
   });
 });

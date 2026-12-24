@@ -257,8 +257,12 @@ function prepareWindowsKeyDirectory(appDataDir: string): string {
   return directory;
 }
 
+// Windows PowerShell 5.1 does not load System.Security on its own: without Add-Type,
+// [Security.Cryptography.ProtectedData] is "Unable to find type" and every load fails
+// (promptGuideKeyProvider.ts has always loaded it).
 const DPAPI_PROTECT_SCRIPT = [
   "$ErrorActionPreference='Stop'",
+  "Add-Type -AssemblyName System.Security",
   "$raw=[Console]::In.ReadToEnd().Trim()",
   "$bytes=[Convert]::FromBase64String($raw)",
   "$scope=[Security.Cryptography.DataProtectionScope]::CurrentUser",
@@ -268,6 +272,7 @@ const DPAPI_PROTECT_SCRIPT = [
 
 const DPAPI_UNPROTECT_SCRIPT = [
   "$ErrorActionPreference='Stop'",
+  "Add-Type -AssemblyName System.Security",
   "$raw=[Console]::In.ReadToEnd().Trim()",
   "$sealed=[Convert]::FromBase64String($raw)",
   "$scope=[Security.Cryptography.DataProtectionScope]::CurrentUser",

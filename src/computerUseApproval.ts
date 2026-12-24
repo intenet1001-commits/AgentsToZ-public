@@ -20,7 +20,8 @@ export function parseComputerApproval(v: unknown): ComputerApproval {
     || typeof v.approvalId !== 'string' || !/^[a-f0-9]{64}$/.test(v.approvalId)
     || !Number.isSafeInteger(v.issuedAt) || Number(v.issuedAt) < 0 || !Number.isSafeInteger(v.expiresAt) || Number(v.expiresAt) <= 0
     || typeof v.signature !== 'string' || !/^[A-Za-z0-9+/]{16,200}={0,2}$/.test(v.signature)) throw Error(DENIED);
-  return {approvalId: v.approvalId, target: parseComputerTarget(v.target), caller: parseComputerCaller(v.caller),
+  const caller = parseComputerCaller(v.caller);
+  return {approvalId: v.approvalId, target: parseComputerTarget(v.target, caller.lane), caller,
     issuedAt: Number(v.issuedAt), expiresAt: Number(v.expiresAt), signature: v.signature};
 }
 /**
@@ -28,7 +29,7 @@ export function parseComputerApproval(v: unknown): ComputerApproval {
  * can add, remove or split a line. Field order is fixed.
  */
 export function computerApprovalBytes(a: Omit<ComputerApproval, 'signature'>): Buffer {
-  const t = parseComputerTarget(a.target), c = parseComputerCaller(a.caller);
+  const c = parseComputerCaller(a.caller), t = parseComputerTarget(a.target, c.lane);
   if (!/^[a-f0-9]{64}$/.test(a.approvalId) || !Number.isSafeInteger(a.issuedAt) || a.issuedAt < 0
     || !Number.isSafeInteger(a.expiresAt) || a.expiresAt <= 0) throw Error(DENIED);
   return Buffer.from([COMPUTER_USE_APPROVAL_VERSION, `approval=${a.approvalId}`, `bundle=${t.bundleId}`, `team=${t.teamId}`,
@@ -92,7 +93,7 @@ export class ComputerApprovalVerifier {
   request(caller: AuthenticatedComputerCaller, target: unknown, label: string): ComputerApprovalRequest {
     const generation = computerCallerGeneration(caller);
     if (!generation) throw Error('인증된 작업 세션이 필요합니다.');
-    const t = parseComputerTarget(target);
+    const t = parseComputerTarget(target, caller.lane);
     if (typeof label !== 'string' || !label.trim() || label.length > 100) throw Error('허용할 작업 이름을 확인하세요.');
     this.prune();
     if (this.requests.size >= L.pending) throw Error('승인을 기다리는 요청이 너무 많습니다. 기존 요청을 끝낸 뒤 다시 요청하세요.');

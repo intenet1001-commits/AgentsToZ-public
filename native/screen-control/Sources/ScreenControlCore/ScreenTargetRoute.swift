@@ -187,8 +187,9 @@ public enum ViewerInputGate {
     /// the entry. Anything else B names (view only, missing permissions, no input monitor, someone at B) does, and so does
     /// silence about B's input. Whether B accepts the text under its lock screen is B's (wp-screen-host, S0-2): a refusal
     /// comes back as `textAndReturnResult(.blocked)` and the Viewer says 「잠긴 B에는 입력할 수 없음」(ViewerSessionModel).
-    public static func allowsLockedEntry(_ state: ScreenMacState, calibration: ScreenInputCalibration = .current) -> Bool {
-        guard calibration.allowsControl, state.grant == .control, state.locked == true, !state.inputHeldAtMac else { return false }
+    public static func allowsLockedEntry(_ state: ScreenMacState, calibration: ScreenInputCalibration = .current,
+                                         desktopTrust: CommunityDesktopTrustLease? = nil) -> Bool {
+        guard desktopTrust.map({ $0.current()?.canControl == true }) ?? calibration.allowsControl, state.grant == .control, state.locked == true, !state.inputHeldAtMac else { return false }
         switch state.inputAvailability {
         case .ready?: return !state.inputPaused
         case .secureInput?: return true
@@ -429,7 +430,7 @@ public struct ViewerSessionModel: Equatable, Sendable {
     public var needsRelease: Bool { !sendsInput && !held.isEmpty }
 
     public var lockedEntry: ViewerLockedEntry {
-        if ViewerInputGate.allowsLockedEntry(state, calibration: calibration), !lockedEntryRefused { return .open }
+        if ViewerInputGate.allowsLockedEntry(state, calibration: calibration, desktopTrust: desktopTrust), !lockedEntryRefused { return .open }
         if state.locked == true { return .unavailable }
         if state.locked == false, sendsInput { return .notLockedWarning }
         return .hidden
@@ -550,7 +551,8 @@ public enum ScreenTargetText {
     /// B granted control but B's AgentsToZ Screen does not open control to another Mac yet (S-M3,
     /// `ScreenInputAvailability.controlNotInThisBuild`).
     public static let controlNotInThisBuild = "B의 AgentsToZ Screen이 아직 다른 Mac에 조작을 열지 않아 보기만 됩니다"
-    public static let remoteInputPaused = "B 앞에서 사람이 쓰고 있어 입력을 보내지 않습니다"
+    public static let remoteInputPaused = "B에서 원격 입력을 일시 정지했습니다"
+    public static let checkingLocalInput = "B의 입력 상태를 확인하는 동안 원격 입력을 멈췄습니다"
     public static let inputHeldAtMac = "B에서 직접 조작 중 — B에서 다시 넘겨야 조작할 수 있습니다"
     public static let secureInput = "B에서 보안 입력 중이라 입력을 보내지 않습니다"
     public static let permissionsRequired = "B의 손쉬운 사용·입력 모니터링 권한이 없어 입력을 보내지 않습니다. B 앞에서 권한을 확인하세요"
@@ -633,7 +635,8 @@ public enum ScreenTargetText {
         case .secureInput?: secureInput
         case .permissionsRequired?: permissionsRequired
         case .monitorUnavailable?: monitorUnavailable
-        case .localActivity?: remoteInputPaused
+        // The host also reports localActivity while its passive input monitor waits out the initial quiet window.
+        case .localActivity?: checkingLocalInput
         case .viewOnly?: viewOnly
         case .notificationsUnconfirmed?: notificationsUnconfirmed
         case .controlNotInThisBuild?: controlNotInThisBuild

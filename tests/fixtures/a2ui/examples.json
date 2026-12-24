@@ -1,0 +1,324 @@
+[
+  [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "deploy-plan",
+        "catalogId": "urn:agentstoz:a2ui:workroom:1"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "deploy-plan",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": [
+              "q",
+              "a",
+              "b",
+              "c"
+            ]
+          },
+          {
+            "id": "q",
+            "component": "Text",
+            "text": "어디에 먼저 배포할까요?"
+          },
+          {
+            "id": "a_l",
+            "component": "Text",
+            "text": "스테이징 먼저"
+          },
+          {
+            "id": "a",
+            "component": "Button",
+            "child": "a_l",
+            "action": {
+              "event": {
+                "name": "choose",
+                "context": {
+                  "target": "staging"
+                }
+              }
+            }
+          },
+          {
+            "id": "b_l",
+            "component": "Text",
+            "text": "바로 운영"
+          },
+          {
+            "id": "b",
+            "component": "Button",
+            "child": "b_l",
+            "action": {
+              "event": {
+                "name": "choose",
+                "context": {
+                  "target": "production"
+                }
+              }
+            }
+          },
+          {
+            "id": "c_l",
+            "component": "Text",
+            "text": "오늘은 배포 안 함"
+          },
+          {
+            "id": "c",
+            "component": "Button",
+            "child": "c_l",
+            "action": {
+              "event": {
+                "name": "choose",
+                "context": {
+                  "target": "none"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "release-title",
+        "catalogId": "urn:agentstoz:a2ui:workroom:1"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "release-title",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": [
+              "q",
+              "a",
+              "b",
+              "other",
+              "row"
+            ]
+          },
+          {
+            "id": "q",
+            "component": "Text",
+            "text": "릴리스 노트 제목을 무엇으로 할까요?"
+          },
+          {
+            "id": "a_l",
+            "component": "Text",
+            "text": "야간 통합 4048"
+          },
+          {
+            "id": "a",
+            "component": "Button",
+            "child": "a_l",
+            "action": {
+              "event": {
+                "name": "title",
+                "context": {
+                  "pick": "suggested-1"
+                }
+              }
+            }
+          },
+          {
+            "id": "b_l",
+            "component": "Text",
+            "text": "화면 등록 워크룸과 재인증"
+          },
+          {
+            "id": "b",
+            "component": "Button",
+            "child": "b_l",
+            "action": {
+              "event": {
+                "name": "title",
+                "context": {
+                  "pick": "suggested-2"
+                }
+              }
+            }
+          },
+          {
+            "id": "other",
+            "component": "TextField",
+            "label": "직접 쓰기",
+            "value": {
+              "@path": "/custom"
+            }
+          },
+          {
+            "id": "row",
+            "component": "Row",
+            "children": [
+              "ok",
+              "skip"
+            ]
+          },
+          {
+            "id": "ok_l",
+            "component": "Text",
+            "text": "쓴 제목으로"
+          },
+          {
+            "id": "ok",
+            "component": "Button",
+            "child": "ok_l",
+            "action": {
+              "event": {
+                "name": "title",
+                "context": {
+                  "custom": {
+                    "@path": "/custom"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "skip_l",
+            "component": "Text",
+            "text": "제목 없이 진행"
+          },
+          {
+            "id": "skip",
+            "component": "Button",
+            "child": "skip_l",
+            "action": {
+              "event": {
+                "name": "skip"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "review-summary",
+        "catalogId": "urn:agentstoz:a2ui:workroom:1"
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "review-summary",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": [
+              "card",
+              "next",
+              "commit",
+              "more",
+              "stop"
+            ]
+          },
+          {
+            "id": "card",
+            "component": "Card",
+            "child": "body"
+          },
+          {
+            "id": "body",
+            "component": "Column",
+            "children": [
+              "s1",
+              "s2",
+              "s3"
+            ]
+          },
+          {
+            "id": "s1",
+            "component": "Text",
+            "text": "테스트 0 fail · 타입 검사 통과"
+          },
+          {
+            "id": "s2",
+            "component": "Text",
+            "text": "바뀐 파일 6개 (+212 −40)"
+          },
+          {
+            "id": "s3",
+            "component": "Text",
+            "text": "남은 일: 휴대폰 실기 확인"
+          },
+          {
+            "id": "next",
+            "component": "Text",
+            "text": "다음에 무엇을 할까요?"
+          },
+          {
+            "id": "commit_l",
+            "component": "Text",
+            "text": "커밋하고 PR 올리기"
+          },
+          {
+            "id": "commit",
+            "component": "Button",
+            "child": "commit_l",
+            "action": {
+              "event": {
+                "name": "next",
+                "context": {
+                  "step": "commit-pr"
+                }
+              }
+            }
+          },
+          {
+            "id": "more_l",
+            "component": "Text",
+            "text": "리뷰 한 번 더"
+          },
+          {
+            "id": "more",
+            "component": "Button",
+            "child": "more_l",
+            "action": {
+              "event": {
+                "name": "next",
+                "context": {
+                  "step": "review"
+                }
+              }
+            }
+          },
+          {
+            "id": "stop_l",
+            "component": "Text",
+            "text": "여기서 멈추기"
+          },
+          {
+            "id": "stop",
+            "component": "Button",
+            "child": "stop_l",
+            "action": {
+              "event": {
+                "name": "next",
+                "context": {
+                  "step": "stop"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+]

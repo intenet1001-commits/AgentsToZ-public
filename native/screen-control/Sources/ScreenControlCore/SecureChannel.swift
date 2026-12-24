@@ -3,7 +3,15 @@ import Foundation
 import os
 
 public enum RecordType: UInt8, Sendable {
-    case video = 1, control = 2, input = 3, close = 4
+    case video = 1, control = 2, input = 3, close = 4, videoPath = 5
+    /// A file from a Mac controller and the Screen's answers (ScreenFileTransfer.swift): only on a channel both ends
+    /// offered files on (`supportsFiles`), both directions.
+    case file = 6
+    /// The Screen's pointer shape for a desktop Viewer that draws the pointer itself (ScreenCursorShape.swift): only on a
+    /// channel both ends offered it on (`supportsCursorShapes`), and only from the Mac.
+    case cursor = 7
+    /// The reliable fence around the direct input interval, in either direction.
+    case inputPath = 8
 }
 
 public enum ChannelError: Error, Equatable, Sendable {
@@ -46,13 +54,36 @@ public final class SecureChannel: Sendable {
     let sendKey: SymmetricKey
     let receiveKey: SymmetricKey
     let label: Data
+    let supportsDirectVideo: Bool
+    /// Both ends offered files in the key exchange (`ScreenFileCapability`); otherwise a `.file` record is refused either way.
+    public let supportsFiles: Bool
+    /// Both ends offered cursor shapes in the key exchange; otherwise a `.cursor` record is refused either way.
+    public let supportsCursorShapes: Bool
+    /// Both ends offered to return video to direct UDP after a TCP fallback (ScreenVideoPath.swift).
+    let supportsVideoResume: Bool
+    /// Both ends also agreed to 가져오기, beside files (ScreenFilePull.swift). It opens no record type of its own: the pull
+    /// messages ride in `.file` records, and each end reads them only when this is set.
+    public let supportsFilePull: Bool
+    /// Both ends agreed to round-trip probes (2-V, `ControlMessage.latencyProbe`/`latencyEcho`). It opens no record type:
+    /// the probes ride in `.control` records, and each end sends and reads them only when this is set.
+    public let supportsLatencyProbe: Bool
+    let supportsDirectInput: Bool
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(role: ChannelRole, sendKey: SymmetricKey, receiveKey: SymmetricKey, version: UInt16) {
+    init(role: ChannelRole, sendKey: SymmetricKey, receiveKey: SymmetricKey, version: UInt16, supportsDirectVideo: Bool = false,
+         supportsFiles: Bool = false, supportsCursorShapes: Bool = false, supportsVideoResume: Bool = false,
+         supportsFilePull: Bool = false, supportsLatencyProbe: Bool = false, supportsDirectInput: Bool = false) {
         self.role = role
+        self.supportsLatencyProbe = supportsLatencyProbe
+        self.supportsDirectInput = supportsDirectInput && supportsDirectVideo && version >= 6
+        self.supportsVideoResume = supportsVideoResume && supportsDirectVideo
+        self.supportsFiles = supportsFiles
+        self.supportsFilePull = supportsFilePull && supportsFiles
+        self.supportsCursorShapes = supportsCursorShapes
         self.sendKey = sendKey
         self.receiveKey = receiveKey
         self.version = version
+        self.supportsDirectVideo = supportsDirectVideo
         label = Data("\(ScreenControlProtocol.label(version: version)) record".utf8)
     }
 
@@ -61,8 +92,12 @@ public final class SecureChannel: Sendable {
     public func seal(_ type: RecordType, _ payload: Data) throws -> Data {
         try state.withLock { state in
             guard !state.failed else { throw ChannelError.closed }
-            guard role.sends.contains(type) else { throw ChannelError.wrongDirection }
+            guard role.sends.contains(type) || type == .videoPath && supportsDirectVideo || type == .file && supportsFiles
+                    || type == .cursor && supportsCursorShapes && role == .mac || type == .inputPath && supportsDirectInput else {
+                throw ChannelError.wrongDirection
+            }
             guard payload.count <= Self.maxPayload else { throw ChannelError.tooLarge }
+            if type == .inputPath, payload.count != 1 { throw ChannelError.malformed }
             guard state.sendCounter < Self.maxRecords else {
                 state.failed = true
                 throw ChannelError.limitReached
@@ -92,8 +127,12 @@ public final class SecureChannel: Sendable {
         guard bytes.count >= Self.headerSize + Self.tagSize,
               bytes.count - Self.headerSize - Self.tagSize <= Self.maxPayload,
               let type = RecordType(rawValue: bytes[0]) else { throw ChannelError.malformed }
-        guard role.receives.contains(type) else { throw ChannelError.wrongDirection }
+        guard role.receives.contains(type) || type == .videoPath && supportsDirectVideo || type == .file && supportsFiles
+                || type == .cursor && supportsCursorShapes && role == .device || type == .inputPath && supportsDirectInput else {
+            throw ChannelError.wrongDirection
+        }
         let counter = bytes[1..<Self.headerSize].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        if type == .inputPath, bytes.count != Self.headerSize + 1 + Self.tagSize { throw ChannelError.malformed }
         guard counter == expected, counter < Self.maxRecords else { throw ChannelError.outOfOrder }
         let header = Data(bytes[0..<Self.headerSize])
         do {

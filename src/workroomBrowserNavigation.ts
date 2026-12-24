@@ -1,7 +1,18 @@
 import type {BrowserRecoverySummary,BrowserWorkspace,WorkroomBrowserRequest} from './workroomBrowserProtocol';
+import {pageStateFrom} from './workroomBrowserNativeNav';
 import {WorkroomBrowserError,classifyWorkroomBrowserError} from './workroomBrowserErrorCodes';
 export type NativeReadiness={targetProbes?:number;targetSends?:number;targetResults?:number;navigations?:number};
-export type NativePageStatus={preparing?:boolean;targetId?:string|null;port?:number;url?:string|null;closed?:boolean;profileKey?:string;loading?:boolean;readiness?:NativeReadiness};
+export type NativePageStatus={preparing?:boolean;targetId?:string|null;url?:string|null;closed?:boolean;profileKey?:string;loading?:boolean;loadError?:unknown;rendererGone?:unknown;readiness?:NativeReadiness};
+/** Why the page's renderer ended (native `rendererGone`, CEF's termination status). Absent on natives before it. */
+export const RENDERER_GONE_REASONS=['crashed','oom','killed','launch-failed','integrity','abnormal'] as const;
+export type RendererGoneReason=(typeof RENDERER_GONE_REASONS)[number];
+/** Only a known reason counts; anything else is the same as an omitted field. Kept out of pageStateFrom on purpose:
+ * a renderer that ended is not a navigation state, and its projection stays the same for every older native. */
+export function rendererGoneFrom(status:unknown):RendererGoneReason|null{
+ const value=status!==null&&typeof status==='object'&&!Array.isArray(status)?(status as {rendererGone?:unknown}).rendererGone:undefined;
+ return typeof value==='string'&&(RENDERER_GONE_REASONS as readonly string[]).includes(value)?value as RendererGoneReason:null;
+}
+
 export type OwnedBrowserAction=(operation:'navigate'|'status'|'retarget',extra?:Record<string,unknown>)=>Promise<NativePageStatus>;
 /** Where words typed in the address bar go, as in any browser's address bar. */
 export const OWNED_BROWSER_SEARCH='https://www.google.com/search?q=';
@@ -40,7 +51,7 @@ export const OWNED_SETTLE_MS=2000;
  * the accepted navigation is sent once, and a slow document is `loading`, not a failure. */
 export type OwnedBrowserStage='profile'|'navigating'|'target'|'loading'|'connecting';
 export type OwnedPageState=
- |{kind:'ready';targetId:string;port:number;url:string}
+ |{kind:'ready';targetId:string;url:string}
  |{kind:'target'}          // navigation accepted; the exact target's discovery reply is still due
  |{kind:'target-lost'}     // every bounded probe went out and none answered with the target
  |{kind:'loading'}         // the target is known; Chromium is still loading its HTTP(S) document
@@ -55,8 +66,13 @@ export type OwnedStartupResult=
 export function classifyOwnedPage(s:NativePageStatus,profileKey:string):OwnedPageState{
  if(s.closed)return {kind:'closed'};
  if(s.profileKey!==undefined&&s.profileKey!==profileKey)return {kind:'profile-changed'};
- if(!s.targetId||!s.port)return (s.readiness?.targetProbes??0)>=NATIVE_TARGET_PROBES?{kind:'target-lost'}:{kind:'target'};
- if(s.url&&/^https?:\/\//.test(s.url))return {kind:'ready',targetId:s.targetId,port:s.port,url:s.url};
+ // The page's renderer ended (2026-11-07: V8 without JIT could not start): no target or document is coming. Waiting
+ // for the probe budget would end as 「연결이 끊겼습니다」, and a committed URL is a dead page, not a ready one.
+ if(rendererGoneFrom(s))return {kind:'no-document'};
+ // A failed redirect can still report an HTTPS address from the previous document.
+ if(pageStateFrom(s).loadError)return s.loading===true?{kind:'loading'}:{kind:'no-document'};
+ if(!s.targetId)return (s.readiness?.targetProbes??0)>=NATIVE_TARGET_PROBES?{kind:'target-lost'}:{kind:'target'};
+ if(s.url&&/^https?:\/\//.test(s.url))return {kind:'ready',targetId:s.targetId,url:s.url};
  return s.loading===false?{kind:'no-document'}:{kind:'loading'};
 }
 const pause=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms));
@@ -126,7 +142,7 @@ export async function startOwnedBrowser(o:{action:OwnedBrowserAction;request:(r:
   let workspace:BrowserWorkspace|undefined;
   // The profile the page runs in goes with it: another tab of a Workroom restored from a saved task joins in that
   // task's profile even after the panel has forgotten the choice.
-  try{workspace=(await o.request({operation:'connect-owned',sessionId:o.sessionId,targetId:o.targetId,port:page.port,pageId:page.targetId,...(o.recoveryId?{recoveryId:o.recoveryId}:{}),profileKey:o.profileKey})).workspace;}
+  try{workspace=(await o.request({operation:'connect-owned',sessionId:o.sessionId,targetId:o.targetId,pageId:page.targetId,...(o.recoveryId?{recoveryId:o.recoveryId}:{}),profileKey:o.profileKey})).workspace;}
   catch(error){return o.current()?{kind:'failed',failure:'connect',error:startupError(error)}:{kind:'ended'};}
   if(!workspace)return o.current()?{kind:'failed',failure:'connect',error:new WorkroomBrowserError('workspace-not-found','Browser workspace unavailable.')}:{kind:'ended'};
   const mine=workspace.sessionId===o.sessionId&&workspace.targetId===o.targetId,own=mine&&workspace.page?.id===page.targetId;

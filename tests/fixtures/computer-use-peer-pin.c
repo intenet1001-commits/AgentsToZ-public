@@ -33,6 +33,10 @@ int main(void) {
     peer_pin_commit(&refused, &first, true); assert(!peer_pin_matches(&refused, pair[0], &first));
     int second = dup(pair[0]); assert(second >= 0);
     assert(!peer_pin_matches(&pin, second, &first));
+    assert(peer_pin_same_main(&pin, second, &first));
+    assert(!peer_pin_same_main(&pin, pair[0], &first));
+    assert(!peer_pin_same_main(&refused, second, &first));
+    assert(!peer_pin_same_main(&pin, second, &changed));
     int peer_copy = dup(pair[1]); assert(peer_copy >= 0);
     close(pair[1]); assert(token_of(pair[0], &current));
     assert(peer_pin_matches(&pin, pair[0], &current));

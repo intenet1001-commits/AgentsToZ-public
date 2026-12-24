@@ -30,38 +30,28 @@ private enum ScreenCommunityDeployment {
         return try? ScreenCommunityAuthority(origin: origin, issuer: issuer, profileID: "51c574e8-2109-4065-92e0-66523c206fe8")
     }()
 #else
-    static let authority: ScreenCommunityAuthority? = {
+    static let sealed: ScreenCommunityAuthority? = {
         guard let config = ScreenCommunityBundleConfiguration.parse(info: Bundle.main.infoDictionary ?? [:]) else { return nil }
         return try? ScreenCommunityAuthority(origin: config.origin, issuer: config.issuer, profileID: config.profileID)
     }()
+    /// The seal itself in a sealed build (no anchor read); on a Mac, a runtime-marked build's pinned anchor instead
+    /// (ScreenCommunityTrust).
+    static var authority: ScreenCommunityAuthority? {
+#if os(macOS)
+        ScreenCommunityTrust.configured(sealed: sealed, info: Bundle.main.infoDictionary ?? [:])
+#else
+        sealed
 #endif
-}
-
-private final class NoCommunityRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
+    }
+#endif
 }
 
 public struct ScreenCommunityHTTP: Sendable {
     public let authority: ScreenCommunityAuthority
     public init(authority: ScreenCommunityAuthority) { self.authority = authority }
+    /// Same shared session, redirect refusal and bounds as the access calls (`CommunityHTTPSession`).
     public func send(_ envelope: ScreenCommunityEnvelope, expectedRequestID: String) async throws -> ScreenCommunityResponse {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpShouldSetCookies = false; configuration.httpCookieStorage = nil; configuration.urlCache = nil
-        configuration.urlCredentialStorage = nil; configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 12; configuration.timeoutIntervalForResource = 15
-        let session = URLSession(configuration: configuration, delegate: NoCommunityRedirects(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        var request = URLRequest(url: authority.origin.appending(path: "v1"))
-        request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(envelope)
-        guard request.httpBody!.count <= 32_768 else { throw ScreenCommunityError.malformed }
-        let (stream, response) = try await session.bytes(for: request)
-        guard let response = response as? HTTPURLResponse, response.url == request.url,
-              [200, 400].contains(response.statusCode), response.mimeType == "application/json",
-              response.expectedContentLength <= 70_000 else { throw ScreenCommunityError.service("UNAVAILABLE") }
-        var body = Data()
-        for try await byte in stream { guard body.count < 70_000 else { throw ScreenCommunityError.malformed }; body.append(byte) }
+        let body = try await CommunityHTTPSession.post(JSONEncoder().encode(envelope), to: authority.origin.appending(path: "v1"))
         let reply = try JSONDecoder().decode(ScreenCommunityEnvelope.self, from: body)
         return try ScreenCommunityResponse.verify(reply, issuer: authority.issuer, expectedRequestID: expectedRequestID)
     }
@@ -101,10 +91,11 @@ public enum ScreenCommunitySocket {
     public static var path: String {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/AgentsToZ Screen/community.sock").path
     }
-    public static func call(_ data: Data) async throws -> Data {
+    /// `timeout` bounds each send and receive (the Viewer's launch-time `anchor-pin` question uses 2 seconds).
+    public static func call(_ data: Data, timeout: Int = 20) async throws -> Data {
         try await Task.detached {
             let fd = socket(AF_UNIX, SOCK_STREAM, 0); guard fd >= 0 else { throw ScreenCommunitySocketError.unavailable }
-            defer { Darwin.close(fd) }; configure(fd)
+            defer { Darwin.close(fd) }; configure(fd, seconds: timeout)
             var address = try address(path)
             let connected = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
             guard connected == 0 else { throw ScreenCommunitySocketError.unavailable }
@@ -112,8 +103,8 @@ public enum ScreenCommunitySocket {
             try write(data, fd: fd); return try read(fd: fd)
         }.value
     }
-    static func configure(_ fd: Int32, timeoutEnabled: Bool = true) {
-        var yes: Int32 = 1, timeout = timeval(tv_sec: 20, tv_usec: 0)
+    static func configure(_ fd: Int32, timeoutEnabled: Bool = true, seconds: Int = 20) {
+        var yes: Int32 = 1, timeout = timeval(tv_sec: max(1, seconds), tv_usec: 0)
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
         if timeoutEnabled {
             _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
@@ -158,11 +149,18 @@ public enum ScreenCommunitySocket {
 public final class ScreenCommunitySocketServer: @unchecked Sendable {
     private let fd: Int32
     private let inode: ino_t
+    private let path: String
     private let handler: @Sendable (Data) async throws -> Data
     private let capacity = DispatchSemaphore(value: 8)
-    public init(handler: @escaping @Sendable (Data) async throws -> Data) throws {
-        self.handler = handler
-        let path = ScreenCommunitySocket.path, parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
+    private let lifecycle = NSLock()
+    private var stopped = false, closed = false
+    public convenience init(handler: @escaping @Sendable (Data) async throws -> Data) throws {
+        try self.init(path: ScreenCommunitySocket.path, handler: handler)
+    }
+    /// `path` is the fixed socket in the app; checks pass a temporary one so they never touch the real socket.
+    init(path: String, handler: @escaping @Sendable (Data) async throws -> Data) throws {
+        self.handler = handler; self.path = path
+        let parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
         if mkdir(parent, 0o700) != 0 && errno != EEXIST { throw ScreenCommunitySocketError.unsafePath }
         var info = stat()
         guard lstat(parent, &info) == 0, info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFDIR, info.st_mode & 0o077 == 0 else { throw ScreenCommunitySocketError.unsafePath }
@@ -186,9 +184,10 @@ public final class ScreenCommunitySocketServer: @unchecked Sendable {
     public func run() async {
         await withCheckedContinuation { continuation in
           DispatchQueue.global(qos: .utility).async { [self] in
-            while !Task.isCancelled {
+            while !Task.isCancelled, !isStopped {
                 let client = accept(fd, nil, nil)
                 guard client >= 0 else { if errno == EINTR { continue }; break }
+                guard !isStopped else { Darwin.close(client); break } // `stop()`'s own wake-up connection, never read
                 guard capacity.wait(timeout: .now()) == .success else { Darwin.close(client); continue }
                 ScreenCommunitySocket.configure(client)
                 Task.detached { [self] in
@@ -201,14 +200,32 @@ public final class ScreenCommunitySocketServer: @unchecked Sendable {
                     } catch { /* Close without disclosing a peer's keychain or request. */ }
                 }
             }
+            // Only a stop closes the listener here; any other end of the loop leaves it to `deinit`, as before.
+            if isStopped { closeListener() }
             continuation.resume()
           }
         }
     }
-    deinit {
+    private var isStopped: Bool { lifecycle.withLock { stopped } }
+    /// A runtime Screen whose community anchor went away (ScreenService.stopCommunityRegistration): `run()` returns, the
+    /// socket file goes, and no Viewer reaches the old broker again. Requests already being answered finish on their own.
+    public func stop() {
+        guard lifecycle.withLock({ () -> Bool in defer { stopped = true }; return !stopped }) else { return }
+        // A blocked accept() wakes for one connection to the socket itself, which the loop closes unread.
+        let wake = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard wake >= 0 else { return }
+        defer { Darwin.close(wake) }
+        guard var address = try? ScreenCommunitySocket.address(path) else { return }
+        _ = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(wake, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+    }
+    private func closeListener() {
+        lifecycle.lock(); defer { lifecycle.unlock() }
+        guard !closed else { return }
+        closed = true
         Darwin.close(fd)
         var info = stat()
-        if lstat(ScreenCommunitySocket.path, &info) == 0, info.st_ino == inode { _ = unlink(ScreenCommunitySocket.path) }
+        if lstat(path, &info) == 0, info.st_ino == inode { _ = unlink(path) }
     }
+    deinit { closeListener() }
 }
 #endif

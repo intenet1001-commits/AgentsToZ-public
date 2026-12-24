@@ -23,28 +23,25 @@ export function createMobileGoogleSetupEffects(host:PlatformCliHost,supabaseUrl:
     if(current.revision!==a.revision||current.email!==a.email)throw Error('인증한 Supabase 계정이 바뀌었습니다.');
     const stored=host.store.account(a.id);
     try{
-      return await host.using(stored,{id:'helpdesk-google-login',cwd:host.store.root,label:'모바일 Google 로그인 준비'},[],async execution=>{
-        if(target().ref!==ref||(await account(a.id)).revision!==a.revision)throw Error();
-        const token=execution.env.SUPABASE_ACCESS_TOKEN;
-        if(!token)throw Error();
-        const response=await fetcher(`https://api.supabase.com/v1/projects/${ref}/config/auth`,{
-          method:patch===undefined?'GET':'PATCH',redirect:'error',signal:AbortSignal.timeout(20_000),
-          headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-          ...(patch===undefined?{}:{body:JSON.stringify(patch)}),
-        });
-        if(!response.ok){await response.body?.cancel();throw Error();}
-        // PATCH responses can contain the complete auth configuration, including
-        // SMTP secrets. Discard them; the coordinator performs a bounded GET.
-        if(patch!==undefined){await response.body?.cancel();return {};}
-        const reader=response.body?.getReader();if(!reader)throw Error();
-        const chunks:Uint8Array[]=[];let size=0;
-        try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>256_000){await reader.cancel();throw Error();}chunks.push(part.value);}}
-        finally{reader.releaseLock();}
-        const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        if(!value||typeof value!=='object'||Array.isArray(value))throw Error();
-        // Only fields used for this reviewed operation leave the API adapter.
-        return Object.fromEntries(['external_google_enabled','external_google_client_id','external_google_secret','uri_allow_list','rate_limit_email_sent'].filter(k=>Object.hasOwn(value,k)).map(k=>[k,value[k]]));
+      const token=await host.store.credential(stored);
+      if(target().ref!==ref||(await account(a.id)).revision!==a.revision)throw Error();
+      const response=await fetcher(`https://api.supabase.com/v1/projects/${ref}/config/auth`,{
+        method:patch===undefined?'GET':'PATCH',redirect:'error',signal:AbortSignal.timeout(20_000),
+        headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        ...(patch===undefined?{}:{body:JSON.stringify(patch)}),
       });
+      if(!response.ok){await response.body?.cancel();throw Error();}
+      // PATCH responses can contain the complete auth configuration, including
+      // SMTP secrets. Discard them; the coordinator performs a bounded GET.
+      if(patch!==undefined){await response.body?.cancel();return {};}
+      const reader=response.body?.getReader();if(!reader)throw Error();
+      const chunks:Uint8Array[]=[];let size=0;
+      try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>256_000){await reader.cancel();throw Error();}chunks.push(part.value);}}
+      finally{reader.releaseLock();}
+      const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if(!value||typeof value!=='object'||Array.isArray(value))throw Error();
+      // Only fields used for this reviewed operation leave the API adapter.
+      return Object.fromEntries(['external_google_enabled','external_google_client_id','external_google_secret','uri_allow_list','rate_limit_email_sent'].filter(k=>Object.hasOwn(value,k)).map(k=>[k,value[k]]));
     }catch{throw Error(patch===undefined?'Supabase Google 설정을 읽지 못했습니다. 관리 권한과 연결을 확인하세요.':'Supabase 적용 결과가 미확정입니다. 결과 확인만 하며 자동 재실행하지 않습니다.');}
   };
   return {

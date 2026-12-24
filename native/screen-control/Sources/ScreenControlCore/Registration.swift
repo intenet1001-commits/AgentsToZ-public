@@ -28,8 +28,8 @@ public enum RegistrationError: Error, Equatable, Sendable {
 public enum RegistrationPurpose: Sendable, Equatable {
     case device, macController
 
-    func label(_ suffix: String) -> String {
-        ScreenControlProtocol.label(version: ScreenControlProtocol.registrationVersion) + (self == .device ? "" : " controller") + suffix
+    func label(_ suffix: String, version: UInt16 = ScreenControlProtocol.registrationVersion) -> String {
+        ScreenControlProtocol.label(version: version) + (self == .device ? "" : " controller") + suffix
     }
 }
 
@@ -60,7 +60,9 @@ public struct RegistrationInvite: @unchecked Sendable {
         public let rawValue: UInt16
         public init(rawValue: UInt16) { self.rawValue = rawValue }
         public static let macController = Capabilities(rawValue: 1)
-        static let known: Capabilities = [.macController]
+        /// Only the separate v4 format accepts this bit, together with exactly one anchor digest.
+        public static let communityAnchor = Capabilities(rawValue: 2)
+        static let knownInVersion3: Capabilities = [.macController]
     }
 
     public let macFingerprint: Data
@@ -124,7 +126,7 @@ public struct RegistrationInvite: @unchecked Sendable {
               registrationRelay.map({ $0.matches(fingerprint: macFingerprint) }) ?? true,
               screenRelay.map({ $0.matches(fingerprint: macFingerprint) }) ?? true,
               registrationRelay?.endpoint == screenRelay?.endpoint,
-              Capabilities.known.isSuperset(of: capabilities) else { throw RegistrationError.malformed }
+              Capabilities.knownInVersion3.isSuperset(of: capabilities) else { throw RegistrationError.malformed }
         self.macFingerprint = macFingerprint; self.code = code; self.macName = macName; self.hostName = hostName
         address = ""; registrationPort = 0; screenPort = 0
         self.nearbyRegistrationService = nearbyRegistrationService; self.nearbyScreenService = nearbyScreenService
@@ -132,7 +134,7 @@ public struct RegistrationInvite: @unchecked Sendable {
         self.capabilities = capabilities
     }
 
-    public var text: String {
+    var inviteFields: [Data] {
         let version: UInt16 = nearbyRegistrationService == nil ? 1 : capabilities.isEmpty ? 2 : 3
         var fields: [Data] = [
             version.bigEndianData,
@@ -145,7 +147,13 @@ public struct RegistrationInvite: @unchecked Sendable {
                        Data((registrationRelay?.room ?? "").utf8), Data((screenRelay?.room ?? "").utf8)]
         }
         if version == 3 { fields.append(capabilities.rawValue.bigEndianData) }
-        return Self.prefix + LengthPrefixed.encode(fields).base64EncodedString()
+        return fields
+    }
+
+    public var text: String { Self.encode(inviteFields) }
+
+    static func encode(_ fields: [Data]) -> String {
+        Self.prefix + LengthPrefixed.encode(fields).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
     }
@@ -182,7 +190,7 @@ public struct RegistrationInvite: @unchecked Sendable {
     }
 
     /// The fourteen fields versions 2 and 3 share.
-    private init(nearbyFields fields: [Data], capabilities: Capabilities) throws {
+    init(nearbyFields fields: [Data], capabilities: Capabilities) throws {
         guard fields.count == 14, fields[6].isEmpty, fields[7] == UInt16(0).bigEndianData, fields[8] == UInt16(0).bigEndianData,
               let name = String(data: fields[4], encoding: .utf8), let host = String(data: fields[5], encoding: .utf8),
               let registration = String(data: fields[9], encoding: .utf8), let screen = String(data: fields[10], encoding: .utf8),
@@ -227,11 +235,17 @@ public struct RegistrationInvite: @unchecked Sendable {
 /// registration only when the Mac it pinned says so.
 public enum RegistrationApproval {
     static func signedData(for record: RegistrationRecord, purpose: RegistrationPurpose = .device) -> Data {
-        Data(purpose.label(" registration approved").utf8) + sha256(record.encoded())
+        Data(purpose.label(" registration approved", version: record.version).utf8) + sha256(record.encoded())
     }
 
     public static func make(for record: RegistrationRecord, purpose: RegistrationPurpose = .device,
                             signer: TranscriptSigner) async throws -> Data {
+        guard record.communityInviteBinding == nil else { throw RegistrationError.wrongPurpose }
+        return try await sign(for: record, purpose: purpose, signer: signer)
+    }
+
+    fileprivate static func sign(for record: RegistrationRecord, purpose: RegistrationPurpose,
+                                 signer: any TranscriptSigner) async throws -> Data {
         try await signer.signature(for: signedData(for: record, purpose: purpose)).rawRepresentation
     }
 
@@ -277,9 +291,20 @@ public struct RegistrationRecord: Equatable, @unchecked Sendable {
     public let devicePublicKey: P256.Signing.PublicKey
     public let deviceName: String
     public let deviceModel: String
+    /// Present only for the opt-in community protocol. It commits to the exact v4 QR and anchor digest.
+    let communityInviteBinding: Data?
+    var version: UInt16 { communityInviteBinding == nil ? ScreenControlProtocol.registrationVersion : 4 }
 
     public init(macFingerprint: Data, codeID: Data, devicePublicKey: P256.Signing.PublicKey,
                 deviceName: String, deviceModel: String) throws {
+        try self.init(macFingerprint: macFingerprint, codeID: codeID, devicePublicKey: devicePublicKey,
+                      deviceName: deviceName, deviceModel: deviceModel, communityInviteBinding: nil)
+    }
+
+    init(macFingerprint: Data, codeID: Data, devicePublicKey: P256.Signing.PublicKey, deviceName: String,
+         deviceModel: String, communityInviteBinding: Data?) throws {
+        guard communityInviteBinding.map({ $0.count == 32 }) ?? true else { throw RegistrationError.malformed }
+        self.communityInviteBinding = communityInviteBinding
         guard macFingerprint.count == 32, codeID.count == RegistrationCode.idSize,
               isDisplaySafeName(deviceName, maxBytes: Self.maxTextBytes),
               isDisplaySafeName(deviceModel, maxBytes: Self.maxTextBytes) else { throw RegistrationError.malformed }
@@ -294,25 +319,30 @@ public struct RegistrationRecord: Equatable, @unchecked Sendable {
 
     /// The clientDataHash the phone gives App Attest, so the attestation covers exactly this record.
     public var attestationClientDataHash: Data {
-        sha256(LengthPrefixed.encode([Data((ScreenControlProtocol.label(version: ScreenControlProtocol.registrationVersion) + " registration attestation").utf8), encoded()]))
+        sha256(LengthPrefixed.encode([Data((ScreenControlProtocol.label(version: version) + " registration attestation").utf8), encoded()]))
     }
 
     public func encoded() -> Data {
-        LengthPrefixed.encode([Data(ScreenControlProtocol.name.utf8), ScreenControlProtocol.registrationVersion.bigEndianData,
-                               macFingerprint, codeID, devicePublicKey.x963Representation,
-                               Data(deviceName.utf8), Data(deviceModel.utf8)])
+        var fields = [Data(ScreenControlProtocol.name.utf8), version.bigEndianData, macFingerprint, codeID,
+                      devicePublicKey.x963Representation, Data(deviceName.utf8), Data(deviceModel.utf8)]
+        if let communityInviteBinding { fields.append(communityInviteBinding) }
+        return LengthPrefixed.encode(fields)
     }
 
     public static func decode(_ data: Data) throws -> RegistrationRecord {
-        guard let fields = try? LengthPrefixed.decode(data, count: 7),
+        try decode(data, communityV4: false)
+    }
+
+    static func decode(_ data: Data, communityV4: Bool) throws -> RegistrationRecord {
+        guard data.count <= 512, let fields = try? LengthPrefixed.decode(data, count: communityV4 ? 8 : 7),
               fields[0] == Data(ScreenControlProtocol.name.utf8),
-              fields[1] == ScreenControlProtocol.registrationVersion.bigEndianData,
+              fields[1] == (communityV4 ? UInt16(4) : ScreenControlProtocol.registrationVersion).bigEndianData,
               fields[4].count == 65, fields[4].first == 0x04,
               let key = try? P256.Signing.PublicKey(x963Representation: fields[4]),
               let name = String(data: fields[5], encoding: .utf8),
               let model = String(data: fields[6], encoding: .utf8) else { throw RegistrationError.malformed }
         return try RegistrationRecord(macFingerprint: fields[2], codeID: fields[3], devicePublicKey: key,
-                                      deviceName: name, deviceModel: model)
+                                      deviceName: name, deviceModel: model, communityInviteBinding: communityV4 ? fields[7] : nil)
     }
 
     public static func == (a: RegistrationRecord, b: RegistrationRecord) -> Bool { a.encoded() == b.encoded() }
@@ -340,6 +370,7 @@ public enum RegistrationAcknowledgement {
 
     static func make(for record: RegistrationRecord, purpose: RegistrationPurpose = .device,
                      signer: TranscriptSigner) async throws -> Data {
+        guard record.communityInviteBinding == nil else { throw RegistrationError.wrongPurpose }
         let signature = try await signer.signature(for: signedData(for: record, purpose: purpose)).rawRepresentation
         return LengthPrefixed.encode([signer.publicKey.x963Representation, signature])
     }
@@ -349,6 +380,7 @@ public enum RegistrationAcknowledgement {
     /// which only a Mac whose window enrolls Mac controllers signs.
     public static func open(_ acknowledgement: Data, for record: RegistrationRecord, code: RegistrationCode,
                             purpose: RegistrationPurpose = .device) throws -> (sas: String, mac: PinnedMac) {
+        guard record.communityInviteBinding == nil else { throw RegistrationError.wrongPurpose }
         guard let fields = try? LengthPrefixed.decode(acknowledgement, count: 2),
               fields[0].count == 65, fields[0].first == 0x04, fields[1].count == 64,
               let key = try? P256.Signing.PublicKey(x963Representation: fields[0]),
@@ -370,6 +402,23 @@ public struct RegistrationAcceptance: @unchecked Sendable {
     public let acknowledgement: Data
     /// What the window enrolls; the approval is signed under the same purpose.
     public let purpose: RegistrationPurpose
+    fileprivate let registrationStillCurrent: @Sendable () -> Bool
+    fileprivate let checkWorkroom: @Sendable (RegistrationRecord, Bool) async throws -> Void
+
+    /// Check under the host's account/adoption guard immediately before committing a v4 registration.
+    public var isCommunityInvitation: Bool { record.communityInviteBinding != nil }
+    public var isCurrentRegistration: Bool { registrationStillCurrent() }
+
+    /// Signed only after the host's own approval and persistence. Re-check adoption across signing.
+    public func approval(signer: any TranscriptSigner) async throws -> Data {
+        if record.communityInviteBinding == nil { return try await RegistrationApproval.make(for: record, purpose: purpose, signer: signer) }
+        guard registrationStillCurrent(),
+              ScreenControlIdentity.fingerprint(of: signer.publicKey) == record.macFingerprint else { throw RegistrationError.mismatch }
+        let evidence = try await RegistrationApproval.sign(for: record, purpose: purpose, signer: signer)
+        try await checkWorkroom(record, true)
+        guard registrationStillCurrent() else { throw RegistrationError.mismatch }
+        return evidence
+    }
 }
 
 /// The Mac's side of one QR: it accepts one device and closes on the first attempt that names its code,
@@ -381,6 +430,9 @@ public actor RegistrationWindow {
     private let openedAt: ContinuousClock.Instant
     private let attestationVerifier: any AppAttestationVerifying
     private let purpose: RegistrationPurpose
+    private let community: (invite: CommunityRegistrationInvite, anchor: ScreenCommunityAnchor)?
+    private let registrationStillCurrent: @Sendable () -> Bool
+    private let checkWorkroom: @Sendable (RegistrationRecord, Bool) async throws -> Void
     private var consumed = false
 
     /// `signer` is the Mac identity key; the QR carries its fingerprint. `.macController` is only for a window opened
@@ -393,6 +445,29 @@ public actor RegistrationWindow {
         self.openedAt = openedAt
         self.attestationVerifier = attestationVerifier
         self.purpose = purpose
+        self.community = nil
+        self.registrationStillCurrent = { true }
+        self.checkWorkroom = { _, _ in }
+    }
+
+    /// The explicit community window. The host verifies a signed device-key binding from the
+    /// already approved Workroom before showing SAS and consumes it before sending its final signature.
+    public init(communityInvite: CommunityRegistrationInvite,
+                currentRegistration: @escaping @Sendable () -> RegisteredCommunityInviteAnchor?,
+                checkWorkroom: @escaping @Sendable (RegistrationRecord, Bool) async throws -> Void,
+                signer: TranscriptSigner, openedAt: ContinuousClock.Instant, attestationVerifier: any AppAttestationVerifying) throws {
+        let fingerprint = ScreenControlIdentity.fingerprint(of: signer.publicKey)
+        guard let registeredAnchor = currentRegistration(), communityInvite.matches(registeredAnchor.anchor),
+              fingerprint == communityInvite.macFingerprint else { throw RegistrationError.mismatch }
+        self.code = communityInvite.code
+        self.signer = signer
+        self.macFingerprint = fingerprint
+        self.openedAt = openedAt
+        self.attestationVerifier = attestationVerifier
+        self.purpose = .device
+        self.community = (communityInvite, registeredAnchor.anchor)
+        self.registrationStillCurrent = { currentRegistration() == registeredAnchor }
+        self.checkWorkroom = checkWorkroom
     }
 
     /// Whether the QR may still be shown: not used, not closed and not expired.
@@ -404,11 +479,11 @@ public actor RegistrationWindow {
     public func verify(record data: Data, proof: Data, attestation: Data, attestationKeyID: Data,
                        now: ContinuousClock.Instant, date: Date = Date()) async throws -> RegistrationAcceptance {
         guard !consumed else { throw RegistrationError.alreadyUsed }
-        let record = try RegistrationRecord.decode(data)
+        let record = try RegistrationRecord.decode(data, communityV4: community != nil)
         guard record.codeID == code.id else { throw RegistrationError.mismatch }
         consumed = true
         guard now - openedAt <= RegistrationCode.lifetime else { throw RegistrationError.expired }
-        guard record.macFingerprint == macFingerprint else { throw RegistrationError.mismatch }
+        guard record.macFingerprint == macFingerprint, record.communityInviteBinding == community?.invite.binding, registrationStillCurrent() else { throw RegistrationError.mismatch }
         guard HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: sha256(record.encoded()), using: code.secret) else {
             throw RegistrationError.invalidProof
         }
@@ -419,9 +494,18 @@ public actor RegistrationWindow {
         } catch let error as AppAttestError {
             throw RegistrationError.untrustedApp(error)
         }
+        let acknowledgement: Data
+        if let community {
+            try await checkWorkroom(record, false)
+            guard registrationStillCurrent() else { throw RegistrationError.mismatch }
+            acknowledgement = try await community.invite.acknowledge(record, anchor: community.anchor, signer: signer)
+        } else {
+            acknowledgement = try await RegistrationAcknowledgement.make(for: record, purpose: purpose, signer: signer)
+        }
+        guard registrationStillCurrent() else { throw RegistrationError.mismatch }
         return RegistrationAcceptance(record: record, sas: RegistrationProof.sas(for: record, code: code), attestation: attested,
-                                      acknowledgement: try await RegistrationAcknowledgement.make(for: record, purpose: purpose, signer: signer),
-                                      purpose: purpose)
+                                      acknowledgement: acknowledgement,
+                                      purpose: purpose, registrationStillCurrent: registrationStillCurrent, checkWorkroom: checkWorkroom)
     }
 
     /// Closes the window without an attempt, for example when a screen session starts or the lid closes (SR-18).

@@ -8,17 +8,21 @@ actor ScreenOwnerRecoveryTarget {
     struct Context:Sendable { let own:CommunityAuthorization,peers:[CommunityAuthorization],receivingHeld:Bool }
     struct Snapshot:Sendable { let instance:String,holdGeneration:String,connectionId:String? }
     struct Status:Sendable { let localGeneration:String,enabled:Bool,revision:Int64,round:CommunityOwnerRound? }
+    /// How the receiver authorization behind a context was obtained. `stored` never asks the issuer; `recent` reuses a
+    /// refresh under a minute old (the broker's refresh gate, 2026-11-08); `issuer` asks the issuer now, which releasing an
+    /// input hold and enabling delegation always do.
+    enum Freshness:Sendable { case stored,recent,issuer }
     private let store:ScreenOwnerRecoveryStore,authority:ScreenCommunityAuthority,signer:any TranscriptSigner
-    private let context:@Sendable (Bool)async throws->Context
+    private let context:@Sendable (Freshness)async throws->Context
     private let send:@Sendable (ScreenCommunityEnvelope,String)async throws->CommunityAccessReply
     private var lastRound:CommunityOwnerRound?
     private var emergencyOff=false
-    init(store:ScreenOwnerRecoveryStore,authority:ScreenCommunityAuthority,signer:any TranscriptSigner,context:@escaping @Sendable (Bool)async throws->Context,send:(@Sendable (ScreenCommunityEnvelope,String)async throws->CommunityAccessReply)?=nil) {
+    init(store:ScreenOwnerRecoveryStore,authority:ScreenCommunityAuthority,signer:any TranscriptSigner,context:@escaping @Sendable (Freshness)async throws->Context,send:(@Sendable (ScreenCommunityEnvelope,String)async throws->CommunityAccessReply)?=nil) {
         self.store=store;self.authority=authority;self.signer=signer;self.context=context
         self.send=send ?? {envelope,id in try await CommunityAccessHTTP(authority:authority).send(envelope,requestId:id)}
     }
-    private func current(qualifying:Bool=true)async throws->Context {
-        let c=try await context(qualifying),b=c.own.body
+    private func current(qualifying:Bool=true,freshness:Freshness?=nil)async throws->Context {
+        let c=try await context(freshness ?? (qualifying ? .recent:.stored)),b=c.own.body
         guard b.deviceKind == .desktop,b.hostPublicKey==ScreenCommunityRequest.base64(signer.publicKey.x963Representation) else {throw ScreenCommunityError.service("OWNER_IDENTITY_REQUIRED")}
         if qualifying {guard c.own.isCurrent(),b.capabilities.contains(.desktopTrust),b.capabilities.contains(.receiveView),b.capabilities.contains(.receiveControl) else {throw ScreenCommunityError.service("OWNER_RECEIVER_REQUIRED")}}
         return c
@@ -27,12 +31,15 @@ actor ScreenOwnerRecoveryTarget {
         let r=try CommunityAccessRequest(operation:operation,actor:own.body.enrollmentId,argumentsJSON:CommunityOwnerWire.value(values))
         return try await send(r.signed(by:signer),r.id)
     }
-    func status(negativeOnly:Bool=false)async throws->Status {
+    func status(negativeOnly:Bool=false)async throws->Status { try await poll(negativeOnly:negativeOnly).status }
+    /// One owner poll and the context it was checked against. After the reply the context is read again from local state,
+    /// with the same checks, to catch a change during the poll; it never asks the issuer a second time (2026-11-08).
+    private func poll(negativeOnly:Bool=false)async throws->(status:Status,context:Context) {
         let c=try await current(qualifying:!negativeOnly)
         try await recoverDisable(own:c.own)
         let s=try store.read()
         let response=try await request(.ownerPoll,[c.own.body.communityId],own:c.own)
-        let freshContext=try await current(qualifying:!negativeOnly)
+        let freshContext=try await current(qualifying:!negativeOnly,freshness:.stored)
         guard try CommunityMobileControlPolicy.authorizationDigest(freshContext.own)==CommunityMobileControlPolicy.authorizationDigest(c.own),
               try store.read().localGeneration==s.localGeneration else {throw ScreenCommunityError.service("OWNER_CONTEXT_CHANGED")}
         let round=try CommunityOwnerRound.verify(response.envelope,authority:authority,own:freshContext.own,target:true,requestId:response.requestId)
@@ -51,11 +58,11 @@ actor ScreenOwnerRecoveryTarget {
             }
         }
         lastRound=round;let fresh=try store.read()
-        return Status(localGeneration:fresh.localGeneration,enabled:!negativeOnly && fresh.enabled && !emergencyOff && !store.isBlocked && d.body.enabled,revision:d.body.revision,round:round)
+        return (Status(localGeneration:fresh.localGeneration,enabled:!negativeOnly && fresh.enabled && !emergencyOff && !store.isBlocked && d.body.enabled,revision:d.body.revision,round:round),freshContext)
     }
     /// Original positive BIO request, exact CF reply and the pre-auth local generation are all necessary.
     func commit(policy:ScreenCommunityEnvelope,original:ScreenCommunityEnvelope,expectedLocalGeneration:String)async throws {
-        let c=try await current(),before=try store.read(),b=c.own.body
+        let c=try await current(freshness:.issuer),before=try store.read(),b=c.own.body
         guard before.pendingDisable==nil else {throw ScreenCommunityError.service("OWNER_NEGATIVE_RESULT_UNKNOWN")}
         // A lost local IPC acknowledgement may recover this exact committed original. It cannot reopen a later OFF.
         if before.enabled,!store.isBlocked,before.positiveRequest==original,before.policy==policy {
@@ -184,10 +191,13 @@ actor ScreenOwnerRecoveryTarget {
     }
     func tick(snapshot:@Sendable ()async->Snapshot?,apply:@Sendable (ScreenDelegatedInputPermit)async throws->Bool)async throws->(notice:String,enabled:Bool) {
         try await reportOutcomes()
-        let status=try await status(),c=try await current(),s=try store.read()
+        // The context the poll was checked against; a third read here cost another refresh every tick (2026-11-08).
+        let (status,c)=try await poll(),s=try store.read()
         guard let round=status.round,let delegation=round.delegation else {throw ScreenCommunityError.malformed}
         try reconcile(round,own:c.own)
-        guard status.enabled,!c.receivingHeld,!emergencyOff,let snapshot=await snapshot() else {return (status.enabled ? "위임 등록 유지 · Screen 켜짐·잠금 해제·입력 보류 상태를 기다립니다.":"다른 승인 Mac의 입력 보류 해제 위임 · 꺼짐",status.enabled)}
+        let waiting="위임 등록 유지 · Screen 켜짐·잠금 해제·입력 보류 상태를 기다립니다."
+        guard status.enabled,!c.receivingHeld,!emergencyOff,let snapshot=await snapshot() else {return (status.enabled ? waiting:"다른 승인 Mac의 입력 보류 해제 위임 · 꺼짐",status.enabled)}
+        var issued:Context?
         for record in round.records {
             let b=record.body
             if b.state == .waitingHost,try store.read().effects.entries[b.requestId]==nil,try store.read().pending==nil {
@@ -196,8 +206,16 @@ actor ScreenOwnerRecoveryTarget {
                 try store.update {guard $0.enabled,$0.localGeneration==s.localGeneration else {throw ScreenCommunityError.service("OWNER_LOCAL_OFF")};try $0.effects.publish(p)}
                 _=try await mutate(.ownerPublish,values:[b.communityId,b.requestId,["version":1,"action":"resume-input","holdGeneration":p.holdGeneration,"connectionId":p.connectionId as Any? ?? NSNull(),"challenge":p.challenge]],own:c.own)
             } else if b.state == .approved,let entry=try store.read().effects.entries[b.requestId],entry.reservationHash==nil,
-                      let source=c.peers.first(where:{$0.body.enrollmentId==b.sourceEnrollmentId}) {
-                let proof=try CommunityDelegatedInputConfirmation.verify(record:record,authority:authority,currentTarget:c.own,currentSource:source,currentDelegation:delegation)
+                      c.peers.contains(where:{$0.body.enrollmentId==b.sourceEnrollmentId}) {
+                // Releasing an input hold never rests on a reused refresh: the issuer is asked now, once per tick.
+                if issued==nil {
+                    let fresh=try await current(freshness:.issuer)
+                    guard try CommunityMobileControlPolicy.authorizationDigest(fresh.own)==CommunityMobileControlPolicy.authorizationDigest(c.own) else {throw ScreenCommunityError.service("OWNER_CONTEXT_CHANGED")}
+                    issued=fresh
+                }
+                guard let live=issued,!live.receivingHeld,!emergencyOff else {return (waiting,true)}
+                guard let source=live.peers.first(where:{$0.body.enrollmentId==b.sourceEnrollmentId}) else {continue}
+                let proof=try CommunityDelegatedInputConfirmation.verify(record:record,authority:authority,currentTarget:live.own,currentSource:source,currentDelegation:delegation)
                 guard entry.publication.matches(proof,instance:snapshot.instance,localGeneration:s.localGeneration,holdGeneration:snapshot.holdGeneration,connectionId:snapshot.connectionId) else {continue}
                 try store.update {guard $0.enabled,$0.localGeneration==s.localGeneration else {throw ScreenCommunityError.service("OWNER_LOCAL_OFF")};try $0.effects.reserve(proof)}
                 let permit=ScreenDelegatedInputPermit(proof:proof,publication:entry.publication,store:store)

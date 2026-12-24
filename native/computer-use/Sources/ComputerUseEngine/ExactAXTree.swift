@@ -55,10 +55,12 @@ final class ExactAXTree<Driver: ExactAXDriver> {
     private let now: () -> TimeInterval
     private let timeLimit: TimeInterval
     private let responseByteLimit: Int
+    private let liveHands: Bool
 
     init(driver: Driver, elementLimit: Int = 500, childLimit: Int = 100, depthLimit: Int = 12,
-         timeLimit: TimeInterval = 2, responseByteLimit: Int = ControlLimits.responseBytes - 16_384,
+         timeLimit: TimeInterval = 2, responseByteLimit: Int = ControlLimits.responseBytes - 16_384, liveHands: Bool = false,
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.liveHands = liveHands
         self.driver = driver; self.elementLimit = elementLimit; self.childLimit = childLimit
         self.depthLimit = depthLimit; self.timeLimit = timeLimit; self.now = now
         self.responseByteLimit = max(0, responseByteLimit)
@@ -105,6 +107,53 @@ final class ExactAXTree<Driver: ExactAXDriver> {
                      valueFingerprint: fingerprint, enabled: enabled, settable: settable)
     }
 
+    private func liveHandsButton(_ element: Driver.Element, ancestors: [Driver.Element], window: Driver.Element) -> Entry? {
+        guard let toolbar = ancestors.dropFirst().first,
+              security(toolbar, window: window)?.0 == "AXToolbar",
+              security(element, window: window)?.0 == "AXButton",
+              driver.enabled(element), driver.supportsPress(element) else { return nil }
+        // Only native window chrome. Restrict to the app's sidebar control, including its open and closed labels.
+        // Stop at the toolbar even if a conversation embeds HTML with lookalike labels or roles.
+        var parent = window
+        for child in Array(ancestors.dropFirst()) + [element] {
+            guard liveEdge(child: child, parent: parent, window: window) else { return nil }
+            parent = child
+        }
+        let names = ["AXTitle", "AXDescription", "AXHelp"].map { driver.string($0, of: element) }
+        let labels = names.compactMap { name -> String? in
+            if case let .value(label) = name, !label.isEmpty { return label }
+            return nil
+        }
+        let allowed = ["Show Sidebar", "Hide Sidebar", "Toggle Sidebar", "Sidebar",
+                       "사이드바 보기", "사이드바 숨기기", "사이드바 표시", "사이드바"]
+        guard !names.contains(.failed), let name = labels.first, labels.allSatisfy(allowed.contains),
+              let (role, subrole) = security(element, window: window) else { return nil }
+        let label = labels.first { sidebarCommand($0) != nil } ?? name
+        return Entry(element: element, ancestors: ancestors, role: role, subrole: subrole, label: label,
+                     value: "", valueFingerprint: SHA256.hash(data: Data()), enabled: true, settable: false)
+    }
+
+    private func sidebarCommand(_ label: String) -> Bool? {
+        switch label {
+        case "Show Sidebar", "사이드바 보기", "사이드바 표시": true
+        case "Hide Sidebar", "사이드바 숨기기": false
+        default: nil
+        }
+    }
+
+    private func currentEntry(_ entry: Entry, window: Driver.Element) -> Entry? {
+        liveHands ? liveHandsButton(entry.element, ancestors: entry.ancestors, window: window) : read(entry.element, window: window)
+    }
+
+    func liveHandsElement(_ identifier: String) throws -> Driver.Element? {
+        guard liveHands, let entry = entries[identifier], let window = root, try driver.window() == window,
+              driver.allowsActions(in: window) else { return nil }
+        let latest = scan(window: window)
+        guard !latest.truncated, latest.entries.count == 1, let button = latest.entries.first,
+              button.element == entry.element, button.state == entry.state else { return nil }
+        return button.element
+    }
+
     private func scan(window: Driver.Element) -> (entries: [Entry], truncated: Bool) {
         let deadline = now() + timeLimit
         var pending: [(Driver.Element, [Driver.Element])] = [(window, [])], seen: [Driver.Element] = [], output: [Entry] = []
@@ -113,8 +162,19 @@ final class ExactAXTree<Driver: ExactAXDriver> {
             if now() >= deadline || seen.count >= elementLimit { truncated = true; break }
             if seen.contains(element) { continue }
             seen.append(element)
-            guard let entry = read(element, window: window, ancestors: ancestors) else { truncated = true; continue }
-            output.append(entry)
+            if liveHands {
+                guard let (role, _) = security(element, window: window) else { truncated = true; continue }
+                if role == "AXButton" {
+                    if let entry = liveHandsButton(element, ancestors: ancestors, window: window) { output.append(entry) }
+                    continue
+                }
+                let traversable = ancestors.isEmpty || (ancestors.count == 1
+                    ? role == "AXToolbar" : ["AXGroup", "AXLayoutItem", "AXSplitGroup"].contains(role))
+                if !traversable { continue }
+            } else {
+                guard let entry = read(element, window: window, ancestors: ancestors) else { truncated = true; continue }
+                output.append(entry)
+            }
             if ancestors.count >= depthLimit { truncated = true; continue }
             let children = driver.children(element, limit: childLimit)
             truncated = truncated || children.truncated
@@ -133,6 +193,7 @@ final class ExactAXTree<Driver: ExactAXDriver> {
         var rendered: [[String: Any]] = []
         var renderedBytes = 2, truncated = result.truncated
         for entry in result.entries {
+            if liveHands && (result.truncated || result.entries.count != 1) { continue }
             let id = "ax_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
             let item: [String: Any] = ["id": id, "role": entry.role, "label": entry.label, "value": entry.value,
                                       "enabled": entry.enabled, "settable": entry.settable]
@@ -217,7 +278,7 @@ final class ExactAXTree<Driver: ExactAXDriver> {
         do {
             guard let entry, let window, try driver.window() == window, driver.allowsActions(in: window),
                   coordinateMatches(coordinate, entry: entry, window: window, observed: observed, expectedHit: expectedHit),
-                  let fresh = read(entry.element, window: window), fresh.enabled,
+                  let fresh = currentEntry(entry, window: window), fresh.enabled,
                   fresh.subrole == entry.subrole, fresh.state == entry.state else { throw ControlError.refuse("stale-observation") }
             current = fresh
             if operation == "set-value" {
@@ -228,9 +289,14 @@ final class ExactAXTree<Driver: ExactAXDriver> {
                     throw ControlError.refuse("unsupported-action")
                 }
             }
+            if liveHands {
+                let latest = scan(window: window)
+                guard operation == "press", !latest.truncated, latest.entries.count == 1,
+                      latest.entries.first?.element == entry.element else { throw ControlError.refuse("target-changed") }
+            }
             try beforeDispatch()
             // Recheck state/permission on this exact object after host/human checks.
-            guard driver.allowsActions(in: window), let last = read(entry.element, window: window), last.enabled,
+            guard driver.allowsActions(in: window), let last = currentEntry(entry, window: window), last.enabled,
                   coordinateMatches(coordinate, entry: entry, window: window, observed: observed, expectedHit: expectedHit),
                   last.subrole == entry.subrole, last.state == current.state,
                   (operation == "set-value" ? last.settable : driver.supportsPress(entry.element)),
@@ -249,6 +315,13 @@ final class ExactAXTree<Driver: ExactAXDriver> {
             return ["state": current.valueFingerprint == after.valueFingerprint ? "confirmed_no_change" : "confirmed_change"]
         }
         let after = scan(window: window)
+        if liveHands {
+            let confirmed = !after.truncated && after.entries.count == 1
+                && sidebarCommand(current.label).map { command in
+                    after.entries.first.flatMap { sidebarCommand($0.label) } == !command
+                } == true
+            return ["state": confirmed ? "confirmed_change" : "dispatched_unverified"]
+        }
         return ["state": !after.truncated && after.entries.map(\.state) != oldState ? "confirmed_change" : "dispatched_unverified"]
     }
 }

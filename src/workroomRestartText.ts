@@ -54,9 +54,13 @@ export const restartConfirmOneText = (label: string) => `이 Mac에서 「${labe
 export const restartProgressText = (done: number, total: number) => `${Math.min(done + 1, total)}/${total} 여는 중`;
 const firstSentence = (text: string) => (text.split(/(?<=[.!?])\s/)[0] ?? text).replace(/[.。]\s*$/, '');
 /** 「2개를 다시 열었습니다 · 1개는 첫 요청 전에 끝나 저장된 대화가 없습니다」. */
-export function restartBatchSummary(result: RestartBatchResult, label: (row: RestartBatchResult['opened'][number]['row']) => string): string {
+/** `selecting`: the one row a person chose opened with a known session, and the window now moves to it (desk review 3921
+ *  ⑥b) — the summary names it instead of sending the person to the list. A batch, or no session id, keeps the list sentence. */
+export function restartBatchSummary(result: RestartBatchResult, label: (row: RestartBatchResult['opened'][number]['row']) => string, options: { selecting?: boolean } = {}): string {
   const parts: string[] = [];
-  if (result.opened.length) parts.push(`${result.opened.length}개를 다시 열었습니다 — 작업 세션 목록에서 여세요`);
+  const only = result.opened.length === 1 ? result.opened[0]! : null;
+  if (options.selecting && only?.sessionId) parts.push(`「${label(only.row)}」 대화를 다시 열었습니다 — 그 세션으로 이동합니다`);
+  else if (result.opened.length) parts.push(`${result.opened.length}개를 다시 열었습니다 — 작업 세션 목록에서 여세요`);
   const reasons = new Map<string, number>();
   for (const skipped of result.skipped) { const reason = firstSentence(skipped.reason); reasons.set(reason, (reasons.get(reason) ?? 0) + 1); }
   for (const [reason, count] of reasons) parts.push(`${count}개는 ${reason}`);
@@ -87,6 +91,13 @@ export const REMOTE_RESTART_NONE_REASON = '지금 이 휴대폰에서 이어 열
 export const REMOTE_RESTART_GRANT_SENTENCE = '이어 열기 권한이 없습니다 · Mac의 외부 인터넷 QR 원격제어에서 ‘저장된 대화 이어 열기’를 허용하세요';
 /** A phone without ‘워크룸 대화 기록 보기’: it is told how many, never which (w14 review — the banner was silent). */
 export const REMOTE_RESTART_READ_SENTENCE = '대화 기록 권한이 없어 어떤 세션인지 보이지 않습니다 · Mac의 외부 인터넷 QR 원격제어에서 ‘워크룸 대화 기록 보기’와 ‘저장된 대화 이어 열기’를 허용하세요';
+/** The same two on a Mac opened by its Screen registration: such a device is never offered the history grants (v1,
+ * docs/claude/screen-workroom.md), so pointing at a Mac setting would ask for something with no place to allow it
+ * (iPhone 13, TestFlight 4187, 2026-12-12). It says what works instead. */
+export const REMOTE_RESTART_GRANT_SCREEN_SENTENCE = '화면 등록으로 연결한 Mac에서는 아직 이어 열 수 없습니다 · Mac에서 직접 열거나, 「워크룸 전용 QR로 연결」한 뒤 ‘저장된 대화 이어 열기’를 허용하세요';
+export const REMOTE_RESTART_READ_SCREEN_SENTENCE = '화면 등록으로 연결한 Mac에서는 아직 어떤 세션인지 보이지 않습니다 · Mac에서 직접 열거나, 「워크룸 전용 QR로 연결」한 뒤 ‘워크룸 대화 기록 보기’와 ‘저장된 대화 이어 열기’를 허용하세요';
+/** 「대화 기록」 on a Screen-registered Mac, in place of the Mac's 「…에서 권한을 허용하세요」 (same reason as above). */
+export const REMOTE_HISTORY_SCREEN_SENTENCE = '화면 등록으로 연결한 Mac에서는 아직 대화 기록을 볼 수 없습니다. Mac에서 직접 열거나, 「워크룸 전용 QR로 연결」한 뒤 ‘워크룸 대화 기록 보기’와 ‘저장된 대화 이어 열기’를 허용하세요.';
 export const REMOTE_RESTART_DISMISS_HINT = '닫으면 Mac과 다른 기기에서도 사라집니다. 저장된 대화에서 이어 열 수 있습니다.';
 export const REMOTE_RESTART_HIDE_HINT = '이 휴대폰에서만 숨깁니다. Mac과 다른 기기에는 그대로 남습니다.';
 export const REMOTE_RESTART_MORE_HINT = '일부만 보입니다. 나머지는 「대화 기록」이나 Mac에서 열 수 있습니다.';

@@ -32,7 +32,8 @@ export interface AssistBrowserDriver {
  /** Who holds the page after a dispatch. A navigation that ended the lease continues only when `allowed(address)` holds
  * for the arrived address, judged before anything on the new page is read. */
  settle(allowed:(url:string)=>boolean):Promise<AssistControl>;
- handOff():Promise<void>;
+ /** An optional unique element from the current safe observation can be pointed out on the owned tab. */
+ handOff(point?:AssistElement):Promise<void>;
  /** Only after the person pressed 이어서 진행. */
  takeBack():Promise<AssistControl>;
  finish():Promise<void>;
@@ -48,10 +49,10 @@ export function sanitizeObservation(raw:{title?:string;text?:string;elements:{re
  const elements:AssistElement[]=[];
  for(const e of raw.elements){
   const role=clean(String(e.role)).toLowerCase().slice(0,30);if(!ROLES.has(role)||typeof e.ref!=='string'||!e.ref||e.ref.length>1024)continue;
+  if(elements.length===limit)return {title,elements,secret:false,truncated:true};
   elements.push({ref:e.ref,role:role==='a'?'link':role==='select'?'combobox':role,name:clean(String(e.name)).slice(0,80)});
-  if(elements.length>=limit)break;
  }
- return {title,elements,secret:false,truncated:raw.elements.length>elements.length};
+ return {title,elements,secret:false,truncated:false};
 }
 /** The same test every driver applies before it reads a page. */
 export const assistReadable=(url:string|null|undefined,allow:readonly AssistDestination[]):url is string=>!!url&&assistAllowed(url,allow)&&!assistSignInPage(url);

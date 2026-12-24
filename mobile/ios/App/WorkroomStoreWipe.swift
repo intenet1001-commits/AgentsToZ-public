@@ -1,59 +1,209 @@
 import Foundation
 import WebKit
 
-/// 「이 앱의 연결 정보 지우기」 deletes a workspace's WebKit store: the Supabase sign-in (localStorage) and the
-/// relay pairing vault (IndexedDB). `WKWebsiteDataStore.remove(forIdentifier:)` refuses with "Data store is in
-/// use" while a web view still holds the store — which is exactly when the button runs — and that error used to
-/// be ignored, so nothing was deleted and reopening the same portal came back signed in and paired.
-///
-/// Measured on macOS WebKit 26 (same engine and API as iOS), w5-ios probe 2026-10-16:
-/// - deleting every record of the live store works while the page is still open;
-/// - removing the store succeeds about 0.1 s after the web view is released, and keeps failing while it is not.
-/// So: clear the live store, release the web view, remove the store with a bounded retry, and report which of
-/// those happened. Only Foundation and WebKit here, so the macOS probe compiles this very file.
+/// A logical workspace keeps its original UUID until it is first erased. Recording the replacement
+/// and the retired UUID together makes even a late WebKit callback harmless to later sign-ins.
 @MainActor enum WorkroomStoreWipe {
     static let types = WKWebsiteDataStore.allWebsiteDataTypes()
-    /// About 6.3 s in all.
-    nonisolated static let retryDelays: [Duration] = [.zero, .milliseconds(100), .milliseconds(200), .milliseconds(400),
-                                          .milliseconds(800), .milliseconds(1200), .milliseconds(1600), .milliseconds(2000)]
+    static let pendingKey = "agentstoz.workroom.pendingWipe" // previous versions' UUID array
+    private static let generationsKey = "agentstoz.workroom.storeGenerations.v1"
+    private static var running: [UUID: Removal] = [:]
+    static let maximumConcurrentRemovals = 2
+    static let maximumSweepSize = 8
+    private static let cursorKey = "agentstoz.workroom.wipeCursor.v1"
+    private static var sweep: Sweep?
 
-    /// Step 1, while the page may still be open. Returns how many records are left (0: everything was deleted).
+    @MainActor private final class Sweep {
+        let defaults: UserDefaults
+        let erase: @MainActor (UUID) async -> Bool
+        var candidates: ArraySlice<UUID>
+        init(_ candidates: [UUID], defaults: UserDefaults, erase: @escaping @MainActor (UUID) async -> Bool) {
+            self.candidates = candidates[...]
+            self.defaults = defaults
+            self.erase = erase
+        }
+    }
+
+    // The first UUID is the current store; the rest are retired stores still awaiting erasure.
+    private static func generations(_ defaults: UserDefaults) -> [String: [String]] {
+        defaults.dictionary(forKey: generationsKey) as? [String: [String]] ?? [:]
+    }
+
+    static func currentIdentifier(for workspace: UUID, defaults: UserDefaults = .standard) -> UUID {
+        generations(defaults)[workspace.uuidString]?.first.flatMap(UUID.init(uuidString:)) ?? workspace
+    }
+
+    /// The caller must still own precisely this generation. A stale session cannot rotate a newer one.
+    @discardableResult static func retire(_ identifier: UUID, for workspace: UUID, defaults: UserDefaults = .standard) -> Bool {
+        guard currentIdentifier(for: workspace, defaults: defaults) == identifier else { return false }
+        let previous = generations(defaults)
+        var records = previous
+        let retired = records[workspace.uuidString]?.dropFirst() ?? []
+        records[workspace.uuidString] = [UUID().uuidString, identifier.uuidString] + retired
+        defaults.set(records, forKey: generationsKey)
+        // Complete this security-relevant write before WebKit or the Mac is told to erase anything.
+        guard defaults.synchronize() else {
+            defaults.set(previous, forKey: generationsKey)
+            return false
+        }
+        return true
+    }
+
+    static func openStore(_ workspace: UUID, defaults: UserDefaults = .standard) -> WKWebsiteDataStore {
+        let identifier = currentIdentifier(for: workspace, defaults: defaults)
+        // A deletion queued by the previous release stays isolated until its first retirement.
+        return isPending(identifier, defaults: defaults) ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: identifier)
+    }
+
+    /// Existence only. Never create a store merely to check it. A workspace that has deliberately
+    /// erased its connection should never be prompted to recover a previous installation.
+    static func hasPreviousStore(_ previous: UUID, for identifier: UUID, defaults: UserDefaults = .standard) async -> Bool {
+        guard currentIdentifier(for: identifier, defaults: defaults) == identifier,
+              !isPending(identifier, defaults: defaults), !isPending(previous, defaults: defaults) else { return false }
+        return await WKWebsiteDataStore.allDataStoreIdentifiers.contains(previous)
+    }
+
+    /// About 6.3 s of retry delays. WebKit may take longer or never complete an individual call.
+    nonisolated static let retryDelays: [Duration] = [.zero, .milliseconds(100), .milliseconds(200), .milliseconds(400),
+                                           .milliseconds(800), .milliseconds(1200), .milliseconds(1600), .milliseconds(2000)]
+
     static func clearLive(_ store: WKWebsiteDataStore) async -> Int {
         await store.removeData(ofTypes: types, modifiedSince: .distantPast)
         return await store.dataRecords(ofTypes: types).count
     }
 
-    /// Step 2, after the web view and every reference to its store are gone. `true` when the store was removed.
+    // On a cold launch before the first view exists, desktop WebKit crashed in its internal
+    // RunLoop during named deletion. Initialize WebKit once with an empty, transient view.
+    private static let initializedWebKit: Void = {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        _ = WKWebView(frame: .zero, configuration: configuration)
+    }()
+
     static func remove(_ identifier: UUID, delays: [Duration] = retryDelays) async -> Bool {
+        _ = initializedWebKit
         for delay in delays {
             if delay > .zero { try? await Task.sleep(for: delay) }
             do { try await WKWebsiteDataStore.remove(forIdentifier: identifier); return true } catch {}
         }
-        return false
+        // The system may have finished an earlier request just before the app was terminated.
+        return !(await WKWebsiteDataStore.allDataStoreIdentifiers.contains(identifier))
     }
 
-    /// A store that could not be removed is removed at the next launch, before any workspace page exists; until then
-    /// a connection to the same workspace uses a fresh in-memory store instead of reviving it.
-    static let pendingKey = "agentstoz.workroom.pendingWipe"
-
-    static func rememberPending(_ identifier: UUID, defaults: UserDefaults = .standard) {
-        let pending = Set(defaults.stringArray(forKey: pendingKey) ?? []).union([identifier.uuidString])
-        defaults.set(Array(pending).sorted().prefix(16).map { $0 }, forKey: pendingKey)
+    private static func pendingIDs(_ defaults: UserDefaults) -> Set<UUID> {
+        let old = defaults.stringArray(forKey: pendingKey) ?? []
+        let retired = generations(defaults).values.flatMap { $0.dropFirst() }
+        return Set((old + retired).compactMap(UUID.init(uuidString:)))
     }
 
     static func isPending(_ identifier: UUID, defaults: UserDefaults = .standard) -> Bool {
-        (defaults.stringArray(forKey: pendingKey) ?? []).contains(identifier.uuidString)
+        pendingIDs(defaults).contains(identifier)
     }
 
-    static func purgePending(defaults: UserDefaults = .standard) async {
-        for value in defaults.stringArray(forKey: pendingKey) ?? [] {
-            guard let identifier = UUID(uuidString: value) else { forgetPending(value, defaults: defaults); continue }
-            if await remove(identifier, delays: [.zero]) { forgetPending(value, defaults: defaults) }
+    private static func finish(_ identifier: UUID, defaults: UserDefaults) {
+        let id = identifier.uuidString
+        var records = generations(defaults)
+        for (workspace, ids) in records where ids.dropFirst().contains(id) {
+            records[workspace] = [ids[0]] + ids.dropFirst().filter { $0 != id }
+        }
+        defaults.set(records, forKey: generationsKey)
+        let old = (defaults.stringArray(forKey: pendingKey) ?? []).filter { $0 != id }
+        if old.isEmpty { defaults.removeObject(forKey: pendingKey) } else { defaults.set(old, forKey: pendingKey) }
+    }
+
+    /// One foreground pass admits a bounded slice of the durable journal. Keep at most two native
+    /// requests alive, even if WebKit never calls back. Rotating the starting point lets another
+    /// cold launch make progress when those same two stores consistently hang.
+    static func purgePending(defaults: UserDefaults = .standard,
+                             erase: @escaping @MainActor (UUID) async -> Bool = { await remove($0) }) {
+        for old in defaults.stringArray(forKey: pendingKey) ?? [] {
+            guard let id = UUID(uuidString: old) else { continue }
+            retire(id, for: id, defaults: defaults)
+        }
+        scheduleSweep(defaults: defaults, erase: erase)
+        drainSweep()
+    }
+
+    private static func scheduleSweep(defaults: UserDefaults, erase: @escaping @MainActor (UUID) async -> Bool) {
+        let ids = pendingIDs(defaults).filter { running[$0] == nil }.sorted { $0.uuidString < $1.uuidString }
+        let cursor = defaults.string(forKey: cursorKey) ?? ""
+        let pivot = ids.firstIndex { $0.uuidString > cursor } ?? ids.endIndex
+        let next = Array(ids[pivot...].prefix(maximumSweepSize))
+        let candidates = next + ids[..<pivot].prefix(maximumSweepSize - next.count)
+        sweep = candidates.isEmpty ? nil : Sweep(candidates, defaults: defaults, erase: erase)
+    }
+
+    private static func drainSweep() {
+        guard let batch = sweep else { return }
+        while running.count < maximumConcurrentRemovals, let id = batch.candidates.popFirst() {
+            guard running[id] == nil, isPending(id, defaults: batch.defaults) else { continue }
+            _ = startRemoval(id, defaults: batch.defaults, erase: batch.erase)
+        }
+        if batch.candidates.isEmpty { sweep = nil }
+    }
+
+    @MainActor final class Removal {
+        private var done = false
+        private(set) var removed = false
+        private(set) var remainingRecords: Int?
+        private var waiters: [UUID: () -> Void] = [:]
+        private var clear: (@MainActor () async -> Int?)?
+
+        fileprivate init(clear: (@MainActor () async -> Int?)?) { self.clear = clear }
+
+        // Release the live WKWebsiteDataStore captured by the clear closure before named removal.
+        fileprivate func clearRecords() async {
+            let clear = self.clear
+            self.clear = nil
+            remainingRecords = await clear?()
+        }
+
+        fileprivate func finish(removed: Bool) {
+            self.removed = removed
+            done = true
+            let pending = Array(waiters.values)
+            waiters.removeAll()
+            for resume in pending { resume() }
+        }
+
+        /// Never join the WebKit task here. It has no cancellation/deadline contract.
+        func wait(upTo timeout: Duration = .seconds(8)) async {
+            guard !done else { return }
+            await withCheckedContinuation { (answer: CheckedContinuation<Void, Never>) in
+                let key = UUID()
+                let timer = Task { @MainActor in
+                    do { try await Task.sleep(for: timeout) } catch { return }
+                    waiters.removeValue(forKey: key)?()
+                }
+                waiters[key] = { timer.cancel(); answer.resume() }
+            }
         }
     }
 
-    private static func forgetPending(_ value: String, defaults: UserDefaults) {
-        let left = (defaults.stringArray(forKey: pendingKey) ?? []).filter { $0 != value }
-        if left.isEmpty { defaults.removeObject(forKey: pendingKey) } else { defaults.set(left, forKey: pendingKey) }
+    static func startRemoval(_ retired: UUID, defaults: UserDefaults = .standard,
+                             clear: (@MainActor () async -> Int?)? = nil,
+                             erase: @escaping @MainActor (UUID) async -> Bool = { await remove($0) }) -> Removal {
+        if let existing = running[retired] { return existing }
+        let job = Removal(clear: clear)
+        guard isPending(retired, defaults: defaults) else { job.finish(removed: false); return job }
+        guard running.count < maximumConcurrentRemovals else {
+            // The disk journal owns the backlog, never a growing list of retained UI/store closures.
+            // This caller is free to return home and reopen another workspace immediately.
+            if sweep == nil { scheduleSweep(defaults: defaults, erase: { await remove($0) }) }
+            let deferred = Removal(clear: nil)
+            deferred.finish(removed: false)
+            return deferred
+        }
+        running[retired] = job
+        defaults.set(retired.uuidString, forKey: cursorKey)
+        Task { @MainActor in
+            await job.clearRecords()
+            let removed = await erase(retired)
+            if removed { finish(retired, defaults: defaults) }
+            running.removeValue(forKey: retired)
+            job.finish(removed: removed)
+            drainSweep()
+        }
+        return job
     }
 }

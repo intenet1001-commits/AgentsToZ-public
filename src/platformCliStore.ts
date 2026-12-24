@@ -1,4 +1,4 @@
-import {PlatformCliError} from './platformCliProtocol';
+import {PlatformCliCredentialReadError,PlatformCliError} from './platformCliProtocol';
 import {PlatformGoogleOAuthClient} from './platformGoogleOAuthClient';
 import {createHash,randomUUID} from 'node:crypto';
 import {lstatSync,mkdirSync} from 'node:fs';
@@ -135,12 +135,16 @@ export class PlatformCliStore {
       return a.id;
     });
   }
-  /** The newcomer explicitly authenticated this account; fill only an unset device default. */
+  /** Fill an unset default, or complete a previously reserved Google address during onboarding. */
   async attachOnboardingDefault(account:PlatformCliAccount,requestId:string){
     await this.change('onboarding-default',requestId,[account.id,account.revision,account.verifiedEmail],d=>{
       const a=d.accounts.find(a=>a.id===account.id&&!a.archived&&a.revision===account.revision&&a.state==='ready'&&a.verifiedEmail===account.verifiedEmail);
       if(!a?.verifiedEmail)throw new PlatformCliError('계정 이메일 인증을 확인하세요.');
-      d.deviceDefaults??={};if(!d.deviceDefaults[a.provider])d.deviceDefaults[a.provider]={email:a.verifiedEmail,accountId:a.id};return a.id;
+      d.deviceDefaults??={};
+      const current=d.deviceDefaults[a.provider];
+      const pendingGoogle=a.provider==='google-workspace'&&current?.email===a.verifiedEmail&&current.accountId===null;
+      if(!current||pendingGoogle)d.deviceDefaults[a.provider]={email:a.verifiedEmail,accountId:a.id};
+      return a.id;
     });
   }
   /** CLI-managed OAuth refresh; compare the original revision under the same registry lock. */
@@ -167,7 +171,14 @@ export class PlatformCliStore {
   async credential(account:PlatformCliAccount):Promise<string> {
     const current=this.read().accounts.find(a=>a.id===account.id&&!a.archived);
     if(!current||current.revision!==account.revision)throw new PlatformCliError('CLI 계정이 변경되었습니다. 다시 선택하세요.');
-    let value:string|null;try{value=await this.secrets.get(current.id);}catch{throw new PlatformCliError('OS 자격 증명 저장소에서 선택한 계정을 확인하지 못했습니다.');}
+    let value: string | null;
+    try {
+      value = await this.secrets.get(current.id);
+    } catch {
+      throw new PlatformCliCredentialReadError(process.platform === 'darwin'
+        ? 'macOS 키체인에서 이 계정의 인증 정보를 열지 못했습니다. 같은 계정으로 다시 확인하고 키체인 창이 뜨면 요청한 앱 이름을 확인한 뒤 오른쪽 「허용」을 누르세요. / Could not read this account from macOS Keychain. Retry with the same account and select Allow after checking the app name.'
+        : '이 기기의 자격 증명 저장소에서 해당 계정을 읽지 못했습니다. 저장소를 열 수 있는 상태에서 같은 계정으로 다시 확인하세요. / Open this device’s credential store and retry with the same account.');
+    }
     if(!value||platformCliHash(value)!==current.credentialHash)throw new PlatformCliError('선택한 CLI 인증 정보를 확인하지 못했습니다. 다른 계정으로 실행하지 않았습니다.');
     if(this.account(account.id).revision!==account.revision)throw new PlatformCliError('CLI 계정이 변경되었습니다.');return value;
   }

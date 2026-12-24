@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {saveOnboardingCloudConfiguration,type CloudConfigurationDependencies} from '../src/onboardingCloudConfiguration';
 import {serviceRoleKeyPath} from '../server-supabase-service';
-import type {CloudJob} from '../src/onboardingCloudHost';
+import type {CloudJob,CloudJoinJob} from '../src/onboardingCloudHost';
 const dirs:string[]=[];afterEach(()=>dirs.splice(0).forEach(p=>rmSync(p,{recursive:true,force:true})));
 function fixture(){
  const dir=mkdtempSync(join(tmpdir(),'atz-cloud-config-'));dirs.push(dir);const registrations:any[]=[];let current:Record<string,any>={items:[{id:'bookmark'}],categories:['개발'],localOnlyDeletedPortIds:['keep']},key:string|null=null,authorized=true,failWrite=false;
@@ -28,4 +28,12 @@ test('revocation or a new administrator key during registration prevents local c
 test('a failed local config commit can resume with the same registration identity and no secret response',async()=>{
  const f=fixture(),signal=new AbortController().signal;f.failWrite(true);await expect(saveOnboardingCloudConfiguration(f.deps,f.value,f.job,signal)).rejects.toThrow('disk');expect(f.current()).not.toHaveProperty('supabaseUrl');
  f.failWrite(false);await saveOnboardingCloudConfiguration(f.deps,f.value,f.job,signal);expect(f.registrations[0].id).toBe(f.registrations[1].id);expect(f.current().supabaseUrl).toBe('https://'+'a'.repeat(20)+'.supabase.co');
+});
+test('a join to the project an invite code already connected keeps this device and adds only the administrator connection',async()=>{
+ const f=fixture(),url='https://'+'a'.repeat(20)+'.supabase.co',deviceId='11111111-2222-4333-8444-555555555555';
+ f.setCurrent({items:[{id:'bookmark'}],supabaseUrl:url,supabaseAnonKey:f.value.publicKey,deviceId,deviceName:'회사 맥북',allowedEmails:['teammate@example.test']});
+ const job={...f.job,mode:'join'} as unknown as CloudJoinJob;await saveOnboardingCloudConfiguration(f.deps,f.value,job,new AbortController().signal);
+ expect(f.registrations).toHaveLength(1);expect(f.registrations[0]).toMatchObject({id:deviceId,name:'회사 맥북'});
+ expect(f.current()).toMatchObject({items:[{id:'bookmark'}],supabaseUrl:url,deviceId,deviceName:'회사 맥북',allowedEmails:['teammate@example.test','owner@example.test'],pendingDeviceRegistration:false});
+ expect(JSON.parse(readFileSync(serviceRoleKeyPath(f.dir),'utf8')).serviceRoleKey).toBe(f.value.serviceKey);
 });

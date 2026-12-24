@@ -30,3 +30,25 @@ test('Workroom needs the exact provider session, agent and project; neighbouring
   for(const state of ['saving','unconfirmed','failed','recovery-required','not-admitted']){const save={...base.save,state,message:'원래 확인이 필요한 결과'};expect(withWorkroomAutomaticSaveMessage(save,good)).toEqual(save);}
   expect(decorated.message.length).toBeLessThanOrEqual(500);
 });
+
+test('the desktop and phone Workroom status distinguishes processing, completion and measured reduction',()=>{
+  const save={requestId:null,state:'idle',localSaved:false,backupSaved:false,message:''};
+  const record={at:savedAt,trigger:'manual' as const,preTokens:1001,postTokens:1000};
+  for(const [outcome,line] of [
+    [{state:'waiting',sentAt:now},'압축 처리 중'],
+    [{state:'unconfirmed',sentAt:now},'압축 결과 확인 안 됨'],
+    [{state:'completed',sentAt:now,record},'컨텍스트 감소 · 1001 → 1000 토큰'],
+    [{state:'completed',sentAt:now,record:{...record,postTokens:1001}},'컨텍스트 변화 없음'],
+    [{state:'completed',sentAt:now,record:{...record,postTokens:2000}},'컨텍스트 증가'],
+    [{state:'completed',sentAt:now,record:{...record,postTokens:null}},'컨텍스트 감소 확인 안 됨'],
+  ] as const){
+    const decorated=withWorkroomAutomaticSaveMessage(save,[],outcome);
+    expect(decorated).toEqual({...save,message:expect.stringContaining(line)});
+    expect(validWorkroomSessionStatus({sessionId:'workroom-session',context:{usedPercent:null,observedAt:null,source:'unavailable'},
+      lastSavedAt:null,initialized:true,save:decorated})).toBe(true);
+    const saving={...save,state:'saving',message:'저장 중'};
+    expect(withWorkroomAutomaticSaveMessage(saving,[],outcome)).toBe(saving);
+    const longManualReceipt={...save,state:'backup-pending',message:'a'.repeat(500)};
+    expect(withWorkroomAutomaticSaveMessage(longManualReceipt,[],outcome)).toBe(longManualReceipt);
+  }
+});

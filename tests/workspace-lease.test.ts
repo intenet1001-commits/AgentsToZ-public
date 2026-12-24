@@ -31,6 +31,9 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+// A test can run several independently bounded Git probes and fixture commands.
+const gitIntegrationTimeoutMs = process.platform === 'win32' ? 30_000 : 5_000;
+
 function fixture(prefix = 'agentstoz-workspace-lease-'): string {
   const root = mkdtempSync(join(tmpdir(), prefix));
   roots.push(root);
@@ -174,7 +177,7 @@ describe('workspace lease identity', () => {
     expect(linkedLease.identity.key).toBe(key);
     expect(linkedLease.lockPath).toBe(lockPath);
     expect(linkedLease.release()).toBe(true);
-  });
+  }, gitIntegrationTimeoutMs);
 });
 
 describe('workspace lease ownership and failures', () => {
@@ -227,7 +230,7 @@ describe('workspace lease ownership and failures', () => {
     expect(promoted.refresh()).toBe(true);
     expect(promoted.release()).toBe(true);
     expect(parentLease.release()).toBe(true);
-  });
+  }, gitIntegrationTimeoutMs);
 
   test('keeps the directory reservation after failed promotion and serializes promotion lifecycle', async () => {
     const root = fixture();
@@ -293,7 +296,7 @@ describe('workspace lease ownership and failures', () => {
       expect((error as WorkspaceLeaseError).code).toBe('WORKSPACE_LEASE_UNSAFE');
     }
     expect(promoted.release()).toBe(true);
-  });
+  }, gitIntegrationTimeoutMs);
 
   test('a Git parent directory reservation allows a new child lease but excludes the same root', async () => {
     const root = fixture();
@@ -354,7 +357,7 @@ describe('workspace lease ownership and failures', () => {
       refreshed: true,
       released: true,
     });
-  });
+  }, gitIntegrationTimeoutMs);
 
   test('a plain-directory holder blocks acquisition after Git is initialized', async () => {
     const root = fixture();
@@ -377,7 +380,7 @@ describe('workspace lease ownership and failures', () => {
       refreshed: true,
       released: true,
     });
-  });
+  }, gitIntegrationTimeoutMs);
 
   test('a Git composite holder blocks plain acquisition after .git is moved', async () => {
     const root = fixture();
@@ -403,7 +406,7 @@ describe('workspace lease ownership and failures', () => {
       refreshed: true,
       released: true,
     });
-  });
+  }, gitIntegrationTimeoutMs);
 
   test('classifies invalid workspace targets as unsafe', async () => {
     const root = fixture();
@@ -439,7 +442,7 @@ describe('workspace lease ownership and failures', () => {
       expect(error).toBeInstanceOf(WorkspaceLeaseError);
       expect((error as WorkspaceLeaseError).code).toBe('WORKSPACE_LEASE_IO');
     }
-  });
+  }, gitIntegrationTimeoutMs);
 
   test('rejects a symlinked lease directory instead of locking outside app-data', async () => {
     if (process.platform === 'win32') return;

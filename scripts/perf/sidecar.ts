@@ -12,7 +12,7 @@
  * 기기에서는 건너뛴다(실제 리스너가 그것만 받는다). 리스너는 측정이 끝나면 끈다.
  */
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync} from 'node:fs';
 import {networkInterfaces} from 'node:os';
 import {join} from 'node:path';
 import {
@@ -92,6 +92,8 @@ function installedBuildLabel(): string {
 export interface ProjectsFixture {
   count: number;
   worktrees: number;
+  /** 등록 프로젝트 id(ports.json의 id) — 측정용 세션에 프로젝트를 허용할 때 쓴다. */
+  ids: string[];
   install(root: IsolatedRoot): void;
 }
 
@@ -116,7 +118,7 @@ export function buildProjectsFixture(scratch: string, count = 150, worktrees = 1
     rows.push({id, name, aiName: `Perf Alias ${i}`, folderPath: folder, ...(i < 100 ? {port: 41_000 + i} : {})});
   }
   return {
-    count, worktrees,
+    count, worktrees, ids: rows.map(row => String(row.id)),
     install(root) { writeFileSync(join(root.appDataDir, 'ports.json'), JSON.stringify(rows, null, 2)); },
   };
 }
@@ -263,4 +265,96 @@ export async function measureRemoteProjectList(scratch: string, samples: number,
     'remote.workroom.list-poll-after-idle': record({method: `${where} 같은 세션에서 5.5초 쉬었다가 보내는 terminal list(읽기 전용 캐시 5초가 만료된 뒤).`, reproducible: true, regressionFloor: 100,
       notes: '바인딩(taskTargetBindings)과 대상 인벤토리를 다시 만드는 값 — 폴링이 5초마다 한 번씩 치르는 비용.', data: pollData.afterIdle}),
   };
+}
+
+// ───────────────────────── (D) 「에이전트」 목록 한 번의 호스트 몫 ─────────────────────────
+
+/**
+ * 오래 쓴 Mac의 Claude 흔적을 격리 HOME에 흉내 낸다: 대화 기록(`~/.claude/projects/**.jsonl`) 3,200개와
+ * 상태줄 스냅샷(`app-data/context/*.json`) 100개. 그중 56개는 가장 최근 512개 기록에 **들지 않는** 오래된 세션이다
+ * (2026-11-24 개발 Mac 실측: 기록 3,324개, 읽을 값이 있는 스냅샷 99개 중 57개가 그랬다). 전부 6시간보다 오래된
+ * 「stale」 행이라 Orca·cmux 탐침은 돌지 않는다 — 재는 것은 호스트가 목록을 만들며 디스크를 읽는 비용뿐이다.
+ */
+function installClaudeHistoryFixture(root: IsolatedRoot, transcripts = 3_200, snapshots = 100, beyondIndex = 56): void {
+  const projects = join(root.home, '.claude', 'projects');
+  const context = join(root.appDataDir, 'context');
+  mkdirSync(context, {recursive: true});
+  const uuid = (i: number) => `${String(i).padStart(8, '0')}-0000-4000-8000-${String(i).padStart(12, '0')}`;
+  const startedAt = Date.now() - 8 * 60 * 60_000;
+  for (let i = 0; i < transcripts; i += 1) {
+    const folder = join(projects, `-perf-history-${String(i % 64).padStart(2, '0')}`);
+    if (i < 64) mkdirSync(folder, {recursive: true});
+    const file = join(folder, `${uuid(i)}.jsonl`);
+    writeFileSync(file, `${JSON.stringify({type: 'summary', summary: `perf ${i}`})}\n`);
+    // i가 클수록 오래된 기록: 최근 512개 색인에는 i < 512만 든다.
+    const at = new Date(startedAt - i * 60_000);
+    utimesSync(file, at, at);
+  }
+  for (let n = 0; n < snapshots; n += 1) {
+    const i = n < beyondIndex ? transcripts - 1 - n : n;
+    writeFileSync(join(context, `${uuid(i)}.json`), JSON.stringify({
+      sessionId: uuid(i), cwd: root.home, projectDir: root.home, model: {id: 'perf', display_name: 'perf'},
+      contextWindow: {context_window_size: 200_000, used_percentage: 20, remaining_percentage: 80},
+      capturedAt: new Date(startedAt - n * 1_000).toISOString(),
+    }));
+  }
+}
+
+/**
+ * 휴대폰 홈의 「에이전트」 목록(`agents.list`) 한 번이 호스트에서 걸리는 시간. 휴대폰은 20초마다 한 번 묻기 때문에
+ * 매번 5초짜리 읽기 전용 캐시가 모두 만료된 뒤다 — 그래서 5.5초씩 쉬어 가며 잰다. 릴레이·네트워크는 들어 있지 않다.
+ */
+export async function measureRemoteAgentsList(scratch: string, samples: number, fixture: ProjectsFixture): Promise<Record<string, PerfMeasurement>> {
+  const address = privateAddress();
+  if (!address) { log('D 사설 IPv4 없음 — 에이전트 목록 측정을 건너뜀'); return {}; }
+  const out: Record<string, PerfMeasurement> = {};
+  const variants = [
+    {id: 'remote.agents.list', history: false, notes: 'Claude·Codex 흔적이 없는 Mac: 바인딩(taskTargetBindings) + 대상 인벤토리 + 동의 확인 + 빈 컨텍스트 스냅샷.'},
+    {id: 'remote.agents.list.claude-history', history: true, notes: '위와 같되 Claude 대화 기록 3,200개·상태줄 스냅샷 100개(56개는 최근 512개 기록 밖)가 있는 Mac.'},
+  ];
+  for (const variant of variants) {
+    log(`D ${variant.id} — 격리 사이드카`);
+    const root = isolatedRoot(scratch, variant.id.replaceAll('.', '-'));
+    fixture.install(root);
+    if (variant.history) installClaudeHistoryFixture(root);
+    const sidecar = await startSidecar(root, 'source');
+    const rec = recorder(['list'] as const);
+    let first = -1;
+    try {
+      await assertIsolatedWhileRunning(sidecar, variant.id);
+      await management(sidecar, '/api/remote-control/enable', {interfaceAddress: address});
+      const pairing = await management(sidecar, '/api/remote-control/pairing/rotate');
+      const url = new URL(String(pairing.pairingUrl));
+      const {socket, next} = await openSocket(url.origin);
+      socket.send(JSON.stringify({type: 'controller.pair', protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION, token: new URLSearchParams(url.hash.slice(1)).get('pair') ?? ''}));
+      const ready = await next();
+      if (ready.type !== 'session.ready') throw new Error('pairing for agents list failed');
+      const anchor = String((ready.projects as Array<{controlId: string}>)[0]?.controlId ?? '');
+      const status = await management(sidecar, '/api/remote-control/status');
+      const row = (status.sessions as Array<{id: string; connected: boolean}>).find(entry => entry.connected);
+      if (!anchor || !row) throw new Error('no project or connected LAN session for the agents list');
+      // 이 격리 사이드카 안에서만: 그 세션(기기)에 합성 프로젝트 전부를 허용한다(Mac 화면의 「이 기기 기억」과 같은 관리 요청).
+      const grant = await fetch(`${sidecar.baseUrl}/api/agent-runtime/terminals/access`, {method: 'POST',
+        headers: {'Content-Type': 'application/json', Origin: sidecar.managementOrigin},
+        body: JSON.stringify({owner: `lan:${row.id}`, enabled: true, rememberDevice: true, targetIds: fixture.ids, workspaceScopes: []})});
+      if (!grant.ok) throw new Error(`terminal access grant failed: ${grant.status} ${(await grant.text()).slice(0, 200)}`);
+      const list = async () => {
+        const t = now();
+        socket.send(JSON.stringify({type: 'terminal.request', sessionToken: ready.sessionToken,
+          request: {operation: 'workspace', requestId: crypto.randomUUID(), targetId: anchor, workspace: {action: 'agents.list'}}}));
+        const result = await next(60_000);
+        if (result.type !== 'terminal.result' || result.ok !== true || !Array.isArray(result.body?.agents?.rows)) throw new Error(`agents.list failed: ${JSON.stringify(result).slice(0, 300)}`);
+        return now() - t;
+      };
+      first = await list();
+      for (let i = 0; i < samples; i += 1) { await Bun.sleep(5_500); rec.samples.list.push(await list()); }
+      socket.send(JSON.stringify({type: 'session.end', protocolVersion: REMOTE_CONTROL_PROTOCOL_VERSION, sessionToken: ready.sessionToken}));
+      socket.close();
+      await management(sidecar, '/api/remote-control/disable').catch(() => undefined);
+    } finally { await sidecar.stop(); }
+    out[variant.id] = record({reproducible: true, regressionFloor: 100,
+      method: `격리 사이드카(소스) + 합성 프로젝트 ${fixture.count}개 + 실제 LAN 리스너·WebSocket. 워크룸 접근을 허용한 세션에서 terminal.request {operation:'workspace', action:'agents.list'} 왕복을 5.5초 간격으로 ${samples}회(부팅 뒤 첫 요청 제외).`,
+      notes: `${variant.notes} 부팅 뒤 첫 요청 ${Math.round(first)}ms.`, data: rec.done().list});
+  }
+  return out;
 }

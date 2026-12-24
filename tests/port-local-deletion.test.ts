@@ -140,7 +140,9 @@ describe("local-only port deletion tombstones", () => {
     );
     const pushLease = manualPush.indexOf("withPortalSafetyLease(portalData");
     const portsUpsert = manualPush.indexOf("upsertPortsWithDurableFence(");
-    const deviceUpsert = manualPush.indexOf("supabase.from('portmgr_devices').upsert");
+    // The device row is stamped through the shared helper (src/portalDeviceLastPush.ts), still after the lease returned.
+    const deviceUpsert = manualPush.indexOf("void stampPortalDeviceLastPush(supabase, deviceId, deviceNameVal);");
+    expect(manualPush).not.toContain("supabase.from('portmgr_devices').upsert");
     expect(pushLease).toBeGreaterThan(-1);
     expect(pushLease).toBeLessThan(portsUpsert);
     expect(portsUpsert).toBeLessThan(deviceUpsert);

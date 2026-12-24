@@ -32,11 +32,18 @@ root.render(React.createElement(ProjectTesterPanel,{portId:'project-1234',projec
 </script>`;
 for(const [engineName,engine] of [['chromium',chromium],['webkit',webkit]]){
  const browser=await engine.launch({headless:true});
- try{for(const scenario of ['personas','personas-none','auto-ensure','setup-run','lost-response','cancel','configure','missing-python','targets','handoff','stale-status','control-reveal','memory-upgrade','memory-ready-run','memory-conflict','memory-running','memory-switch','memory-failed-apply','memory-absent','memory-unavailable','memory-unsupported']){
+ try{for(const scenario of ['personas','personas-none','auto-ensure','setup-run','failure-details','lost-response','cancel','configure','missing-python','targets','handoff','stale-status','control-reveal','memory-upgrade','memory-ready-run','memory-conflict','memory-running','memory-switch','memory-failed-apply','memory-absent','memory-unavailable','memory-unsupported']){
   const context=await browser.newContext({viewport:{width:393,height:852},hasTouch:true,serviceWorkers:'block'});
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.origin!==origin)return route.abort();if(u.pathname==='/__tester')return route.fulfill({contentType:'text/html',body:html});if(u.pathname.startsWith('/api/'))throw Error('Unexpected live API');return route.continue();});
   await page.goto(origin+'/__tester');const toggle=page.getByRole('button',{name:/테스터 에이전트/});await toggle.waitFor();assert.equal(await page.evaluate(()=>window.fixture.requests.length),0);
+  if(scenario==='failure-details'){
+    await page.evaluate(()=>{const f=window.fixture;f.installation='ready';f.run={id:'20260914T010000Z-1234abcd',state:'failed',profileId:'quick',createdAt:'2026-09-14T01:00:00Z',origin:'app',report:{runId:'20260914T010000Z-1234abcd',profile:'quick',state:'failed',startedAt:'2026-09-14T01:00:00.250Z',checks:[{id:'bad',state:'failed',failure:'FAIL: test_total\nAssertionError: 3 != 4',output:'(pass) quiet line\nraw output tail',evidence:'fixture'}]}};});
+    await toggle.tap();const result=page.getByTestId('tester-result');await result.getByText('bad · 검사 실패',{exact:true}).tap();
+    await result.getByText('실패 요약',{exact:true}).waitFor();await result.getByText('출력 끝부분',{exact:true}).waitFor();
+    await result.getByText('AssertionError: 3 != 4',{exact:false}).waitFor();await result.getByText('raw output tail',{exact:false}).waitFor();
+    assert.deepEqual(errors,[]);console.log(engineName,scenario,'PASS');await context.close();continue;
+  }
   if(scenario==='auto-ensure'){
     await page.evaluate(()=>window.showAutoTester());
     await page.waitForFunction(()=>window.fixture.requests.some(r=>r.operation==='ensure'));

@@ -17,3 +17,20 @@ test('a team wait keeps the callers own event cursor through MCP and host parsin
  }
  expect(AGENTSTOZ_TEAM_SKILL).toContain('passing `afterCursor` = the `settledCursor`');
 });
+// T4 D2: the host parser already took afterQuestionCursor, but the MCP schema (additionalProperties:false) did not, so no
+// MCP leader could pass it and a wait spun while a member's question was open.
+test('a team wait forwards afterQuestionCursor unchanged and the schema names reason=question',()=>{
+ const questionCursor='0123456789abcdef'.repeat(4);
+ const args={teamId:'team_0123456789ab',timeoutMs:1000,afterQuestionCursor:questionCursor};
+ const action=agentsToZUseMcpActionForTool('agentstoz_use_wait_team',args,'fixture-controller');
+ expect(parseAgentsToZUseActionRequest(action).team).toEqual({op:'wait',...args,until:'any'});
+ const tool=AGENTSTOZ_USE_MCP_TOOLS.find(tool=>tool.name==='agentstoz_use_wait_team')!,schema=tool.inputSchema as any;
+ const pattern=new RegExp(schema.properties.afterQuestionCursor.pattern);
+ expect(pattern.test(questionCursor)).toBe(true);
+ for(const afterQuestionCursor of ['', 'A'.repeat(64), '0'.repeat(63), '0'.repeat(65), 'abcdef01.12']){
+  expect(pattern.test(afterQuestionCursor)).toBe(false);
+  expect(()=>parseAgentsToZUseActionRequest(agentsToZUseMcpActionForTool('agentstoz_use_wait_team',{...args,afterQuestionCursor},'fixture-controller'))).toThrow();
+ }
+ expect(tool.description).toContain('reason=question');
+ expect(tool.description).toContain('questionCursor as afterQuestionCursor');
+});

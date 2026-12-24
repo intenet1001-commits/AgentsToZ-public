@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
+import type {PaseoLaunchRoute} from './paseoLaunchProtocol';
 import type {WorkroomConversationJournal} from './workroomConversationJournal';
-import type {CorrectionTaskExposure} from './projectMemoryCorrectionContext';
+import type {CorrectionTaskExposure,TaskMemoryExposure} from './projectMemoryCorrectionHostContract';
 import {normalizeWorkroomSubmission,submissionDigest,submissionManifestHash,validateSubmissionText,WORKROOM_LAUNCH_SCOPE,WORKROOM_SUBMISSION_CHUNK_BYTES,WORKROOM_SUBMISSION_RECENT_LIMIT,WORKROOM_SUBMISSION_NOT_FOUND_ERROR,type WorkroomSubmissionCommand,type WorkroomSubmissionLaunch,type WorkroomSubmissionReceipt} from './workroomSubmissionProtocol';
 /**
  * `owner` is the receipt namespace, a lookup key only — never a grant (the caller checks authority before and after).
@@ -12,18 +13,26 @@ export interface SubmissionContext {owner:string;sessionId:string;targetId:strin
  agent?:WorkroomSubmissionLaunch['agent']}
 /** What the writer needs beyond the text: the session it writes to, for a launch what to start, and the phone's
  *  attachment ids (w13) whose block the host appends — host-side only, taken from the admitted begin. */
-export interface SubmissionWriteMeta {sessionId:string;launch?:WorkroomSubmissionLaunch;attachments?:readonly string[]}
-type Write=(text:string,start:(exposure?:CorrectionTaskExposure)=>void,references:readonly string[],meta:SubmissionWriteMeta)=>Promise<void>;
+export interface SubmissionWriteMeta {sessionId:string;launch?:WorkroomSubmissionLaunch;attachments?:readonly string[];
+ /** Keeps this commit's payload past its lifetime while the writer waits for the CLI (WORKROOM_SUBMISSION_WRITE_GRACE_MS). */
+ hold?:()=>void}
+type Write=(text:string,start:(exposure?:CorrectionTaskExposure,memoryExposure?:TaskMemoryExposure)=>void,references:readonly string[],meta:SubmissionWriteMeta)=>Promise<void>;
 export interface StoredSubmission extends SubmissionContext {
  key:string;id:string;fingerprint:string;intentHash:string;epoch:string;bootId:string;
  state:'prepared'|'write_started'|'written'|'unknown'|'rejected';
  exposure?:CorrectionTaskExposure;
+ /** Ordinary memory entries delivered with this submission (src/projectMemoryTaskOutcome.ts). */
+ memoryExposure?:TaskMemoryExposure;
  /** Set by the journal when the row is first stored; rows from before this field have none. */
  preparedAt?:string;
  /** Set when the row entered write_started (metadata time, body JSON only). */
  startedAt?:string;
  /** Set when the row became written. Absent on rows written before this field existed. */
  writtenAt?:string;
+ /** Verified original Paseo result. The provider retains the response text. */
+ paseoResult?:{turnId:string;replyHash:string};
+ /** Launch route recoverable by the same authorized Live caller. */
+ paseoVoiceRoute?:{scopeDigest:string;route:PaseoLaunchRoute};
  /** Set when a person released an unconfirmed receipt's fence (acknowledgeSubmission); its state is unchanged. */
  acknowledgedAt?:string;
 }
@@ -32,6 +41,8 @@ const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value))
 const keyOf=(context:Pick<SubmissionContext,'owner'|'sessionId'|'scope'>,id:string)=>digest([context.owner,context.scope??context.sessionId,id]);
 /** The same receipt key and owner digest for a host that writes the journal directly (src/contextOrcaCommand.ts). */
 export const submissionKey=keyOf,submissionOwnerDigest=(owner:string)=>digest(owner);
+/** How long a commit that has started writing may wait for the CLI before its write fence (see `perform`). */
+export const WORKROOM_SUBMISSION_WRITE_GRACE_MS=60_000;
 /** Bounded, volatile payloads; only metadata receipts enter the existing durable history journal. */
 export class WorkroomSubmissions {
  private assemblies=new Map<string,Assembly>();
@@ -144,7 +155,11 @@ export class WorkroomSubmissions {
   assembly.writing=true;
   let started=false;
   try{
-    await write(text,exposure=>{if(started)throw Error('제출 쓰기를 중복 시작할 수 없습니다.');if(this.assemblies.get(key)!==assembly||this.now()>=assembly.expires)throw Error('제출 준비 기간이 지나 쓰지 않았습니다. 작성 내용을 다시 확인하세요.');store.transitionSubmission(key,'prepared','write_started',exposure);started=true;},assembly.references,{sessionId:record.sessionId,...(assembly.command.launch?{launch:assembly.command.launch}:{}),...(assembly.command.attachments?{attachments:assembly.command.attachments}:{})});
+    await write(text,(exposure,memoryExposure)=>{if(started)throw Error('제출 쓰기를 중복 시작할 수 없습니다.');if(this.assemblies.get(key)!==assembly||this.now()>=assembly.expires)throw Error('제출 준비 기간이 지나 쓰지 않았습니다. 작성 내용을 다시 확인하세요.');store.transitionSubmission(key,'prepared','write_started',exposure,memoryExposure);started=true;},assembly.references,{sessionId:record.sessionId,...(assembly.command.launch?{launch:assembly.command.launch}:{}),...(assembly.command.attachments?{attachments:assembly.command.attachments}:{}),
+      // A writer that must wait for the CLI before its fence (an AI-written instruction waits for the previous turn to end
+      // before its model/effort change, src/workroomEffortTurnEnd.ts) asks for it explicitly: the fence then allows up to
+      // WORKROOM_SUBMISSION_WRITE_GRACE_MS from that moment, never less than the assembly's own lifetime.
+      hold:()=>{if(this.assemblies.get(key)===assembly&&!started)assembly.expires=Math.max(assembly.expires,this.now()+WORKROOM_SUBMISSION_WRITE_GRACE_MS);}});
     if(!started)throw Error('제출 쓰기 시작 기록이 없습니다.');
     store.transitionSubmission(key,'write_started','written');
   }catch(error){

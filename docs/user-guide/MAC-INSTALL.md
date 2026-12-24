@@ -10,6 +10,8 @@ Apple Silicon(M1·M2·M3·M4 등) Mac용 테스트 버전입니다. 최소 macOS
 
 앱 설치와 로컬 사용에는 GitHub·Supabase·Vercel 계정이 필요 없습니다. Git·Bun·소스 다운로드도 앱 설치의 선행 조건이 아닙니다.
 
+**iPhone·iPad에서 Mac 화면 제어:** [Screen 동봉 ZIP 안내](https://github.com/intenet1001-commits/AgentsToZ-public/releases/tag/v1517.0.0)에서 macOS 14 이상용 Apple Silicon 패키지를 확인하세요. v1165 DMG에는 Screen이 포함되지 않습니다.
+
 계정은 필요한 기능에만 연결하세요.
 
 - **AI로 작업:** 사용할 Codex·Claude 등 해당 AI 서비스에 로그인합니다.

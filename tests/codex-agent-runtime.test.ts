@@ -594,6 +594,20 @@ describe('Codex semantic agent runtime', () => {
     expect(fake.isExited()).toBe(true);
   });
 
+  test('one-off read-only guidance validates that the provider thread is ephemeral before sending input', async () => {
+    const { taskId: _taskId, ...common } = runtimeInput(() => {});
+    const input={...common,executionMode:'read-only' as const,ephemeral:true as const,conversationId:'conversation_12345678',providerThreadId:null};
+    const fake=fakeAppServer({
+      semanticOnly:true,
+      threadStartResult:{thread:{id:THREAD_ID,sessionId:THREAD_ID,cwd:CWD,ephemeral:true}},
+    });
+    expect((await runCodexConversationTurn(input,runtimeDependencies(fake))).threadId).toBe(THREAD_ID);
+    expect(fake.requests.find(r=>r.method==='thread/start')?.params).toMatchObject({ephemeral:true,approvalPolicy:'never',sandbox:'read-only'});
+    const retained=fakeAppServer({threadStartResult:{thread:{id:THREAD_ID,sessionId:THREAD_ID,cwd:CWD,ephemeral:false}}});
+    await expect(runCodexConversationTurn(input,runtimeDependencies(retained))).rejects.toMatchObject({code:'CODEX_TASK_POLICY_UNVERIFIED'});
+    expect(retained.requests.some(r=>r.method==='turn/start')).toBe(false);
+  });
+
   test('answers one bounded request_user_input without opening approval handling', async () => {
     const fake = fakeAppServer({ userInputRequest: true });
     const observed: unknown[] = [];

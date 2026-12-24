@@ -141,7 +141,7 @@ test('a changed action list, a closed app and a code for another project get the
   await f.connector().connect('report-project','default',f.first.code,true);
   // DEV changed the app's action list after USE was connected: the stored catalog no longer matches.
   const script=join(f.first.home,'app.py');writeFileSync(script,readFileSync(script,'utf8').replace('보고서 만들기','주간 보고서 만들기'));await f.first.restart();
-  expect((await f.use.status('report-project','local')).readiness).toMatchObject({tools:'verified',environmentReady:false,problem:'앱의 동작 목록이나 사용자가 바뀌었습니다. 앱에서 연결 코드를 다시 발급해 Mac의 작업 세션 → USE 준비에 입력하세요.'});
+  expect((await f.use.status('report-project','local')).readiness).toMatchObject({tools:'verified',environmentReady:false,problem:'앱의 동작 목록이나 사용자가 바뀌었습니다. 앱에서 연결 코드를 다시 발급해 Mac의 장기기억 → 제품 사용·운영 → USE 활성화·준비에 입력하세요.'});
   await f.first.stop();
   expect((await f.use.status('report-project','local')).readiness).toMatchObject({tools:'verified',environmentReady:false,problem:'report-project 앱이 응답하지 않습니다. 이 Mac에서 앱이 실행 중인지 확인한 뒤 다시 확인하세요.'});
   const closed=await f.connector().connect('report-project','default',f.first.code,true).then(()=>null,e=>e);

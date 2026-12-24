@@ -8,6 +8,7 @@ export interface CodexRolloutSummary {
   turn: any;
   tokenEvent: any;
   lifecycle: CodexRolloutLifecycle | null;
+  latestContextUsage?: { usedPercent: number; capturedAt: string };
   usagePeak?: { usedPercent: number; capturedAt: string };
   usagePeaks?: { usedPercent: number; capturedAt: string }[];
 }
@@ -22,6 +23,7 @@ export function summarizeCodexRolloutLines(lines: readonly string[]): CodexRollo
   let turn: any = null;
   let tokenEvent: any = null;
   let lifecycle: CodexRolloutLifecycle | null = null;
+  let latestContextUsage: CodexRolloutSummary['latestContextUsage'];
   let usagePeak: CodexRolloutSummary['usagePeak'];
   const usagePeaks: NonNullable<CodexRolloutSummary['usagePeaks']> = [];
   for (const line of lines) {
@@ -32,15 +34,21 @@ export function summarizeCodexRolloutLines(lines: readonly string[]): CodexRollo
         meta = row.payload;
       } else if (row.type === 'turn_context') {
         turn = row.payload;
-      } else if (row.type === 'event_msg' && row.payload?.type === 'token_count' && row.payload?.info) {
-        tokenEvent = row;
+      } else if (row.type === 'compacted') {
+        // Replacement history invalidates usage measured before compaction.
+        latestContextUsage = undefined;
+      } else if (row.type === 'event_msg' && row.payload?.type === 'token_count') {
         const info = row.payload.info;
+        latestContextUsage = undefined;
+        if (!info) continue;
+        tokenEvent = row;
         const used = info.last_token_usage?.total_tokens;
         const window = info.model_context_window;
         if (typeof used === 'number' && Number.isFinite(used) && used >= 0
           && typeof window === 'number' && Number.isFinite(window) && window > 0
           && typeof row.timestamp === 'string' && Number.isFinite(Date.parse(row.timestamp))) {
           const usedPercent = Math.min(100, used / window * 100);
+          latestContextUsage = { usedPercent, capturedAt: row.timestamp };
           if (!usagePeak || usedPercent >= usagePeak.usedPercent) usagePeak = { usedPercent, capturedAt: row.timestamp };
           usagePeaks.push({usedPercent, capturedAt: row.timestamp});
           if (usagePeaks.length > 32) usagePeaks.shift();
@@ -62,5 +70,5 @@ export function summarizeCodexRolloutLines(lines: readonly string[]): CodexRollo
       // A bounded head/tail slice can begin or end inside one JSONL record.
     }
   }
-  return { meta, turn, tokenEvent, lifecycle, usagePeak, usagePeaks };
+  return { meta, turn, tokenEvent, lifecycle, latestContextUsage, usagePeak, usagePeaks };
 }

@@ -7,7 +7,7 @@ export const TESTER_ENDPOINT = '/api/agent-runtime/tester';
  * 계층이 자동으로 자란다는 설계가 제안 단계에서 끊겨 있었다(실측: 12개 프로젝트에 제안이 쌓였는데
  * 시나리오가 된 프로젝트는 이 저장소 하나뿐).
  */
-export const TESTER_OPERATIONS = ['sets','status','ensure','plan','apply','start','read','cancel','handoff','proposals','accept','persona-discover','persona-review','persona-accept','persona-reject','persona-create','persona-propose','improvements','improvement-record','sweep-enable','sweep-baseline'] as const;
+export const TESTER_OPERATIONS = ['sets','status','ensure','plan','apply','start','read','cancel','handoff','proposals','accept','persona-discover','persona-review','persona-accept','persona-reject','persona-create','persona-propose','improvements','improvement-record','sweep-enable','sweep-baseline','fresh-set-start','fresh-set-cancel'] as const;
 export type TesterOperation = typeof TESTER_OPERATIONS[number];
 export interface TesterTarget { portId: string; workspaceTargetId?: string }
 /**
@@ -19,7 +19,7 @@ export const TESTER_PERSONA_PROFILE = 'personas';
 export const TESTER_EXPLORATION_CLASS = 'exploratory/observed';
 export interface TesterRequest extends TesterTarget {
   operation: TesterOperation;
-  revision?: string; requestId?: string; profileId?: string; runId?: string;
+  revision?: string; requestId?: string; profileId?: string; runId?: string; jobId?:string;
   /** `explore` 는 페르소나 탐색 **초안**(브리프)이다 — 실행·전송·판정이 아니다. `personaId` 가 필요하다. */
   mode?: 'configure' | 'repair' | 'explore' | 'persona-context';
   personaId?: string;
@@ -30,7 +30,8 @@ export interface TesterRequest extends TesterTarget {
   role?:string;reason?:string;sourcePaths?:string[];
   improvement?:TesterImprovementInput;
 }
-export interface TesterCheck { id:string; state:string; durationSeconds?:number; reason?:string; output?:string; evidence?:string }
+/** `failure`: the runner's digest of a check that did not pass — the failed test names and their reasons (runner 1.11.0). */
+export interface TesterCheck { id:string; state:string; durationSeconds?:number; reason?:string; output?:string; failure?:string; evidence?:string }
 export interface TesterReport { runId:string; state:string; profile:string; startedAt:string; finishedAt?:string; sourceUnchanged?:boolean; checks:TesterCheck[]; source?:{commit?:string; fingerprint?:string}; limits?:string[] }
 export interface TesterRun { id:string; state:string; profileId:string; createdAt:string; finishedAt?:string; message?:string; report?:TesterReport; origin:'app'|'local-cli' }
 /** 러너의 페르소나 요약. `none`(카탈로그 없음)은 통과도 실패도 아니다. */
@@ -65,6 +66,38 @@ export interface TesterSets {
   agents:{id:'codex'|'claude'|'hermes'|'agy';label:string;instructionsProvided:boolean}[];
   /** 세 번째 공통 세트(전수 클릭). 옛 호스트는 이 칸을 주지 않는다 — 없음은 「구성 전」이 아니라 「모름」이다. */
   clickSweep?:TesterClickSweepSet;
+  /** Older apps omit this property. A supported app distinguishes a missing opt-in from an invalid configuration. */
+  freshSetValidation?:TesterFreshSetValidation;
+}
+export interface TesterFreshSetSummary {
+  schemaVersion:1;
+  campaignId:string;
+  configurationSha256:string;
+  state:'running'|'passed'|'failed'|'blocked'|'interrupted'|'recovery-required';
+  reason:string|null;
+  candidateSha256:string;
+  baselineSha256:string;
+  streak:number;
+  requiredPasses:number;
+  attempts:number;
+  passed:number;
+  failed:number;
+  blocked:number;
+  interrupted:number;
+  reservedCostMicros:number;
+  maxCostMicros:number;
+  maxAttempts:number;
+  finishedAt:string|null;
+}
+export interface TesterFreshSetJob {id:string;state:'running'|'canceling'|'passed'|'failed'|'blocked'|'interrupted'|'unavailable';message:string;at:string}
+export interface TesterFreshSetValidation {
+  state:'none'|'configured'|'invalid';
+  problem?:string;
+  campaignId?:string;
+  requiredPasses?:number;
+  revision?:string;
+  last?:TesterFreshSetSummary|null;
+  job?:TesterFreshSetJob;
 }
 export interface TesterClickSweepSet {
   state:'none'|'configured'|'invalid';problem?:string;engine:'present'|'absent';scopeVersion?:2;
@@ -91,7 +124,7 @@ export interface TesterResult {improvements?:TesterImprovements;sets?:TesterSets
 export class TesterError extends Error {
   constructor(readonly code:string, message:string, readonly status=409) { super(message); }
 }
-const fields:Record<TesterOperation,string[]> = {sets:[],status:[],ensure:[],plan:[],apply:['revision'],start:['revision','requestId','profileId'],read:['runId'],cancel:['runId'],handoff:['mode','runId','personaId'],proposals:[],accept:['scenarioId'],'persona-discover':[],'persona-review':[],'persona-accept':['candidateId','revision','goal','checkIds'],'persona-reject':['candidateId','revision'],'persona-create':['templateId','revision','goal','checkIds','situation','journey','successCriteria'],'persona-propose':['revision','role','reason','goal','situation','journey','successCriteria','sourcePaths','checkIds'],improvements:[],'improvement-record':['improvement'],'sweep-enable':[],'sweep-baseline':[]};
+const fields:Record<TesterOperation,string[]> = {sets:[],status:[],ensure:[],plan:[],apply:['revision'],start:['revision','requestId','profileId'],read:['runId'],cancel:['runId'],handoff:['mode','runId','personaId'],proposals:[],accept:['scenarioId'],'persona-discover':[],'persona-review':[],'persona-accept':['candidateId','revision','goal','checkIds'],'persona-reject':['candidateId','revision'],'persona-create':['templateId','revision','goal','checkIds','situation','journey','successCriteria'],'persona-propose':['revision','role','reason','goal','situation','journey','successCriteria','sourcePaths','checkIds'],improvements:[],'improvement-record':['improvement'],'sweep-enable':[],'sweep-baseline':[],'fresh-set-start':['revision'],'fresh-set-cancel':['jobId']};
 export function parseTesterRequest(input:unknown):TesterRequest {
   const r=input as TesterRequest;
   const bad=()=>{throw new TesterError('TESTER_REQUEST_INVALID','테스터 요청을 확인하세요.',400);};
@@ -99,7 +132,9 @@ export function parseTesterRequest(input:unknown):TesterRequest {
   if(Object.keys(r).some(k=>!['operation','portId','workspaceTargetId',...fields[r.operation]].includes(k)))return bad();
   if(typeof r.portId!=='string'||!r.portId.trim()||r.portId.length>200||/[\x00-\x1f]/.test(r.portId))return bad();
   if(r.workspaceTargetId!==undefined&&(typeof r.workspaceTargetId!=='string'||!/^[-\w]{8,128}$/.test(r.workspaceTargetId)))return bad();
-  if(['apply','start'].includes(r.operation)&&(typeof r.revision!=='string'||!/^[a-f0-9]{64}$/.test(r.revision)))return bad();
+  if(['apply','start','fresh-set-start'].includes(r.operation)&&(typeof r.revision!=='string'||!/^[a-f0-9]{64}$/.test(r.revision)))return bad();
+  if(isFreshSetOperation(r.operation)&&r.workspaceTargetId!==undefined&&r.workspaceTargetId!==r.portId)return bad();
+  if(r.operation==='fresh-set-cancel'&&(typeof r.jobId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(r.jobId)))return bad();
   if(r.operation==='start'&&(typeof r.profileId!=='string'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(r.profileId)||typeof r.requestId!=='string'||!/^test_\d{13}_[a-f0-9-]{36}$/.test(r.requestId)))return bad();
   if(['read','cancel'].includes(r.operation)&&r.runId===undefined)return bad();
   if(r.runId!==undefined&&(typeof r.runId!=='string'||!/^\d{8}T\d{6}Z-[a-f0-9]{8}$/.test(r.runId)))return bad();
@@ -128,4 +163,5 @@ export function parseTesterRequest(input:unknown):TesterRequest {
   return {...r};
 }
 export function testerRequestId():string {return `test_${Date.now()}_${requestUuid()}`;}
+export const isFreshSetOperation=(operation:TesterOperation)=>operation==='fresh-set-start'||operation==='fresh-set-cancel';
 export const testerActive=(s:string)=>['queued','starting','running','canceling'].includes(s);

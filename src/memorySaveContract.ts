@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 export const MEMORY_SAVE_PAGE_LIMIT = 128;
-export const MEMORY_SAVE_SCHEMA_VERSION = 11;
+export const MEMORY_SAVE_SCHEMA_VERSION = 12;
 export type {MemorySaveFailure} from './memorySaveFailure';
 export type MemorySavePhase = 'prepared' | 'summarizing' | 'recovery-required' | 'local-saved' | 'superseded-unknown';
 /** Metadata supplied only after the host adapter verifies registration, cwd and completion.

@@ -41,19 +41,32 @@ public enum ComputerUseEngine {
         return (info[kSecCodeInfoTeamIdentifier as String] as? String ?? "", hash.map { String(format: "%02x", $0) }.joined())
     }
     /// The exact identity of one on-screen window of a running app, resolved here and never taken from a request.
-    @MainActor public static func identity(pid: Int32, window: UInt32) throws -> ApprovalTarget {
+    @MainActor public static func identity(pid: Int32, window: UInt32, liveHands: Bool = false) throws -> ApprovalTarget {
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               let bundle = app.bundleIdentifier else { throw ControlError("target-unavailable") }
-        guard !RefusedTargets.refuses(bundle: bundle) else { throw ControlError("target-refused") }
+        guard liveHands ? bundle == LiveHandsTarget.bundle : !RefusedTargets.refuses(bundle: bundle) else { throw ControlError("target-refused") }
         guard let start = SystemIdentityResolver.processStartIdentity(pid),
               let w = SystemIdentityResolver.windowIdentity(window), w.ownerProcessIdentifier == pid,
               w.layer == 0, w.isOnScreen, w.bounds.width > 0, w.bounds.height > 0 else {
             throw ControlError("target-unavailable")
         }
         let (team, hash) = try signature(pid)
-        guard !RefusedTargets.teams.contains(team) else { throw ControlError("target-refused") }
+        guard liveHands ? team == LiveHandsTarget.team : !RefusedTargets.teams.contains(team) else { throw ControlError("target-refused") }
         return ApprovalTarget(bundleId: bundle, teamId: team, codeHash: hash, pid: pid, processStart: String(start), windowId: window)
     }
+    @MainActor public static func focusedLiveHandsTarget() throws -> ApprovalTarget {
+        guard accessibilityTrusted, !secureInput,
+              let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == LiveHandsTarget.bundle else {
+            throw ControlError.refuse("live-hands-window-unavailable")
+        }
+        let pid = app.processIdentifier
+        guard let window = NativeAXDriver.focusedWindowID(pid: pid) else { throw ControlError.refuse("window-not-exact") }
+        let target = try identity(pid: pid, window: window, liveHands: true)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              NativeAXDriver.focusedWindowID(pid: pid) == window else { throw ControlError.refuse("target-changed") }
+        return target
+    }
+
     /// What the person sees in Control's review window: the app's own name and the window title, read here.
     @MainActor public static func describe(_ target: ApprovalTarget) -> (app: String, window: String)? {
         guard let app = NSRunningApplication(processIdentifier: target.pid), !app.isTerminated,
@@ -84,13 +97,78 @@ public final class TargetSession {
     public let target: ApprovalTarget
     /// Reported in every answer so the host never shows a stopped session as alive.
     public private(set) var halted = false
-    lazy var tree = ExactAXTree(driver: NativeAXDriver(pid: target.pid, windowID: target.windowId))
+    private let liveHands: Bool
+    private var liveHandsCounters: [UInt32]?
+    private var liveHandsHumanState: HumanState?
+    private var highlight: NSPanel?
+    private var highlightTask: Task<Void, Never>?
+    lazy var tree = ExactAXTree(driver: NativeAXDriver(pid: target.pid, windowID: target.windowId), liveHands: liveHands)
     var expiry: Task<Void, Never>?
     var snapshot: String?
     var observedAt = Date.distantPast
     var capturedFrame: CGRect?
 
-    public init(target: ApprovalTarget) { self.target = target }
+    public init(target: ApprovalTarget, liveHands: Bool = false) {
+        self.target = target
+        self.liveHands = liveHands
+    }
+
+    private func liveHandsFocused() -> Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+            && NativeAXDriver.focusedWindowID(pid: target.pid) == target.windowId
+    }
+
+    private func clearHighlight() {
+        highlightTask?.cancel()
+        highlightTask = nil
+        highlight?.orderOut(nil)
+        highlight = nil
+    }
+
+    private func liveHandsObservationIsCurrent() -> Bool {
+        guard liveHandsFocused(), let liveHandsCounters, let liveHandsHumanState else { return false }
+        return ScopedOSGuard.physicalCounters() == liveHandsCounters && humanState() == liveHandsHumanState
+    }
+
+    public func pointLiveHands(snapshotId: String, element: String) throws {
+        clearHighlight()
+        try validate()
+        try ScopedOSGuard.requireNoProtectedOverlays(requireScreenRecording: false)
+        guard liveHands, snapshotId == snapshot, Date().timeIntervalSince(observedAt) <= 15,
+              liveHandsObservationIsCurrent(), let targetElement = try tree.liveHandsElement(element),
+              let window = try? tree.driver.window(),
+              let frame = tree.driver.frame(of: targetElement, in: window),
+              liveHandsObservationIsCurrent(), let display = NSScreen.screens.first,
+              frame.width > 0, frame.height > 0 else { throw ControlError.refuse("target-changed") }
+        let bounds = CGRect(x: frame.minX, y: display.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+        guard NSScreen.screens.contains(where: { $0.frame.contains(bounds) }) else { throw ControlError.refuse("target-changed") }
+        let panel = NSPanel(contentRect: bounds.insetBy(dx: -3, dy: -3), styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        let outline = NSView(frame: CGRect(origin: .zero, size: panel.frame.size))
+        outline.wantsLayer = true
+        outline.layer?.borderColor = NSColor.systemTeal.cgColor
+        outline.layer?.borderWidth = 3
+        outline.layer?.cornerRadius = 6
+        panel.contentView = outline
+        highlight = panel
+        panel.orderFrontRegardless()
+        highlightTask = Task { [weak self] in
+            // The marker disappears on window switch or new human input, as well as on expiry.
+            for _ in 0..<16 {
+                try? await Task.sleep(for: .milliseconds(125))
+                guard !Task.isCancelled, let self else { return }
+                if !self.liveHandsObservationIsCurrent() { break }
+            }
+            guard !Task.isCancelled else { return }
+            self?.clearHighlight()
+        }
+    }
 
     struct HumanState: Equatable {
         enum Focus: Equatable { case element(AXUIElement), absent, unavailable }
@@ -118,20 +196,31 @@ public final class TargetSession {
     /// The target is still the exact process generation and window, and this process may act.
     public func validate() throws {
         guard !halted else { throw ControlError("worker-halted") }
-        guard try ComputerUseEngine.identity(pid: target.pid, window: target.windowId) == target else { throw ControlError("target-changed") }
-        guard ComputerUseEngine.accessibilityTrusted, !ComputerUseEngine.secureInput else { throw ControlError("permission-or-secure-input") }
+        guard try ComputerUseEngine.identity(pid: target.pid, window: target.windowId, liveHands: liveHands) == target else { throw ControlError("target-changed") }
+        guard ComputerUseEngine.accessibilityTrusted, !ComputerUseEngine.secureInput,
+              !liveHands || ScopedOSGuard.screenUnlocked() else { throw ControlError("permission-or-secure-input") }
     }
     public func observe() async throws -> [String: Any] {
         // A new observation always replaces the last one, also when it fails.
         snapshot = nil; capturedFrame = nil; tree.clear(); expiry?.cancel()
         try validate()
+        clearHighlight()
         let before = humanState()
-        guard before.verifiable else { throw ControlError("human-state-unavailable") }
+        let counters = liveHands ? ScopedOSGuard.physicalCounters() : []
+        guard before.verifiable, !liveHands || liveHandsFocused() else { throw ControlError("human-state-unavailable") }
         let id = "ax_snapshot_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let result = try tree.observe()
         do { try validate() } catch { tree.clear(); throw error }
         // Reading moves nothing. A person who moved or switched focus meanwhile voids this observation only.
         guard humanState() == before else { tree.clear(); throw ControlError("observation-discarded") }
+        if liveHands {
+            guard liveHandsFocused(), ScopedOSGuard.physicalCounters() == counters else {
+                tree.clear()
+                throw ControlError("observation-discarded")
+            }
+            liveHandsCounters = counters
+            liveHandsHumanState = before
+        }
         snapshot = id; observedAt = Date()
         expiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(15))
@@ -162,17 +251,27 @@ public final class TargetSession {
         }
         let before = humanState()
         guard before.verifiable else { throw ControlError.refuse("human-state-unavailable") }
-        guard before.frontmost != target.pid else { throw ControlError.refuse("human-using-target-app") }
+        clearHighlight()
+        if liveHands {
+            guard operation == "press", coordinate == nil, liveHandsObservationIsCurrent() else {
+                throw ControlError.refuse("target-changed")
+            }
+        }
+        guard liveHands || before.frontmost != target.pid else { throw ControlError.refuse("human-using-target-app") }
         let outcome = try tree.perform(operation, element: key, value: value, coordinate: coordinate) {
             try self.validate()
+            if self.liveHands {
+                try ScopedOSGuard.requireNoProtectedOverlays(requireScreenRecording: false)
+            }
             if coordinate != nil {
                 let driver = NativeAXDriver(pid: self.target.pid, windowID: self.target.windowId)
                 guard let expectedFrame, let window = try? driver.window(), driver.frame(of: window) == expectedFrame else {
                     throw ControlError.refuse("target-changed")
                 }
             }
-            guard ComputerUseEngine.secondsSinceHumanInput() >= ComputerUseEngine.humanIdleSeconds,
-                  self.humanState() == before else { throw ControlError.refuse("human-active", retryAfterMs: 1500) }
+            guard self.humanState() == before, !self.liveHands || self.liveHandsObservationIsCurrent(),
+                  !ScopedInputGuard.pointerHeld(), !ScopedInputGuard.keyHeld(),
+                  ComputerUseEngine.secondsSinceHumanInput() >= ComputerUseEngine.humanIdleSeconds else { throw ControlError.refuse("human-active", retryAfterMs: 1500) }
         }
         try validate()
         let preserved = humanState() == before
@@ -200,5 +299,5 @@ public final class TargetSession {
         }
         return try await perform("press", snapshotId: snapshotId, element: key, value: nil, coordinate: (x, y))
     }
-    public func stop() { halted = true; snapshot = nil; capturedFrame = nil; expiry?.cancel(); tree.clear() }
+    public func stop() { clearHighlight(); halted = true; snapshot = nil; capturedFrame = nil; expiry?.cancel(); tree.clear() }
 }

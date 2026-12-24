@@ -473,6 +473,37 @@ test('one tick ingests at most 256 journal rows and finalizes at most 32 units',
  h.advance(WINDOW+HOUR);
  await h.observer.observe();
  expect(h.store()!.outcomes()).toHaveLength(32);
+},20_000);
+// ↑ The file's heaviest test: 300 real SQLite unit writes take ~0.8 s alone, but 10.1 s inside a full `bun run verify`
+// on a loaded Mac (2026-11-06), past bun's 5 s default. The bound asserted here is rows per tick, not speed.
+test('units that cannot be finalized do not hold the queue: a newer closed unit behind 256 of them is still finalized',async()=>{
+ // 'target-gone' was unregistered after ingestion: its ledger is null on every tick, so its units never finalize.
+ const m=correctedMemory(),h=harness({targets:{'target-a':m.root}});
+ await h.observer.observe();h.advance(1000);
+ for(let i=0;i<256;i++)h.expose('target-gone',m.guidance,'gone-'+i);
+ h.advance(1000);h.expose('target-a',m.guidance);
+ await h.observer.observe();await h.observer.observe();
+ expect(h.store()!.units()).toHaveLength(257);
+ h.advance(WINDOW+2*HOUR);await h.observer.observe();
+ const outcomes=h.store()!.outcomes();
+ expect(outcomes).toHaveLength(1);
+ expect(h.store()!.units().find(u=>u.targetId==='target-a')!.unitId).toBe(outcomes[0]!.unitId);
+ // The display pages too: all 256 stuck units are counted, not the first window minus one.
+ expect(h.observer.overview()).toMatchObject({state:'ok',pending:0,backlog:256,overdue:256});
+ // A later tick neither re-scores the finalized unit nor finalizes the stuck ones.
+ await h.observer.observe();
+ expect(h.store()!.outcomes()).toHaveLength(1);
+},20_000);
+test('the unfinalized queue pages by offset without skipping or repeating a unit',async()=>{
+ const m=correctedMemory(),h=harness({targets:{'target-a':m.root},ledgerFails:true});
+ await h.observer.observe();h.advance(1000);
+ for(let i=0;i<5;i++){h.expose('target-a',m.guidance,'session-'+i);h.advance(1000);}
+ await h.observer.observe();
+ const store=h.store()!,all=store.unitsWithoutOutcome(256).map(u=>u.unitId);
+ expect(all).toHaveLength(5);
+ expect([...store.unitsWithoutOutcome(2),...store.unitsWithoutOutcome(2,2),...store.unitsWithoutOutcome(2,4)].map(u=>u.unitId)).toEqual(all);
+ expect(store.unitsWithoutOutcome(2,5)).toEqual([]);
+ expect(store.unitsWithoutOutcome(256,-3).map(u=>u.unitId)).toEqual(all);
 });
 test('the outcome store refuses writes once its file reaches the byte cap, in every table',async()=>{
  const {CORRECTION_OUTCOME_STORE_MAX_BYTES}=await import('../src/correctionOutcomeStore');

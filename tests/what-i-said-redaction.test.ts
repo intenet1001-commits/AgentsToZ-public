@@ -49,3 +49,11 @@ describe('What-I-said feed secret boundary', () => {
     }
   });
 });
+
+// 외부 AI 서비스 스위치 R1 (2026-12-08): a Tavily key is a high-confidence secret everywhere this check runs.
+test('a Tavily key withholds the item; a bare prefix or a short tail does not', () => {
+  expect(containsHighConfidenceWhatISaidSecret('tvly-FAKE-TEST-KEY-000000000000000000')).toBe(true);
+  expect(containsHighConfidenceWhatISaidSecret('key tvly-abcdefgh12345678 here')).toBe(true);
+  expect(containsHighConfidenceWhatISaidSecret('tvly- prefix only')).toBe(false);
+  expect(containsHighConfidenceWhatISaidSecret('tvly-short123')).toBe(false);
+});

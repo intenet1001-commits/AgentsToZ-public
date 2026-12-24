@@ -50,17 +50,22 @@ describe('QR remote-control mobile shell', () => {
     // The labels are the portal's own function, embedded verbatim (remoteControlScreenText.ts).
     expect(REMOTE_CONTROL_MOBILE_JS).toContain('const actionLabel=' + remoteControlActionLabel.toString());
     expect(['start', 'stop', 'restart', 'folder.open'].map(remoteControlActionLabel)).toEqual(['실행', '중지', '재실행', 'Finder']);
-    // Web storage holds the session token so a dropped socket does not cost a trip back to the
+    // Web storage holds the pairing so a dropped socket does not cost a trip back to the
     // Mac. This used to forbid localStorage outright, on the grounds that per-tab storage is
     // erased when the tab closes — but that also erased the phone's half of a session the host
     // keeps for 30 days, so "paired tonight, works in the morning" could not happen at all: iOS
     // discards backgrounded tabs on its own. The boundary is narrowed rather than dropped — the
-    // credential and bounded tab/opaque terminal choices may persist; never paths,
+    // pairing and bounded tab/opaque terminal choices may persist; never paths,
     // commands, drafts or output. The Mac still owns expiry and revocation.
     for (const match of REMOTE_CONTROL_MOBILE_JS.matchAll(/(?:local|session)Storage\.(\w+)\(([^),]*)/g)) {
       expect(['getItem', 'setItem', 'removeItem']).toContain(match[1]!);
-      expect(['SESSION_STORAGE_KEY','WORKSPACE_TAB_STORAGE_KEY','TERMINAL_SELECTION_STORAGE_KEY',"'agentstoz.lan.workroom.bypass'"]).toContain(match[2]!.trim());
+      expect(['SESSION_STORAGE_KEY','HOST_BINDING_STORAGE_KEY','WORKSPACE_TAB_STORAGE_KEY','TERMINAL_SELECTION_STORAGE_KEY',"'agentstoz.lan.workroom.bypass'"]).toContain(match[2]!.trim());
     }
+    // What persists is the pairing bound to the Mac's identity (HOST_BINDING_STORAGE_KEY): half of a secret that is
+    // never sent. The session token itself, which an older page kept under SESSION_STORAGE_KEY and sent to whoever
+    // answered at this address, is only read (to upgrade it once) and removed — never written again.
+    expect(REMOTE_CONTROL_MOBILE_JS).toContain('localStorage.setItem(HOST_BINDING_STORAGE_KEY');
+    expect(REMOTE_CONTROL_MOBILE_JS).not.toContain('setItem(SESSION_STORAGE_KEY');
     expect(REMOTE_CONTROL_MOBILE_JS).toContain("localStorage.setItem('agentstoz.lan.workroom.bypass',String(terminalBypass.checked))");
     expect(REMOTE_CONTROL_MOBILE_JS).toContain('localStorage.getItem(SESSION_STORAGE_KEY)');
     expect(REMOTE_CONTROL_MOBILE_JS).toContain('sessionStorage');

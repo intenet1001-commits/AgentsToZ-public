@@ -16,7 +16,7 @@ import {afterAll, beforeAll, describe, expect, test} from 'bun:test';
 import {existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {
-  BLOCKED_EXIT, EVIDENCE_ARTIFACTS, SANDBOX_REQUIRED_REASON, UsageError, bestEffortEvidenceDir, claimEvidenceDir, findWorkroomDeviceSets,
+  BLOCKED_EXIT, EVIDENCE_ARTIFACTS, SANDBOX_REQUIRED_REASON, UsageError, bestEffortEvidenceDir, chooseWorkroomSimulator, claimEvidenceDir, findWorkroomDeviceSets,
   isWorkroomDeviceSet, isolationFailures, leftoverDeviceSet, parseCheckWorkroomArgs, parseLanBinding, prepareEvidenceDir, processSandboxed,
   readRunStatus, sandboxRefusal, settleRunStatus, startupRunStatus, sweepDeviceSet, writeProbe, writeRunStatus,
 } from '../mobile/ios/scripts/checkWorkroomSupport';
@@ -29,6 +29,16 @@ import {RESERVED_LOOPBACK_PORTS, createRunScratch, realHome} from '../scripts/em
 import {buildSandboxProfile, hostProfileStaticChecks, sandboxedArgv, writeSandboxProfile} from '../scripts/emulator-e2e/sandbox';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
+
+test('the Workroom simulator uses a runtime compatible with the selected iPhone',()=>{
+  const pro={name:'iPhone 17 Pro',identifier:'pro'};
+  const duo={name:'iPhone Duo',identifier:'duo'};
+  const standard={version:'27.2',identifier:'sim.iOS-27-2',isAvailable:true,supportedDeviceTypes:[pro]};
+  const specialized={...standard,identifier:'sim.iOS-27-2-iPhone19-4',supportedDeviceTypes:[duo]};
+  expect(chooseWorkroomSimulator([standard,specialized],[duo,pro])).toEqual({phone:pro,runtime:standard});
+  expect(chooseWorkroomSimulator([specialized],[pro,duo])).toEqual({phone:duo,runtime:specialized});
+  expect(chooseWorkroomSimulator([specialized],[pro])).toBeNull();
+});
 const SCRIPT = join(REPO_ROOT, 'mobile/ios/scripts/check-workroom.ts');
 const macOnly = process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec');
 const HOME = realHome();
@@ -422,6 +432,7 @@ describe('the LAN CSP is checked on the phone, not by a host fetch', () => {
     const probe = readFileSync(join(REPO_ROOT, 'mobile/ios/scripts/fixtures/WorkroomProbe.swift'), 'utf8');
     expect(probe).toContain('"lan-page-csp-default-src-none"');
     expect(probe).toContain('value(forHTTPHeaderField: "Content-Security-Policy")');
+    expect(probe).toContain('configuration.waitsForConnectivity = true');
     expect(probe.indexOf('lan-page-csp-default-src-none')).toBeLessThan(probe.indexOf('LANWorkroomSession('));
     const script = readFileSync(SCRIPT, 'utf8');
     expect(script).not.toContain('await fetch(');

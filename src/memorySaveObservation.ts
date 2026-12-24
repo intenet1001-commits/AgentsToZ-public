@@ -24,7 +24,8 @@ const timestamp = (value: unknown): number | null => {
   return Number.isSafeInteger(time) && time >= 0 ? time : null;
 };
 
-type ActiveTurn = { id:string; start:number; hash:Hash; hasUser:boolean; parent:string|null; startedAt:number };
+type ActiveTurn = { id:string; start:number; hash:Hash; hasUser:boolean; parent:string|null; startedAt:number;
+  codexConversation?:boolean; codexCompacted?:boolean; codexCompactionCompleted?:boolean };
 /** A strict sequential adapter. Callers must feed contiguous complete JSONL records from byte zero.
  * Codex item completion is not turn completion. Claude tool results are not new human turns.
  * Records are hashed and discarded; only bounded completed metadata remain in memory. */
@@ -35,6 +36,7 @@ export class CompletedMemoryTurnReader {
   #position = 0;
   #meta = false;
   #active: ActiveTurn | null = null;
+  #claudeCommand: {id:string;promptId:string}|null=null;
   #safeOffset = 0;
   constructor(readonly binding: MemoryObservationBinding) {}
   get hasOpenTurn() { return this.#active !== null; }
@@ -42,7 +44,7 @@ export class CompletedMemoryTurnReader {
   /** Host-only continuation after source header, identity and cursor anchor verification. */
   resumeAt(offset:number): void {
     if (!saveInteger(offset) || offset<this.#position || this.invalid) { this.reject(); return; }
-    this.#position=offset;this.#safeOffset=offset;this.#active=null;this.incomplete=false;
+    this.#position=offset;this.#safeOffset=offset;this.#active=null;this.#claudeCommand=null;this.incomplete=false;
   }
   reject(): void { this.invalid=true; this.#active=null; }
   record(bytes: Buffer, start: number): void {
@@ -55,7 +57,7 @@ export class CompletedMemoryTurnReader {
     if (!row || typeof row!=='object' || Array.isArray(row)) { this.reject(); return; }
     if (this.binding.agent==='codex') this.#codex(row,bytes,start);
     else this.#claude(row,bytes,start);
-    if (!this.invalid && !this.incomplete && !this.#active) this.#safeOffset=this.#position;
+    if (!this.invalid && !this.incomplete && !this.#active && !this.#claudeCommand) this.#safeOffset=this.#position;
   }
   #owned(cwd:unknown):boolean { return typeof cwd==='string' && isAbsolute(cwd) && resolve(cwd)===resolve(this.binding.cwd); }
   #start(id:string, bytes:Buffer, start:number, startedAt:number, hasUser:boolean, parent:string|null) {
@@ -99,14 +101,29 @@ export class CompletedMemoryTurnReader {
       this.incomplete=true;this.#active=null;return;
     }
     const message=codexTranscriptMessage(row);
+    if(message)this.#active.codexConversation=true;
     if (message?.role==='user' && message.text.trim()) this.#active.hasUser=true;
+    if(row.type==='compacted'&&typeof payload?.message==='string'&&Array.isArray(payload.replacement_history))
+      this.#active.codexCompacted=true;
+    if(row.type==='event_msg'&&payload?.type==='item_completed'&&payload.thread_id===this.binding.sessionId
+      &&payload.turn_id===this.#active.id&&payload.item?.type==='ContextCompaction'&&saveToken(payload.item.id))
+      this.#active.codexCompactionCompleted=true;
     if (row.type==='event_msg' && payload?.type==='task_complete') {
       const time=timestamp(row.timestamp);
       if (time===null || payload.turn_id!==this.#active.id) { this.reject(); return; }
+      // Native /compact opens a maintenance turn with its own completion and no authored conversation.
+      if(!this.#active.codexConversation&&this.#active.codexCompacted&&this.#active.codexCompactionCompleted
+        &&time>=this.#active.startedAt&&payload.last_agent_message==null
+        &&(payload.root_turn_id===undefined||payload.root_turn_id===this.#active.id)){
+        this.#active=null;
+        return;
+      }
       this.#finish(time);
     }
   }
   #claude(row:any, bytes:Buffer, start:number) {
+    const command=this.#claudeCommand;
+    this.#claudeCommand=null;
     const isMessage=row.type==='user'||row.type==='assistant';
     if ((row.sessionId!==undefined && row.sessionId!==this.binding.sessionId) || row.isSidechain===true
       || (row.cwd!==undefined && !this.#owned(row.cwd))) { this.reject(); return; }
@@ -124,6 +141,17 @@ export class CompletedMemoryTurnReader {
       return;
     }
     const content=row.message?.content;
+    if(!this.#active&&row.type==='user'&&row.message?.role==='user'&&typeof content==='string'){
+      // Claude writes the checkpoint and local command UI as synthetic user
+      // records. Provider flags distinguish them from typed text with tags.
+      const summary=row.isCompactSummary===true&&row.isVisibleInTranscriptOnly===true;
+      const caveat=row.rowSource==='harness'&&row.isMeta===true&&content.startsWith('<local-command-caveat>');
+      const localCommand=row.rowSource==='local'&&/^<command-name>\/(?:compact|clear)<\/command-name>/.test(content);
+      if(localCommand&&saveToken(row.promptId))this.#claudeCommand={id:row.uuid,promptId:row.promptId};
+      const localOutput=row.rowSource==='local'&&content.startsWith('<local-command-stdout>')
+        &&(row.repeatsCompactSummary===true||command!==null&&row.parentUuid===command.id&&row.promptId===command.promptId);
+      if(summary||caveat||localCommand||localOutput)return;
+    }
     const human=row.type==='user' && row.message?.role==='user' && !row.isMeta
       && (typeof content==='string' && content.trim().length>0 || Array.isArray(content)
         && content.some((part:any)=>part?.type==='text' && typeof part.text==='string' && part.text.trim())
@@ -133,7 +161,12 @@ export class CompletedMemoryTurnReader {
     if (row.parentUuid!==this.#active.parent) { this.reject(); return; }
     this.#active.hash.update(bytes);
     this.#active.parent=row.uuid;
-    if (row.type==='assistant' && row.message?.role==='assistant' && row.message.stop_reason==='end_turn') this.#finish(timestamp(row.timestamp)!);
+    // Claude can write one row per API block with the same stop reason on
+    // each row. A thinking block may precede the actual final answer.
+    const thinkingOnly=Array.isArray(content)&&content.length>0
+      &&content.every(part=>part?.type==='thinking'||part?.type==='redacted_thinking');
+    if (row.type==='assistant' && row.message?.role==='assistant' && row.message.stop_reason==='end_turn' && !thinkingOnly)
+      this.#finish(timestamp(row.timestamp)!);
   }
 }
 

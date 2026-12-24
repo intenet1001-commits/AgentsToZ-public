@@ -1,7 +1,8 @@
 /**
  * 「주간 잔여」 on the phone's Home tab: one read-only workspace action, `usage.weekly`, on the existing `workspace-v1` channel —
  * no capability flag, no protocol version, no project-card key. The Mac answers from a snapshot without holding its relay poll;
- * the phone reads a strict shape and hides the card for a Mac that refuses the action.
+ * the phone reads a strict shape and hides the card for a Mac that refuses the action. Grok Bot's row (2026-11-14) goes only to
+ * a phone that asks with `weeklyExtended: true`; a Mac from before that flag is asked again without it.
  */
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
@@ -13,10 +14,12 @@ import {normalizeMobileWorkspaceRequest, normalizeMobileWorkspaceResult, workspa
 import {isBackgroundTerminalRequest, readOnlyTerminalProbe} from '../src/remoteControlRelayController';
 import {normalizeRemoteTerminalRequest} from '../src/remoteControlTerminalProtocol';
 import {
-  RemoteWeeklyUsageView, WEEKLY_USAGE_ACCOUNT_NOTE, WEEKLY_USAGE_AUTO_READ_GAP_MS, WEEKLY_USAGE_CONNECT_HINT, createRemoteWeeklyUsageReader, remoteWeeklyUsageAgo,
-  weeklyUsageCardLines, type RemoteWeeklyUsageCardState, type RemoteWeeklyUsageMemory,
+  RemoteWeeklyUsageView, WEEKLY_USAGE_ACCOUNT_NOTE, WEEKLY_USAGE_ACCOUNT_NOTE_WITH_APP, WEEKLY_USAGE_AUTO_READ_GAP_MS, WEEKLY_USAGE_CONNECT_HINT,
+  WEEKLY_USAGE_GROK_SOURCE, WEEKLY_USAGE_GROK_UNKNOWN, createRemoteWeeklyUsageReader, remoteWeeklyUsageAgo,
+  weeklyUsageCardLines, weeklyUsageCardRows, type RemoteWeeklyUsageCardState, type RemoteWeeklyUsageMemory,
 } from '../src/RemoteWeeklyUsageCard';
 import {weeklyUsageState, type WeeklyUsage} from '../src/weeklyUsage';
+import type {WeeklyAccountRow} from '../src/weeklyAccountUsage';
 import {codexWeeklyUsageNoDataState} from '../src/weeklyUsageDisplay';
 import {DockWeeklyUsageFigure} from '../src/components/DockWeeklyUsage';
 import {
@@ -32,6 +35,8 @@ const host = (over: Partial<Record<'claude' | 'codex' | 'agy', Partial<WeeklyUsa
   {provider: 'codex', buckets: [{label: '주간', remainingPercent: 41.5, resetsAt: 1793600000}], checkedAt: iso(-20_000), source: 'live', connected: true, canConnect: false, ...over.codex},
   {provider: 'agy', buckets: [], checkedAt: null, source: 'unavailable', connected: false, canConnect: true, ...over.agy},
 ];
+/** Grok Bot's row as the Mac's `status()` has it (src/grokBotWeeklyUsage.ts): its app's last reading, three hours old here. */
+const grok = (over: Partial<WeeklyUsage> = {}): WeeklyUsage => ({provider: 'grok', buckets: [{label: '주간', remainingPercent: 62, resetsAt: 1793700000}], checkedAt: iso(-3 * 3600_000), source: 'app', connected: true, canConnect: false, ...over});
 const row = (over: Partial<RemoteWeeklyUsageRow> = {}): RemoteWeeklyUsageRow => ({provider: 'codex', buckets: [{label: '주간', remainingPercent: 50, resetsAt: null}], checkedAt: iso(), source: 'live', connected: true, ...over});
 const request = {operation: 'workspace' as const, requestId: 'request_weekly_1', targetId: 'control_1234', workspace: {action: WEEKLY_USAGE_REMOTE_ACTION}};
 
@@ -104,10 +109,14 @@ test('the phone reads the same four states as the Mac dock and the same figure (
   expect(remoteWeeklyUsageMinimum({buckets: []})).toBeNull();
 });
 
-test('the request has no keys of its own, needs no feature scope, and its answer carries only the weekly rows', () => {
+test('the request carries at most the extended-list flag, needs no feature scope, and its answer carries only the weekly rows', () => {
   expect(normalizeMobileWorkspaceRequest(request)).toEqual(request);
   expect(normalizeRemoteTerminalRequest({type: 'terminal.request', sessionToken: 'a'.repeat(43), request}).request).toEqual(request);
-  for (const extra of [{sessionId: 'session_1234'}, {set: true}, {provider: 'claude'}, {operation: 'connect'}, {query: 'x'}])
+  const extended = {...request, workspace: {action: WEEKLY_USAGE_REMOTE_ACTION, weeklyExtended: true as const}};
+  expect(normalizeMobileWorkspaceRequest(extended)).toEqual(extended);
+  expect(normalizeRemoteTerminalRequest({type: 'terminal.request', sessionToken: 'a'.repeat(43), request: extended}).request).toEqual(extended);
+  for (const extra of [{sessionId: 'session_1234'}, {set: true}, {provider: 'claude'}, {operation: 'connect'}, {query: 'x'},
+    {weeklyExtended: false}, {weeklyExtended: 'yes'}, {weeklyExtended: 1}, {effortExtended: true}])
     expect(() => normalizeMobileWorkspaceRequest({...request, workspace: {action: WEEKLY_USAGE_REMOTE_ACTION, ...extra}})).toThrow();
   expect(workspaceScope(WEEKLY_USAGE_REMOTE_ACTION)).toBeNull();
   const ok = {kind: 'workspace', action: WEEKLY_USAGE_REMOTE_ACTION, weeklyUsage: [row()]};
@@ -121,7 +130,7 @@ test('the request has no keys of its own, needs no feature scope, and its answer
   ]) expect(() => normalizeMobileWorkspaceResult(bad)).toThrow();
 });
 
-function gatewayFixture(over: {granted?: string[]; weeklyUsage?: (() => Promise<RemoteWeeklyUsageRow[]>) | null; live?: () => boolean} = {}) {
+function gatewayFixture(over: {weeklyAccounts?:()=>Promise<[]>;granted?: string[]; weeklyUsage?: ((extended?: boolean) => Promise<RemoteWeeklyUsageRow[]>) | null; live?: () => boolean} = {}) {
   const calls = {perform: 0, forward: 0, weekly: 0};
   const gateway = createMobileWorkspaceGateway({
     terminal: async () => ({sessions: []}), active: () => true,
@@ -130,7 +139,8 @@ function gatewayFixture(over: {granted?: string[]; weeklyUsage?: (() => Promise<
     perform: async () => { calls.perform++; throw new Error('perform must not run'); },
     opsRuntimeTargetId: () => 'runtime_1234',
     forward: async () => { calls.forward++; return {kind: 'workspace', action: WEEKLY_USAGE_REMOTE_ACTION, weeklyUsage: []}; },
-    ...(over.weeklyUsage === null ? {} : {weeklyUsage: async () => { calls.weekly++; return (over.weeklyUsage ?? (async () => toRemoteWeeklyUsage(host())))(); }}),
+    weeklyAccounts:over.weeklyAccounts,
+    ...(over.weeklyUsage === null ? {} : {weeklyUsage: async (extended?: boolean) => { calls.weekly++; return (over.weeklyUsage ?? (async (wide?: boolean) => toRemoteWeeklyUsage([...host(), grok()], wide)))(extended); }}),
   });
   return {gateway, calls};
 }
@@ -145,6 +155,120 @@ test('the Mac answers a phone holding at least one project, through any project 
   // A project this phone was never shown is refused.
   await expect(gateway({...request, targetId: 'control_9999'}, [], 'owner')).rejects.toThrow('프로젝트 범위를 허용하세요');
   expect(calls).toEqual({perform: 0, forward: 0, weekly: 2});
+});
+
+test('the Mac adds Grok Bot’s row only for a phone that asked for the extended list', async () => {
+  const {gateway, calls} = gatewayFixture();
+  const plain = await gateway(request, [], 'owner') as MobileWorkspaceResult;
+  expect(plain.weeklyUsage!.map(r => r.provider)).toEqual(['claude', 'codex', 'agy']);
+  const wide = await gateway({...request, requestId: 'request_weekly_wide', workspace: {action: WEEKLY_USAGE_REMOTE_ACTION, weeklyExtended: true}}, [], 'owner') as MobileWorkspaceResult;
+  expect(wide.weeklyUsage!.map(r => r.provider)).toEqual(['claude', 'codex', 'agy', 'grok']);
+  expect(wide.weeklyUsage![3]).toEqual({provider: 'grok', buckets: [{label: '주간', remainingPercent: 62, resetsAt: 1793700000}], checkedAt: iso(-3 * 3600_000), source: 'app', connected: true});
+  // What an older phone parses must never carry it: its reader rejects a whole answer with an unknown provider.
+  expect(JSON.stringify(plain)).not.toContain('grok');
+  expect(calls.weekly).toBe(2);
+});
+
+test('account quotas stay on the directly connected Mac and recheck consent after the read',async()=>{
+  const ask={...request,workspace:{action:'usage.weekly.accounts' as const}};
+  let active=true,reads=0;
+  const options={live:()=>active,weeklyAccounts:async():Promise<[]>=>{reads++;active=false;return [];}};
+  await expect(gatewayFixture({...options,granted:[]}).gateway(ask,[],'owner')).rejects.toThrow('프로젝트 범위');
+  await expect(gatewayFixture(options).gateway(ask,[],'owner',()=>true,'device_ref_3ho')).rejects.toThrow(WEEKLY_USAGE_COMMUNITY_REFUSAL);
+  expect(reads).toBe(0);
+  await expect(gatewayFixture(options).gateway(ask,[],'owner')).rejects.toThrow('권한이 변경');
+  expect(reads).toBe(1);
+});
+
+test('account quotas render the grouped figure once and keep the original response strict',()=>{
+  const sample={provider:'codex' as const,label:'업무',state:'ready' as const,remaining:19,reset:null,at:NOW,macDefault:true};
+  const html=renderToStaticMarkup(<RemoteWeeklyUsageView hostName="테스트 Mac" rows={[]} accounts={[sample]} now={NOW}
+    readAt={NOW} busy={false} error="" phoneOnline macOnline onRefresh={()=>{}}/>);
+  expect(html).toContain('계정별 주간 잔여');expect(html).toContain('업무');expect(html.match(/19%/g)).toHaveLength(1);
+});
+
+// iPhone 17 Pro (2026-11-23): three 「계정별 조회 미지원」 Antigravity rows stood above the one Antigravity line with a figure.
+test('an account the Mac cannot read one by one is left to its CLI line; the others stay', () => {
+  const agyRow = {provider: 'agy' as const, buckets: [{label: '주간', remainingPercent: 98, resetsAt: null}], checkedAt: new Date(NOW).toISOString(), source: 'statusline', connected: true};
+  const account = (provider: 'claude' | 'agy', label: string, state: 'unsupported' | 'waiting') => ({provider, label, state, remaining: null, reset: null, at: null, macDefault: false});
+  const html = renderToStaticMarkup(<RemoteWeeklyUsageView hostName="테스트 Mac" rows={[agyRow] as never} now={NOW}
+    accounts={[account('claude', '업무', 'waiting'), account('agy', '개인1', 'unsupported'), account('agy', '개인2', 'unsupported')]}
+    readAt={NOW} busy={false} error="" phoneOnline macOnline onRefresh={() => {}}/>);
+  expect(html).not.toContain('계정별 조회 미지원');
+  expect(html).not.toContain('개인1');
+  expect(html).toContain('업무');
+  expect(html).toContain('Claude를 쓰면 표시');
+  expect(html).toContain('98% 남음');
+  // Without the CLI line the account rows remain the only word on it.
+  const alone = renderToStaticMarkup(<RemoteWeeklyUsageView hostName="테스트 Mac" rows={[]} now={NOW} accounts={[account('agy', '개인1', 'unsupported')]}
+    readAt={NOW} busy={false} error="" phoneOnline macOnline onRefresh={() => {}}/>);
+  expect(alone).toContain('계정별 조회 미지원');
+});
+
+// iPhone 17 Pro (2026-11-24): Claude had no number on the phone. Its one account had no figure of its own and the Mac's
+// CLI line, which the Mac dock shows, was hidden whenever accounts were listed. Codex read 「94%」 with no bar beside
+// Antigravity's 「최소 99.6% 남음」 with one, and 「Mac 기본」 pushed the account name onto two lines.
+test('every row has one shape; an account’s own figure stands for its CLI, and the CLI line stands in where no account has one', () => {
+  const acct = (provider: 'claude' | 'codex' | 'agy', label: string, over: Record<string, unknown> = {}) =>
+    ({provider, label, macDefault: false, state: 'waiting' as const, remaining: null, reset: null, at: null, ...over});
+  const rows = toRemoteWeeklyUsage(host({agy: {buckets: [{label: '주간', remainingPercent: 98, resetsAt: null}], checkedAt: iso(-60_000), source: 'statusline', connected: true}}));
+  const one = weeklyUsageCardRows(rows, [
+    acct('claude', '업무', {macDefault: true}),
+    acct('codex', '개인', {state: 'ready', remaining: 94, reset: 1793600000, at: NOW - 60_000, macDefault: true}),
+    acct('agy', '개인1', {state: 'unsupported'}), acct('agy', '개인2', {state: 'unsupported'}),
+  ], NOW);
+  expect(one.map(r => [r.key, r.name, r.figure, r.quiet])).toEqual([
+    ['cli:claude', 'Claude', '63% 남음', false],
+    ['account:1', 'Codex · 개인', '94% 남음', false],
+    ['cli:agy', 'Antigravity', '98% 남음', false],
+  ]);
+  expect(one[0]!.remaining).toBe(63);
+  expect(one[1]).toMatchObject({remaining: 94, state: 'ready', low: false});
+  expect(one[1]!.detail).toMatch(/^Mac 기본 · 11월 \d+일 \d{2}:\d{2} 초기화$/);
+  // The CLI's own Codex figure (41.5%) is not said beside the account's.
+  expect(one.some(r => r.figure.includes('41.5'))).toBe(false);
+
+  // Several accounts and none read yet: the CLI line, then each account as a quiet line saying what would give its figure.
+  const several = weeklyUsageCardRows(rows, [acct('claude', '업무'), acct('claude', '개인', {macDefault: true})], NOW).filter(r => r.provider === 'claude');
+  expect(several.map(r => [r.name, r.figure, r.quiet, r.detail])).toEqual([
+    ['Claude', '63% 남음', false, several[0]!.detail],
+    ['Claude · 업무', 'Claude를 쓰면 표시', true, ''],
+    ['Claude · 개인', 'Claude를 쓰면 표시', true, 'Mac 기본'],
+  ]);
+  // One account read: its figure is the row, the CLI line is not repeated, the other account stays as a quiet line.
+  const mixed = weeklyUsageCardRows(rows, [acct('claude', '업무', {state: 'ready', remaining: 12, reset: null, at: NOW - 40 * 60_000}), acct('claude', '개인')], NOW).filter(r => r.provider === 'claude');
+  expect(mixed.map(r => [r.name, r.figure, r.state, r.quiet])).toEqual([['Claude · 업무', '12% 남음', 'stale', false], ['Claude · 개인', 'Claude를 쓰면 표시', 'unavailable', true]]);
+  expect(mixed[0]).toMatchObject({low: true, detail: '이전 값 · 40분 전'});
+  // A window past its reset is never the figure.
+  const over = weeklyUsageCardRows([], [acct('codex', '개인', {state: 'ready', remaining: 3, reset: Math.floor(NOW / 1000) - 60, at: NOW - 1000})], NOW);
+  expect(over).toHaveLength(1);
+  expect(over[0]).toMatchObject({figure: '초기화됨', low: false, quiet: false});
+  expect(over[0]!.remaining).toBeUndefined();
+  // An older Mac (no account list) keeps its three CLI lines; a line with no figure is a quiet one.
+  expect(weeklyUsageCardRows(toRemoteWeeklyUsage(host()), null, NOW).map(r => [r.key, r.quiet])).toEqual([['cli:claude', false], ['cli:codex', false], ['cli:agy', true]]);
+  expect(weeklyUsageCardRows(null, null, NOW)).toEqual([]);
+
+  const html = view({rows, accounts: [acct('claude', '업무', {macDefault: true}), acct('codex', '개인', {state: 'ready', remaining: 94, reset: null, at: NOW - 60_000})] as never});
+  expect(html.match(/<ul /g)).toHaveLength(1);
+  expect(html).toContain('aria-label="Claude 주간 잔여"');
+  expect(html).toContain('aria-label="Codex · 개인 주간 잔여"');
+  expect(html).not.toContain('Claude를 쓰면 표시');
+  expect(html).not.toContain('data-quiet');
+  const css = readFileSync(new URL('../src/remote-control-portal.css', import.meta.url), 'utf8');
+  expect(css).toContain('.workspace-weekly-row[data-quiet="true"]');
+  expect(css).toMatch(/\.workspace-weekly-row strong \{[^}]*word-break:keep-all/);
+});
+
+test('the phone shows Antigravity profiles individually, including a connected profile waiting for its first figure',()=>{
+  const accounts:WeeklyAccountRow[]=[
+    {provider:'agy',label:'개인',macDefault:false,state:'ready',remaining:57,reset:null,at:NOW},
+    {provider:'agy',label:'업무',macDefault:true,state:'ready',remaining:24,reset:null,at:NOW},
+    {provider:'agy',label:'실험',macDefault:false,state:'waiting',remaining:null,reset:null,at:null},
+  ];
+  const agy=weeklyUsageCardRows([row({provider:'agy'})],accounts,NOW).filter(line=>line.provider==='agy');
+  expect(agy.map(line=>[line.name,line.figure])).toEqual([
+    ['Antigravity · 개인','57% 남음'],['Antigravity · 업무','24% 남음'],['Antigravity · 실험','Antigravity를 쓰면 표시'],
+  ]);
 });
 
 test('no granted project, no consent, a revoked grant, another community device or an exhausted read budget gets nothing', async () => {
@@ -227,6 +351,39 @@ test('before its first read finishes the Mac answers nothing rather than a guess
   expect(await sync()).toEqual([]);
 });
 
+test('one snapshot answers both kinds of phone: the extended read adds Grok Bot, the plain read never does', async () => {
+  let calls = 0;
+  const reader = createWeeklyUsageRemoteReader({now: () => NOW, status: async () => { calls++; return [grok(), ...host()]; }});
+  expect((await reader()).map(r => r.provider)).toEqual(['claude', 'codex', 'agy']);
+  expect((await reader(true)).map(r => r.provider)).toEqual(['claude', 'codex', 'agy', 'grok']);
+  expect((await reader(false)).map(r => r.provider)).toEqual(['claude', 'codex', 'agy']);
+  expect(calls).toBe(1);
+});
+
+test('Grok Bot’s row comes after the three CLIs as its app’s own reading, and only its row may say so', () => {
+  const items = [grok(), ...host()];
+  expect(toRemoteWeeklyUsage(items).map(r => r.provider)).toEqual(['claude', 'codex', 'agy']);
+  const rows = toRemoteWeeklyUsage(items, true);
+  expect(rows.map(r => r.provider)).toEqual(['claude', 'codex', 'agy', 'grok']);
+  expect(normalizeRemoteWeeklyUsage(rows)).toEqual(rows);
+  expect(normalizeMobileWorkspaceResult({kind: 'workspace', action: WEEKLY_USAGE_REMOTE_ACTION, weeklyUsage: rows})).toEqual({kind: 'workspace', action: WEEKLY_USAGE_REMOTE_ACTION, weeklyUsage: rows});
+  // Grok Bot without a reading, and a Mac without Grok Bot at all (no row: the card shows none).
+  expect(toRemoteWeeklyUsage([...host(), grok({buckets: [], checkedAt: null, source: 'unavailable', connected: false})], true)[3])
+    .toEqual({provider: 'grok', buckets: [], checkedAt: null, source: 'unavailable', connected: false});
+  expect(toRemoteWeeklyUsage(host(), true).map(r => r.provider)).toEqual(['claude', 'codex', 'agy']);
+  // 'app' is Grok Bot's alone, on the Mac and on the phone.
+  expect(toRemoteWeeklyUsage([{...host()[0]!, source: 'app'}], true)[0]!.source).toBe('unavailable');
+  expect(toRemoteWeeklyUsage([grok({source: 'live'})], true)[0]!.source).toBe('unavailable');
+  for (const bad of [
+    [row({provider: 'grok', source: 'live'})],
+    [row({provider: 'grok', source: 'statusline'})],
+    [row({provider: 'claude', source: 'app'})],
+    [row({provider: 'grok', source: 'app'}), row({provider: 'agy', source: 'statusline'})],
+    [row({provider: 'grok', source: 'app'}), row({provider: 'grok', source: 'app'})],
+    [row({provider: 'claude', source: 'statusline'}), row(), row({provider: 'agy', source: 'statusline'}), row({provider: 'grok', source: 'app'}), row({provider: 'grok', source: 'app'})],
+  ]) expect(() => normalizeRemoteWeeklyUsage(bad)).toThrow('주간 잔여 응답 형식이 올바르지 않습니다.');
+});
+
 const cardState = () => {
   const published: RemoteWeeklyUsageCardState[] = [];
   return {published, last: () => published.at(-1)!};
@@ -296,13 +453,31 @@ test('a failure keeps what is shown, an answer for a Mac the card left is only r
   expect(s.published).toHaveLength(count);
 });
 
-test('the read goes through the workspace transport with nothing but the action', async () => {
+test('the read asks for the extended list; a Mac that refuses that flag is asked once more without it, and without it from then on', async () => {
+  const basic = new Set<string>();
+  const answer: MobileWorkspaceResult = {kind: 'workspace', action: WEEKLY_USAGE_REMOTE_ACTION, weeklyUsage: [row()]};
   const sent: MobileWorkspaceRequest[] = [];
-  const rows = await readRemoteWeeklyUsage(async r => { sent.push(r); return {kind: 'workspace', action: WEEKLY_USAGE_REMOTE_ACTION, weeklyUsage: [row()]}; }, 'control_1234');
-  expect(rows).toEqual([row()]);
-  expect(sent[0]!.workspace).toEqual({action: WEEKLY_USAGE_REMOTE_ACTION});
+  expect(await readRemoteWeeklyUsage(async r => { sent.push(r); return answer; }, 'control_1234', basic)).toEqual([row()]);
+  expect(sent.map(r => r.workspace)).toEqual([{action: WEEKLY_USAGE_REMOTE_ACTION, weeklyExtended: true}]);
   expect(normalizeMobileWorkspaceRequest(sent[0])).toBeTruthy();
-  await expect(readRemoteWeeklyUsage(async () => ({kind: 'workspace', action: 'memory.status'} as MobileWorkspaceResult), 'control_1234')).rejects.toThrow();
+  // A Mac from before the flag refuses it the way it refuses an unknown action (its strict request check).
+  const old: MobileWorkspaceRequest[] = [];
+  const olderMac = async (r: MobileWorkspaceRequest) => { old.push(r); if (r.workspace.weeklyExtended) throw new Error('모바일 작업 요청 형식이 올바르지 않습니다.'); return answer; };
+  expect(await readRemoteWeeklyUsage(olderMac, 'control_old_1', basic)).toEqual([row()]);
+  expect(await readRemoteWeeklyUsage(olderMac, 'control_old_1', basic)).toEqual([row()]);
+  expect(old.map(r => r.workspace)).toEqual([{action: WEEKLY_USAGE_REMOTE_ACTION, weeklyExtended: true}, {action: WEEKLY_USAGE_REMOTE_ACTION}, {action: WEEKLY_USAGE_REMOTE_ACTION}]);
+  expect(new Set(old.map(r => r.requestId)).size).toBe(3);
+  // A failure that is not a refusal is not retried and marks nothing.
+  const lost: MobileWorkspaceRequest[] = [];
+  await expect(readRemoteWeeklyUsage(async r => { lost.push(r); throw new TypeError('Load failed'); }, 'control_net_1', basic)).rejects.toThrow('Load failed');
+  expect(lost).toHaveLength(1);
+  expect(basic.has('control_net_1')).toBe(false);
+  // A Mac from before `usage.weekly` refuses both: that is still the card's 「older Mac」.
+  const older: MobileWorkspaceRequest[] = [];
+  const refused = await readRemoteWeeklyUsage(async r => { older.push(r); throw new Error('지원하지 않는 모바일 작업입니다.'); }, 'control_older_1', basic).catch(e => e);
+  expect(weeklyUsageUnsupported(refused)).toBe(true);
+  expect(older).toHaveLength(2);
+  await expect(readRemoteWeeklyUsage(async () => ({kind: 'workspace', action: 'memory.status'} as MobileWorkspaceResult), 'control_1234', basic)).rejects.toThrow();
 });
 
 const view = (over: Partial<React.ComponentProps<typeof RemoteWeeklyUsageView>> = {}) => renderToStaticMarkup(<RemoteWeeklyUsageView hostName="아젠투지 1호"
@@ -314,6 +489,8 @@ test('the card says each CLI’s remaining figure, when it resets, what is old, 
   expect(html).toContain('주간 잔여 <span>· 아젠투지 1호</span>');
   expect(html).toContain('63% 남음');
   expect(html).toContain('41.5% 남음');
+  expect(html).toContain('aria-label="Claude 주간 잔여"');
+  expect(html).toContain('value="63"');
   // Reset time in the phone's one date format (11월 3일 …), never toLocaleString.
   expect(html).toMatch(/11월 3일 \d{2}:\d{2} 초기화/);
   expect(html).toContain(WEEKLY_USAGE_CONNECT_HINT);
@@ -327,9 +504,32 @@ test('the card says each CLI’s remaining figure, when it resets, what is old, 
   expect(lines.map(l => [l.provider, l.state, l.figure])).toEqual([['claude', 'stale', '63% 남음'], ['codex', 'unavailable', '확인 안 됨'], ['agy', 'ready', '최소 9% 남음']]);
   expect(lines[0]!.detail).toBe('이전 값 · 40분 전');
   expect(lines[2]).toMatchObject({detail: 'Gemini 80% · Claude/GPT 9% · 초기화 시각 미제공', low: true});
+  expect(lines[2]!.remaining).toBe(9);
   expect(weeklyUsageCardLines(toRemoteWeeklyUsage(host({claude: {buckets: [], checkedAt: null, connected: true}})), NOW)[0]).toMatchObject({state: 'waiting', figure: '활동 대기'});
   expect(remoteWeeklyUsageAgo(iso(-3 * 3600_000), NOW)).toBe('3시간 전');
   expect(remoteWeeklyUsageAgo(null, NOW)).toBe('시각 미상');
+});
+
+test('the card shows Grok Bot last and only when its Mac sent it, as that app’s reading with nothing to connect', () => {
+  expect(weeklyUsageCardLines(toRemoteWeeklyUsage(host(), true), NOW).map(l => l.provider)).toEqual(['claude', 'codex', 'agy']);
+  const lines = weeklyUsageCardLines(toRemoteWeeklyUsage([...host(), grok({checkedAt: iso(-60_000)})], true), NOW);
+  expect(lines.map(l => [l.provider, l.name])).toEqual([['claude', 'Claude'], ['codex', 'Codex'], ['agy', 'Antigravity'], ['grok', 'Grok Bot']]);
+  expect(lines[3]).toMatchObject({state: 'ready', figure: '62% 남음', low: false, remaining: 62});
+  expect(lines[3]!.detail).toMatch(new RegExp(`^11월 [34]일 \\d{2}:\\d{2} 초기화 · ${WEEKLY_USAGE_GROK_SOURCE}$`));
+  const last = (over: Partial<WeeklyUsage>) => weeklyUsageCardLines(toRemoteWeeklyUsage([grok(over)], true), NOW).at(-1)!;
+  // Its time is Grok Bot's own reading: hours old is 「이전 값」, like the dock.
+  expect(last({})).toMatchObject({state: 'stale', figure: '62% 남음', detail: `이전 값 · 3시간 전 · ${WEEKLY_USAGE_GROK_SOURCE}`});
+  expect(last({buckets: [{label: '주간', remainingPercent: 5, resetsAt: NOW / 1000 - 60}], checkedAt: iso(-60_000)}))
+    .toMatchObject({state: 'stale', figure: '초기화됨', detail: `이전 값 · 1분 전 · Grok Bot이 다시 읽을 때 갱신 · ${WEEKLY_USAGE_GROK_SOURCE}`, low: false});
+  expect(last({buckets: [{label: '주간', remainingPercent: 9, resetsAt: null}], checkedAt: iso(-60_000)})).toMatchObject({figure: '9% 남음', low: true, detail: `초기화 시각 미제공 · ${WEEKLY_USAGE_GROK_SOURCE}`});
+  const unknown = last({buckets: [], checkedAt: null, source: 'unavailable', connected: false});
+  expect(unknown).toMatchObject({state: 'unavailable', figure: '확인 안 됨', detail: `${WEEKLY_USAGE_GROK_SOURCE} · ${WEEKLY_USAGE_GROK_UNKNOWN}`});
+  expect(unknown.detail).not.toContain('사용량 연결');
+  const html = view({rows: toRemoteWeeklyUsage([...host(), grok()], true)});
+  expect(html).toContain('data-provider="grok"');
+  expect(html).toContain('aria-label="Grok Bot 주간 잔여 이전 값"');
+  expect(html).toContain(WEEKLY_USAGE_ACCOUNT_NOTE_WITH_APP);
+  expect(view()).not.toContain(WEEKLY_USAGE_ACCOUNT_NOTE_WITH_APP);
 });
 
 test('live Codex response without a weekly window is distinct from a failed read on both displays', () => {
@@ -338,6 +538,7 @@ test('live Codex response without a weekly window is distinct from a failed read
   expect(weeklyUsageCardLines([withoutWeekly], NOW)[1]).toMatchObject({figure: '주간 자료 없음', detail: 'Codex 응답에 주간 자료가 없습니다 · 1분 전 확인'});
   const html = view({rows: [withoutWeekly]});
   expect(html).toContain('주간 자료 없음');
+  expect(html).not.toContain('<progress');
   expect(html).toContain('Codex 응답에 주간 자료가 없습니다');
   for (const failed of [row({buckets: [], checkedAt: null, source: 'unavailable'}), row({buckets: [], checkedAt: null, source: 'live'}), row({buckets: [], checkedAt: iso(120_000), source: 'live'})]) {
     expect(codexWeeklyUsageNoDataState(failed, NOW)).toBeNull();

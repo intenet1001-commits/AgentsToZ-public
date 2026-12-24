@@ -1,0 +1,59 @@
+/* M5-4: a saved conversation's turns on the phone, read-only. It sits in the history panel (.ai-terminal-history) and above
+ * a resumed session's 「대화」 (.ai-terminal-panel); both give it the --at-* tokens. No text input here. */
+.workroom-history-turns { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin-top: 8px; padding: 8px 10px 10px;
+  border: 1px solid var(--at-line-2); border-radius: 10px; background: var(--at-bg); color: var(--at-ink); }
+.workroom-history-turns-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.workroom-history-turns-title { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.workroom-history-turns .ai-terminal-btn { min-height: 44px; padding: 0 12px; font-size: 13px; touch-action: manipulation; }
+.workroom-history-turns-note { margin: 0; color: var(--at-ink-2); font-size: 13px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.workroom-history-turns-note--error { color: var(--at-danger); }
+.workroom-history-turns-more { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.workroom-history-turns-list, .workroom-history-turns-turns { margin: 0; padding: 0; list-style: none; min-width: 0; }
+.workroom-history-turns-segment { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.workroom-history-turns-segment + .workroom-history-turns-segment { margin-top: 12px; }
+.workroom-history-turns-divider { display: flex; align-items: center; gap: 8px; color: var(--at-ink-3); font-size: 12px; }
+.workroom-history-turns-divider::before, .workroom-history-turns-divider::after { content: ''; flex: 1 1 auto; border-top: 1px solid var(--at-line); }
+.workroom-history-turns-divider > span { flex: 0 1 auto; min-width: 0; text-align: center; overflow-wrap: anywhere; }
+.workroom-history-turns-turns { display: flex; flex-direction: column; gap: 12px; }
+.workroom-history-turns-turn { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.workroom-history-turns-request { align-self: flex-end; max-width: 88%; box-sizing: border-box; padding: 8px 12px;
+  border: 1px solid var(--at-accent-line); border-radius: 14px 14px 4px 14px; background: var(--at-accent-soft);
+  font-size: 14.5px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.workroom-history-turns-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; color: var(--at-ink-3); font-size: 12px; }
+.workroom-history-turns-outcome { padding: 1px 8px; border: 1px solid var(--at-line-2); border-radius: 999px; color: var(--at-ink-2); }
+.workroom-history-turns-outcome[data-tone="ok"] { border-color: var(--at-ok); color: var(--at-ok); }
+.workroom-history-turns-outcome[data-tone="wait"], .workroom-history-turns-outcome[data-tone="running"] { border-color: var(--at-accent-line); color: var(--at-accent); }
+.workroom-history-turns-outcome[data-tone="danger"] { border-color: var(--at-danger); color: var(--at-danger); }
+.workroom-history-turns-answer { align-self: flex-start; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 12px;
+  border: 1px solid var(--at-line-2); border-radius: 14px 14px 14px 4px; background: var(--at-surface);
+  font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.workroom-history-turns-muted { margin: 6px 0 0; color: var(--at-ink-3); font-size: 12.5px; white-space: normal; }
+/* Above a resumed session's live conversation: its own scroll, so the current turns stay in view below it. */
+.ai-terminal-panel .workroom-phone-conversation > .workroom-history-turns { flex: 0 1 auto; max-height: 45%; overflow-y: auto; overscroll-behavior: contain;
+  margin: 6px 8px 0; }
+/* The recent list of the history panel: a row's title and its two buttons. */
+.ai-terminal-history-recent-project { color: var(--at-ink-3); font-size: 12px; }
+.ai-terminal-history-recent { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 4px 0 8px; }
+.ai-terminal-history-recent-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
+.ai-terminal-history-list > li > .workroom-history-turns { flex: 1 1 100%; }
+/* M5-5: the desktop's 「지난 대화 보기」 over the terminal box (the terminal keeps its size underneath). */
+.ai-terminal-panel .workroom-past-view { position: absolute; inset: 4px; z-index: 3; box-sizing: border-box; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; border: 1px solid var(--at-line-2); border-radius: 10px; background: var(--at-bg); color: var(--at-ink); }
+.ai-terminal-panel .workroom-past-view-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 0 0 auto; padding: 8px 10px; border-bottom: 1px solid var(--at-line); }
+.ai-terminal-panel .workroom-past-view-title { display: flex; flex: 1 1 200px; flex-direction: column; min-width: 0; gap: 2px; }
+.ai-terminal-panel .workroom-past-view-title strong { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
+.ai-terminal-panel .workroom-past-view-title small { color: var(--at-ink-3); font-size: 12px; }
+.ai-terminal-panel .workroom-past-view > .workroom-history-turns-note { margin: 8px 10px 0; }
+/* M5 review R7: the one line that replaces input while a past conversation covers the terminal. */
+.ai-terminal-panel .ai-terminal-caption.ai-terminal-past-composer-note { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 2px; }
+.ai-terminal-panel .workroom-past-view-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 10px 10px; }
+.ai-terminal-panel .workroom-past-view-body > .workroom-history-turns { border: 0; padding: 0; background: transparent; }
+/* M5-5 (D3): 저장된 대화 「턴 보기」 in the session directory — no --at-* scope there, so the same appearance tokens are named here. */
+.workroom-history-saved-turns { --at-bg: var(--bg); --at-surface: var(--surface); --at-line: var(--line); --at-line-2: var(--line-2);
+  --at-ink: var(--ink); --at-ink-2: var(--ink-2); --at-ink-3: var(--ink-3); --at-accent: var(--accent); --at-accent-soft: var(--accent-soft);
+  --at-accent-line: var(--accent-line); --at-ok: var(--ok); --at-danger: var(--danger); min-width: 0; }
+.workroom-history-saved-turns > .workroom-history-turns { max-height: min(60vh, 520px); overflow-y: auto; overscroll-behavior: contain; }
+.workroom-history-saved-turns .ai-terminal-btn { border: 1px solid var(--at-line-2); border-radius: 8px; background: var(--at-surface); color: var(--at-ink); font: inherit; cursor: pointer; }
+.workroom-history-saved-turns .ai-terminal-btn:disabled { cursor: default; opacity: .6; }
+/* The directory's own row box (.workroom-history li) is not a turn's. */
+.workroom-history .workroom-history-saved-turns li { padding: 0; border: 0; border-radius: 0; }

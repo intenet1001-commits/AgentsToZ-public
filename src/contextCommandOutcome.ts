@@ -132,6 +132,25 @@ const REASON:Record<ContextCommand,Record<ContextCommandUnconfirmedReason,string
   },
 };
 
+export function automaticCompactionOutcomeView(outcome:NonNullable<ContextSession['automaticCompaction']>):ContextCommandOutcomeView{
+  if(outcome.state==='waiting')return {tone:'waiting',text:'자동 저장 후 압축 처리 중'};
+  if(outcome.state==='unconfirmed')return {tone:'unconfirmed',text:'자동 저장 후 압축 결과 확인 안 됨'};
+  const {preTokens,postTokens}=outcome.record;
+  const completed='자동 저장 후 압축 완료';
+  if(outcome.nextTurnUsage){
+    const {beforePercent,afterPercent}=outcome.nextTurnUsage;
+    const detail=afterPercent<beforePercent?'컨텍스트 감소':afterPercent===beforePercent?'컨텍스트 변화 없음':'컨텍스트 증가';
+    const before=beforePercent.toFixed(2),after=afterPercent.toFixed(2);
+    const summary=before===after&&beforePercent!==afterPercent?`${beforePercent}% → ${afterPercent}%`:`${before}% → ${after}%`;
+    return {tone:'done',text:`${completed} · ${detail} · ${summary} (다음 응답 기준)`};
+  }
+  if(preTokens===null||postTokens===null)return {tone:'done',text:`${completed} · 컨텍스트 감소 확인 안 됨`};
+  const detail=postTokens<preTokens?'컨텍스트 감소':postTokens===preTokens?'컨텍스트 변화 없음':'컨텍스트 증가';
+  const before=tokenCount(preTokens),after=tokenCount(postTokens);
+  const counts=before===after&&preTokens!==postTokens?`${preTokens} → ${postTokens}`:`${before} → ${after}`;
+  return {tone:'done',text:`${completed} · ${detail} · ${counts} 토큰`};
+}
+
 export interface ContextCommandOutcomeView {tone:'waiting'|'done'|'unconfirmed';text:string}
 /** The row's line. `rows` lets a confirmed /clear show the new conversation's reading once it has one. */
 export function contextCommandOutcomeView(track:ContextCommandTrack,now:number,rows:readonly ContextCommandRow[]=[]):ContextCommandOutcomeView{

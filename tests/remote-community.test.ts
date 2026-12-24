@@ -1,7 +1,8 @@
 import {describe,expect,test} from 'bun:test';
-import {LOCAL_COMMUNITY_MESSAGE_LIMIT, LOCAL_COMMUNITY_TEXT_LIMIT, REMOTE_COMMUNITY_BUDGET_BYTES, REMOTE_COMMUNITY_DEVICE_LIMIT, REMOTE_COMMUNITY_FORWARD_BUSY_ERROR, REMOTE_COMMUNITY_MEMBER_LIMIT, REMOTE_COMMUNITY_MESSAGE_LIMIT, REMOTE_COMMUNITY_TEXT_LIMIT, createCommunityForwardGate, mergeRemoteCommunityMessages, normalizeRemoteCommunityState, normalizeRemoteCommunityText, remoteCommunityState} from '../src/remoteCommunity';
+import {LOCAL_COMMUNITY_MESSAGE_LIMIT, LOCAL_COMMUNITY_TEXT_LIMIT, REMOTE_COMMUNITY_BUDGET_BYTES, REMOTE_COMMUNITY_DEVICE_LIMIT, REMOTE_COMMUNITY_FORWARD_BUSY_ERROR, REMOTE_COMMUNITY_MEMBER_LIMIT, REMOTE_COMMUNITY_MESSAGE_LIMIT, REMOTE_COMMUNITY_TEXT_LIMIT, createCommunityForwardGate, createRemoteCommunityDeviceReader, mergeRemoteCommunityMessages, normalizeRemoteCommunityState, normalizeRemoteCommunityText, remoteCommunityState, remoteCommunityWorkroomUnavailable} from '../src/remoteCommunity';
 import {TERMINAL_QUEUE_BACKGROUND_LIMIT,TERMINAL_QUEUE_LIMIT,TERMINAL_QUEUE_VOICE_LIMIT,
   terminalQueueRejection} from '../src/remoteControlRelayController';
+import {normalizeMobileWorkspaceRequest} from '../src/mobileWorkspaceProtocol';
 
 const members=[
   {endpointId:'e1',participantId:'p1',displayName:'아젠투지 1호 / 아젠투지(OPS)',kind:'ops'},
@@ -101,6 +102,88 @@ test('a device that left is not shown, and hidden members are counted out loud',
   expect(state.devices.length).toBe(REMOTE_COMMUNITY_DEVICE_LIMIT);
   // 이름 없는 기기 줄은 버린다(이름 없이는 어느 기기인지 말할 수 없다).
   expect(remoteCommunityState({devices: [{ref: '0'.repeat(16), name: '   '}]}).devices).toEqual([]);
+});
+
+test('device platform is emitted only for an opt-in read and accepts only known values',()=>{
+  const request={operation:'workspace',requestId:'fixture-request',targetId:'fixture-ops',workspace:{action:'community.read',afterSeq:0,devicePlatforms:true}} as const;
+  expect(normalizeMobileWorkspaceRequest(request)).toEqual(request);
+  expect(()=>normalizeMobileWorkspaceRequest({...request,workspace:{...request.workspace,devicePlatforms:'true'}})).toThrow();
+  expect(()=>normalizeMobileWorkspaceRequest({...request,workspace:{action:'community.send',text:'질문',devicePlatforms:true}})).toThrow();
+  const devices=[{ref:'ab12ef3456789012',name:'2호',kind:'ops',platform:'win32'},
+    {ref:'ab12ef3456789013',name:'3호',kind:'ops',platform:'unexpected'}];
+  const legacy=remoteCommunityState({devices});
+  const extended=remoteCommunityState({devices},{devicePlatforms:true});
+  expect(legacy.devices.every(device=>!Object.hasOwn(device,'platform'))).toBe(true);
+  expect(extended.devices[0]?.platform).toBe('win32');
+  expect(extended.devices[1]?.platform).toBeUndefined();
+  expect(normalizeRemoteCommunityState(extended)).toEqual(extended);
+  expect(()=>normalizeRemoteCommunityState({...legacy,devices})).toThrow();
+});
+
+test('only the opt-in phone sees signed Windows OPS readiness without receiving endpoint IDs',()=>{
+  const request={operation:'workspace',requestId:'fixture-request',targetId:'fixture-ops',
+    workspace:{action:'community.read',afterSeq:0,devicePlatforms:true,opsReceiverStatus:true}} as const;
+  expect(normalizeMobileWorkspaceRequest(request)).toEqual(request);
+  expect(()=>normalizeMobileWorkspaceRequest({...request,workspace:{...request.workspace,devicePlatforms:undefined}})).toThrow();
+  expect(()=>normalizeMobileWorkspaceRequest({...request,workspace:{action:'community.send',text:'대화',devicePlatforms:true,opsReceiverStatus:true}})).toThrow();
+  const rows=[
+    {ref:'ab12ef3456789012',name:'2호',kind:'ops',platform:'win32',opsReceiveReady:true,endpointId:'private'},
+    {ref:'ab12ef3456789013',name:'다른 프로젝트',kind:'project',platform:'win32',opsReceiveReady:true},
+    {ref:'ab12ef3456789014',name:'3호',kind:'ops',platform:'darwin',opsReceiveReady:true},
+  ];
+  const older=remoteCommunityState({devices:rows},{devicePlatforms:true});
+  expect(older.devices.every(device=>device.opsReceiveReady===undefined)).toBe(true);
+  const state=remoteCommunityState({devices:rows},{devicePlatforms:true,opsReceiverStatus:true});
+  expect(normalizeRemoteCommunityState(state)).toEqual(state);
+  const receiver=state.devices[0]!;
+  expect(receiver).toEqual({ref:'ab12ef3456789012',name:'2호',kind:'ops',platform:'win32',opsReceiveReady:true});
+  // A signed Windows peer can be checked. The panel still waits for the peer's real project response.
+  expect(remoteCommunityWorkroomUnavailable(receiver)).toBeNull();
+  expect(remoteCommunityWorkroomUnavailable({...receiver,opsReceiveReady:undefined})).toContain('원격 워크룸');
+  expect(state.devices.slice(1).every(device=>device.opsReceiveReady===undefined)).toBe(true);
+  expect(()=>normalizeRemoteCommunityState({...state,devices:[{...receiver,platform:'linux'}]})).toThrow();
+  expect(()=>normalizeRemoteCommunityState({...state,devices:[{...receiver,kind:'project'}]})).toThrow();
+});
+
+test('the phone negotiates device readiness and then platform support only on a protocol rejection',async()=>{
+  const read=createRemoteCommunityDeviceReader(true), calls:object[]=[];
+  const old=async(options:object)=>{
+    calls.push(options);
+    if(Object.keys(options).length)throw Error('모바일 작업 요청 형식이 올바르지 않습니다.');
+    return 'legacy';
+  };
+  expect(await read(old)).toBe('legacy');
+  expect(await read(old)).toBe('legacy');
+  expect(calls).toEqual([{devicePlatforms:true,opsReceiverStatus:true},{devicePlatforms:true},{},{}]);
+  const current=createRemoteCommunityDeviceReader(true);
+  await expect(current(async()=>{throw Error('연결 끊김');})).rejects.toThrow('연결 끊김');
+  expect(await current(async options=>options)).toEqual({devicePlatforms:true,opsReceiverStatus:true});
+});
+
+test('a community read negotiates sender references without dropping existing device fields',async()=>{
+  const read=createRemoteCommunityDeviceReader(true,true),calls:object[]=[];
+  const older=async(options:{messageDeviceRefs?:true})=>{
+    calls.push(options);
+    if(options.messageDeviceRefs)throw Error('모바일 작업 요청 형식이 올바르지 않습니다.');
+    return 'legacy';
+  };
+  expect(await read(older)).toBe('legacy');
+  expect(await read(older)).toBe('legacy');
+  const oldOptions={devicePlatforms:true,opsReceiverStatus:true};
+  expect(calls).toEqual([{...oldOptions,messageDeviceRefs:true},oldOptions,oldOptions]);
+  const request={operation:'workspace',requestId:'fixture-request',targetId:'fixture-ops',
+    workspace:{action:'community.read',afterSeq:0,messageDeviceRefs:true}} as const;
+  expect(normalizeMobileWorkspaceRequest(request)).toEqual(request);
+  expect(()=>normalizeMobileWorkspaceRequest({...request,workspace:{...request.workspace,messageDeviceRefs:false}})).toThrow();
+  expect(()=>normalizeMobileWorkspaceRequest({...request,workspace:{action:'community.send',text:'테스트',messageDeviceRefs:true}})).toThrow();
+
+  const peerRef='f'.repeat(16);
+  const snapshot=remoteCommunityState({members,messages,selfParticipantId:'p1',senderRefs:new Map([['p1',peerRef],['p3',peerRef]])},
+    {messageDeviceRefs:true});
+  expect(snapshot.messages.map(message=>message.senderRef)).toEqual([null,null]);
+  expect(normalizeRemoteCommunityState(snapshot)).toEqual(snapshot);
+  const malformed={...snapshot,messages:[{...snapshot.messages[0],senderRef:'p1'}]};
+  expect(()=>normalizeRemoteCommunityState(malformed)).toThrow();
 });
 
 test('the phone keeps the messages it holds when a poll brings nothing new', () => {

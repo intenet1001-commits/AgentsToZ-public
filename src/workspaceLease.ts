@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   lstatSync,
@@ -23,7 +23,9 @@ export type WorkspaceLeaseErrorCode =
   | 'WORKSPACE_LEASE_BUSY'
   | 'WORKSPACE_LEASE_RECOVERY_REQUIRED'
   | 'WORKSPACE_LEASE_UNSAFE'
-  | 'WORKSPACE_LEASE_IO';
+  | 'WORKSPACE_LEASE_IO'
+  /** No git can run here (a Mac without Apple developer tools) and the folder is a Git checkout. */
+  | 'WORKSPACE_LEASE_GIT_UNAVAILABLE';
 
 /**
  * Crash-recovery authority for the process that owns this lease.
@@ -58,8 +60,12 @@ export interface WorkspaceLeaseIdentity {
 export interface WorkspaceLeaseAcquireInput {
   workspacePath: string;
   appDataDir: string;
-  /** Absolute resolved Git path is recommended for GUI/sidecar processes. */
-  gitExecutable?: string;
+  /**
+   * Absolute resolved Git path is recommended for GUI/sidecar processes. `null`: no git can run on this device
+   * without side effects (the macOS stub opens an installer window). Nothing is spawned then: a folder outside any
+   * Git checkout takes a plain folder lease, and one inside a checkout is refused with WORKSPACE_LEASE_GIT_UNAVAILABLE.
+   */
+  gitExecutable?: string | null;
   attempts?: number;
   retryMs?: number;
   staleAfterMs?: number;
@@ -75,8 +81,12 @@ export type WorkspaceDirectoryLeaseAcquireInput = Omit<
 >;
 
 export interface WorkspaceLeasePromotionInput {
-  /** Absolute resolved Git path is recommended for GUI/sidecar processes. */
-  gitExecutable?: string;
+  /**
+   * Absolute resolved Git path is recommended for GUI/sidecar processes. `null`: no git can run on this device
+   * without side effects (the macOS stub opens an installer window). Nothing is spawned then: a folder outside any
+   * Git checkout takes a plain folder lease, and one inside a checkout is refused with WORKSPACE_LEASE_GIT_UNAVAILABLE.
+   */
+  gitExecutable?: string | null;
   attempts?: number;
   retryMs?: number;
   staleAfterMs?: number;
@@ -341,22 +351,85 @@ export function workspaceLeaseKeysForPath(workspacePath: string): {
   };
 }
 
-function resolveGitFamilyIdentity(
+async function probeGitIdentity(executable: string, args: string[]): Promise<{ status: number | null; stdout: string; error?: unknown }> {
+  const env = gitProbeEnvironment();
+  if (process.platform !== 'win32') {
+    return spawnSync(executable, args, {
+      encoding: 'utf8', env, maxBuffer: GIT_IDENTITY_MAX_OUTPUT_BYTES,
+      timeout: GIT_IDENTITY_TIMEOUT_MS, windowsHide: true,
+    });
+  }
+  // Bun's Windows synchronous APIs can report a spurious timeout immediately
+  // after another child exits. Keep the same limits with an owned async child
+  // and a JS deadline; never decide authority before its close event.
+  return new Promise(resolveProbe => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(executable, args, {env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true});
+    } catch (error) {
+      resolveProbe({status: null, stdout: '', error});
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let stdoutBytes = 0, stderrBytes = 0;
+    let failure: unknown;
+    const stop = (error: Error) => {
+      if (failure) return;
+      failure = error;
+      // A racing exit can make kill throw. Keep ownership and wait for close;
+      // neither a failed kill nor a closed pipe proves the child has exited.
+      try { child.kill('SIGKILL'); } catch { /* close still owns completion */ }
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    };
+    const timer = setTimeout(() => stop(new Error('Git identity probe timed out.')), GIT_IDENTITY_TIMEOUT_MS);
+    child.stdout!.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.byteLength;
+      if (stdoutBytes > GIT_IDENTITY_MAX_OUTPUT_BYTES) stop(new Error('Git identity stdout exceeded its limit.'));
+      else chunks.push(chunk);
+    });
+    child.stderr!.on('data', (chunk: Buffer) => {
+      stderrBytes += chunk.byteLength;
+      if (stderrBytes > GIT_IDENTITY_MAX_OUTPUT_BYTES) stop(new Error('Git identity stderr exceeded its limit.'));
+    });
+    child.stdout!.once('error', stop);
+    child.stderr!.once('error', stop);
+    child.once('error', error => { failure ??= error; });
+    child.once('close', (status, signal) => {
+      clearTimeout(timer);
+      if (failure || signal || status === null) {
+        resolveProbe({status: null, stdout: '', error: failure ?? new Error('Git identity probe was terminated.')});
+      } else {
+        resolveProbe({status, stdout: Buffer.concat(chunks).toString('utf8')});
+      }
+    });
+  });
+}
+
+async function resolveGitFamilyIdentity(
   canonicalWorkspacePath: string,
-  gitExecutable: string | undefined,
-): ResolvedWorkspaceIdentity | null {
+  gitExecutable: string | null | undefined,
+): Promise<ResolvedWorkspaceIdentity | null> {
   const gitMarkerPresent = findGitMarker(canonicalWorkspacePath);
-  const probe = spawnSync(
+  if (gitExecutable === null) {
+    // Without git the sibling-worktree family cannot be proven. Treating a checkout as a plain folder would let
+    // sibling worktrees mutate concurrently, so it stays fail-closed — with a reason a person can act on.
+    if (gitMarkerPresent) {
+      throw workspaceLeaseError(
+        'WORKSPACE_LEASE_GIT_UNAVAILABLE',
+        'Git을 실행할 수 없어 Git 작업공간의 잠금 대상을 확인하지 못했습니다.',
+      );
+    }
+    return null;
+  }
+  const probe = await probeGitIdentity(
     resolveGitExecutable(gitExecutable),
     ['-C', canonicalWorkspacePath, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-    {
-      encoding: 'utf8',
-      env: gitProbeEnvironment(),
-      maxBuffer: GIT_IDENTITY_MAX_OUTPUT_BYTES,
-      timeout: GIT_IDENTITY_TIMEOUT_MS,
-      windowsHide: true,
-    },
   );
+  if (process.platform === 'win32'
+    && canonicalExistingDirectory(canonicalWorkspacePath, 'workspace') !== canonicalWorkspacePath) {
+    throw workspaceLeaseError('WORKSPACE_LEASE_UNSAFE', 'Git 확인 중 작업공간 경로가 변경되었습니다.');
+  }
 
   if (probe.status === 0 && !probe.error) {
     const commonDirectoryOutput = removeOneLineEnding(probe.stdout ?? '');
@@ -408,8 +481,10 @@ function resolveGitFamilyIdentity(
   // A physical .git marker means Git recognized repository intent but could
   // not prove its common authority (corruption, dubious ownership, missing
   // executable, timeout, etc.). Treating that as a plain folder would permit
-  // sibling worktrees to mutate concurrently, so fail closed.
-  if (probe.error || probe.status === null || gitMarkerPresent) {
+  // sibling worktrees to mutate concurrently, so fail closed. A marker can
+  // appear while the Windows child runs; a stale non-repository result cannot
+  // downgrade that newly visible repository to directory-only authority.
+  if (probe.error || probe.status === null || gitMarkerPresent || findGitMarker(canonicalWorkspacePath)) {
     throw workspaceLeaseError(
       'WORKSPACE_LEASE_IO',
       'Git 작업공간의 공통 잠금 대상을 확인할 수 없습니다.',
@@ -690,7 +765,7 @@ export async function promoteWorkspaceDirectoryLease(
       );
     }
 
-    const gitIdentity = resolveGitFamilyIdentity(currentCanonicalPath, input.gitExecutable);
+    const gitIdentity = await resolveGitFamilyIdentity(currentCanonicalPath, input.gitExecutable);
     if (gitIdentity === null) {
       throw workspaceLeaseError(
         'WORKSPACE_LEASE_UNSAFE',
@@ -707,7 +782,7 @@ export async function promoteWorkspaceDirectoryLease(
     // The Git common directory can change while waiting for its authority.
     // Re-probe under both locks and reject a stale family without ever dropping
     // the directory reservation.
-    const stableGitIdentity = resolveGitFamilyIdentity(currentCanonicalPath, input.gitExecutable);
+    const stableGitIdentity = await resolveGitFamilyIdentity(currentCanonicalPath, input.gitExecutable);
     if (stableGitIdentity === null || stableGitIdentity.identity.key !== gitIdentity.identity.key) {
       throw workspaceLeaseError(
         'WORKSPACE_LEASE_UNSAFE',
@@ -819,7 +894,7 @@ export async function acquireWorkspaceLease(
   const acquiredParts: OwnedWorkspaceLeasePart[] = [directoryPart];
 
   try {
-    const gitIdentity = resolveGitFamilyIdentity(canonicalWorkspacePath, input.gitExecutable);
+    const gitIdentity = await resolveGitFamilyIdentity(canonicalWorkspacePath, input.gitExecutable);
     if (gitIdentity === null) {
       const directoryPart = acquiredParts[0];
       if (!directoryPart) {
@@ -842,7 +917,7 @@ export async function acquireWorkspaceLease(
     // Another worktree can legitimately change shared Git metadata while this
     // caller waits for the family lock. Re-probe only after both authorities
     // are held; never continue under a stale family namespace.
-    const stableGitIdentity = resolveGitFamilyIdentity(canonicalWorkspacePath, input.gitExecutable);
+    const stableGitIdentity = await resolveGitFamilyIdentity(canonicalWorkspacePath, input.gitExecutable);
     if (stableGitIdentity === null || stableGitIdentity.identity.key !== gitIdentity.identity.key) {
       throw workspaceLeaseError(
         'WORKSPACE_LEASE_UNSAFE',

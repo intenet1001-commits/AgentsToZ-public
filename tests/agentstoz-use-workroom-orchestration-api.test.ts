@@ -127,8 +127,12 @@ test('start submits an initial instruction in the background and reuse continues
   const again = await f.call('start_workroom_session', {portId: 'plain-project', agent: 'codex', requestId: 'reuse_again_1234', reuse: true, foreground: false});
   expect(again).toMatchObject({success: true, effect: 'reused-workroom-session', reused: true, instruction: null, session: {id}});
   const more = {portId: 'plain-project', agent: 'codex', requestId: 'reuse_more_12345', reuse: true, foreground: false, instruction: '이어서 진행'};
-  expect(await f.call('start_workroom_session', more)).toMatchObject({reused: true, session: {id}, instruction: {delivered: true, via: 'input'}});
-  expect(await f.call('start_workroom_session', more)).toMatchObject({reused: true, session: {id}}); // a retry never types twice
+  // The first instruction's turn is still running (src/workroomTurnHold.ts): the host holds this one and types it after
+  // that turn ends, so the call answers at once with either outcome — never «unconfirmed».
+  const continued = await f.call('start_workroom_session', more);
+  expect(continued).toMatchObject({success: true, reused: true, session: {id}, instruction: {via: 'input'}});
+  if (continued.instruction.delivered !== true) expect(continued.instruction).toMatchObject({delivered: false, held: {state: 'waiting-for-turn', position: 1}});
+  expect(await f.call('start_workroom_session', more)).toMatchObject({success: true, reused: true, session: {id}}); // a retry never types twice
   // Replaying the original start ID (even with reuse) returns that start, not a second prompt.
   expect(await f.call('start_workroom_session', {portId: 'plain-project', agent: 'codex', requestId: 'reuse_first_1234', instruction: '첫 지시', foreground: false, reuse: true}))
     .toMatchObject({success: true, reused: false, session: {id}});

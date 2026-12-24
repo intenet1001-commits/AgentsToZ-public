@@ -30,9 +30,12 @@ const session=(id:string,agent:'claude'|'codex',cwd:string,usedPercent:number,st
 // A stray folder (not registered, no memory): the quick list must not offer to create a memory there.
 f.sessions=[session('s-tmp','codex','/fixture/scratch',20,'active','임시 실험'),{...session('s-ops','codex',B,41,'idle','운영 점검'),clientLabel:'ChatGPT 앱 · Codex',surfaceKind:'desktop-app',navigation:{available:true,exact:true,kind:'chatgpt-thread',actionLabel:'창으로 이동',detail:'같은 대화 열기'}},session('session-app-001','claude',A,72,'active','도크 알림 작업'),session('s-old','claude',A,95,'stale','지난 대화'),{...session('s-guardian','codex',A,99,'active','Guardian review'),threadSource:'guardian_review'}];
 f.commandCalls=[];f.commandReceipts={};f.contextFailure='';f.captureInstalled=true;
+f.stopSettings=JSON.parse(localStorage.getItem('fixture-weekly-stop')??'{"version":1,"revision":"0","rules":{"claude":null,"codex":null,"agy":null}}');
 // 「휴대폰 알림」 (src/weeklyUsagePushHost.ts): OFF until the person turns it on; AgentsToZ Screen is on with two devices.
 f.weeklyPush={enabled:false,screen:{state:'on',devices:2}};
-f.weekly=[{provider:'claude',buckets:[{label:'주간',remainingPercent:72,resetsAt:Math.floor(now/1000)+86400}],checkedAt:new Date(now).toISOString(),source:'statusline',connected:true,canConnect:true},{provider:'codex',buckets:[{label:'주간',remainingPercent:39,resetsAt:Math.floor(now/1000)+86400}],checkedAt:new Date(now).toISOString(),source:'live',connected:true,canConnect:false},{provider:'agy',buckets:[],checkedAt:null,source:'unavailable',connected:false,canConnect:true}];
+f.weekly=[{provider:'claude',buckets:[{label:'주간',remainingPercent:72,resetsAt:Math.floor(now/1000)+86400}],checkedAt:new Date(now).toISOString(),source:'statusline',connected:true,canConnect:true},{provider:'codex',buckets:[{label:'주간',remainingPercent:39,resetsAt:Math.floor(now/1000)+86400}],checkedAt:new Date(now).toISOString(),source:'live',connected:true,canConnect:false},{provider:'agy',buckets:[],checkedAt:null,source:'unavailable',connected:false,canConnect:true},
+ // Grok Bot's own reading (src/grokBotWeeklyUsage.ts), 12 hours old: shown as 「이전 값」, never with a connect button.
+ {provider:'grok',buckets:[{label:'주간',remainingPercent:53.2,resetsAt:Math.floor(now/1000)+4*86400}],checkedAt:new Date(now-12*3600_000).toISOString(),source:'app',connected:true,canConnect:false}];
 f.notices=[
   {sourceAgent:'claude',sessionId:'n1',projectName:'AgentsToZ_byCS',lastCheckpointAt:ago(5),lastCheckpointThreshold:70},
   {sourceAgent:'codex',sessionId:'n2',projectName:'AgentsToZ-OPS',lastCheckpointAt:ago(60),lastCheckpointThreshold:50},
@@ -48,9 +51,16 @@ window.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
   const body=init?.body?JSON.parse(String(init.body)):undefined;f.calls.push({path:url.pathname,body});
   const json=(value:unknown,code=200)=>new Response(JSON.stringify(value),{status:code,headers:{'Content-Type':'application/json'}});
   switch(url.pathname){
-    case '/api/agent-runtime/weekly-usage':if(body.operation==='status')return json({items:f.weekly});
+    case '/api/agent-runtime/weekly-usage':{
+      if(body.operation==='status')return json({items:f.weekly,stopSettings:f.stopSettings});
       if(body.operation==='alerts'){if(typeof body.enabled==='boolean')f.weeklyPush={...f.weeklyPush,enabled:body.enabled};return json(f.weeklyPush);}
-     {const row=f.weekly.find((r:any)=>r.provider===body.provider);if(row)row.connected=body.operation==='connect';return json({connected:row?.connected});}
+      if(body.operation==='set-stop'){
+        if(body.expectedRevision!==f.stopSettings.revision)return json({error:'다른 창에서 중단 기준이 변경되었습니다. 작성한 값은 유지됩니다.'},409);
+        f.stopSettings={...f.stopSettings,revision:crypto.randomUUID(),rules:{...f.stopSettings.rules,[body.provider]:body.rule}};
+        localStorage.setItem('fixture-weekly-stop',JSON.stringify(f.stopSettings));return json({stopSettings:f.stopSettings});
+      }
+      const row=f.weekly.find((r:any)=>r.provider===body.provider);if(row)row.connected=body.operation==='connect';return json({connected:row?.connected});
+    }
     case '/api/project-memory/auto-checkpoint/status':return json({schemaVersion:1,settings:{enabled:true,enabledAt:ago(999),thresholds:[50,70,75,90]},running:true,sessions:f.notices,recoveryCheckpoints:[]});
     case '/api/context-usage':return json({sessions:f.sessions,captureInstalled:f.captureInstalled});
     case '/api/context-sessions/navigate':return f.navigationFailure?json({success:false,error:'대상 대화를 찾지 못했습니다.'},409):json({success:true,exact:true,message:'원본 Codex 대화로 이동했습니다.'});

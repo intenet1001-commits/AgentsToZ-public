@@ -20,7 +20,7 @@ import XCTest
 
 /// Software credentials, in-memory Keychain backend and the existing no-capture/no-injection HostRig only.
 @MainActor final class DesktopTrustHostTests:XCTestCase {
-    private func authorizations(now:Date,revision:Int=1)throws->(ScreenCommunityAuthority,CommunityAuthorization,CommunityAuthorization) {
+    private func authorizations(now:Date,revision:Int=1,receiverOwner: P256.Signing.PublicKey? = nil)throws->(ScreenCommunityAuthority,CommunityAuthorization,CommunityAuthorization) {
         let file=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path:"Fixtures/community-desktop-trust-v1.json")
         let f=try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as! [String:Any]
         var raw=Data(repeating:0,count:32);raw[31]=7;let issuer=try P256.Signing.PrivateKey(rawRepresentation:raw)
@@ -28,15 +28,59 @@ import XCTest
         let at=Int64(now.timeIntervalSince1970*1000)
         func signed(_ name:String)throws->CommunityAuthorization {
             var b=f[name] as! [String:Any];b["issuedAt"]=at;b["expiresAt"]=at+90_000;b["revision"]=revision
+            if name == "receiver", let receiverOwner { b["biometricPublicKey"] = ScreenCommunityRequest.base64(receiverOwner.x963Representation) }
             let bytes=try JSONSerialization.data(withJSONObject:[2,"authorization",UUID().uuidString.lowercased(),at,b],options:.withoutEscapingSlashes)
             let e=ScreenCommunityEnvelope(payload:ScreenCommunityRequest.base64(bytes),signature:ScreenCommunityRequest.base64(try issuer.signature(for:Data("agentstoz.community-access.response/v2\0".utf8)+bytes).rawRepresentation))
             return try CommunityAccessReply.verify(e,authority:authority,now:now).authorization(authority:authority,now:now)
         }
         return (authority,try signed("controller"),try signed("receiver"))
     }
+    func testLocalConsentIsRevisionBoundAndOffRetainsTheConsumedReceiptAndInputHold() async throws {
+        let rig = try HostRig(), now = rig.clock.now
+        let at = Int64(now.timeIntervalSince1970 * 1000)
+        let key = P256.Signing.PrivateKey()
+        let (_, _, current) = try authorizations(now: now, receiverOwner: key.publicKey)
+        let (_, _, updated) = try authorizations(now: now, revision: 2, receiverOwner: key.publicKey)
+        let b = try CommunityLocalConsent.binding(for: current, earliestIssuedAt: at, now: at)
+        var local = ScreenLocalConsent()
+        let intent = try local.begin(preferredId: nil, authorization: current, at: at)
+        func receipt(_ items: [CommunityLocalConsent.Item]) throws -> CommunityLocalConsent.Envelope {
+            let body = CommunityLocalConsent.Body(consentId: intent.id, communityId: b.communityId, profileId: b.profileId,
+                deviceId: b.deviceId, planDigest: b.planDigest, keyEpoch: b.keyEpoch, items: items, issuedAt: at)
+            let payload = try CommunityLocalConsent.payload(body)
+            let signature = try key.signature(for: CommunityLocalConsent.signingBytes(payload))
+            return .init(payload: ScreenCommunityRequest.base64(payload), signature: ScreenCommunityRequest.base64(signature.rawRepresentation))
+        }
+        let approved = try receipt([.trustedReceive])
+        XCTAssertThrowsError(try local.verify(approved, authorization: updated, consumed: [], at: at))
+        XCTAssertThrowsError(try local.verify(approved, authorization: current, consumed: [], at: at + 90_000))
+        let result = try local.verify(approved, authorization: current, consumed: [], at: at)
+        XCTAssertFalse(result.replay)
+        sealPersonsHold(rig.store)
+        let held = try rig.store.inputHoldData()
+        let policy = try CommunityMobileControlPolicy.authorizationDigest(current)
+        try rig.store.saveTrustedReceiveConsent(now, policy: policy, consuming: result.consumption)
+        XCTAssertEqual(rig.store.trustedReceiveConsent().policy, policy)
+        XCTAssertEqual(try rig.store.inputHoldData(), held)
+        try rig.store.saveTrustedReceiveConsent(nil)
+        local.cancel()
+        let consumed = try rig.store.trustedReceiveConsumptions()
+        XCTAssertNil(rig.store.trustedReceiveConsent().since)
+        XCTAssertThrowsError(try local.begin(preferredId: intent.id, authorization: current, consumed: consumed, at: at))
+        XCTAssertTrue(try local.verify(approved, authorization: current, consumed: consumed, at: at).replay)
+        XCTAssertThrowsError(try local.verify(try receipt([.instructions, .trustedReceive]), authorization: current, consumed: consumed, at: at))
+        XCTAssertThrowsError(try local.verify(approved, authorization: current, consumed: [], at: at), "Unused receipt cannot survive OFF")
+        XCTAssertEqual(try rig.store.inputHoldData(), held)
+    }
     private func consent(_ now:Date,revision:Int=1)throws->CommunityDesktopReceiveTrust {
         let (a,_,r)=try authorizations(now:now,revision:revision)
         return try .verified(authority:a,authorization:r,deviceID:r.body.deviceId,hostKey:r.body.hostPublicKey,now:now)
+    }
+    /// Owner prompts for releasing a hold, told apart from the turning-on prompt that shares its LAPolicy.
+    private func holdPrompts(_ rig:HostRig)->Int { rig.prompts.filter { $0.reason.contains("보류") }.count }
+    /// A 「직접 하기」 a person pressed here in an earlier Screen process, sealed in the durable record.
+    private func sealPersonsHold(_ store:ScreenStore) {
+        let earlier=ScreenPersistentInputHold(store:store);earlier.arm();earlier.engage();earlier.sealAfterClosingInput()
     }
     func testAllNativeInputAndControlEffectsStopAtTheSameLeaseBoundary() throws {
         let now=Date(),(a,c,r)=try authorizations(now:now)
@@ -54,23 +98,48 @@ import XCTest
         XCTAssertEqual(posts.all.count,1);XCTAssertEqual(actions.all,["Caps/TIS/Spaces"])
         XCTAssertFalse(ReleaseGate.controlOpen(flags:ScreenBuildFlags(macControl:true),pushLive:true,desktopTrust:lease),"An expired opted-in connection never falls back to legacy calibration")
     }
-    func testFirstMigrationUsesFreshOwnerPolicyAndOrdinaryAuthenticatedOnReusesItsOwnConfirmation() async throws {
+    /// 「각 데스크탑에서 모바일로 큐알인증하면 다 승인」 (2026-11-12): the community registration already approved remote input.
+    func testFirstSwitchToDeviceTrustAndAnUnsealedExitAskTheOwnerForNothing() async throws {
         let rig=try HostRig(),service=rig.makeService(),trust=try consent(rig.clock.now)
-        let accepted=await service.confirmTrustedInputOwner(consent:trust)
-        XCTAssertTrue(accepted);XCTAssertEqual(rig.policies,[.deviceOwnerAuthentication])
-        let old=try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData()))
-        XCTAssertFalse(old.held);XCTAssertTrue(old.ownerConfirmed);XCTAssertNotNil(old.instance)
-        // An unclean new process conservatively starts held; the old explicit ON's own fresh owner authentication suffices.
+        let nothingHeld=await service.confirmTrustedInputOwner(consent:trust)
+        XCTAssertFalse(nothingHeld,"There is nothing to release");XCTAssertEqual(rig.policies,[],"No owner prompt at all")
+        XCTAssertNil(service.inputProtectionNotice)
+        let first=try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData()))
+        XCTAssertFalse(first.held);XCTAssertFalse(first.ownerConfirmed);XCTAssertNotNil(first.instance)
+        XCTAssertEqual(first.version,ScreenInputHoldRecord.currentVersion)
+        // A new process over that unsealed record (a crash or a kill) starts unheld as well.
         let replacement=rig.makeService()
-        let before=try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData()));XCTAssertTrue(before.held)
+        XCTAssertFalse(try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData())).held)
+        XCTAssertNil(replacement.inputProtectionNotice)
         await replacement.turnOn()
-        let after=try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData()));XCTAssertFalse(after.held)
-        XCTAssertEqual(rig.policies,[.deviceOwnerAuthentication,.deviceOwnerAuthentication])
+        XCTAssertFalse(try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData())).held)
+        XCTAssertEqual(holdPrompts(rig),0,"Only the turning-on prompt the person asked for")
         await replacement.quit();await service.quit()
+    }
+    func testOnlyAPersonsHoldHereOutlivesTheProcessAndTurningOnHereStillReleasesIt() async throws {
+        let rig=try HostRig(),phone=HostTestSigner();try rig.seed(phones:[rig.phone(phone)])
+        let service=rig.makeService();await service.turnOn();let peer=try await rig.connect(service,phone,as:.phone)
+        // 「직접 하기」 pressed before the durable record was armed is still this person's hold.
+        service.pauseRemoteInput();XCTAssertEqual(service.sessionInput?.mode,.paused)
+        let released=await service.confirmTrustedInputOwner(consent:try consent(rig.clock.now))
+        XCTAssertTrue(released);XCTAssertEqual(holdPrompts(rig),1);XCTAssertEqual(service.sessionInput?.mode,.remote)
+        XCTAssertFalse(try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData())).held)
+        service.pauseRemoteInput()
+        XCTAssertTrue(try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData())).held)
+        await service.quit();peer.close()
+        let next=rig.makeService()
+        XCTAssertTrue(try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData())).held,"A person's hold survives a restart")
+        XCTAssertNotNil(next.inputProtectionNotice)
+        // The ordinary ON is this person at this Mac with its own fresh OS prompt, as before: it releases the hold.
+        await next.turnOn()
+        XCTAssertFalse(try ScreenInputHoldRecord.decode(XCTUnwrap(try rig.store.inputHoldData())).held)
+        XCTAssertEqual(holdPrompts(rig),1)
+        await next.quit()
     }
     func testDelayedOwnerCannotClearANewerNegativeOrAReplacementConnection() async throws {
         let rig=try HostRig(),phone=HostTestSigner();try rig.seed(phones:[rig.phone(phone)])
         let service=rig.makeService();await service.turnOn();let first=try await rig.connect(service,phone,as:.phone)
+        service.pauseRemoteInput()
         var resume:CheckedContinuation<Bool,Never>?
         rig.authenticationReply={_ in await withCheckedContinuation { resume=$0 }}
         let task=Task { await service.confirmTrustedInputOwner(consent:try self.consent(rig.clock.now)) }
@@ -88,16 +157,16 @@ import XCTest
     }
     func testNilToSessionAndQuitWhileOwnerIsPendingRemainViewOnly() async throws {
         let rig=try HostRig(),phone=HostTestSigner();try rig.seed(phones:[rig.phone(phone)])
-        let service=rig.makeService();await service.turnOn()
+        let service=rig.makeService();await service.turnOn();sealPersonsHold(rig.store)
         var resume:CheckedContinuation<Bool,Never>?
         rig.authenticationReply={_ in await withCheckedContinuation { resume=$0 }}
         let task=Task { await service.confirmTrustedInputOwner(consent:try self.consent(rig.clock.now)) }
-        for _ in 0..<100 where resume==nil { await Task.yield() }
+        for _ in 0..<100 where resume==nil { await Task.yield() };XCTAssertNotNil(resume)
         let peer=try await rig.connect(service,phone,as:.phone)
         resume?.resume(returning:true);let taskResult=try await task.value;XCTAssertFalse(taskResult);XCTAssertEqual(service.sessionInput?.mode,.paused)
         resume=nil
         let quitting=Task { await service.confirmTrustedInputOwner(consent:try self.consent(rig.clock.now)) }
-        for _ in 0..<100 where resume==nil { await Task.yield() }
+        for _ in 0..<100 where resume==nil { await Task.yield() };XCTAssertNotNil(resume)
         await service.quit();let sealed=try rig.store.inputHoldData()
         resume?.resume(returning:true);let quitResult=try await quitting.value;XCTAssertFalse(quitResult)
         XCTAssertEqual(try rig.store.inputHoldData(),sealed);XCTAssertNil(service.session)
@@ -107,6 +176,7 @@ import XCTest
     func testOwnerPolicyChangeAndStorageFailureNeverUnpauseTheLiveSession() async throws {
         let rig=try HostRig(),phone=HostTestSigner();try rig.seed(phones:[rig.phone(phone)])
         let service=rig.makeService();await service.turnOn();let peer=try await rig.connect(service,phone,as:.phone)
+        service.pauseRemoteInput()
         let trust=try consent(rig.clock.now),changed=try consent(rig.clock.now,revision:2)
         let changedResult=await service.confirmTrustedInputOwner(consent:trust,refreshConsent:{changed});XCTAssertFalse(changedResult)
         XCTAssertEqual(service.sessionInput?.mode,.paused)
@@ -118,7 +188,9 @@ import XCTest
     func testLegacySessionWithPriorOptInUsesFreshOwnerToClearTheSameDurableGenerationOnly() async throws {
         let rig=try HostRig(),phone=HostTestSigner();try rig.seed(phones:[rig.phone(phone)])
         let service=rig.makeService();await service.turnOn();let peer=try await rig.connect(service,phone,as:.phone)
-        // Migrate through a typed opted-in own grant, but leave this already-running phone on its legacy path.
+        // A person's 「직접 하기」 on this already-running legacy phone session; the typed opted-in grant arms the durable
+        // record and keeps that hold in it.
+        service.pauseRemoteInput()
         rig.authenticates=false;let denied=await service.confirmTrustedInputOwner(consent:try consent(rig.clock.now));XCTAssertFalse(denied)
         XCTAssertEqual(service.sessionInput?.mode,.paused)
         rig.authenticates=true
@@ -222,16 +294,135 @@ import XCTest
             await service.quit()
         }
     }
+
+    // MARK: Revision 5 — 「한 번 허용하면 끌 때까지 켜 둠」 (2026-11-07, the person: 「Allow once at entry」)
+
+    private func eventually(_ condition:@MainActor () -> Bool) async throws {
+        for _ in 0..<300 { if condition() { return };try await Task.sleep(for:.milliseconds(10)) }
+    }
+    /// A rig whose clock reads now, a verified own desktop-trust + receive grant delivered through the broker callback, and
+    /// the trusted turning on wired to the real lifecycle with only its broker awaits replaced.
+    private func keptRig(resumes:Bool=false,rig existing:HostRig?=nil)throws->(HostRig,ScreenService,CommunityAuthorization) {
+        let rig=try existing ?? HostRig(),now=Date()
+        if existing == nil { rig.clock.advance(now.timeIntervalSince(rig.clock.now)) }
+        rig.resumesTrustedReceiving=resumes
+        let service=rig.makeService(),(authority,_,own)=try authorizations(now:now)
+        let trust=try CommunityDesktopReceiveTrust.verified(authority:authority,authorization:own,deviceID:own.body.deviceId,hostKey:own.body.hostPublicKey,now:now)
+        service.trustedTurnOn={ [unowned service] in await service.turnOnFromTrustedCommunity(consent:{trust},refresh:{}) }
+        return (rig,service,own)
+    }
+    func testAllowingOnceAsksTheOwnerOnceAndKeepsReceivingUntilThePersonsOff() async throws {
+        let (rig,service,own)=try keptRig()
+        service.unifiedAccessChanged(own,peers:[],held:false)
+        XCTAssertFalse(service.keepsTrustedReceiving)
+        let allowed=await service.allowTrustedReceiving()
+        XCTAssertTrue(allowed);XCTAssertEqual(rig.policies,[.deviceOwnerAuthentication],"one OS owner confirmation, never a code or an AI answer")
+        XCTAssertTrue(service.keepsTrustedReceiving);XCTAssertNotNil(rig.store.trustedReceiveConsent().since)
+        XCTAssertEqual(rig.opened.count,1);XCTAssertTrue(service.isOn)
+        XCTAssertEqual(ControllerSectionModel(service.controllerSectionState()).quit.keepingOnTitle,"켜 둔 채 끝내기 · \(ControllerSectionModel.trustedReceiveQuitNotice)")
+        // The person's own 끄기 lets the consent go; the same button then asks again.
+        service.turnOff()
+        XCTAssertFalse(service.keepsTrustedReceiving);XCTAssertNil(rig.store.trustedReceiveConsent().since)
+        XCTAssertNil(ControllerSectionModel(service.controllerSectionState()).quit.keepingOnTitle)
+        rig.authenticates=false
+        let refused=await service.allowTrustedReceiving()
+        XCTAssertFalse(refused);XCTAssertEqual(rig.policies.count,2);XCTAssertEqual(rig.opened.count,1,"a cancelled confirmation turns nothing on")
+        XCTAssertNil(rig.store.trustedReceiveConsent().since)
+        await service.quit()
+    }
+    func testKeptReceivingTurnsItselfOnAfterARelaunchWithoutAskingAndOncePerGrant() async throws {
+        let (rig,first,own)=try keptRig()
+        first.unifiedAccessChanged(own,peers:[],held:false)
+        _ = await first.allowTrustedReceiving()
+        await first.quit(keepingOn:true) // 「켜 둔 채 끝내기」 (an update or a restart quits the same way)
+        XCTAssertNotNil(rig.store.trustedReceiveConsent().since)
+        let (_,relaunched,_)=try keptRig(resumes:true,rig:rig)
+        XCTAssertTrue(relaunched.keepsTrustedReceiving);XCTAssertFalse(relaunched.isOn)
+        relaunched.unifiedAccessChanged(own,peers:[],held:false)
+        try await eventually { relaunched.isOn }
+        XCTAssertTrue(relaunched.isOn,"a freshly verified own grant turns kept receiving on by itself")
+        XCTAssertEqual(rig.policies,[.deviceOwnerAuthentication],"no new prompt at launch")
+        XCTAssertEqual(rig.opened.count,2)
+        await relaunched.quit()
+        XCTAssertNil(rig.store.trustedReceiveConsent().since,"「끄고 끝내기」 lets it go")
+    }
+    func testKeptReceivingNeverStartsHeldStoppedOrInChecksAndNeverRetriesTheSameGrant() async throws {
+        // Held by the community: nothing starts.
+        let (rig,service,own)=try keptRig(resumes:true)
+        try rig.store.saveTrustedReceiveConsent(Date())
+        let (_,relaunched,_)=try keptRig(resumes:true,rig:rig)
+        var tries=0
+        relaunched.trustedTurnOn={ tries+=1 }
+        relaunched.unifiedAccessChanged(own,peers:[],held:true)
+        try await Task.sleep(for:.milliseconds(50));XCTAssertEqual(tries,0)
+        // Released: one try for this grant, however often the same grant is delivered again.
+        relaunched.unifiedAccessChanged(own,peers:[],held:false)
+        relaunched.unifiedAccessChanged(own,peers:[],held:false)
+        try await eventually { tries > 0 };try await Task.sleep(for:.milliseconds(50))
+        relaunched.unifiedAccessChanged(own,peers:[],held:false)
+        try await Task.sleep(for:.milliseconds(50))
+        XCTAssertEqual(tries,1,"one try per grant, never a retry loop");XCTAssertTrue(rig.policies.isEmpty)
+        await relaunched.quit(keepingOn:true);await service.quit(keepingOn:true)
+        // The person's power hold (a 끄기 whose release could not be saved) wins over the stored consent.
+        try PowerHold.hold(at:rig.powerHoldURL)
+        let (_,held,_)=try keptRig(resumes:true,rig:rig)
+        XCTAssertFalse(held.keepsTrustedReceiving)
+        var heldTries=0;held.trustedTurnOn={ heldTries+=1 }
+        held.unifiedAccessChanged(own,peers:[],held:false)
+        try await Task.sleep(for:.milliseconds(50));XCTAssertEqual(heldTries,0)
+        await held.quit(keepingOn:true)
+        // Checks never turn anything on by themselves, whatever the store says.
+        PowerHold.release(at:rig.powerHoldURL)
+        let (_,quiet,_)=try keptRig(resumes:false,rig:rig)
+        var quietTries=0;quiet.trustedTurnOn={ quietTries+=1 }
+        quiet.unifiedAccessChanged(own,peers:[],held:false)
+        try await Task.sleep(for:.milliseconds(50));XCTAssertEqual(quietTries,0)
+        await quiet.quit(keepingOn:true)
+    }
+    func testAnUnreadableOrForeignConsentIsOff() throws {
+        XCTAssertNil(ScreenStore.decodeTrustedReceive(Data("{\"format\":2,\"on\":true,\"since\":0}".utf8)))
+        XCTAssertNil(ScreenStore.decodeTrustedReceive(Data("{\"format\":1,\"on\":true}".utf8)),"on without a time is not consent")
+        XCTAssertNil(ScreenStore.decodeTrustedReceive(Data("garbage".utf8)))
+        let since=Date(timeIntervalSince1970:1_800_000_000)
+        XCTAssertEqual(ScreenStore.decodeTrustedReceive(try ScreenStore.encodeTrustedReceive(since)),since)
+        XCTAssertNil(ScreenStore.decodeTrustedReceive(try ScreenStore.encodeTrustedReceive(nil)))
+    }
 }
 
 @MainActor final class ScreenPersistentInputHoldTests:XCTestCase {
-    func testMissingAndUncleanMigrateHeldButCleanOwnerConfirmedStateMayRestore() throws {
+    private func legacy(version:Int,held:Bool,ownerConfirmed:Bool=false,instance:String?)throws->Data {
+        var object:[String:Any]=["version":version,"held":held,"generation":UUID().uuidString.lowercased(),"ownerConfirmed":ownerConfirmed,"instance":instance ?? NSNull()]
+        if version != 1 { object["delegatedConfirmationHash"]=NSNull() }
+        return try JSONSerialization.data(withJSONObject:object)
+    }
+    func testOnlyAPersonsHoldCarriesOverAndAMissingOrUnsealedRecordStartsUnheld() throws {
         let items=HostTestItems(),store=ScreenStore(items:items),a=ScreenPersistentInputHold(store:store)
-        a.arm();XCTAssertTrue(a.held);try a.clearAfterOwnerConfirmation(expectedGeneration:XCTUnwrap(a.record?.generation));XCTAssertFalse(a.held)
-        let b=ScreenPersistentInputHold(store:store);b.arm();XCTAssertTrue(b.held,"A live/unclean armed record cannot be treated as clean false")
+        a.arm();XCTAssertTrue(a.armed);XCTAssertFalse(a.held,"The first switch to device trust holds nothing");XCTAssertNil(a.issue)
+        let b=ScreenPersistentInputHold(store:store);b.arm();XCTAssertFalse(b.held,"An unsealed record is not a person's hold")
         XCTAssertThrowsError(try a.clearAfterOwnerConfirmation(expectedGeneration:XCTUnwrap(a.record?.generation)))
-        try b.clearAfterOwnerConfirmation(expectedGeneration:XCTUnwrap(b.record?.generation));b.sealAfterClosingInput()
-        let c=ScreenPersistentInputHold(store:store);c.arm();XCTAssertFalse(c.held);XCTAssertNotNil(c.record?.instance)
+        b.engage();XCTAssertTrue(b.held)
+        let c=ScreenPersistentInputHold(store:store);c.arm();XCTAssertTrue(c.held,"A person's hold outlives an unsealed exit");XCTAssertNotNil(c.issue)
+        try c.clearAfterOwnerConfirmation(expectedGeneration:XCTUnwrap(c.record?.generation));c.sealAfterClosingInput()
+        let d=ScreenPersistentInputHold(store:store);d.arm();XCTAssertFalse(d.held);XCTAssertNotNil(d.record?.instance)
+        d.engage();d.sealAfterClosingInput()
+        let e=ScreenPersistentInputHold(store:store);e.arm();XCTAssertTrue(e.held,"and a clean one")
+    }
+    func testLegacyHoldsCannotBeToldApartFromAutomaticOnesSoTheyAreReleasedOnce() throws {
+        for (version,instance) in [(1,nil),(1,UUID().uuidString.lowercased()),(2,nil),(2,UUID().uuidString.lowercased())] as [(Int,String?)] {
+            let items=HostTestItems(),store=ScreenStore(items:items);try items.write("input-hold-v1",legacy(version:version,held:true,instance:instance))
+            let hold=ScreenPersistentInputHold(store:store);hold.arm()
+            XCTAssertTrue(hold.armed);XCTAssertFalse(hold.held,"v\(version) held, instance \(instance == nil ? "sealed":"unsealed")")
+            XCTAssertEqual(hold.record?.version,ScreenInputHoldRecord.currentVersion)
+            hold.engage();hold.sealAfterClosingInput()
+            let next=ScreenPersistentInputHold(store:store);next.arm();XCTAssertTrue(next.held,"From version 3 a held record is a person's own")
+        }
+        let items=HostTestItems(),store=ScreenStore(items:items)
+        try items.write("input-hold-v1",legacy(version:2,held:false,ownerConfirmed:true,instance:nil))
+        let confirmed=ScreenPersistentInputHold(store:store);confirmed.arm();XCTAssertFalse(confirmed.held);XCTAssertEqual(confirmed.record?.ownerConfirmed,true)
+        // An unheld legacy record with nothing behind it was never valid and still fails closed, unchanged.
+        let invalid=try legacy(version:2,held:false,instance:nil);_=items.items.withLock{$0.removeValue(forKey:"input-hold-v1")};try items.write("input-hold-v1",invalid)
+        let refused=ScreenPersistentInputHold(store:store);refused.arm();XCTAssertTrue(refused.held);XCTAssertFalse(refused.armed)
+        XCTAssertEqual(try items.read("input-hold-v1"),invalid)
     }
     func testCorruptLockedArmingAndNegativeWriteFailuresNeverProduceACleanUnheldSeal() throws {
         let items=HostTestItems(),store=ScreenStore(items:items)
@@ -239,9 +430,14 @@ import XCTest
         XCTAssertEqual(try items.read("input-hold-v1"),Data("corrupt".utf8))
         _=items.items.withLock{$0.removeValue(forKey:"input-hold-v1")};items.fail(["input-hold-v1"])
         let locked=ScreenPersistentInputHold(store:store);locked.arm();XCTAssertTrue(locked.held);XCTAssertFalse(locked.armed)
-        items.fail([]);locked.arm();try locked.clearAfterOwnerConfirmation(expectedGeneration:XCTUnwrap(locked.record?.generation));XCTAssertFalse(locked.held)
-        items.fail(["input-hold-v1"]);locked.engage();XCTAssertTrue(locked.held);locked.sealAfterClosingInput()
-        items.fail([]);let restarted=ScreenPersistentInputHold(store:store);restarted.arm();XCTAssertTrue(restarted.held)
+        items.fail([]);locked.arm();XCTAssertFalse(locked.held,"No record yet is not a hold")
+        items.fail(["input-hold-v1"]);locked.engage();XCTAssertTrue(locked.held,"A hold whose write failed still blocks this process")
+        items.fail([]);locked.sealAfterClosingInput()
+        let restarted=ScreenPersistentInputHold(store:store);restarted.arm();XCTAssertTrue(restarted.held,"Closing writes the hold the failed write could not")
+        // A store that fails through the close as well keeps nothing durable: the honest limit the notice states.
+        try restarted.clearAfterOwnerConfirmation(expectedGeneration:XCTUnwrap(restarted.record?.generation))
+        items.fail(["input-hold-v1"]);restarted.engage();XCTAssertNotNil(restarted.issue);restarted.sealAfterClosingInput()
+        items.fail([]);let after=ScreenPersistentInputHold(store:store);after.arm();XCTAssertFalse(after.held)
     }
     func testOldInstanceAndPostSealActionsCannotOverwriteTheNewGeneration() throws {
         let items=HostTestItems(),store=ScreenStore(items:items),old=ScreenPersistentInputHold(store:store);old.arm()

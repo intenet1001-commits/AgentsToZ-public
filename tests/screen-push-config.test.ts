@@ -33,7 +33,7 @@ test('the Mac app gets an endpoint only from AGENTSTOZ_SCREEN_PUSH_URL, and only
   expect(read('native/screen-control/Sources/ScreenHost/ScreenPush.swift')).toContain('bundle.object(forInfoDictionaryKey: "AgentsToZScreenPushURL")');
 });
 
-test("the Screen bundled in the main app gets an endpoint only when this Mac's build passes one explicitly", () => {
+test('the bundled Screen gets only the endpoint chosen by the build pipeline', () => {
   // The main app reinstalls its bundled Screen over any other whose signature differs (src-tauri/src/screen_helper.rs),
   // so a separately built push-enabled Screen would be replaced on the next launch: the bundle must carry the endpoint.
   const url = 'https://project.supabase.co/functions/v1/screen-push';
@@ -46,9 +46,12 @@ test("the Screen bundled in the main app gets an endpoint only when this Mac's b
   // Validated before the long build; after it, the bundled Info.plist must say exactly what was asked (or nothing).
   expect(stage.indexOf('const env = screenBundleChildEnvironment(process.env, options);')).toBeLessThan(stage.indexOf('Bun.spawn(args'));
   expect(stage).toContain("if (builtEndpoint !== (env.AGENTSTOZ_SCREEN_PUSH_URL ?? null)) throw Error('Bundled Screen push endpoint differs from the one requested');");
-  // Only this Mac's own build passes one; the public Developer ID base pipeline never does.
-  expect(read('build-macos.ts')).toContain('pushEndpoint: process.env.AGENTSTOZ_SCREEN_PUSH_URL,');
-  expect(read('src/macOSBaseAppPipeline.ts')).not.toMatch(/pushEndpoint|AGENTSTOZ_SCREEN_PUSH_URL/);
+  // The installer wrapper resolves flags/environment, while the public pipeline uses its release option.
+  expect(read('build-macos.ts')).toContain('pushEndpoint: screenPushOptions.pushEndpoint,');
+  const publicBuild = read('src/macOSBaseAppPipeline.ts');
+  expect(publicBuild).toContain('macOSPublicScreenPushEndpoint(options.screenPushUrl)');
+  expect(publicBuild).toContain('timestamp: true, pushEndpoint');
+  expect(publicBuild).not.toContain('AGENTSTOZ_SCREEN_PUSH_URL');
 });
 
 test('the iPhone app: no endpoint and no push entitlement unless a build asks for both', () => {
@@ -77,16 +80,19 @@ test('the iPhone app: no endpoint and no push entitlement unless a build asks fo
   }
 });
 
-test('the iPhone app asks for notifications and APNs only from the push files, behind the endpoint', () => {
+test('public enrollment enables callbacks and refreshes tokens for subscriptions already approved in that mode', () => {
   const swift = (name: string) => read(`mobile/ios/App/${name}`);
   const registration = swift('ScreenPushRegistration.swift');
   for (const name of ['AgentsToZMobileApp.swift', 'RemoteHomeView.swift', 'ScreenMacsSection.swift', 'ScreenViewerView.swift', 'ScreenRegistrationSheet.swift', 'ScreenRemoteStopMenu.swift']) {
     expect(swift(name)).not.toMatch(/requestAuthorization|registerForRemoteNotifications/);
   }
-  // At launch: nothing unless configured, and then only a token refresh for a device that already subscribed.
-  const launch = registration.slice(registration.indexOf('didFinishLaunchingWithOptions'));
-  expect(launch.indexOf('guard ScreenPushConfig.isEnabled else { return true }')).toBeLessThan(launch.indexOf('registerForRemoteNotifications'));
-  expect(launch).toContain('if !ScreenPushTokens.load().isEmpty { application.registerForRemoteNotifications() }');
+  const launch = registration.slice(registration.indexOf('didFinishLaunchingWithOptions'),
+    registration.indexOf('didRegisterForRemoteNotificationsWithDeviceToken'));
+  expect(launch).toMatch(/let publicCommunity = PublicEnrollmentScope\.available\(in: Bundle\.main\.infoDictionary \?\? \[:\],\s*bundleID: Bundle\.main\.bundleIdentifier\)/);
+  expect(launch).toMatch(/guard ScreenPushConfig\.isEnabled \|\| ScreenCommunityAuthority\.configured != nil \|\| publicCommunity else \{ return true \}\s+UNUserNotificationCenter\.current\(\)\.delegate = self/);
+  expect(launch).toMatch(/if \(ScreenPushConfig\.isEnabled && !ScreenPushTokens\.load\(\)\.isEmpty\) \|\|\s*\(ScreenPushConfig\.publicWorkroomEnabled && PublicWorkroomPushPins\.needsTokenRefresh\) \{ application\.registerForRemoteNotifications\(\) \}/);
+  expect(launch.match(/registerForRemoteNotifications\(\)/g)).toHaveLength(1);
+  expect(launch).not.toContain('requestAuthorization');
   // Permission is asked only inside 「알림 받기」, which needs an endpoint first.
   const subscribe = registration.slice(registration.indexOf('func subscribe('), registration.indexOf('func unsubscribe('));
   expect(subscribe.indexOf('guard ScreenPushConfig.isEnabled')).toBeLessThan(subscribe.indexOf('requestAuthorization'));

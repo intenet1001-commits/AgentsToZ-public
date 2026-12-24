@@ -6,7 +6,11 @@ import {
 import { isRemoteControlRelaySessionKey } from './remoteControlRelayCrypto';
 
 const DATABASE_NAME = 'agentstoz-remote-control-session-v1';
+export const REMOTE_CONTROL_RELAY_SESSION_DATABASE = DATABASE_NAME;
 const OBJECT_STORE_NAME = 'sealed-session';
+/** Where a sealed store lives. The Screen-registered Workroom keeps its sessions in their own database (remoteControlScreenDirectVault.ts). */
+export interface SealedIndexedDbNames { database: string; store: string }
+const RELAY_SESSION_NAMES: SealedIndexedDbNames = { database: REMOTE_CONTROL_RELAY_SESSION_DATABASE, store: OBJECT_STORE_NAME };
 /**
  * The one approved session used to live under this single key, so pairing a
  * second Mac silently threw away the first Mac's 30-day session. Records are
@@ -28,6 +32,8 @@ const VAULT_AAD_DOMAIN = 'agentstoz.remote-control.session-vault/v1';
 const AES_GCM_NONCE_BYTES = 12;
 const MAX_SEALED_BYTES = 64 * 1024;
 const MAX_HOST_ID_LENGTH = 128;
+export const REMOTE_CONTROL_SECURE_STORAGE_ERROR = 'INDEXED_DB_KEY_STORAGE_UNAVAILABLE';
+export const REMOTE_CONTROL_SECURE_STORAGE_MESSAGE = '이 기기에서 암호화 키를 저장하지 못했습니다. 앱이나 브라우저를 다시 열고 유효한 QR을 다시 스캔해 주세요.';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -74,7 +80,9 @@ export interface RemoteControlRelaySessionVaultOptions {
 export class RemoteControlRelaySessionVaultError extends Error {
   constructor(
     readonly code: string,
-    message = '원격제어 세션을 안전하게 복구하지 못했습니다. Mac에서 새 QR을 스캔해 주세요.',
+    message = code === REMOTE_CONTROL_SECURE_STORAGE_ERROR
+      ? REMOTE_CONTROL_SECURE_STORAGE_MESSAGE
+      : '원격제어 세션을 안전하게 복구하지 못했습니다. Mac에서 새 QR을 스캔해 주세요.',
   ) {
     super(message);
     this.name = 'RemoteControlRelaySessionVaultError';
@@ -165,55 +173,79 @@ function recordUpdatedAt(value: unknown): number {
   return typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : 0;
 }
 
-function openIndexedDb(): Promise<IDBDatabase> {
+type IndexedDbFailure = (code: string) => Error & { code: string };
+
+function failedWriteCode(error: unknown): string {
+  return error instanceof DOMException && error.name === 'DataCloneError'
+    ? REMOTE_CONTROL_SECURE_STORAGE_ERROR
+    : 'INDEXED_DB_FAILED';
+}
+
+function openIndexedDb(names: SealedIndexedDbNames, failure: IndexedDbFailure): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') {
-    return Promise.reject(new RemoteControlRelaySessionVaultError('INDEXED_DB_UNAVAILABLE'));
+    return Promise.reject(failure('INDEXED_DB_UNAVAILABLE'));
   }
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, 1);
+    let request: IDBOpenDBRequest;
+    try {
+      request = indexedDB.open(names.database, 1);
+    } catch {
+      reject(failure('INDEXED_DB_UNAVAILABLE'));
+      return;
+    }
+    let blocked = false;
     request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(OBJECT_STORE_NAME)) {
-        request.result.createObjectStore(OBJECT_STORE_NAME);
+      if (!request.result.objectStoreNames.contains(names.store)) {
+        request.result.createObjectStore(names.store);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(new RemoteControlRelaySessionVaultError('INDEXED_DB_UNAVAILABLE'));
-    request.onblocked = () => reject(new RemoteControlRelaySessionVaultError('INDEXED_DB_BLOCKED'));
+    request.onsuccess = () => {
+      if (blocked) request.result.close();
+      else resolve(request.result);
+    };
+    request.onerror = () => reject(failure('INDEXED_DB_UNAVAILABLE'));
+    request.onblocked = () => {
+      blocked = true;
+      reject(failure('INDEXED_DB_BLOCKED'));
+    };
   });
 }
 
-function indexedDbRequest<T>(
+function sealedIndexedDbRequest<T>(
+  names: SealedIndexedDbNames,
+  failure: IndexedDbFailure,
   mode: IDBTransactionMode,
   operation: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {
-  return openIndexedDb().then(database => new Promise<T>((resolve, reject) => {
+  return openIndexedDb(names, failure).then(database => new Promise<T>((resolve, reject) => {
     let request: IDBRequest<T>;
     let result: T;
     let requestCompleted = false;
     let settled = false;
-    const transaction = database.transaction(OBJECT_STORE_NAME, mode);
-    const finish = (error?: RemoteControlRelaySessionVaultError) => {
+    let transaction: IDBTransaction;
+    const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
       database.close();
       if (error) reject(error);
       else if (requestCompleted) resolve(result);
-      else reject(new RemoteControlRelaySessionVaultError('INDEXED_DB_FAILED'));
+      else reject(failure('INDEXED_DB_FAILED'));
     };
     try {
-      request = operation(transaction.objectStore(OBJECT_STORE_NAME));
-    } catch {
-      finish(new RemoteControlRelaySessionVaultError('INDEXED_DB_FAILED'));
+      transaction = database.transaction(names.store, mode);
+      request = operation(transaction.objectStore(names.store));
+    } catch (error) {
+      finish(failure(failedWriteCode(error)));
       return;
     }
     request.onsuccess = () => {
       result = request.result;
       requestCompleted = true;
     };
-    request.onerror = () => finish(new RemoteControlRelaySessionVaultError('INDEXED_DB_FAILED'));
+    request.onerror = () => finish(failure(failedWriteCode(request.error)));
     transaction.oncomplete = () => finish();
-    transaction.onerror = () => finish(new RemoteControlRelaySessionVaultError('INDEXED_DB_FAILED'));
-    transaction.onabort = () => finish(new RemoteControlRelaySessionVaultError('INDEXED_DB_FAILED'));
+    transaction.onerror = () => finish(failure('INDEXED_DB_FAILED'));
+    transaction.onabort = () => finish(failure('INDEXED_DB_FAILED'));
   }));
 }
 
@@ -222,12 +254,12 @@ function indexedDbRequest<T>(
  * `getAll`: two transactions can disagree while another tab of the same portal
  * is saving a session, which would pair a key with the wrong record.
  */
-function indexedDbEntries(): Promise<Array<{ recordKey: string; value: unknown }>> {
-  return openIndexedDb().then(database => new Promise((resolve, reject) => {
+function sealedIndexedDbEntries(names: SealedIndexedDbNames, failure: IndexedDbFailure): Promise<Array<{ recordKey: string; value: unknown }>> {
+  return openIndexedDb(names, failure).then(database => new Promise((resolve, reject) => {
     const entries: Array<{ recordKey: string; value: unknown }> = [];
     let settled = false;
-    const transaction = database.transaction(OBJECT_STORE_NAME, 'readonly');
-    const finish = (error?: RemoteControlRelaySessionVaultError) => {
+    let transaction: IDBTransaction;
+    const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
       database.close();
@@ -236,9 +268,10 @@ function indexedDbEntries(): Promise<Array<{ recordKey: string; value: unknown }
     };
     let request: IDBRequest<IDBCursorWithValue | null>;
     try {
-      request = transaction.objectStore(OBJECT_STORE_NAME).openCursor();
+      transaction = database.transaction(names.store, 'readonly');
+      request = transaction.objectStore(names.store).openCursor();
     } catch {
-      finish(new RemoteControlRelaySessionVaultError('INDEXED_DB_FAILED'));
+      finish(failure('INDEXED_DB_FAILED'));
       return;
     }
     request.onsuccess = () => {
@@ -247,39 +280,58 @@ function indexedDbEntries(): Promise<Array<{ recordKey: string; value: unknown }
       if (typeof cursor.key === 'string') entries.push({ recordKey: cursor.key, value: cursor.value });
       cursor.continue();
     };
-    request.onerror = () => finish(new RemoteControlRelaySessionVaultError('INDEXED_DB_FAILED'));
+    request.onerror = () => finish(failure('INDEXED_DB_FAILED'));
     transaction.oncomplete = () => finish();
-    transaction.onerror = () => finish(new RemoteControlRelaySessionVaultError('INDEXED_DB_FAILED'));
-    transaction.onabort = () => finish(new RemoteControlRelaySessionVaultError('INDEXED_DB_FAILED'));
+    transaction.onerror = () => finish(failure('INDEXED_DB_FAILED'));
+    transaction.onabort = () => finish(failure('INDEXED_DB_FAILED'));
   }));
 }
 
 /**
- * A transaction iOS aborted while suspending the app succeeds on a fresh connection (src/indexedDbRetry.ts). Reads
- * only: a write retried here would put the OLD value again, possibly after a newer save had landed — the controller
- * retries its saves itself, in order, with the snapshot of each moment (review 2026-10-16).
+ * A transaction iOS aborted while suspending the app can succeed on a fresh connection (src/indexedDbRetry.ts).
+ * Session and Screen vault writes use the controller's ordered retry lane for their rolling snapshots.
+ * The one-time QR bootstrap retries its own writes before the caller starts a claim.
  */
 function retried<T>(attempt: () => Promise<T>): Promise<T> {
-  return withIndexedDbRetry(attempt, { retryable: error => error instanceof RemoteControlRelaySessionVaultError && isTransientIndexedDbCode(error.code) });
+  return withIndexedDbRetry(attempt, { retryable: error => error instanceof Error && 'code' in error && isTransientIndexedDbCode(error.code) });
 }
 
-export function createIndexedDbRemoteControlRelaySessionStorage(): RemoteControlRelaySessionStorage {
+/** Exercises key serialization in the real store without committing a probe record. */
+export async function verifyIndexedDbKeyStorage(names: SealedIndexedDbNames, key: CryptoKey): Promise<void> {
+  await retried(() => sealedIndexedDbRequest(names, code => new RemoteControlRelaySessionVaultError(code), 'readwrite', store => {
+    const probeKey = ':crypto-key-storage-check';
+    store.put({ key }, probeKey);
+    return store.delete(probeKey);
+  }));
+}
+
+export function createIndexedDbRemoteControlRelaySessionStorage(
+  names: SealedIndexedDbNames = RELAY_SESSION_NAMES,
+  options: { failure?: IndexedDbFailure; retryWrites?: boolean } = {},
+): RemoteControlRelaySessionStorage {
+  const { failure = code => new RemoteControlRelaySessionVaultError(code), retryWrites = false } = options;
+  const indexedDbRequest = <T,>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>) => sealedIndexedDbRequest(names, failure, mode, operation);
+  const indexedDbEntries = () => sealedIndexedDbEntries(names, failure);
+  const writeRequest = <T,>(operation: (store: IDBObjectStore) => IDBRequest<T>) => {
+    const attempt = () => indexedDbRequest('readwrite', operation);
+    return retryWrites ? retried(attempt) : attempt();
+  };
   return {
     async read(recordKey: string) {
       const value = await retried(() => indexedDbRequest('readonly', store => store.get(recordKey)));
       return value ?? null;
     },
     async write(recordKey: string, value: unknown) {
-      await indexedDbRequest('readwrite', store => store.put(value, recordKey));
+      await writeRequest(store => store.put(value, recordKey));
     },
     async delete(recordKey: string) {
-      await indexedDbRequest('readwrite', store => store.delete(recordKey));
+      await writeRequest(store => store.delete(recordKey));
     },
     entries() {
       return retried(indexedDbEntries);
     },
     async clear() {
-      await indexedDbRequest('readwrite', store => store.clear());
+      await writeRequest(store => store.clear());
     },
   };
 }

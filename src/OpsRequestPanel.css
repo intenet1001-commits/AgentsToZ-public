@@ -4,3 +4,5 @@
 .ops-request-modal button:disabled { opacity:.5; }
 .ops-request-modal button:focus-visible,.ops-request-modal textarea:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .ops-request-modal textarea { font-size:16px; }
+.ops-ask-all__device { padding:.75rem 0; border-top:1px solid var(--line); }
+.ops-ask-all__device button { margin-top:.5rem; }

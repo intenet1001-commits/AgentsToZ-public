@@ -29,4 +29,5 @@ Deno.serve(createScreenPushHandler({
   rpc,
   apns: keyP8 && keyID && teamID ? createApnsSender({ keyP8, keyID, teamID, fetch }) : null,
   allowedTopics,
+  reportWorkroomDelivery: delivery => console.log(JSON.stringify({ event: 'workroom-apns-delivery', ...delivery })),
 }));

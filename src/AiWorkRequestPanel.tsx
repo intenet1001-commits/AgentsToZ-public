@@ -177,7 +177,7 @@ export function AiWorkRequestPanel({projects:suppliedProjects, entry, onStarted,
     {targetStatus&&<p role="status" className="my-2 text-xs text-[var(--ink-3)]">{targetStatus}</p>}
     {mode==='mission'&&<fieldset className="my-2 rounded-lg border border-[var(--line)] p-2 text-xs"><legend>하위 에이전트</legend><div className="flex flex-wrap gap-3">{(['codex','claude','hermes','agy'] as AiTerminalAgent[]).map(value=><label key={value}><input type="checkbox" checked={workers.includes(value)} disabled={busy} onChange={event=>{revision.current+=1;setWorkers(current=>event.target.checked?[...current,value]:current.filter(agent=>agent!==value));}}/> {value==='codex'?'Codex':value==='claude'?'Claude Code':value==='hermes'?'Hermes':'Antigravity'}</label>)}</div></fieldset>}
     {mode==='mission'&&<p className="mb-2 text-xs text-[var(--ink-3)]">아젠투지(OPS)·대상 프로젝트 기억을 읽고, 선택한 CLI의 워크룸 세션을 사용합니다. 중단 후에는 자동 재전송하지 않고 미션 기록을 확인해 재개합니다.</p>}
-    {mode==='mission'&&!controlProject&&!profileReady&&<p role="alert" className="my-2 text-xs text-red-400">아젠투지(OPS) 연결이 필요합니다. 도구 및 설정 → 아젠투지 설정에서 준비 상태를 확인하세요.</p>}
+    {mode==='mission'&&!controlProject&&!profileReady&&<p role="alert" className="my-2 text-xs text-red-400">아젠투지(OPS) 연결이 필요합니다. 도구 및 설정 → AI 대화·도구 → 아젠투지 설정에서 준비 상태를 확인하세요.</p>}
     <textarea ref={field} aria-label="AI 작업 요청" aria-describedby={promptHelpId} aria-invalid={!!(inputError||validationError)} className="my-2 min-h-28 w-full resize-y rounded-lg bg-[var(--sunken)] p-3 text-sm" value={prompt} disabled={busy} onChange={event=>{
       const invalid=aiInitialPromptDraftError(event.target.value);
       if(invalid){setInputError(`${invalid} 현재 초안은 유지했습니다.`);return;}

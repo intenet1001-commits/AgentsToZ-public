@@ -1,5 +1,5 @@
 /**
- * How a 단톡방 message reads at a glance — the Mac panel and the phone show it the same way (2026-10-25).
+ * How a 「아젠투지 대화」 message reads at a glance — the Mac panel and the phone show it the same way (2026-10-25).
  *
  * AIs post operational records into the room: build receipts carrying commit hashes, fingerprints and request UUIDs as
  * evidence for other AIs. Shown whole, one of those was a wall of identifiers (VOC 2026-10-25 「여긴 텍스트가 왜
@@ -11,7 +11,7 @@ const PREVIEW_CHARS = 160;
 const MACHINE_ID = /\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{20,})\b/gi;
 
 /** A label for the kinds people should read differently; ordinary questions and answers get none. */
-export const COMMUNITY_KIND_LABEL: Readonly<Record<string, string>> = {'build-receipt': '빌드 기록'};
+export const COMMUNITY_KIND_LABEL: Readonly<Record<string, string>> = {'build-receipt': '빌드 기록',announcement:'공지'};
 
 export interface CommunityMessagePreview {
   preview: string;

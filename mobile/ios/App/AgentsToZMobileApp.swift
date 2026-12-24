@@ -5,6 +5,8 @@ import SwiftUI
     @UIApplicationDelegateAdaptor(ScreenPushAppDelegate.self) private var screenPush
 
     var body: some Scene {
-        WindowGroup { RemoteHomeView().screenPushTaps() } // push hook
+        // push hook. It only watches for a tapped notification: the stop choices are raised in a window of their own
+        // (`ScreenPushTapWindow`), because this root is nearly always presenting the workspace cover already.
+        WindowGroup { RemoteHomeView().screenPushTaps() }
     }
 }

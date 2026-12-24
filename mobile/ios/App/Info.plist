@@ -48,11 +48,11 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Mac 앱의 연결 QR을 스캔합니다. 촬영한 영상을 저장하거나 전송하지 않습니다.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Mac 화면에 연결할 때마다 선택한 인증 방식으로 이번 연결을 승인합니다.</string>
+	<string>저장한 로그인을 열거나 Mac 화면 연결을 승인할 때 본인임을 확인합니다.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>선택한 Mac을 근거리 또는 같은 네트워크에서 찾아 화면과 작업 공간에 연결합니다.</string>
 	<key>NSBonjourServices</key>
-	<array><string>_atzscreen._tcp</string></array>
+	<array><string>_atzscreen._tcp</string><string>_atzworkroom._tcp</string></array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

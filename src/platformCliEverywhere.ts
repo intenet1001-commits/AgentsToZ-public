@@ -5,9 +5,11 @@ import {basename,dirname,isAbsolute,join} from 'node:path';
 import {withOwnedPortalFileLock} from './portalFileLock';
 import {readPrivateFileStrict,writePrivateFileAtomically} from './remoteControlHostVault';
 import type {PlatformCliStore} from './platformCliStore';
+import type {CliAccountAgent} from './cliAccountProtocol';
 import {PlatformCliError,type PlatformCliProvider} from './platformCliProtocol';
-import {PLATFORM_CLI_SHIM_DIR_ENV,gitHelperCommand,platformCliGitFiles,preparePlatformCliShims,readGitConfig,readMacGithubCredentialChain} from './platformCliWorkroom';
+import {AI_CLI_SHIM_DIR_ENV,PLATFORM_CLI_SHIM_DIR_ENV,type AiCliShimAgent,gitHelperCommand,platformCliGitFiles,prepareAiCliShims,preparePlatformCliShims,readGitConfig,readMacGithubCredentialChain} from './platformCliWorkroom';
 export {platformCliGitFiles,macGithubCredentialChain} from './platformCliWorkroom';
+import {powershellAiShimBlock,powershellProfileFiles} from './cliEffortWindows';
 
 /**
  * A project's own CLI account wherever that folder is used — not only in Workrooms.
@@ -26,16 +28,36 @@ export const PLATFORM_CLI_SHELL_END='# <<< AgentsToZ CLI accounts <<<';
 const DOTFILE_LIMIT=1024*1024;
 const quote=(value:string)=>`'${value.replaceAll("'",`'\\''`)}'`;
 
+export function readPlatformCliEverywhereMode(root:string):PlatformCliEverywhereMode {
+  try{
+    const raw=readPrivateFileStrict(join(root,'everywhere.json'));
+    if(!raw)return 'auto';
+    const mode=JSON.parse(raw).mode;
+    return mode==='on'||mode==='off'?mode:'auto';
+  }catch{return 'off';}
+}
+/**
+ * Whether the person chose 「직접 친 AI CLI에도 에포트 자동」 (`everywhere.json` `aiEffort:true`). Its own record, never
+ * implied by `mode:on`: a Mac that turned 「어디서든 쓰기」 on for project accounts before this option existed keeps that
+ * scope until the person presses the button that says what it adds (review 2026-12-13). Unreadable is not chosen.
+ */
+export function readPlatformCliEverywhereAiEffort(root:string):boolean {
+  try{const raw=readPrivateFileStrict(join(root,'everywhere.json'));return !!raw&&JSON.parse(raw).aiEffort===true;}catch{return false;}
+}
 
-export function platformCliShellBlock(shims:string):string {
-  return [PLATFORM_CLI_SHELL_BEGIN,
-    '# 아젠투지에 등록된 프로젝트 폴더에서는 그 프로젝트가 고른 gh·supabase·vercel·gws 계정을 씁니다. 그 밖에서는 그대로입니다.',
-    '# 아젠투지 설정 → CLI 계정 전환에서 끄면 이 부분이 지워집니다.',
-    `_atz_cli_shims=${quote(shims)}`,
+
+export function platformCliShellBlock(shims:string|null,aiShims:string|null=null):string {
+  const addPath=(directory:string,variable:string)=>[
+    `_atz_cli_shims=${quote(directory)}`,
     'if [ -d "$_atz_cli_shims" ]; then',
     '  PATH=":$PATH:"; PATH="${PATH//":$_atz_cli_shims:"/:}"; PATH="${PATH#:}"; PATH="${PATH%:}"',
-    '  export PATH="$_atz_cli_shims${PATH:+:$PATH}" '+PLATFORM_CLI_SHIM_DIR_ENV+'="$_atz_cli_shims"',
+    '  export PATH="$_atz_cli_shims${PATH:+:$PATH}" '+variable+'="$_atz_cli_shims"',
     'fi',
+  ];
+  return [PLATFORM_CLI_SHELL_BEGIN,
+    '# 아젠투지 설정 → CLI 계정 전환에서 끄면 이 부분이 지워집니다.',
+    ...(shims?addPath(shims,PLATFORM_CLI_SHIM_DIR_ENV):[]),
+    ...(aiShims?addPath(aiShims,AI_CLI_SHIM_DIR_ENV):[]),
     'unset _atz_cli_shims',
     PLATFORM_CLI_SHELL_END].join('\n');
 }
@@ -76,12 +98,29 @@ export interface PlatformCliEverywhereStatus {
   mode:PlatformCliEverywhereMode;
   /** on: terminals and git both route; partial: one of them; off: Workrooms only; pending: on, waiting for a project account. */
   state:'on'|'partial'|'off'|'pending'|'unsupported';
-  shell:string[];git:boolean;message?:string;
+  shell:string[];git:boolean;aiTerminal?:'on'|'off'|'pending'|'unsupported';message?:string;
+  /**
+   * macOS: an AI CLI typed in a terminal. `chosen` — the person's 「직접 친 AI CLI에도 에포트 자동」; `account` — an AI account is
+   * chosen (its shims are in regardless); `cliEffort` — this Mac's CLI effort mode, which decides what the shim does.
+   */
+  aiEffort?:{chosen:boolean;account:boolean;cliEffort:'auto'|'recommend'|'off'|'unknown'};
 }
 export interface PlatformCliEverywhereDependencies {
   store:PlatformCliStore;launcher:string;git:string|null;
   executable:(provider:PlatformCliProvider)=>string|null|undefined;
+  aiAccounts?:{hasSelection:()=>boolean;executable:(agent:AiCliShimAgent)=>string|null|undefined};
+  /**
+   * macOS: this Mac's CLI effort mode (`workroom-effort-auto.json`, the Workroom setting). When the person chose
+   * 「직접 친 AI CLI에도 에포트 자동」, the AI shims go into the block without any AI account while it is not `off`: with no
+   * account the shim runs the person's own CLI login unchanged and only adds the effort host (src/platformCliCommand.ts
+   * `runAiCliExec`, which shows a recommendation in `recommend`, like a Mac with an AI account).
+   */
+  cliEffortMode?:()=>'auto'|'recommend'|'off';
   home?:string;env?:NodeJS.ProcessEnv;shell?:string;
+  /** Windows: the folder PowerShell keeps its profiles in (the user's Documents, possibly under OneDrive). */
+  documents?:string;
+  /** Tests only: the platform the files are for. */
+  platform?:NodeJS.Platform;
   /** The installed app applies the default by itself; a dev or test server changes nothing until asked. */
   autoApply:boolean;
 }
@@ -103,10 +142,63 @@ export class PlatformCliEverywhere {
   private get env():NodeJS.ProcessEnv{return this.deps.env??process.env;}
   private get home(){return this.deps.home??this.env.HOME??homedir();}
   private get shims(){return join(this.root,'shims');}
+  private get aiShims(){return join(this.root,'ai-shims');}
   private get files(){return platformCliGitFiles(this.root);}
+  private get platform():NodeJS.Platform{return this.deps.platform??process.platform;}
+  /** Windows PowerShell 5.1's profile, and PowerShell 7's when it is installed (src/cliEffortWindows.ts). */
+  private powershellProfiles():string[] {
+    const home=this.env.USERPROFILE||this.home;
+    const oneDrive=join(home,'OneDrive','Documents');
+    const documents=this.deps.documents??(existsSync(join(oneDrive,'WindowsPowerShell'))||existsSync(join(oneDrive,'PowerShell'))?oneDrive:join(home,'Documents'));
+    return powershellProfileFiles({documents,exists:existsSync});
+  }
+  /**
+   * Windows: only the AI CLIs, and only for 「에포트 자동」 — project accounts stay Workroom-only there. On when this PC
+   * chose 「모든 곳」 (mode on) or picked an AI account, like the zsh/bash block; off removes AgentsToZ's block only.
+   */
+  private applyWindows(enabled:boolean):Promise<PlatformCliEverywhereStatus> {
+    return withOwnedPortalFileLock(join(this.root,'everywhere.lock'),async()=>{
+      const problems:string[]=[],ai=this.deps.aiAccounts;
+      const aiEnabled=enabled&&!!ai&&(this.mode()==='on'||ai.hasSelection());
+      const block=aiEnabled&&ai&&existsSync(this.deps.launcher)?powershellAiShimBlock({begin:PLATFORM_CLI_SHELL_BEGIN,end:PLATFORM_CLI_SHELL_END,
+        launcher:this.deps.launcher,shimDirEnv:AI_CLI_SHIM_DIR_ENV,shimDir:this.aiShims,exists:existsSync,
+        executables:Object.fromEntries((['claude','codex','agy','hermes'] as const).flatMap(agent=>{const real=ai.executable(agent);return real?[[agent,real]]:[];}))}):null;
+      if(aiEnabled&&!block)problems.push('PowerShell: 아젠투지 실행기나 AI CLI가 아직 없습니다');
+      for(const file of this.powershellProfiles()){
+        const present=existsSync(file),current=present?readDotfile(file):'';
+        if(current===null){problems.push(this.display(file)+'을(를) 읽지 못했습니다');continue;}
+        if(!block&&!hasShellBlock(current))continue;
+        const next=withShellBlock(current.replace(/\r\n/g,'\n'),block);
+        if(next===null){problems.push(this.display(file)+'의 아젠투지 부분이 손상되어 그대로 두었습니다');continue;}
+        // A profile the person keeps in CRLF stays CRLF.
+        const text=current.includes('\r\n')?next.replace(/\n/g,'\r\n'):next;
+        if(text===current)continue;
+        try{if(!present)mkdirSync(dirname(file),{recursive:true});writeDotfile(file,text);}catch{problems.push(this.display(file)+'에 쓰지 못했습니다');}
+      }
+      const status=await this.status();
+      return problems.length?{...status,message:problems.join(' · ')}:status;
+    },{label:'Platform CLI everywhere',attempts:50,retryMs:40,deadOwnerRecoveryClass:'manual',canRecoverDeadOwner:()=>false});
+  }
   private modeFile(){return join(this.root,'everywhere.json');}
+  /**
+   * macOS: the AI shims belong in the shell block when an AI account is chosen, or when the person chose
+   * 「직접 친 AI CLI에도 에포트 자동」 (`aiEffort`) and this Mac's CLI effort mode is not off: a CLI typed in a terminal then
+   * gets 「에포트 자동」 (or its recommendation) too (audit G6, 2026-12-12; its own choice since review 2026-12-13). Never
+   * while 「워크룸에서만 쓰기」 (mode `off`).
+   */
+  private aiShimsWanted():boolean {
+    const ai=this.deps.aiAccounts;if(!ai||this.mode()==='off')return false;
+    if(ai.hasSelection())return true;
+    if(!this.aiEffortChosen())return false;
+    const mode=this.cliEffortMode();
+    return mode==='auto'||mode==='recommend';
+  }
+  private aiEffortChosen(){return readPlatformCliEverywhereAiEffort(this.root);}
+  private cliEffortMode():'auto'|'recommend'|'off'|'unknown' {
+    try{return this.deps.cliEffortMode?.()??'unknown';}catch{return 'unknown';}
+  }
   mode():PlatformCliEverywhereMode {
-    try{const raw=readPrivateFileStrict(this.modeFile());if(!raw)return 'auto';const m=JSON.parse(raw).mode;return m==='on'||m==='off'?m:'auto';}catch{return 'auto';}
+    return readPlatformCliEverywhereMode(this.root);
   }
   /** zsh's and bash's startup files: the ones present, plus zsh's own when zsh is the login shell. */
   private shellFiles():string[] {
@@ -116,7 +208,10 @@ export class PlatformCliEverywhere {
     const candidates:[string,boolean][]=[[join(zdot,'.zprofile'),zsh],[join(zdot,'.zshrc'),zsh],[join(this.home,'.bash_profile'),bash],[join(this.home,'.bashrc'),false]];
     return candidates.filter(([file,create])=>create||existsSync(file)).map(([file])=>file);
   }
-  private display(file:string){return file.startsWith(this.home+'/')?'~/'+file.slice(this.home.length+1):file;}
+  private display(file:string){
+    for(const sep of ['/','\\'])if(file.startsWith(this.home+sep))return '~'+sep+file.slice(this.home.length+1);
+    return file;
+  }
   private async gitState():Promise<{applied:boolean;last:boolean}|null> {
     const git=this.deps.git;if(!git||!isAbsolute(git))return null;
     const r=await readGitConfig(git,['config','--global','--null','--get-regexp','^(include\\.path|includeif\\..+\\.path|credential\\..+)$'],this.home,this.env);
@@ -126,49 +221,94 @@ export class PlatformCliEverywhere {
     const last=entries.at(-1);
     return {applied:ours.length>0&&existsSync(this.files.include),last:ours.length===1&&!!last&&last.key==='include.path'&&last.value===this.files.include};
   }
-  async status():Promise<PlatformCliEverywhereStatus> {
+  async status(aiAgent?:CliAccountAgent):Promise<PlatformCliEverywhereStatus> {
     const mode=this.mode();
-    if(process.platform==='win32')return {mode,state:'unsupported',shell:[],git:false,message:'Windows에서는 아젠투지 워크룸에서만 프로젝트 계정을 씁니다.'};
-    const shell=this.shellFiles().filter(f=>{const t=readDotfile(f);return t!==null&&hasShellBlock(t);}).map(f=>this.display(f));
+    if(this.platform==='win32'){
+      const profiles=this.powershellProfiles().flatMap(file=>{const text=readDotfile(file);return text!==null&&hasShellBlock(text)?[{file,text}]:[];});
+      const aiTerminal=!this.deps.aiAccounts?'unsupported':mode==='off'?'off'
+        :profiles.some(({text})=>text.includes(AI_CLI_SHIM_DIR_ENV))?'on':'pending';
+      return {mode,state:'unsupported',shell:profiles.map(({file})=>this.display(file)),git:false,aiTerminal,
+        message:'Windows에서는 아젠투지 워크룸에서만 프로젝트 계정을 씁니다. PowerShell에 직접 친 AI CLI는 에포트 자동만 적용됩니다.'};
+    }
+    const startup=this.shellFiles().flatMap(file=>{
+      const text=readDotfile(file);return text!==null&&hasShellBlock(text)?[{file,text}]:[];
+    });
+    const shell=startup.map(({file})=>this.display(file));
     const git=(await this.gitState())?.last??false;
     let state:PlatformCliEverywhereStatus['state'];
-    if(shell.length>0||git)state=shell.length>0&&git?'on':'partial';
+    const serviceAccounts=this.deps.store.hasProjectAccounts()||mode==='on';
+    if(shell.length>0||git)state=shell.length>0&&(git||!serviceAccounts)?'on':'partial';
     else if(mode==='off')state='off';
     // Chosen, or a project already has its own account, but nothing is in place yet.
-    else if(mode==='on'||this.deps.store.hasProjectAccounts())state=existsSync(this.deps.launcher)?'partial':'unsupported';
+    else if(serviceAccounts||this.deps.aiAccounts?.hasSelection())state=existsSync(this.deps.launcher)?'partial':'unsupported';
     else state='pending';
     const message=state==='unsupported'?'아젠투지 앱을 한 번 실행하면 준비됩니다.':state!=='partial'?undefined
       :!git?'git은 아직 이 Mac의 인증 도우미만 씁니다. 다시 적용하세요.':'터미널 설정 파일에 아직 적용되지 않았습니다. 다시 적용하세요.';
-    return {mode,state,shell,git,...(message?{message}:{})};
+    const aiTerminal=process.platform!=='darwin'||!this.deps.aiAccounts?'unsupported':mode==='off'?'off':
+      this.aiShimsWanted()&&(!aiAgent||existsSync(join(this.aiShims,aiAgent)))&&
+      startup.some(({text})=>text.includes(AI_CLI_SHIM_DIR_ENV))?'on':'pending';
+    const aiEffort=aiTerminal==='unsupported'||!this.deps.aiAccounts?undefined
+      :{chosen:this.aiEffortChosen(),account:this.deps.aiAccounts.hasSelection(),cliEffort:this.cliEffortMode()};
+    return {mode,state,shell,git,aiTerminal,...(aiEffort?{aiEffort}:{}),...(message?{message}:{})};
   }
+  /** 「어디서든 쓰기」 on or 「워크룸에서만 쓰기」. Never adds the AI CLIs by itself; off also forgets that choice. */
   async set(enabled:boolean):Promise<PlatformCliEverywhereStatus> {
     this.deps.store.ensureDirectory();
-    writePrivateFileAtomically(this.root,this.modeFile(),JSON.stringify({schemaVersion:1,mode:enabled?'on':'off'}));
+    this.writeChoice(enabled?'on':'off',enabled&&this.aiEffortChosen());
     return this.apply(enabled);
+  }
+  private writeChoice(mode:PlatformCliEverywhereMode,aiEffort:boolean){
+    writePrivateFileAtomically(this.root,this.modeFile(),JSON.stringify({schemaVersion:1,mode,...(aiEffort?{aiEffort:true}:{})}));
+  }
+  /**
+   * 「직접 친 AI CLI에도 에포트 자동」 — only from this Mac's own app screen (not an AI's `everywhere-set`). Puts the AI shims in
+   * AgentsToZ's shell block (or takes them out) and nothing else: project accounts and git keep their own choice.
+   */
+  async setAiEffort(enabled:boolean):Promise<PlatformCliEverywhereStatus> {
+    if(this.platform==='win32')throw new PlatformCliError('Windows에서는 AI 계정·「어디서든 쓰기」로 정합니다.');
+    const mode=this.mode();
+    if(enabled&&mode==='off')throw new PlatformCliError('「워크룸에서만 쓰기」를 고른 Mac입니다. 먼저 「어디서든 쓰기」를 켜세요.');
+    this.deps.store.ensureDirectory();
+    this.writeChoice(mode,enabled);
+    return mode==='off'?this.status():this.apply(true);
+  }
+  /** After this Mac's CLI effort mode changed: an effort-only shim follows it at once instead of at the next app start. */
+  async effortModeChanged():Promise<PlatformCliEverywhereStatus> {
+    const mode=this.mode();
+    if(this.platform==='win32'||mode==='off'||!this.aiEffortChosen()||this.deps.aiAccounts?.hasSelection()
+      ||mode==='auto'&&!this.deps.autoApply)return this.status();
+    return this.apply(true);
   }
   /** Brings files in line with the chosen mode. `auto` applies once a project has its own account and never removes. */
   async reconcile(trigger:'start'|'bind'|'git-setup'):Promise<PlatformCliEverywhereStatus> {
     const mode=this.mode();
     if(mode==='off')return trigger==='start'?this.status():this.apply(false);
-    if(mode==='auto'&&(!this.deps.autoApply||!this.deps.store.hasProjectAccounts()))return this.status();
+    if(mode==='auto'&&!this.deps.autoApply)return this.status();
+    if(mode==='auto'&&!this.deps.store.hasProjectAccounts()&&!this.deps.aiAccounts?.hasSelection()&&!this.aiEffortChosen()&&trigger==='start')return this.status();
+    // Windows touches the PowerShell profile only for AI CLIs, so a project's service account alone changes nothing there.
+    if(this.platform==='win32'&&mode==='auto'&&!this.deps.aiAccounts?.hasSelection())return this.status();
     return this.apply(true);
   }
   private apply(enabled:boolean):Promise<PlatformCliEverywhereStatus> {
-    if(process.platform==='win32')return this.status();
+    if(this.platform==='win32'){this.deps.store.ensureDirectory();return this.applyWindows(enabled);}
     this.deps.store.ensureDirectory();
     return withOwnedPortalFileLock(join(this.root,'everywhere.lock'),async()=>{
       const problems:string[]=[];
-      const shims=enabled?preparePlatformCliShims(this.shims,this.deps.launcher,this.deps.executable):null;
-      if(enabled&&!shims)problems.push('터미널: 아젠투지 실행기나 CLI가 아직 없습니다');
+      const serviceEnabled=enabled&&(this.mode()==='on'||this.deps.store.hasProjectAccounts());
+      const aiEnabled=enabled&&this.aiShimsWanted();
+      const shims=serviceEnabled?preparePlatformCliShims(this.shims,this.deps.launcher,this.deps.executable):null;
+      // Without an AI account the shim falls back to the CLI itself when AgentsToZ is gone (aiCliShimScript `bound`).
+      const aiShims=aiEnabled&&this.deps.aiAccounts?prepareAiCliShims(this.aiShims,this.deps.launcher,this.deps.aiAccounts.executable,this.deps.aiAccounts.hasSelection()):null;
+      if((serviceEnabled&&!shims)||(aiEnabled&&!aiShims))problems.push('터미널: 아젠투지 실행기나 CLI가 아직 없습니다');
       for(const file of this.shellFiles()){
         const current=existsSync(file)?readDotfile(file):'';
         if(current===null){problems.push(this.display(file)+'을(를) 읽지 못했습니다');continue;}
-        if(!shims&&!hasShellBlock(current))continue;
-        const next=withShellBlock(current,shims?platformCliShellBlock(shims):null);
+        if(!shims&&!aiShims&&!hasShellBlock(current))continue;
+        const next=withShellBlock(current,shims||aiShims?platformCliShellBlock(shims,aiShims):null);
         if(next===null){problems.push(this.display(file)+'의 아젠투지 부분이 손상되어 그대로 두었습니다');continue;}
         if(next!==current)try{writeDotfile(file,next);}catch{problems.push(this.display(file)+'에 쓰지 못했습니다');}
       }
-      try{await this.applyGit(enabled);}catch(error){problems.push(error instanceof PlatformCliError?error.message:'git 설정을 바꾸지 못했습니다');}
+      if(serviceEnabled||!enabled)try{await this.applyGit(serviceEnabled);}catch(error){problems.push(error instanceof PlatformCliError?error.message:'git 설정을 바꾸지 못했습니다');}
       const status=await this.status();
       return problems.length?{...status,message:problems.join(' · ')}:status;
     },{label:'Platform CLI everywhere',attempts:50,retryMs:40,deadOwnerRecoveryClass:'manual',canRecoverDeadOwner:()=>false});

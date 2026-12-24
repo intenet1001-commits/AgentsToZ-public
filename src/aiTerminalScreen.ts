@@ -1,6 +1,7 @@
 import {Terminal} from '@xterm/headless';
 import {SerializeAddon} from '@xterm/addon-serialize';
 import {terminalOutputPage} from './aiTerminalOutput';
+import {emptyWorkroomProgramSignals, parseWorkroomOsc9, parseWorkroomProgramReport, workroomOsc777Attention, type WorkroomProgramSignals} from './workroomProgramStatus';
 
 type OutputChunk = {seq:number;text:string};
 /** cols/rows are host-private serialization metadata; the service projects them into the existing session summary. */
@@ -70,9 +71,11 @@ export class AiTerminalScreen {
   readonly #term:Terminal;
   readonly #serializer = new SerializeAddon();
   #parsedSeq = 0;
+  #cursorHidden = false;
   #disposed = false;
   #snapshots:CachedSnapshot[] = [];
   #plainCursorReplyAt = Number.NEGATIVE_INFINITY;
+  #program:WorkroomProgramSignals = emptyWorkroomProgramSignals();
   /**
    * `reply` receives the terminal's answers to Device Attributes and cursor-position queries — the host is
    * the one answerer, whether anyone is watching or not, at the PTY's own size.
@@ -89,6 +92,31 @@ export class AiTerminalScreen {
   constructor(cols:number, rows:number, private readonly now:()=>number = Date.now, reply?:(data:string)=>void) {
     this.#term = new Terminal({cols, rows, scrollback:AI_TERMINAL_HEADLESS_SCROLLBACK, allowProposedApi:true});
     this.#term.loadAddon(this.#serializer as never);
+    // DECTCEM (`CSI ? 25 l/h`), which xterm.js keeps but does not expose. Returning false leaves its own handling as it is.
+    const cursorMode = (hidden:boolean) => (params:(number|number[])[]) => {
+      if (params.some(value => value === 25 || Array.isArray(value) && value.includes(25))) this.#cursorHidden = hidden;
+      return false;
+    };
+    this.#term.parser.registerCsiHandler({prefix:'?', final:'l'}, cursorMode(true));
+    this.#term.parser.registerCsiHandler({prefix:'?', final:'h'}, cursorMode(false));
+    // S09: what the program reports about itself (src/workroomProgramStatus.ts). Read only — nothing is ever answered or
+    // written back (not even OSC 7501's `?` query) — and never consumed, so xterm's own handling stays as it was.
+    this.#term.parser.registerOscHandler(7501, data => {
+      const report = parseWorkroomProgramReport(data);
+      if (report && !this.#disposed) this.#program = {...this.#program, report, reportSeq:this.#program.reportSeq + 1};
+      return true;
+    });
+    this.#term.parser.registerOscHandler(9, data => {
+      const signal = parseWorkroomOsc9(data);
+      if (signal && !this.#disposed) this.#program = 'progress' in signal
+        ? {...this.#program, progress:signal.progress} : {...this.#program, attention:this.#program.attention + 1};
+      return false;
+    });
+    this.#term.parser.registerOscHandler(777, data => {
+      if (workroomOsc777Attention(data) && !this.#disposed) this.#program = {...this.#program, attention:this.#program.attention + 1};
+      return false;
+    });
+    this.#term.onBell(() => { if (!this.#disposed) this.#program = {...this.#program, attention:this.#program.attention + 1}; });
     if (reply) this.#term.onData(data => {
       if (this.#disposed) return;
       if (DEVICE_ATTRIBUTES_REPLY.test(data)) { reply(data); return; }
@@ -101,6 +129,8 @@ export class AiTerminalScreen {
     });
   }
   get parsedSeq() { return this.#parsedSeq; }
+  /** S09: the program's own reports heard so far (as parsed: call after `plainRows`, which waits for queued writes). */
+  programSignals():WorkroomProgramSignals { return {...this.#program, report:this.#program.report ? {...this.#program.report} : null}; }
   /** The host answered a plain `CSI 6 n` within the echo window (a viewer's `CSI 1;m R` is then its duplicate). */
   answeredPlainCursorRecently() { return this.now() - this.#plainCursorReplyAt <= AI_TERMINAL_CPR_ECHO_WINDOW_MS; }
   write(text:string, seq:number) {
@@ -127,7 +157,7 @@ export class AiTerminalScreen {
     return {bracketedPaste:this.bracketedPasteMode, applicationCursorKeys:this.applicationCursorKeysMode};
   }
   /** Plain visible rows (right-trimmed) and the cursor, for host-side readers; never sent to a phone. */
-  async plainRows():Promise<{rows:string[];cursorRow:number;cursorCol:number;alternate:boolean;dimmedCursorTail?:true} | null> {
+  async plainRows():Promise<{rows:string[];cursorRow:number;cursorCol:number;alternate:boolean;dimmedCursorTail?:true;italicCursorTail?:true;grayHintTail?:true;cursorHidden?:true} | null> {
     await this.#drained();
     if (this.#disposed) return null;
     const term = this.#term, buffer = term.buffer.active;
@@ -135,13 +165,22 @@ export class AiTerminalScreen {
     // Retain one bounded style fact: plain text alone cannot distinguish Claude's
     // dimmed placeholder from an identical user draft with its cursor at Home.
     const line=buffer.getLine(buffer.baseY+buffer.cursorY);
-    let dimmedCursorTail=false;
+    let hasCursorTail=false, dimmed=true, italic=true, grayHint=true;
     if(line)for(let x=buffer.cursorX;x<term.cols;x++){
       const cell=line.getCell(x);if(!cell?.getChars().trim())continue;
-      if(!cell.isDim()){dimmedCursorTail=false;break;}
-      dimmedCursorTail=true;
+      hasCursorTail=true;
+      dimmed&&=!!cell.isDim();
+      italic&&=!!cell.isItalic();
+      // Claude draws its Try hint in palette 102 or RGB (110,113,113), captured from
+      // a fresh 1호 Workroom. A user draft is drawn in the normal foreground.
+      const color=cell.getFgColor();
+      grayHint&&=(cell.isFgPalette()&&color===102)||(cell.isFgRGB()&&color===0x6e7171);
+      if(!dimmed&&!italic&&!grayHint)break;
     }
-    return {rows, cursorRow:buffer.cursorY, cursorCol:buffer.cursorX, alternate:buffer.type === 'alternate',...(dimmedCursorTail?{dimmedCursorTail:true as const}:{})};
+    return {rows, cursorRow:buffer.cursorY, cursorCol:buffer.cursorX, alternate:buffer.type === 'alternate',
+      ...(hasCursorTail&&dimmed?{dimmedCursorTail:true as const}:{}),...(hasCursorTail&&italic?{italicCursorTail:true as const}:{}),
+      ...(hasCursorTail&&grayHint?{grayHintTail:true as const}:{}),
+      ...(this.#cursorHidden?{cursorHidden:true as const}:{})};
   }
   /** Plain visible rows, bottom-anchored; top rows are dropped until the wire limit fits. */
   #plainScreen(seqWidth:number):string[][] | null {

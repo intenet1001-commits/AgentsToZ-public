@@ -91,7 +91,7 @@ test('a full pending journal is never truncated to make room for a new attempt',
 test('production adapter uses only the verified selected credential and strips all other auth secrets',async()=>{
   const f=fixture(),secrets=new Map<string,string>(),store=new PlatformCliStore(f.dir,{get:async id=>secrets.get(id)??null,set:async(id,v)=>{secrets.set(id,v);}});
   let a=await store.create('supabase','owner','sbp_'+'a'.repeat(40),crypto.randomUUID());a=await store.checked(a,'owner',crypto.randomUUID());a=await store.verified(a,'owner@example.test',crypto.randomUUID());
-  const host=new PlatformCliHost({store,executable:()=>'/fixture/supabase',resolveProject:async id=>({id,cwd:f.dir,label:id}),env:{SUPABASE_ACCESS_TOKEN:'unrelated-global-token'}});
+  const host=new PlatformCliHost({store,executable:()=>{throw Error('REST operations must not resolve a CLI executable');},resolveProject:async id=>({id,cwd:f.dir,label:id}),env:{SUPABASE_ACCESS_TOKEN:'unrelated-global-token'}});
   const calls:{url:string;init:RequestInit}[]=[];
   const fetcher=(async(input:unknown,init:RequestInit)=>{calls.push({url:String(input),init});return Response.json(f.state.auth);}) as typeof fetch;
   const effects=createMobileGoogleSetupEffects(host,()=>`https://${ref}.supabase.co`,fetcher),account=await effects.account(a.id);

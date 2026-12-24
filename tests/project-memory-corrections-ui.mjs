@@ -43,6 +43,22 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   await row.getByText('확정: 알 수 없음',{exact:false}).waitFor();
   assert.equal(await row.getByRole('button',{name:'피했다',exact:true}).count(),0,'a finalized row offers no verdict buttons');
   assert.ok(!(await page.getByTestId('correction-attest-notice').innerText()).includes('결과를 남겼습니다'),'a refused write never reads as recorded');
+  // Feedback v2: delivered memory is attested in its own collapsed section, silent until opened, titles only.
+  assert.equal(await page.evaluate(()=>window.memoryCalls.length),0,'a collapsed memory attestation section asks nothing');
+  await page.getByText('전달된 기억 결과 직접 확인하기',{exact:true}).click();
+  const memoryRow=page.getByTestId('task-memory-attest-row');await memoryRow.waitFor();
+  const memoryText=await memoryRow.innerText();
+  assert.ok(memoryText.includes('셸 기억 대화')&&memoryText.includes('Shell quoting rules'),'memory titles are shown');
+  assert.ok(!memoryText.includes('JSON'),'no memory body in the list');
+  for(const button of await memoryRow.getByRole('button').all())assert.ok((await button.boundingBox()).height>=44,'touch-size memory buttons');
+  await memoryRow.getByRole('button',{name:'도움됐다',exact:true}).click();
+  await page.getByTestId('task-memory-attest-notice').filter({hasText:'응답 연결 끊김'}).waitFor();
+  await memoryRow.getByRole('button',{name:'도움됐다',exact:true}).click();
+  await page.getByTestId('task-memory-attest-notice').filter({hasText:'결과를 남겼습니다'}).waitFor();
+  const memoryAttests=await page.evaluate(()=>window.memoryCalls.filter(c=>c.operation==='memory-attest'));
+  assert.equal(memoryAttests.length,2);assert.equal(memoryAttests[0].requestId,memoryAttests[1].requestId,'a retry after a lost reply reuses its request id');
+  assert.deepEqual([memoryAttests[0].unitId,memoryAttests[0].verdict],['2'.repeat(64),'helped']);
+  await memoryRow.getByText('남긴 결과: 도움됐다').waitFor();
   assert.equal(await page.getByRole('button',{name:'기억 검색',exact:true}).isDisabled(),true);
   await page.getByRole('textbox',{name:'교정할 기억 검색'}).fill('shell');await page.getByRole('button',{name:'기억 검색',exact:true}).click();
   await page.getByRole('button',{name:'project-a shell rule'}).click();

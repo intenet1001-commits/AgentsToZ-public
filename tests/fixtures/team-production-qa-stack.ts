@@ -13,6 +13,7 @@ import {handleAgentsToZUseMcpRequest} from '../../agentstoz-use-mcp-server';
 import {initializeProjectMemory} from '../../project-memory-server';
 import {AI_TERMINAL_PREFIX} from '../../src/aiTerminalProtocol';
 import {startTestApiServer} from '../startTestApiServer';
+import {hermesComposerShell, writeHermesReadyScreen, hermesSignedInAuthListShell} from './hermes-ready-screen';
 
 export const TEAM_QA_STACK_SUPPORTED = process.platform !== 'win32';
 
@@ -27,9 +28,10 @@ export const git = (cwd: string, ...args: string[]) => {
  * Prints what it was started with (cwd, model flags, its own Workroom session), then works and reports on command. Like
  * the real CLIs it turns on bracketed paste, which the Workroom requires before it types a multi-line brief.
  */
-function fakeCli(agent: string, data: string, pasteReady = true): string {
+function fakeCli(agent: string, data: string, pasteReady = true, readyScreen = ''): string {
   const client = join(import.meta.dir, 'team-member-report-client.ts');
   return `#!/bin/sh
+${hermesSignedInAuthListShell(agent)}
 stty -echo
 model=''; provider=''; brief=''; previous=''
 for argument in "$@"; do case "$previous" in -m|--model) model="$argument";; --provider) provider="$argument";; --|-q|-i) brief="$argument";; esac; previous="$argument"; done
@@ -38,13 +40,20 @@ printf 'CWD:%s\\n' "$(pwd -P)"
 printf 'MODEL:%s:%s\\n' "$model" "$provider"
 printf 'SESSION:%s\\n' "$AGENTSTOZ_WORKROOM_SESSION_ID"
 case "$brief" in *'AgentsToZ 팀 작전 · 팀원'*) printf 'BRIEF:member\\n';; *'AgentsToZ 팀 작전 · 검토 담당'*) printf 'BRIEF:reviewer\\n';; esac
+${hermesComposerShell(pasteReady && readyScreen ? agent : 'none', readyScreen)}
+draw_composer
+first=${agent === 'hermes' ? 1 : 0}
 while IFS= read -r line; do
+  erase_composer
+  # Hermes's first request is typed (K-1): the first line it reads is its brief, as the others read theirs from argv.
+  if [ "$first" = 1 ]; then first=0; case "$line" in *'AgentsToZ 팀 작전 · 팀원'*) printf 'BRIEF:member\\n'; draw_composer; continue;; *'AgentsToZ 팀 작전 · 검토 담당'*) printf 'BRIEF:reviewer\\n'; draw_composer; continue;; esac; fi
   case "$line" in
     COMMIT) printf 'work\\n' > team-work.txt && git add team-work.txt && git -c user.name=t -c user.email=t@example.com commit -qm 'team work' && printf 'COMMITTED\\n';;
     'REPORT '*) set -- $line; APP_DATA_DIR='${data}' '${process.execPath}' '${client}' "$2" "$3" "$4" </dev/null;;
     *'AgentsToZ 팀 작전 · 팀원'*) printf 'TYPED-BRIEF\\n';;
     *) printf 'GOT:%s\\n' "$line";;
   esac
+  draw_composer
 done
 `;
 }
@@ -57,11 +66,16 @@ export async function startTeamQaStack(options: {agents?: string[]; notPasteRead
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'team-production-qa-')));
   const data = join(home, 'app-data'), project = join(home, 'projects', 'shop'), ops = join(home, 'AgentsToZ-Control');
   mkdirSync(data); mkdirSync(project, {recursive: true}); mkdirSync(ops);
+  // This stack covers teams, not 「에포트 자동」: runtime effort changes need a CLI that echoes its `/reasoning` draft,
+  // which these line-reading fakes cannot (tests/workroom-effort-runtime.test.ts covers it). Off keeps what the stack
+  // always exercised — its fakes used to show no composer, so runtime effort never ran.
+  writeFileSync(join(data, 'workroom-effort-auto.json'), JSON.stringify({version: 2, mode: 'off'}));
   git(ops, 'init', '-q'); initializeProjectMemory({folderPath: ops, projectName: 'ops-project', autoBackup: false}); writeFileSync(join(ops, 'CONTROL.md'), '# OPS fixture\n');
   git(project, 'init', '-q', '-b', 'main'); writeFileSync(join(project, 'app.txt'), 'v1\n'); git(project, 'add', '.'); git(project, 'commit', '-qm', 'init');
   writeFileSync(join(data, 'ports.json'), JSON.stringify([{id: 'ops-project', name: 'ops-project', folderPath: ops}, {id: 'shop-project', name: 'shop', folderPath: project}]));
   const bin = join(home, '.local', 'bin'); mkdirSync(bin, {recursive: true});
-  for (const agent of options.agents ?? ['codex', 'claude', 'hermes', 'agy']) { writeFileSync(join(bin, agent), fakeCli(agent, data, !options.notPasteReady?.includes(agent))); chmodSync(join(bin, agent), 0o755); }
+  const readyScreen = writeHermesReadyScreen(bin);
+  for (const agent of options.agents ?? ['codex', 'claude', 'hermes', 'agy']) { writeFileSync(join(bin, agent), fakeCli(agent, data, !options.notPasteReady?.includes(agent), readyScreen)); chmodSync(join(bin, agent), 0o755); }
   // A CLI missing from this HOME is looked up with `which` (api-server resolveLocalExecutable): with the user's own
   // PATH that finds the real installed AI and would start it. Only system folders and Bun stay on PATH, and the stack
   // refuses to start if a real agent CLI is still reachable there.

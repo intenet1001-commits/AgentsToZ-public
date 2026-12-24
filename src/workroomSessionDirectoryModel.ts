@@ -1,11 +1,13 @@
 import type {AiTerminalSummary} from './aiTerminalProtocol';
 import type {WorkroomMentionProject} from './workroomProjectMention';
 import {workroomSessionLabels} from './workroomSessionLabel';
+import {matchWorkroomRequest,type WorkroomRequestPreview} from './workroomRequestPreview';
 import type {WorkroomActivityView} from './workroomActivityProtocol';
+import type {SessionHoverCardInput} from './sessionHoverCardModel';
 import {WORKROOM_ACTIVITY_GROUPS,workroomActivityPresentation,type WorkroomActivityGroup,type WorkroomActivityPresentation} from './workroomActivityView';
 
 /** Display inventory only. Every action retains the owning endpoint and opaque session id. */
-export interface SessionDirectoryDevice {endpointId:string;deviceId:string;label:string;local:boolean}
+export interface SessionDirectoryDevice {endpointId:string;deviceId:string;label:string;local:boolean;windowsDeviceId?:string}
 export interface SessionDirectoryLoad {projects:WorkroomMentionProject[];sessions:AiTerminalSummary[];opsTargetId?:string|null}
 export interface SessionDirectorySnapshot extends SessionDirectoryLoad {
   device:SessionDirectoryDevice;loading:boolean;error:string;observedAt:number|null;
@@ -42,7 +44,7 @@ export class SessionDirectoryInventory {
       const key=sessionDirectoryDeviceKey(device);
       if(next.has(key))continue;
       const previous=this.#scopes.get(key);
-      const sameOwner=previous?.device.deviceId===device.deviceId&&previous?.device.local===device.local;
+      const sameOwner=previous?.device.deviceId===device.deviceId&&previous?.device.local===device.local&&previous?.device.windowsDeviceId===device.windowsDeviceId;
       next.set(key,{device,token:sameOwner?previous!.token:Symbol(key)});
     }
     for(const [key] of this.#snapshots)if(!next.has(key)){
@@ -56,7 +58,7 @@ export class SessionDirectoryInventory {
     this.#scopes=next;
     for(const [key,scope] of next){
       const previous=this.#snapshots.get(key);
-      const sameOwner=previous?.device.deviceId===scope.device.deviceId&&previous?.device.local===scope.device.local;
+      const sameOwner=previous?.device.deviceId===scope.device.deviceId&&previous?.device.local===scope.device.local&&previous?.device.windowsDeviceId===scope.device.windowsDeviceId;
       this.#snapshots.set(key,sameOwner?{...previous!,device:scope.device}:{device:scope.device,projects:[],sessions:[],loading:false,error:'',observedAt:null});
     }
     this.changed();
@@ -134,7 +136,7 @@ export function sessionDirectoryGroups(snapshot:SessionDirectorySnapshot,query='
 
 export interface SessionDirectoryLiveRow {
   key:string;session:AiTerminalSummary;label:string;targetLabel:string;
-  presentation:WorkroomActivityPresentation;activity?:WorkroomActivityView;
+  presentation:WorkroomActivityPresentation;activity?:WorkroomActivityView;requestPreview?:string;
 }
 export interface SessionDirectoryLiveGroup {id:WorkroomActivityGroup;title:string;rows:SessionDirectoryLiveRow[]}
 
@@ -144,21 +146,27 @@ export interface SessionDirectoryLiveGroup {id:WorkroomActivityGroup;title:strin
  * heading is true of its rows (workroomActivityView.ts). Exited rows stay until the host prunes them (it keeps 24 sessions
  * and retires the oldest exited ones).
  */
-export function sessionDirectoryLiveGroups(snapshot:SessionDirectorySnapshot,query='',activity?:ReadonlyMap<string,WorkroomActivityView>):SessionDirectoryLiveGroup[]{
+export function sessionDirectoryLiveGroups(snapshot:SessionDirectorySnapshot,query='',activity?:ReadonlyMap<string,WorkroomActivityView>,titles?:ReadonlyMap<string,string>,previews?:ReadonlyMap<string,WorkroomRequestPreview>):SessionDirectoryLiveGroup[]{
   const byTarget=new Map(snapshot.projects.map(project=>[project.targetId,project]));
   const labels=workroomSessionLabels(snapshot.sessions,targetId=>byTarget.get(targetId)?.label);
-  const needle=normalized(query);
+  const terms=normalized(query).split(/\s+/).filter(Boolean);
+  const matches=(text:string)=>{
+    if(!terms.length)return true;
+    const searchText=normalized(text);
+    return terms.every(term=>searchText.includes(term));
+  };
   const groups=new Map(WORKROOM_ACTIVITY_GROUPS.map(group=>[group.id,{id:group.id,title:group.title,rows:[] as SessionDirectoryLiveRow[]}]));
   for(const session of snapshot.sessions){
     const target=byTarget.get(session.targetId);
     const targetLabel=target?.label??'프로젝트 연결 확인 필요';
-    const label=labels.get(session.id)??session.agent;
+    const label=(snapshot.device.local?titles?.get(session.id):undefined)??labels.get(session.id)??session.agent;
     const own=snapshot.device.local?activity?.get(session.id):undefined;
     const matched=own&&own.targetId===session.targetId&&own.agent===session.agent?own:undefined;
     const presentation=workroomActivityPresentation(session.state,matched);
-    const text=normalized([snapshot.device.label,targetLabel,label,presentation.label,session.accountLabel??'',session.id].join(' '));
-    if(needle&&!text.includes(needle))continue;
-    groups.get(presentation.group)!.rows.push({key:sessionDirectoryRowKey(snapshot.device,session.id),session,label,targetLabel,presentation,...(matched?{activity:matched}:{})});
+    const preview=snapshot.device.local?previews?.get(session.id):undefined;
+    const result=matchWorkroomRequest([snapshot.device.label,targetLabel,label,labels.get(session.id)??session.agent,presentation.label,session.accountLabel??'',session.id].join(' '),preview,matches);
+    if(!result)continue;
+    groups.get(presentation.group)!.rows.push({key:sessionDirectoryRowKey(snapshot.device,session.id),session,label,targetLabel,presentation,...result,...(matched?{activity:matched}:{})});
   }
   const recent=(row:SessionDirectoryLiveRow)=>row.activity?.since??Date.parse(row.session.createdAt);
   return [...groups.values()].filter(group=>group.rows.length)
@@ -169,4 +177,26 @@ export function sessionDirectoryLiveGroups(snapshot:SessionDirectorySnapshot,que
 export function sessionDirectoryStartProjects(snapshot:SessionDirectorySnapshot,query=''):WorkroomMentionProject[]{
   const needle=normalized(query);
   return snapshot.projects.filter(project=>!needle||normalized(`${snapshot.device.label} ${project.label}`).includes(needle));
+}
+
+/**
+ * The project a session runs in, as a hover card or the 「시간순」 view names it (#8, #4): a worktree is named under its
+ * registered project. The branch is the project list's current one (null when unknown — another Mac does not send it). Pure.
+ */
+export function sessionDirectoryProjectOf(projects:readonly WorkroomMentionProject[],targetId:string):{project?:string;worktree:{name?:string}|null;branch:string|null}{
+  const target=projects.find(project=>project.targetId===targetId);
+  if(!target)return {worktree:null,branch:null};
+  const parentId=target.projectTargetId&&target.projectTargetId!==target.targetId?target.projectTargetId:undefined;
+  const parent=parentId?projects.find(project=>project.targetId===parentId):undefined;
+  const worktree=target.scope==='worktree'?{...(parent?{name:target.label}:{})}:null;
+  return {project:parent?.label??target.label,worktree,branch:target.branch?.trim()||null};
+}
+
+/** A live row's hover card input (#8). `turnChanges` is this window's last answer, read for this Mac only. Pure. */
+export function sessionDirectoryRowCard(snapshot:SessionDirectorySnapshot,row:SessionDirectoryLiveRow,turnChanges:SessionHoverCardInput['turnChanges']):SessionHoverCardInput{
+  const where=sessionDirectoryProjectOf(snapshot.projects,row.session.targetId);
+  return {title:row.requestPreview??row.label,project:where.project??row.targetLabel,worktree:where.worktree,
+    device:snapshot.device.local?{local:true}:{local:false,label:snapshot.device.label},branch:where.branch,kind:'live',
+    stateLabel:row.presentation.label,at:row.session.createdAt,activity:row.activity??null,turnChanges:snapshot.device.local?turnChanges??null:null,
+    account:row.session.accountLabel,...(snapshot.device.local?{hint:'⌥ 클릭: 새 창으로'}:{})};
 }

@@ -61,9 +61,18 @@ ptyDescribe('AI terminal through real remote transports',()=>{
   const warn=console.warn;console.warn=()=>{};
   try{await h.host.pollNow();}finally{console.warn=warn;}
   expect((await f.service.perform(request({operation:'list'}))).sessions).toEqual([]);
-  // The refusal the Mac sent back parses on the real phone controller, which stays connected.
+  // The refusal the Mac sent back parses on the real phone controller, which repairs the gap itself (2026-11-18): it
+  // sends one pairing checkpoint, the real Mac answers session.ready, and the phone is online again without a new QR.
+  await h.controller.refresh();
+  expect(h.controller.status().state).toBe('connecting');
+  expect(JSON.stringify(h.controller.status())).not.toContain('새 QR');
+  await h.host.pollNow();
   await h.controller.refresh();
   expect(h.controller.status().state).toBe('online');
+  expect(JSON.stringify(h.controller.status())).toContain('필요하면 다시 보내세요');
+  // The gapped command never ran, and the repaired session carries new work.
+  expect((await f.service.perform(request({operation:'list'}))).sessions).toEqual([]);
+  expect((await h.controller.sendTerminal(request({operation:'list'}))).sessions).toEqual([]);
  },15000);
  test('day 29 host and controller restarts retain the same approval; day 30 expires',async()=>{
   let clock=Date.now();const f=fixture(),h=await terminalRelayHarness(f.gateway,f.remote,{now:()=>clock});
@@ -80,13 +89,16 @@ ptyDescribe('AI terminal through real remote transports',()=>{
   expect(restored.status().state).toBe('closed');expect(restored.snapshot()).toBeNull();
  },15000);
  for(const delivered of [false,true])test(`expired uncertain input retains approval without replay (delivered=${delivered})`,async()=>{
+  const deadline=Date.now()+15_000;
   let clock=Date.now();const f=fixture(),h=await terminalRelayHarness(f.gateway,f.remote,{now:()=>clock});
   disposals.push(async()=>{await h.host.disable()});await h.connect();f.service.setRemoteAccess(h.owner,true);
   const before=h.controller.snapshot()!;
   const target=h.controller.status().projects[0]!.controlId;
   const started=await h.controller.sendTerminal(request({operation:'start',targetId:target,agent:'codex',cols:80,rows:24}));
   const id=started.session!.id;
-  for(let n=0;n<30;n++){const read=await f.service.perform(request({operation:'read',sessionId:id,after:0}));if(read.chunks?.some(c=>c.text.includes('REMOTE_READY')))break;await Bun.sleep(20);}
+  let ready=false;
+  while(Date.now()<deadline){const read=await f.service.perform(request({operation:'read',sessionId:id,after:0}));if(read.chunks?.some(c=>c.text.includes('REMOTE_READY'))){ready=true;break;}await Bun.sleep(20);}
+  expect(ready).toBe(true);
   const sentBefore=h.hostInbox.length;
   h.losePhoneReply();await expect(h.controller.sendTerminal(request({operation:'input',sessionId:id,data:'UNCERTAIN_PROBE\r'}))).rejects.toThrow('reply lost');
   if(delivered){await h.host.pollNow();await Bun.sleep(100);}
@@ -105,7 +117,7 @@ ptyDescribe('AI terminal through real remote transports',()=>{
   expect(f.service.remoteAllowed(h.owner)).toBe(true);
   if(delivered){
     let completed=false;
-    for(let n=0;n<60;n++){
+    while(Date.now()<deadline){
       const local=await f.service.perform(request({operation:'read',sessionId:id,after:0}));
       if(local.chunks?.some(chunk=>chunk.text.includes('RESULT:UNCERTAIN_PROBE'))){completed=true;break;}
       await Bun.sleep(20);
@@ -138,6 +150,7 @@ ptyDescribe('AI terminal through real remote transports',()=>{
   expect((await b.service.perform(request({operation:'list'}))).sessions![0]!.agent).toBe('codex');
  },15000);
  test('E2EE host + phone: separate consent, real PTY, lost response, restore and revoke',async()=>{
+  const deadline=Date.now()+15_000;
   const f=fixture(),h=await terminalRelayHarness(f.gateway,f.remote);disposals.push(async()=>{await h.host.disable()});
   await h.connect();expect(h.controller.status().state).toBe('online');
   await expect(h.controller.sendTerminal(request({operation:'list'}))).rejects.toThrow('허용');
@@ -147,7 +160,7 @@ ptyDescribe('AI terminal through real remote transports',()=>{
   const start=request({operation:'start',targetId:target,agent:'codex',cols:80,rows:24});
   const begun=await h.controller.sendTerminal(start);const id=begun.session!.id;
   expect(begun.session!.targetId).toBe(target);expect(JSON.stringify(begun)).not.toContain('project-runtime-123');
-  const untilOutput=async(text:string)=>{for(let n=0;n<200;n++){const r=await h.controller.sendTerminal(request({operation:'read',sessionId:id,after:0}));if(r.chunks!.map(c=>c.text).join('').includes(text))return r;await Bun.sleep(15)}throw new Error('missing '+text)};
+  const untilOutput=async(text:string)=>{while(Date.now()<deadline){const r=await h.controller.sendTerminal(request({operation:'read',sessionId:id,after:0}));if(r.chunks!.map(c=>c.text).join('').includes(text))return r;await Bun.sleep(15)}throw new Error('missing '+text)};
   await untilOutput('REMOTE_READY');
   const input=request({operation:'input',sessionId:id,data:'secret-terminal-text\r'});
   h.loseHostReply();await expect(h.controller.sendTerminal(input)).rejects.toThrow('fixture host reply lost');
@@ -166,6 +179,7 @@ ptyDescribe('AI terminal through real remote transports',()=>{
  },15000);
 
  test('LAN WebSocket: pairs, rejects cross-socket tokens, runs PTY and revokes on disconnect',async()=>{
+  const deadline=Date.now()+15_000;
   const address=Object.values(networkInterfaces()).flat().find(i=>i?.family==='IPv4'&&isPrivateRemoteControlIpv4(i.address))?.address;
   if(!address){console.info('LAN real-socket test unavailable: no RFC1918 interface');return;}
   const f=fixture();const server=new RemoteControlLanServer({bindAddress:address,hostName:'Fixture Mac',gateway:f.gateway,terminalGateway:f.remote});
@@ -181,7 +195,7 @@ ptyDescribe('AI terminal through real remote transports',()=>{
   // PTY startup and output delivery are asynchronous, particularly during a full build.
   // Wait for real readiness/output, with a bounded failure, rather than a 30ms scheduling assumption.
   const untilOutput=async(text:string)=>{
-    for(let n=0;n<20;n++){
+    while(Date.now()<deadline){
       const result=await remote(request({operation:'read',sessionId:id,after:0}));
       normalizeRemoteTerminalResult(result);
       if(result.body.chunks.map((c:any)=>c.text).join('').includes(text))return result;

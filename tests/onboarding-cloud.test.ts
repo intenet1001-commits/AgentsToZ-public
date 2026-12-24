@@ -14,7 +14,7 @@ function fixture(){
   const root=mkdtempSync(join(tmpdir(),'atz-cloud-'));roots.push(root);
   const calls:string[]=[],account={id:'pcli_'+crypto.randomUUID(),revision:'account-1',email:'owner@example.test'},org={id:'organization-free',name:'본인 조직',plan:'free'};
   let configured=false,present=false;
-  const effects:CloudEffects={configured:()=>configured,account:async()=>({...account}),organizations:async()=>[{...org}],create:async(_j,password)=>{expect(password.length).toBeGreaterThan(32);calls.push('create');return 'a'.repeat(20);},find:async()=>{calls.push('find');return 'a'.repeat(20);},wait:async()=>{calls.push('wait');},schemaPresent:async()=>present,schema:async(_j,sql)=>{calls.push('schema');expect(sql).toContain('portmgr_ports');expect(sql).toContain("'owner@example.test'");present=true;},verify:async()=>{calls.push('verify');},save:async()=>{calls.push('save');configured=true;}};
+  const effects:CloudEffects={configured:()=>configured,account:async()=>({...account}),organizations:async()=>[{...org}],projectRefs:async()=>[],create:async(_j,password)=>{expect(password.length).toBeGreaterThan(32);calls.push('create');return 'a'.repeat(20);},find:async()=>{calls.push('find');return 'a'.repeat(20);},wait:async()=>{calls.push('wait');},schemaPresent:async()=>present,schema:async(_j,sql)=>{calls.push('schema');expect(sql).toContain('portmgr_ports');expect(sql).toContain("'owner@example.test'");present=true;},verify:async()=>{calls.push('verify');},save:async()=>{calls.push('save');configured=true;}};
   const host=new OnboardingCloudHost(root,effects);hosts.push(host);
   const start=()=>({operation:'cloud-start',accountId:account.id,organizationId:org.id,requestId:crypto.randomUUID(),expectedRevision:host.status().revision,consent:true});
   return {root,host,effects,calls,account,org,start};
@@ -32,6 +32,29 @@ test('unknown create outcome is read back without a second create, including aft
   const f=fixture();f.effects.create=async()=>{f.calls.push('create');throw Error('lost acknowledgement');};const request=f.start();await f.host.handle(request);let v=await settle(f.host);expect(v.job?.stage).toBe('creating');expect(v.job?.active).toBe(false);
   const next=new OnboardingCloudHost(f.root,f.effects);hosts.push(next);
   await next.handle({operation:'cloud-continue',requestId:request.requestId,expectedRevision:next.status().revision});v=await settle(next);expect(v.job?.stage).toBe('ready');expect(f.calls.filter(c=>c==='create')).toHaveLength(1);expect(f.calls.filter(c=>c==='find')).toHaveLength(1);
+});
+test('the pre-create inventory is on disk before the request and is the only reconciliation evidence after restart',async()=>{
+  const f=fixture(),earlier='b'.repeat(20),file=join(f.root,'cloud-setup.json');let onDisk:unknown,seen:unknown;
+  f.effects.projectRefs=async()=>{f.calls.push('inventory');return [earlier];};
+  f.effects.create=async()=>{f.calls.push('create');onDisk=JSON.parse(readFileSync(file,'utf8')).job.priorRefs;throw Error('lost acknowledgement');};
+  f.effects.find=async j=>{f.calls.push('find');seen=j.priorRefs;return 'a'.repeat(20);};
+  const request=f.start();await f.host.handle(request);await settle(f.host);expect(onDisk).toEqual([earlier]);
+  const next=new OnboardingCloudHost(f.root,f.effects);hosts.push(next);
+  await next.handle({operation:'cloud-continue',requestId:request.requestId,expectedRevision:next.status().revision});const v=await settle(next);
+  expect(seen).toEqual([earlier]);expect(v.job?.stage).toBe('ready');expect(v.job).not.toHaveProperty('priorRefs');
+  expect(f.calls).toEqual(['inventory','create','find','wait','schema','verify','save']);
+  const d=JSON.parse(readFileSync(file,'utf8'));d.job.priorRefs=['not-a-project-ref'];writeFileSync(file,JSON.stringify(d),{mode:0o600});expect(()=>next.status()).toThrow('올바르지');
+});
+test('an unread inventory sends nothing, so the same setup may still create exactly once',async()=>{
+  const f=fixture();let fail=true;f.effects.projectRefs=async()=>{if(fail){fail=false;throw Error('network');}return [];};
+  const request=f.start();await f.host.handle(request);await settle(f.host);expect(f.calls).toEqual([]);expect(f.host.status().job).toMatchObject({stage:'creating',ref:null,createRejected:true});
+  await f.host.handle({operation:'cloud-continue',requestId:request.requestId,expectedRevision:f.host.status().revision});const v=await settle(f.host);
+  expect(v.job?.stage).toBe('ready');expect(f.calls).toEqual(['create','wait','schema','verify','save']);
+});
+test('an account changed during the inventory read cannot issue a create under the new revision',async()=>{
+  const f=fixture();f.effects.projectRefs=async()=>{f.account.revision='account-2';return [];};
+  await f.host.handle(f.start());const v=await settle(f.host);
+  expect(v.job).toMatchObject({stage:'creating',ref:null});expect(f.calls).toEqual([]);
 });
 test('a missing reconciliation cannot create another project or save a false completion',async()=>{
   const f=fixture();f.effects.create=async()=>{f.calls.push('create');throw Error();};f.effects.find=async()=>null;const request=f.start();await f.host.handle(request);await settle(f.host);

@@ -28,6 +28,10 @@ export const AGENT_RUNTIME_HEALTH_PROOF_CONTRACT = Object.freeze({
   ...contract.agentRuntimeHealthProof,
 });
 
+export const VIEWER_WORKROOM_HEALTH_PROOF_CONTRACT = Object.freeze({
+  ...contract.viewerWorkroomHealthProof,
+});
+
 export function contextApiCapabilities(
   feedbackEnabled: boolean,
   platform: NodeJS.Platform = process.platform,

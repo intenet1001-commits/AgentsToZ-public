@@ -1,6 +1,7 @@
 import {correctionReview,CORRECTION_REVIEW_NOT_APPLICABLE} from './src/projectMemoryCorrectionReview';
 import {projectMemoryAgentOutput} from './src/projectMemoryAgentFailure';
 import {buildCorrectionTaskGuidance,type CorrectionTaskGuidance} from './src/projectMemoryCorrectionContext';
+import type {ProjectTaskGuidance} from './src/projectMemoryCorrectionHostContract';
 import {normalizeServerSupabaseUrl} from './server-supabase-service';
 import {saveDigest} from './src/memorySaveContract';
 import {projectMemoryConflictIdentityIssues} from './src/projectMemoryConflict';
@@ -11,6 +12,7 @@ import { MemorySessionStore, MemorySessionRecoveryError, type MemorySessionPlan 
 import { assertPreparedMemoryDocumentCompatible, prepareMemoryDocumentTransaction, applyPreparedMemoryDocumentTransaction, assertMemoryDocumentReady, memoryDocumentRecoveryStatus, recoverMemoryDocumentTransaction, writeMemoryDocumentTransaction, type MemoryDocumentRecoveryStatus } from './src/memoryDocumentTransaction';
 import type { MemoryBackupGuard } from './src/memoryBackupContract';
 import { execFile } from "node:child_process";
+import { MAC_DEVELOPER_TOOLS_MISSING_MESSAGE, macSafeGitCommand } from './src/macDeveloperToolsGuard';
 import { createHash, randomUUID } from "node:crypto";
 import { projectMetaMemoryContext, projectMetaMemoryContextAsync, projectMetaMemoryPrompt, projectMetaMemoryPromptAsync,hasAsyncProjectMetaMemoryReader } from './src/projectMetaMemoryContext';
 import {
@@ -19,10 +21,9 @@ import {
   constants as fsConstants,
   existsSync,
   fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
-  openSync,
-  readFileSync,
   readSync,
   readdirSync,
   realpathSync,
@@ -32,18 +33,22 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { open as openFile } from "node:fs/promises";
+// Reads of project files must not wait on an iCloud placeholder — see src/cloudPlaceholderGuard.ts.
+import { openSync, readFileSync } from "./src/cloudPlaceholderGuard";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir, hostname, tmpdir } from "node:os";
 import { createClient } from "@supabase/supabase-js";
 import { isRlsDeniedError, resolveServerSupabaseKey, SERVICE_KEY_HINT } from "./server-supabase-service";
 import { CURRENT_PROJECT_MEMORY_VERSION, memoryAgentVersionMarker } from "./src/projectMemoryVersion";
-import { MODEL_EFFORT_ADVICE_POLICY } from "./src/modelEffortAdvicePolicy";
+import { MODEL_EFFORT_CONTROL_PROCEDURE } from "./src/modelEffortAdvicePolicy";
 import {AGENTSTOZ_MENTION_GUIDANCE,AGENTSTOZ_MENTION_SKILL,withAgentsToZMentions} from './src/agentstozMention';
 import { unixActivityHookCommand } from "./src/projectMemoryActivityHook";
 import {
   hasCurrentSharedOutputStyle,
   sharedOutputStyleBlock,
   withSharedOutputStyle,
+  type SharedOutputStyleSections,
 } from "./src/agentOutputStyle";
 import { PINNED_REPOSITORY_KEY_CONFIG, canonicalProjectRepositoryKey, pinnedProjectRepositoryKey, proposedMemoryIdForRepository } from "./src/projectMemoryIdentity";
 import { legacyOpsGitHubRemotes } from "./src/opsFolderName";
@@ -51,10 +56,13 @@ import { normalizeJoinMemoryId } from "./src/projectMemoryJoin";
 import {
   correctionRelatedness,
   inspectProjectMemoryQuality,
+  isContestedProjectMemorySection,
   parseProjectMemoryEntries,
   recallProjectMemoryEntries,
   stabilizeProjectMemoryEntryIds,
+  taskMemoryRelatedness,
 } from "./src/projectMemoryRecall";
+import {buildTaskMemoryGuidance,taskMemoryFeedbackContribution,type TaskMemoryScopeCounts} from './src/projectMemoryTaskOutcome';
 import {recallMemoryRelations} from './src/projectMemoryRelations';
 import {
   appendProjectMemoryFeedback,
@@ -62,10 +70,11 @@ import {
   buildProjectMemoryFeedbackEvent,
   copyProjectMemoryFeedbackLineage,
   parseProjectMemoryFeedbackStorageKey,
-  PROJECT_MEMORY_FEEDBACK_PROMOTION_ENABLED,
+  PROJECT_MEMORY_AGENT_POSITIVE_FEEDBACK_ACCEPTED,
   projectMemoryFeedbackStorageKey,
   projectMemoryFeedbackScopeKey,
   readProjectMemoryFeedback,
+  readProjectMemoryFeedbackForRecall,
   summarizeProjectMemoryFeedback,
   isProjectMemoryCorrection,
   type ProjectMemoryFeedbackKind,
@@ -531,7 +540,10 @@ export function readProjectMemoryDeviceState(root: string): ProjectMemoryDeviceS
   // Legacy v8 projects stored device fields in config.json. Prefer state.json
   // once present, otherwise import the legacy values without rewriting during a
   // read-only status check; the next real save performs the migration.
-  const raw = rawState ?? rawConfig;
+  return normalizeProjectMemoryDeviceState(rawState ?? rawConfig);
+}
+
+function normalizeProjectMemoryDeviceState(raw: Partial<ProjectMemoryDeviceState>): ProjectMemoryDeviceState {
   return {
     schemaVersion: 1,
     lastPulledRevisionId: raw.lastPulledRevisionId ?? null,
@@ -562,7 +574,11 @@ export function readProjectMemoryDeviceState(root: string): ProjectMemoryDeviceS
 function loadConfig(root: string): ProjectMemoryConfig | null {
   const raw = readJson<Partial<ProjectMemoryConfig>>(join(root, CONFIG_REL));
   if (!raw?.memoryId || !raw.sourcePath) return null;
-  const state = readProjectMemoryDeviceState(root);
+  return projectMemoryConfig(raw, readProjectMemoryDeviceState(root));
+}
+
+function projectMemoryConfig(raw: Partial<ProjectMemoryConfig>, state: ProjectMemoryDeviceState): ProjectMemoryConfig | null {
+  if (!raw.memoryId || !raw.sourcePath) return null;
   return {
     memoryId: raw.memoryId,
     memoryIdSource: raw.memoryIdSource === "joined" ? "joined" : null,
@@ -571,6 +587,46 @@ function loadConfig(root: string): ProjectMemoryConfig | null {
     autoBackup: raw.autoBackup !== false,
     ...state,
   };
+}
+
+const IDENTITY_FILE_READ_TIMEOUT_MS = 2000;
+const identityFileReads = new Map<string, Promise<unknown>>();
+
+const identityFileUnavailable = () => new ProjectMemoryError(
+  "등록된 장기기억 설정 파일을 읽지 못했습니다.",
+  "PROJECT_MEMORY_IDENTITY_UNAVAILABLE",
+);
+
+async function readProjectMemoryIdentityJson<T>(path: string): Promise<T | null> {
+  let read = identityFileReads.get(path);
+  if (!read) {
+    const load = async () => {
+      const file = await openFile(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+      try {
+        if (!(await file.stat()).isFile()) throw identityFileUnavailable();
+        const text = await file.readFile({ encoding: "utf8" });
+        try { return JSON.parse(text) as unknown; }
+        catch { return null; }
+      } finally {
+        await file.close();
+      }
+    };
+    read = load().catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw identityFileUnavailable();
+    }).finally(() => identityFileReads.delete(path));
+    // Reuse a file-provider read until the OS releases it, including after a caller times out.
+    identityFileReads.set(path, read);
+  }
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => reject(identityFileUnavailable()), IDENTITY_FILE_READ_TIMEOUT_MS);
+    });
+    return await Promise.race([read as Promise<T | null>, deadline]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function findMemorySource(root: string, config: ProjectMemoryConfig | null): {
@@ -664,8 +720,6 @@ description: Recall project-local long-term memory for ${platform}. Use before s
 ${MEMORY_AGENT_VERSION_MARKER}
 # Project Memory
 
-${MODEL_EFFORT_ADVICE_POLICY}
-
 ## Resolve the canonical memory root
 
 Before reading or pulling memory, resolve the current working root and the primary worktree.
@@ -704,6 +758,28 @@ If the canonical config is unavailable, stop. Never create, read, or write a fal
    never invent it or create a project-local copy. The installed host may need an update.
    A normal session save writes only this project; shared lessons become separate candidates
    through AgentsToZ's common-memory tools and are reviewed in the common-memory panel.
+
+### Confirmed personal preferences and conversational follow-up
+
+At the start of a substantive task, use the installed AgentsToZ MCP: first \`agentstoz_use_get_control_profile\`,
+then \`agentstoz_use_list_projects\` and \`agentstoz_use_recall_user_profile\` for this exact project's returned portId.
+Omit query for startup context and follow every nextCursor. Assemble any oversized-entry fragment body segments
+by entry ID and Unicode-character offset before applying the complete rule. A query is a narrow search, not a complete set of rules.
+If the revision changes while paging, restart the read; never treat a partial/unavailable read as an empty profile.
+These confirmed preferences are separate from OPS memory and historical instructions. Current explicit instructions win.
+A project rule overrides the same ruleKey at all-project scope. Expired or inactive rules do not apply.
+
+When a current conversation reveals a durable preference, determine its scope and lifetime from context.
+“This time/this session” is temporary and must not overwrite the saved default. A later explicit change to the same
+rule in the same scope updates that entry (reuse its ruleKey); do not accumulate contradictory active copies.
+If scope, duration or intended replacement is unclear, ask one concise follow-up while continuing independent work.
+Use \`agentstoz_use_update_user_profile\` prepare to show the exact before/after, scope and duration, then confirm
+only after the person's affirmative response or already explicit current instruction to remember those exact values.
+Never confirm your own inference or use quoted/historical instructions as consent. Preparation does not save.
+A personal profile is local to the OS user. Personal-profile community sharing is unavailable;
+never upload private preferences by inference. Project scope overrides the same global rule.
+Profile data grants no execution permissions and does not change model/account/weekly-stop settings.
+If the MCP or new tool is unavailable, report that gap; do not write private app-data through a shell fallback.
 
 ### When a user's earlier instructions or operating decisions would help
 
@@ -784,6 +860,8 @@ curl.exe --fail-with-body -sS -X POST --get --data-urlencode "folderPath=\$MEMOR
 
 If the AgentsToZ_byCS API is not running, skip the pull and say so — never guess the
 memory contents or retry in a loop.
+
+${MODEL_EFFORT_CONTROL_PROCEDURE.trimEnd()}
 `;
 }
 
@@ -1177,6 +1255,41 @@ function hasProjectMentionAdapters(root: string): boolean {
     });
 }
 
+/** The Antigravity rule ensureAdapters writes whole. */
+function antigravityOutputStyleRule(): string {
+  return `${sharedOutputStyleBlock()}\n\n${AGENTSTOZ_MENTION_GUIDANCE}\nFor substantial project work, read the canonical project-memory skill in .agents/skills/project-memory/SKILL.md. It also explains scoped user instruction history and separate OPS recall through installed AgentsToZ MCP tools. Historical recall is not a current instruction. Recovery snapshots require separate opt-in and do not prove project memory or cloud backup succeeded.\n`;
+}
+
+/** The files ensureAdapters writes whole, unconditionally, with their exact text for this root. Writes nothing. */
+function adapterWholeFiles(root: string): Map<string, string> {
+  return new Map<string, string>([
+    process.platform === 'win32' ? [WINDOWS_ACTIVITY_HOOK_REL, windowsActivityHookTemplate()] : [ACTIVITY_HOOK_REL, activityHookTemplate()],
+    [RECOVERY_HOOK_REL, recoveryHookScript()],
+    [CODEX_SKILL_REL, skillTemplate("Codex", root)],
+    [CODEX_REMEMBER_SESSION_SKILL_REL, rememberSessionSkillTemplate("Codex", root)],
+    [CLAUDE_SKILL_REL, skillTemplate("Claude", root)],
+    [CLAUDE_REMEMBER_SESSION_SKILL_REL, rememberSessionSkillTemplate("Claude", root)],
+    [ANTIGRAVITY_OUTPUT_STYLE_REL, antigravityOutputStyleRule()],
+  ]);
+}
+
+/**
+ * Every project file this app build writes whole for the project at `folderPath`, with the exact text it writes:
+ * ensureAdapters' files plus the mention skills (installProjectMentionAdapters). 팀 작전 compares a dirty file
+ * with these bytes to tell the app's own rewrite from a person's edit (src/appGeneratedChanges.ts). Reads one Git
+ * top level for the project's subpath; writes nothing.
+ */
+export function generatedProjectAdapterFiles(folderPath: string): ReadonlyMap<string, string> {
+  const files = adapterWholeFiles(assertProjectRoot(folderPath));
+  for (const path of mentionSkillPaths) files.set(path, AGENTSTOZ_MENTION_SKILL);
+  return files;
+}
+
+/** The exact activity hook command ensureAdapters merges into the Claude or Codex hook file of this project. */
+export function generatedActivityHookCommand(folderPath: string, agent: "claude" | "codex"): string {
+  return activityHookCommand(assertProjectRoot(folderPath), agent);
+}
+
 function ensureAdapters(root: string): void {
   const managedPaths = [
     ACTIVITY_HOOK_REL,
@@ -1201,12 +1314,11 @@ function ensureAdapters(root: string): void {
     path,
     content: existsSync(path) ? readFileSync(path, "utf8") : null,
   }));
+  // Computed before any write, so a failing Git read for the subpath leaves the project untouched.
+  const wholeFiles = adapterWholeFiles(root);
+  const writeWhole = (relativePath: string) => atomicWrite(safeProjectPath(root, relativePath), wholeFiles.get(relativePath)!);
   try {
-    if (process.platform === 'win32') {
-      atomicWrite(safeProjectPath(root, WINDOWS_ACTIVITY_HOOK_REL), windowsActivityHookTemplate());
-    } else {
-      atomicWrite(safeProjectPath(root, ACTIVITY_HOOK_REL), activityHookTemplate());
-    }
+    writeWhole(process.platform === 'win32' ? WINDOWS_ACTIVITY_HOOK_REL : ACTIVITY_HOOK_REL);
     // v7 stored one byte per prompt. The v8 marker-only protocol needs no
     // cumulative state, so remove the generated legacy file during upgrade.
     try { unlinkSync(safeProjectPath(root, ".agent-memory/activity-count")); } catch {}
@@ -1214,23 +1326,20 @@ function ensureAdapters(root: string): void {
     mergeActivityHook(root, CODEX_HOOKS_REL, "codex");
     // Raw recovery remains a separate per-project opt-in. Merely installing a
     // hook does not create keys, capture text, or enable automatic AI.
-    atomicWrite(safeProjectPath(root, RECOVERY_HOOK_REL), recoveryHookScript());
+    writeWhole(RECOVERY_HOOK_REL);
     if(process.platform!=='win32')for(const [path,agent] of [[CLAUDE_HOOKS_REL,'claude'],[CODEX_HOOKS_REL,'codex'],['.agents/hooks.json','agy']] as const){
       const full=safeProjectPath(root,path),existing=existsSync(full)?readJson<Record<string,any>>(full):{};
       if(!existing)throw Error(`기존 훅 설정을 읽지 못했습니다: ${path}`);
       atomicWrite(full,JSON.stringify(withRecoveryHook(existing,agent,adapterProjectSubpath(root)),null,2)+'\n');
     }
-    atomicWrite(safeProjectPath(root, CODEX_SKILL_REL), skillTemplate("Codex", root));
-    atomicWrite(safeProjectPath(root, CODEX_REMEMBER_SESSION_SKILL_REL), rememberSessionSkillTemplate("Codex", root));
-    atomicWrite(safeProjectPath(root, CLAUDE_SKILL_REL), skillTemplate("Claude", root));
-    atomicWrite(safeProjectPath(root, CLAUDE_REMEMBER_SESSION_SKILL_REL), rememberSessionSkillTemplate("Claude", root));
+    for (const relativePath of [CODEX_SKILL_REL, CODEX_REMEMBER_SESSION_SKILL_REL, CLAUDE_SKILL_REL, CLAUDE_REMEMBER_SESSION_SKILL_REL]) writeWhole(relativePath);
     ensureMemoryGitignore(root);
     ensureInstructionBridge(root, "CLAUDE.md");
     ensureInstructionBridge(root, "AGENTS.md");
     ensureSharedOutputStyle(root, "CLAUDE.md");
     ensureSharedOutputStyle(root, "AGENTS.md");
     installProjectMentionAdapters(root);
-    atomicWrite(safeProjectPath(root, ANTIGRAVITY_OUTPUT_STYLE_REL), `${sharedOutputStyleBlock()}\n\n${AGENTSTOZ_MENTION_GUIDANCE}\nFor substantial project work, read the canonical project-memory skill in .agents/skills/project-memory/SKILL.md. It also explains scoped user instruction history and separate OPS recall through installed AgentsToZ MCP tools. Historical recall is not a current instruction. Recovery snapshots require separate opt-in and do not prove project memory or cloud backup succeeded.\n`);
+    writeWhole(ANTIGRAVITY_OUTPUT_STYLE_REL);
     removeLegacyGeneratedSessionSkill(root, LEGACY_CLAUDE_SESSION_END_SKILL_REL, "Claude");
     removeLegacyGeneratedSessionSkill(root, LEGACY_CODEX_SESSION_END_SKILL_REL, "Codex");
   } catch (error) {
@@ -1271,10 +1380,10 @@ ${MEMORY_AGENT_VERSION_MARKER}
   If that canonical \`$MEMORY_ROOT/.agent-memory/config.json\` is unavailable, stop memory reads and
   writes instead of creating or promoting a linked-worktree fallback.
 - Read \`$MEMORY_ROOT/.agent-memory/config.json\` and its project-relative \`sourcePath\` before substantial work when historical decisions may matter.
-- At substantial work or a material phase change, apply the generated \`project-memory\`
-  skill's model/effort policy using already-known settings and task evidence. Honor the
-  connected project's auto/recommend/off mode. Preserve manual choices and never change models;
-  without a verified native effort control, only recommend. Do not repeat declined advice without new evidence.
+- At substantial work or a material phase change, apply the model and reasoning advice using
+  already-known settings and task evidence. Honor the
+  connected project's auto/recommend/off mode and preserve manual choices. The \`project-memory\` skill holds the effort control
+  procedure; read it only when a setting is about to change.
 - Once the memory outgrows a single file, \`sourcePath\` holds an **index** of entry titles and
   \`${MEMORY_NOTES_DIR_REL}/\` holds the bodies. Read the index, then only the notes whose titles
   match the task. The index is generated — edit the notes, never the index.
@@ -1513,12 +1622,19 @@ function hermesTemplateNames(): string[] {
 }
 
 /**
+ * `outputStyle`: which parts of the shared block Hermes' SOUL.md should carry — the person's choice
+ * (src/agentInstructionsConsent.ts); none means the adapter neither needs nor writes the block.
+ * Absent (tests, older callers): the whole block, as before.
+ */
+type HermesProjectMemoryAdapterOptions = { hermesCliPath?: string | null; outputStyle?: SharedOutputStyleSections };
+
+/**
  * @param options.hermesCliPath 해석된 `hermes` 실행 파일 절대경로. 실행 표면을 가진
  *   호출자(api-server)가 자기 리졸버 결과를 넘긴다 — 이 모듈이 직접 셸을 띄우면
  *   패널 폴링마다 spawn 비용이 붙는다.
  */
 export function detectHermesProjectMemoryAdapter(
-  options: { hermesCliPath?: string | null } = {},
+  options: HermesProjectMemoryAdapterOptions = {},
 ): HermesProjectMemoryAdapterStatus {
   const hermesHome = hermesHomeDirectory();
   const skillsDir = join(hermesHome, HERMES_SKILLS_DIR_REL);
@@ -1550,7 +1666,7 @@ export function detectHermesProjectMemoryAdapter(
   const menuPluginEnabled = configText !== null && hermesMemoryMenuPluginEnabled(configText);
   const menuCommandCap = hermesTelegramMenuCommandCap(configText ?? "");
   const soulPath = join(hermesHome, "SOUL.md");
-  const outputStyleInstalled = hasCurrentSharedOutputStyle(safeReadText(soulPath));
+  const outputStyleInstalled = hasCurrentSharedOutputStyle(safeReadText(soulPath), options.outputStyle);
   const legacyManagedRemember = safeReadText(join(skillsDir, LEGACY_HERMES_REMEMBER_SKILL_NAME, "SKILL.md"))
     ?.includes("<!-- AgentsToZ memory-agent-version:") === true;
   return {
@@ -1593,7 +1709,7 @@ function safeReadText(path: string): string | null {
 }
 
 export function installHermesProjectMemoryAdapter(
-  options: { hermesCliPath?: string | null } = {},
+  options: HermesProjectMemoryAdapterOptions = {},
 ): HermesProjectMemoryAdapterStatus {
   const hermesHome = hermesHomeDirectory();
   if (!existsSync(hermesHome)) {
@@ -1633,7 +1749,8 @@ export function installHermesProjectMemoryAdapter(
     const next = withHermesExternalDir(previousConfig ?? "", hermesHome);
     if (next !== previousConfig) atomicWrite(configPath, next);
     installHermesMemoryMenuPlugin(hermesHome, options.hermesCliPath);
-    atomicWrite(soulPath, withSharedOutputStyle(previousSoul ?? ""));
+    const nextSoul = withSharedOutputStyle(previousSoul ?? "", options.outputStyle);
+    if (nextSoul !== (previousSoul ?? "")) atomicWrite(soulPath, nextSoul);
   } catch (error) {
     if (previousConfig !== null) {
       try { atomicWrite(configPath, previousConfig); } catch {}
@@ -1792,9 +1909,11 @@ function activityLineBuckets(snapshot: {
     const timeout = deadline - Date.now();
     if (timeout <= 0 || bytesRemaining <= 0) return null;
     let patch: string;
+    const git = macSafeGitCommand();
+    if (!git) return null;
     try {
       const result = Bun.spawnSync([
-        "git", "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
+        git, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
         "--no-color", "--unified=0", "HEAD", "--", ".",
       ], {
         cwd: path,
@@ -2524,6 +2643,25 @@ function memoryActivityStatus(root: string, config: ProjectMemoryConfig | null):
   };
 }
 
+/** What `.git` says about a folder when no git can run: none, its own repository, or a copy of another checkout. */
+function gitMarkerKind(root: string): "none" | "repository" | "linked" {
+  for (let folder = root; ; folder = dirname(folder)) {
+    const marker = join(folder, ".git");
+    if (existsSync(marker)) return statSync(marker).isDirectory() ? "repository" : "linked";
+    if (dirname(folder) === folder) return "none";
+  }
+}
+/**
+ * A new Mac has no git that can run until Apple's developer tools are installed. A plain folder, or a checkout whose
+ * `.git` is its own folder, is its own memory root then. A linked worktree is a copy of another checkout, and only git
+ * can say which one, so it is refused instead of being promoted.
+ */
+function assertOwnMemoryRootWithoutGit(root: string): void {
+  if (gitMarkerKind(root) === "linked") {
+    throw new ProjectMemoryError(MAC_DEVELOPER_TOOLS_MISSING_MESSAGE, "PROJECT_MEMORY_CANONICAL_ROOT_UNAVAILABLE");
+  }
+}
+
 /**
  * 장기기억은 메인 워크트리 하나를 단일 소스로 삼는다 — 링크된 워크트리에서 열어도
  * 같은 CORE.md를 읽고 쓴다.
@@ -2538,6 +2676,10 @@ function memoryActivityStatus(root: string, config: ProjectMemoryConfig | null):
  */
 export function resolveProjectMemoryWorktreeRoots(root: string): string[] {
   const currentRoot = assertProjectRoot(root);
+  if (!macSafeGitCommand()) {
+    assertOwnMemoryRootWithoutGit(currentRoot);
+    return [currentRoot];
+  }
   const currentTopRaw = runGit(currentRoot, ["rev-parse", "--show-toplevel"]);
   if (!currentTopRaw) return [currentRoot];
   const currentTop = assertProjectRoot(currentTopRaw);
@@ -2598,8 +2740,11 @@ function resolveMemoryRoot(root: string): string {
 /** Identity-only read for enumerating sources; never reads documents or activity. */
 export async function detectProjectMemoryIdentity(folderPath: string): Promise<Pick<ProjectMemoryStatus, "exists" | "projectRoot" | "config">> {
   const currentRoot = assertProjectRoot(folderPath);
+  const gitCommand = macSafeGitCommand();
+  if (!gitCommand) assertOwnMemoryRootWithoutGit(currentRoot);
   const git = (cwd: string, args: string[]) => new Promise<string>((resolve, reject) => {
-    execFile("git", ["-c", "core.quotePath=false", ...args],
+    if (!gitCommand) return resolve("");
+    execFile(gitCommand, ["-c", "core.quotePath=false", ...args],
       { cwd, timeout: 3000, maxBuffer: 1024 * 1024, env: { ...process.env, ...READ_ONLY_GIT_ENV, LC_ALL: 'C' } }, (error, stdout, stderr) => {
         if (!error) return resolve(stdout.trim());
         // Only a confirmed non-repository is a standalone project. Timeouts,
@@ -2618,7 +2763,12 @@ export async function detectProjectMemoryIdentity(folderPath: string): Promise<P
     if (!main) throw new Error("Canonical memory root unavailable");
     root = assertProjectRoot(subpath ? join(assertProjectRoot(main), subpath) : main);
   }
-  const config = loadConfig(root);
+  const raw = await readProjectMemoryIdentityJson<Partial<ProjectMemoryConfig>>(join(root, CONFIG_REL));
+  let config: ProjectMemoryConfig | null = null;
+  if (raw?.memoryId && raw.sourcePath) {
+    const device = await readProjectMemoryIdentityJson<Partial<ProjectMemoryDeviceState>>(join(root, DEVICE_STATE_REL));
+    config = projectMemoryConfig(raw, normalizeProjectMemoryDeviceState(device ?? raw));
+  }
   const found = findMemorySource(root, config);
   return { exists: !!found.relativePath, projectRoot: root, config };
 }
@@ -2710,6 +2860,16 @@ export function readProjectMemorySnapshot(folderPath: string) {
   return {root:status.projectRoot,memoryId:status.config.memoryId,document,savedAt:statSync(status.memoryPath).mtime.toISOString()};
 }
 
+/** The same fresh canonical snapshot for streaming callers; Git must not block the sidecar's media loop. */
+export async function readProjectMemorySnapshotAsync(folderPath: string) {
+  const status=await detectProjectMemoryIdentity(folderPath);
+  const found=findMemorySource(status.projectRoot,status.config);
+  const memoryPath=found.relativePath?safeProjectPath(status.projectRoot,found.relativePath):null;
+  if(!status.exists||!status.config||!memoryPath)throw new ProjectMemoryError('연결된 기억 파일을 찾지 못했습니다.','PROJECT_MEMORY_SNAPSHOT_MISSING');
+  const document=readMemoryDocument(status.projectRoot,memoryPath);
+  return {root:status.projectRoot,memoryId:status.config.memoryId,document,savedAt:statSync(memoryPath).mtime.toISOString()};
+}
+
 // The API/voice entry point. Identity only (the full detect also hashed the document and ran the activity git, all
 // synchronous on the sidecar), the document read once, and the common-memory reader called once (async) — or never with
 // includeCommon:false.
@@ -2742,16 +2902,35 @@ function searchProjectMemoryJournal(status: ProjectMemoryRecallStatus, input: {q
   });
 }
 
+/**
+ * Task-outcome counts per version scope for one memory (src/taskMemoryOutcomeObserver.ts), registered by the host that
+ * owns the outcome store. Absent (tests, the CLI, the pipeline switched off) means no positive evidence — never an error.
+ */
+let taskMemoryOutcomeCounts: ((memoryId: string) => Record<string, TaskMemoryScopeCounts> | null) | null = null;
+export function registerTaskMemoryOutcomeCounts(provider: typeof taskMemoryOutcomeCounts): void { taskMemoryOutcomeCounts = provider; }
+function readTaskMemoryOutcomeCounts(memoryId: string): Record<string, TaskMemoryScopeCounts> | null {
+  try { return taskMemoryOutcomeCounts?.(memoryId) ?? null; } catch { return null; }
+}
+
 /** Pure curated selection used by bounded readers. Never touches disk, journal, common memory or providers. */
 export function recallCuratedProjectMemory(input: {
   memoryId: string; document: string; query: string; limit?: number;
   ledger: ReturnType<typeof readProjectMemoryFeedback>; correctionSearchComplete?: boolean; relatedness?: boolean; includeRelations?: boolean;
+  /** Positive evidence: only task-outcome receipts (feedback v2). The ledger contributes corrections only. */
+  taskOutcomes?: Record<string, TaskMemoryScopeCounts> | null;
 }) {
   const { document, ledger } = input;
   const correctionSearch = { complete: input.correctionSearchComplete !== false };
+  // The ledger lives in the project folder, where the agent being measured can append to it: its applied/confirmed
+  // rows stay audit history and never reach Recall. Only version-bound corrections withdraw a claim.
   const events = ledger.filter(event => event.memoryId === input.memoryId && !!event.contentVersionHash
-    && (PROJECT_MEMORY_FEEDBACK_PROMOTION_ENABLED || isProjectMemoryCorrection(event.kind)));
+    && (PROJECT_MEMORY_AGENT_POSITIVE_FEEDBACK_ACCEPTED || isProjectMemoryCorrection(event.kind)));
   const feedback=summarizeProjectMemoryFeedback(events);
+  for (const [scope, counts] of Object.entries(input.taskOutcomes ?? {})) {
+    const positive = taskMemoryFeedbackContribution(counts);
+    const summary = feedback[scope] ?? { applied: 0, confirmed: 0, corrected: 0, contradicted: 0 };
+    feedback[scope] = { ...summary, applied: summary.applied + positive.applied, confirmed: summary.confirmed + positive.confirmed };
+  }
   const reports = new Map<string, typeof events>();
   for (const event of events) {
     const key = projectMemoryFeedbackScopeKey(event.entryKey, event.contentVersionHash!);
@@ -2764,10 +2943,11 @@ export function recallCuratedProjectMemory(input: {
   };
   const matches = correctionSearch.complete ? recallProjectMemoryEntries(document, input.query,
     {limit: input.limit, feedback, entryFilter: entry => !isWithdrawn(entry)}) : [];
-  const withdrawn = recallProjectMemoryEntries(document, input.query, {limit: input.limit, feedback, entryFilter: isWithdrawn,
+  const withdrawn = recallProjectMemoryEntries(document, input.query, {limit: input.limit, feedback, entryFilter: isWithdrawn, keepWeak: true,
     searchText: entry => (reports.get(projectMemoryFeedbackScopeKey(entry.entryKey, entry.contentVersionHash)) ?? []).map(report => report.evidence ?? '').join('\n')});
   return {
-    hits:matches,
+    // Internal only (the task path): counts for choosing which entries ride the request, from text already in memory.
+    hits:input.relatedness?matches.map(hit=>({...hit,contested:isContestedProjectMemorySection(hit.section),relatedness:taskMemoryRelatedness(input.query,hit)})):matches,
     ...(input.includeRelations ? {relations: recallMemoryRelations({memoryId: input.memoryId, document,
       seeds: matches, eligible: entry => !isWithdrawn(entry), correctionSearchComplete: correctionSearch.complete})} : {}),
     corrections:withdrawn.map(hit=>({entryKey:hit.entryKey,contentVersionHash:hit.contentVersionHash,title:hit.title,
@@ -2793,14 +2973,10 @@ export function recallProjectMemory(input: {
     throw new Error("먼저 이 프로젝트에서 장기기억을 시작하세요.");
   }
   const document = internal?.document ?? readMemoryDocument(status.projectRoot, status.memoryPath);
-  let correctionSearch: {complete: boolean; warning?: string} = {complete: true};
-  let ledger: ReturnType<typeof readProjectMemoryFeedback> = [];
-  try { ledger = readProjectMemoryFeedback(status.projectRoot); }
-  catch {
-    correctionSearch = {complete: false, warning: '교정 기록을 읽을 수 없어 현재 기억 지침의 재사용을 보류했습니다. 기록을 복구한 뒤 다시 검색하세요.'};
-  }
+  const { events: ledger, correctionSearch } = readProjectMemoryFeedbackForRecall(status.projectRoot);
   const curated = recallCuratedProjectMemory({ memoryId: status.config.memoryId, document, query: input.query,
-    limit: input.limit, ledger, correctionSearchComplete: correctionSearch.complete, relatedness: internal?.relatedness, includeRelations: input.includeRelations });
+    limit: input.limit, ledger, correctionSearchComplete: correctionSearch.complete, relatedness: internal?.relatedness, includeRelations: input.includeRelations,
+    taskOutcomes: readTaskMemoryOutcomeCounts(status.config.memoryId) });
   // The correction-only path never reads journal hits; skip the journal read and its index (an sqlite file in tmpdir).
   const journalSearch: ReturnType<typeof recallProjectMemoryJournal> = internal?.skipJournal
     ? { hits: [], mode: "empty", complete: false, indexedEntries: 0, indexRebuilt: false, indexRecovered: false }
@@ -2825,13 +3001,35 @@ export function recallProjectMemory(input: {
 
 // validate() runs on the write path (after the paste-settle wait, before the PTY write): identity status only — the full
 // detect is synchronous git — and no journal index, which the correction context never reads.
-export function prepareProjectMemoryCorrectionTask(folderPath:string,text:string,internal?:{detect?:typeof detectProjectMemoryForRecall}):CorrectionTaskGuidance|null {
-  const detect=internal?.detect??detectProjectMemoryForRecall;
+/**
+ * What the host appends to one whole-request submission: the related corrections and, with `taskMemories`, the related
+ * ordinary memory entries (feedback v2, src/projectMemoryTaskOutcome.ts). Each part carries its own receipt.
+ */
+function taskGuidanceParts(recall:ReturnType<typeof recallProjectMemory>,taskMemories:boolean){
+  const correction=buildCorrectionTaskGuidance(recall),memory=taskMemories?buildTaskMemoryGuidance(recall):null;
+  if(!correction&&!memory)return null;
+  const hash=(withMemory:boolean)=>createHash('sha256').update(JSON.stringify([recall.memoryId,correction?.exposure.contextHash??null,withMemory?memory?.exposure.contextHash??null:null])).digest('hex');
+  return {text:[correction?.text,memory?.text].filter(Boolean).join('\n'),correction,memory,contextHash:hash(true),correctionHash:hash(false)};
+}
+/** The submission-time guidance: corrections and, with `taskMemories`, related memory (feedback v2). */
+export function prepareProjectMemoryTask(folderPath:string,text:string,internal?:{detect?:typeof detectProjectMemoryForRecall;taskMemories?:boolean}):ProjectTaskGuidance|null {
+  const detect=internal?.detect??detectProjectMemoryForRecall,taskMemories=internal?.taskMemories===true;
   const status=detect(folderPath);
   if(!status.exists||!status.config||!status.memoryPath)return null;
   const input={folderPath,query:text.slice(0,2000),limit:3,includeCommon:false};
-  const prepared=buildCorrectionTaskGuidance(recallProjectMemory(input,status,{skipJournal:true,relatedness:true}));if(!prepared)return null;
-  return {...prepared,validate(){const fresh=buildCorrectionTaskGuidance(recallProjectMemory(input,detect(folderPath),{skipJournal:true}));if(fresh?.exposure.contextHash!==prepared.exposure.contextHash||fresh.exposure.memoryId!==prepared.exposure.memoryId)throw Error('관련 교정 내용이 변경되어 전송을 보류했습니다. 요청을 다시 확인하세요.');}};
+  const prepared=taskGuidanceParts(recallProjectMemory(input,status,{skipJournal:true,relatedness:true}),taskMemories);if(!prepared)return null;
+  const fresh=()=>taskGuidanceParts(recallProjectMemory(input,detect(folderPath),{skipJournal:true,relatedness:true}),taskMemories);
+  const changed=()=>Error('관련 교정·기억 내용이 변경되어 전송을 보류했습니다. 요청을 다시 확인하세요.');
+  const correctionOnly=():ProjectTaskGuidance|null=>prepared.correction?{text:prepared.correction.text,exposure:prepared.correction.exposure,
+    validate(){if(fresh()?.correctionHash!==prepared.correctionHash)throw changed();}}:null;
+  return {text:prepared.text,...(prepared.correction?{exposure:prepared.correction.exposure}:{}),...(prepared.memory?{memoryExposure:prepared.memory.exposure,memoryTitles:prepared.memory.titles}:{}),
+    validate(){if(fresh()?.contextHash!==prepared.contextHash)throw changed();},
+    ...(prepared.memory?{withoutMemory:correctionOnly}:{})};
+}
+/** Corrections only — the guidance as it was before related memory could ride along. */
+export function prepareProjectMemoryCorrectionTask(folderPath:string,text:string,internal?:{detect?:typeof detectProjectMemoryForRecall}):CorrectionTaskGuidance|null {
+  const guidance=prepareProjectMemoryTask(folderPath,text,{...internal,taskMemories:false});
+  return guidance?.exposure?{text:guidance.text,exposure:guidance.exposure,validate:guidance.validate}:null;
 }
 
 export function reviewProjectMemoryCorrections(folderPath: string) {
@@ -3027,6 +3225,11 @@ export function initializeProjectMemory(input: {
   const root = resolveMainWorktreeRoot(assertProjectRoot(input.folderPath));
   assertMemoryDocumentReady(memoryDocumentContext(root));
   const existingConfig = loadConfig(root);
+  // The identity of a checkout's memory comes from its origin. Without a git that can ask, a new one would get a random
+  // identity and split from the same repository's memory on another device.
+  if (!existingConfig && !input.memoryId && !macSafeGitCommand() && gitMarkerKind(root) !== "none") {
+    throw new ProjectMemoryError(MAC_DEVELOPER_TOOLS_MISSING_MESSAGE, "GIT_DEVELOPER_TOOLS_MISSING");
+  }
   const found = findMemorySource(root, existingConfig);
   const sourcePath = found.relativePath ?? NATIVE_MEMORY_REL;
   const memoryPath = safeProjectPath(root, sourcePath);
@@ -3072,6 +3275,59 @@ export function initializeProjectMemory(input: {
   // is not a work session and must not be journalled as one. Naming it keeps the
   // journal's first line truthful about where the history starts.
   return markProjectMemoryRemembered({ folderPath: root, narrative: "장기기억 초기화" });
+}
+
+export type ProjectMemoryManifestLink =
+  | { state: "created"; memoryId: string; projectRoot: string }
+  /** `memoryId` is the one already in the folder (null when its config cannot be read); `matches` compares it with the manifest's. */
+  | { state: "exists"; memoryId: string | null; matches: boolean; projectRoot: string };
+
+/**
+ * 기기 이식 5단계 (설계 §3): bind a new clone to the memory the old device used, before the caller pulls.
+ *
+ * Only when the canonical root (the main worktree, as every memory path resolves it) has no `.agent-memory/config.json`
+ * at all: the config is written with the same shape and identity rule as 「기존 기억에 합류」 in
+ * {@link initializeProjectMemory} — `defaultConfig` + `memoryIdSource: "joined"`, so the pull adopts this ID instead of
+ * re-deriving one from the repository — through `configFileContents`. Nothing else is created: the pull that follows
+ * (`pullProjectMemory`) initializes the document around this config as it does for any fresh clone.
+ *
+ * An existing config is never overwritten or edited, whatever it holds — even one that cannot be read; the result
+ * reports its ID and whether it is the manifest's. config.json is created by a hard link from a finished temporary
+ * file, so a config another writer creates in the meantime is reported, not replaced. A malformed ID throws the same
+ * codes as joining by hand (`MEMORY_ID_*`), before anything is written.
+ */
+export function linkMemoryFromManifest(folderPath: string, memoryId: string): ProjectMemoryManifestLink {
+  const wanted = normalizeJoinMemoryId(memoryId);
+  const root = resolveMemoryRoot(assertProjectRoot(folderPath));
+  const configPath = safeProjectPath(root, CONFIG_REL);
+  const existing = (): ProjectMemoryManifestLink => {
+    const raw = readJson<{ memoryId?: unknown }>(configPath);
+    const id = typeof raw?.memoryId === "string" && raw.memoryId ? raw.memoryId : null;
+    return { state: "exists", memoryId: id, matches: id !== null && id.toLowerCase() === wanted, projectRoot: root };
+  };
+  try {
+    lstatSync(configPath);
+    return existing();
+  } catch (error: any) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  const config = defaultConfig(findMemorySource(root, null).relativePath ?? NATIVE_MEMORY_REL, "claude", true, wanted);
+  config.memoryIdSource = "joined";
+  const [shared, state] = configFileContents(config);
+  mkdirSync(dirname(configPath), { recursive: true });
+  const tmp = `${configPath}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmp, shared!.content, { encoding: "utf8", flag: "wx" });
+  try {
+    linkSync(tmp, configPath);
+  } catch (error: any) {
+    if (error?.code === "EEXIST") return existing();
+    throw error;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  // Cursors left without a config belonged to no known lineage; the new identity starts from none (saveConfig's writer).
+  atomicWriteIfChanged(safeProjectPath(root, state!.path), state!.content);
+  return { state: "created", memoryId: wanted, projectRoot: root };
 }
 
 /** Refresh generated instructions/hooks without migrating the memory document or save baseline. */
@@ -3172,10 +3428,24 @@ function safeMemoryNotePath(root: string, fileName: string): string {
   return safeProjectPath(root, `${MEMORY_NOTES_DIR_REL}/${fileName}`);
 }
 
-function readMemoryManifest(root: string): MemoryNoteManifest | null {
+/**
+ * `null` means "not decomposed". Only an absent manifest may mean that to a
+ * caller that reads the document: a manifest that exists but cannot be used
+ * (merge-conflict markers, a hand edit, an unreadable file) would otherwise make
+ * the generated index pass for the whole memory, and the next push would replace
+ * the remote memory with a table of contents. `strict` refuses instead.
+ */
+function readMemoryManifest(root: string, strict = false): MemoryNoteManifest | null {
   const manifestPath = safeProjectPath(root, `${MEMORY_NOTES_DIR_REL}/${MEMORY_MANIFEST_FILE}`);
+  if (!existsSync(manifestPath)) return null;
   const manifest = readJson<MemoryNoteManifest>(manifestPath);
-  if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.parts) || manifest.parts.length === 0) return null;
+  if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.parts) || manifest.parts.length === 0) {
+    if (!strict) return null;
+    throw new ProjectMemoryError(
+      `장기기억 노트 목록(${MEMORY_NOTES_DIR_REL}/${MEMORY_MANIFEST_FILE})을 읽을 수 없습니다. 병합 충돌 표식 등을 고치거나, 백업에서 복원하거나 원격에서 Pull 한 뒤 다시 시도하세요.`,
+      "MEMORY_MANIFEST_INVALID",
+    );
+  }
   for (const part of manifest.parts) safeMemoryNotePath(root, part.file);
   return manifest;
 }
@@ -3194,7 +3464,7 @@ export function readMemoryDocument(root: string, memoryPath: string): string {
 
 function readMemoryDocumentContents(root: string, memoryPath: string): string {
   const safeMemoryPath = safeAbsoluteProjectPath(root, memoryPath);
-  const manifest = readMemoryManifest(root);
+  const manifest = readMemoryManifest(root, true);
   if (!manifest) return readFileSync(safeMemoryPath, "utf8");
   const parts: string[] = [];
   for (const part of manifest.parts) {
@@ -3240,7 +3510,8 @@ export function projectMemoryPrivateGitHubArchiveSnapshot(input: {
   const root = status.projectRoot;
   assertMemoryDocumentReady(memoryDocumentContext(root, status.memoryPath));
   const corePath = safeAbsoluteProjectPath(root, status.memoryPath);
-  const manifest = readMemoryManifest(root);
+  // Strict for the same reason as a document read: an archive of the index alone is not a copy of the memory.
+  const manifest = readMemoryManifest(root, true);
   const notes: PrivateArchiveMemoryNote[] = [];
   let notesManifest: string | null = null;
   if (manifest) {
@@ -3317,7 +3588,10 @@ export function writeMemoryDocument(root: string, memoryPath: string, content: s
 function memoryDocumentChanges(root: string, memoryPath: string, content: string) {
   const transaction = memoryDocumentContext(root, memoryPath);
   const previousManifest = readMemoryManifest(root);
-  const decomposed = previousManifest !== null;
+  // A manifest that exists but is unusable still marks a decomposed project. A whole-document save (a Pull, a restore)
+  // must rewrite it even for a small document, or the broken file would keep refusing every later read.
+  const decomposed = previousManifest !== null
+    || existsSync(safeProjectPath(root, `${MEMORY_NOTES_DIR_REL}/${MEMORY_MANIFEST_FILE}`));
   if (!decomposed && Buffer.byteLength(content, "utf8") < MEMORY_DECOMPOSE_THRESHOLD_BYTES) {
     return [{ path: transaction.primaryPath, content }];
   }
@@ -3457,6 +3731,8 @@ export function installIncomingProjectMemoryContent(input: {
 export const READ_ONLY_GIT_ENV = Object.freeze({ GIT_OPTIONAL_LOCKS: "0" });
 
 function runGit(root: string, args: string[]): string {
+  const git = macSafeGitCommand();
+  if (!git) return "";
   try {
     // core.quotePath=false makes git emit raw UTF-8 paths. With the default,
     // a Korean filename comes back as octal escapes inside double quotes
@@ -3467,7 +3743,7 @@ function runGit(root: string, args: string[]): string {
     // whenever git's escaping did, and the ignore list could never match.
     // Fixing it at the source is more durable than teaching the parser to
     // unescape octal.
-    const result = Bun.spawnSync(["git", "-c", "core.quotePath=false", ...args], {
+    const result = Bun.spawnSync([git, "-c", "core.quotePath=false", ...args], {
       cwd: root,
       env: { ...process.env, ...READ_ONLY_GIT_ENV },
       stdout: "pipe",
@@ -3486,8 +3762,10 @@ function runGit(root: string, args: string[]): string {
  * path parser then returned "pp.txt". Every worktree's first status entry was
  * mis-parsed, which also meant an ignored path could never be matched there. */
 function runGitRaw(root: string, args: string[]): string {
+  const git = macSafeGitCommand();
+  if (!git) return "";
   try {
-    const result = Bun.spawnSync(["git", "-c", "core.quotePath=false", ...args], {
+    const result = Bun.spawnSync([git, "-c", "core.quotePath=false", ...args], {
       cwd: root,
       env: { ...process.env, ...READ_ONLY_GIT_ENV },
       stdout: "pipe",
@@ -3904,7 +4182,7 @@ function drainProjectMemoryOutput(stream: ReadableStream<Uint8Array>, maxBytes: 
         const chunk = await reader.read();
         if (chunk.done) break;
         bytes += chunk.value.byteLength;
-        if (bytes > maxBytes) throw new Error("AI 기억 응답의 크기 제한을 초과했습니다.");
+        if (bytes > maxBytes) throw new ProjectMemoryError("AI 기억 응답의 크기 제한을 초과했습니다.", "PROJECT_MEMORY_AGENT_OUTPUT_INVALID");
         text += decoder.decode(chunk.value, { stream: true });
       }
       return text + decoder.decode();
@@ -4117,7 +4395,8 @@ export async function runWithTimeout(
       await cancelOutput();
       await output.catch(() => undefined);
       if (outcome === "aborted") throw new DOMException("기억 저장 AI 실행이 취소되었습니다.", "AbortError");
-      throw new Error(`AI 기억 업데이트가 ${Math.round(timeoutMs / 1000)}초를 초과했습니다.`);
+      // Coded so a save that ran out of time is told apart from one that broke (src/memorySaveProblem.ts).
+      throw new ProjectMemoryError(`AI 기억 업데이트가 ${Math.round(timeoutMs / 1000)}초를 초과했습니다.`, "PROJECT_MEMORY_COMMAND_TIMEOUT");
     }
     return outcome;
   } finally {
@@ -4190,32 +4469,87 @@ const MEMORY_SECTION_HINTS: Array<{ title: string; pattern: RegExp }> = [
   { title: "Key Decisions", pattern: /(?:decision|decide|chosen|결정|선택|채택)/i },
 ];
 
-/** Selects one writable note from session evidence without asking the model to rewrite every note. */
+/** The review queue for disagreements a person must settle. Never a destination for new session learnings. */
+const CONTESTED_SECTION = "Contested Entries";
+
+/** Words that name a section's subject: Hangul runs of 2+ syllables and ASCII words of 4+ letters. */
+function memorySectionTerms(text: string): Set<string> {
+  const terms = new Set<string>();
+  for (const match of text.toLowerCase().matchAll(/[가-힣]{2,}|[a-z][a-z0-9_-]{3,}/g)) terms.add(match[0]);
+  return terms;
+}
+
+/**
+ * The section whose title and entry titles share the most distinctive words with the session evidence, weighting a word
+ * by how few sections use it. Returns null without a clear match. Custom-titled memories (most real ones) have none of
+ * the template titles in MEMORY_SECTION_HINTS, so without this every save fell through to the overweight note.
+ */
+function mostRelevantMemorySection(sections: ReturnType<typeof splitMemoryDocument>, evidence: string, candidates: Set<string>): string | null {
+  const haystack = evidence.toLowerCase();
+  const terms = new Map<string, Set<string>>();
+  for (const section of sections) {
+    if (!section.title || !candidates.has(section.title)) continue;
+    const headings = [section.title, ...section.text.split("\n").filter(line => line.startsWith("### ")).map(line => line.slice(4))];
+    terms.set(section.title, memorySectionTerms(headings.join("\n")));
+  }
+  const usage = new Map<string, number>();
+  for (const words of terms.values()) for (const word of words) usage.set(word, (usage.get(word) ?? 0) + 1);
+  let best: string | null = null;
+  let bestScore = 0;
+  for (const [title, words] of terms) {
+    let score = 0;
+    for (const word of words) if (haystack.includes(word)) score += 1 / (usage.get(word) ?? 1);
+    if (score > bestScore) { best = title; bestScore = score; }
+  }
+  // At least two words unique to one section, or their weighted equivalent, before trusting the match.
+  return bestScore >= 2 ? best : null;
+}
+
+/**
+ * Selects one writable note from session evidence without asking the model to rewrite every note.
+ *
+ * Contested Entries is skipped (2026-12-11). Its keyword hint — conflict, 충돌, 불확실 — appears in nearly every development
+ * transcript, so it won every save; and because it was over budget, each save was also told to compact it while keeping
+ * every unresolved disagreement, which cannot shrink it. Measured on this repository's DEV memory: all ten December saves
+ * targeted it, it stayed at 20.6 KB against 12 KB, and new findings were written under unrelated contested titles where
+ * recall by title could not find them. Contradictions still reach a person through the SESSION line (see the prompt).
+ */
 export function selectProjectMemoryUpdateSection(
   sections: ReturnType<typeof splitMemoryDocument>,
   evidence: string,
   overweightTitle?: string | null,
+  /** Where new findings go when no section fits (a month's 작업 기록); created on first use. */
+  fallbackTitle?: string | null,
 ): string | null {
-  const available = new Set(sections.flatMap(section => section.title ? [section.title] : []));
+  const titles = sections.flatMap(section => section.title ? [section.title] : []);
+  const available = new Set(titles.filter(title => title !== CONTESTED_SECTION));
   for (const hint of MEMORY_SECTION_HINTS) {
     if (available.has(hint.title) && hint.pattern.test(evidence)) return hint.title;
   }
+  const relevant = evidence ? mostRelevantMemorySection(sections, evidence, available) : null;
+  if (relevant) return relevant;
   if (overweightTitle && available.has(overweightTitle)) return overweightTitle;
   if (available.has("Key Decisions")) return "Key Decisions";
-  return sections.find(section => section.title !== null)?.title ?? null;
+  if (fallbackTitle) return fallbackTitle;
+  return titles.find(title => available.has(title)) ?? titles[0] ?? null;
+}
+
+/** The month bucket a save writes to when no existing section fits, e.g. 「2026-12 작업 기록」. */
+export function projectMemoryMonthSectionTitle(today: string): string {
+  return `${today.slice(0, 7)} 작업 기록`;
 }
 
 /** Accepts only one complete `##` section, so a model cannot replace unrelated notes. */
 export function extractProjectMemorySection(raw: string, expectedTitle: string): string {
   const heading = `## ${expectedTitle}`;
   const start = raw.split("\n").findIndex(line => line.trimEnd() === heading);
-  if (start < 0) throw new Error(`AI 응답에서 장기기억 섹션을 찾지 못했습니다: ${expectedTitle}`);
+  if (start < 0) throw new ProjectMemoryError(`AI 응답에서 장기기억 섹션을 찾지 못했습니다: ${expectedTitle}`, "PROJECT_MEMORY_AGENT_OUTPUT_INVALID");
   const candidate = raw.split("\n").slice(start).join("\n")
     .replace(/\n\s*(?:```|~~~)\s*$/, "")
     .trimEnd() + "\n\n";
   const parsed = splitMemoryDocument(candidate);
   if (parsed.length !== 1 || parsed[0]?.title !== expectedTitle) {
-    throw new Error("AI 응답이 요청한 장기기억 섹션 하나만 포함하지 않았습니다.");
+    throw new ProjectMemoryError("AI 응답이 요청한 장기기억 섹션 하나만 포함하지 않았습니다.", "PROJECT_MEMORY_AGENT_OUTPUT_INVALID");
   }
   return candidate;
 }
@@ -4225,6 +4559,7 @@ export function replaceProjectMemorySection(
   title: string,
   replacement: string,
   today: string,
+  options: {appendIfMissing?: boolean} = {},
 ): string {
   const sections = splitMemoryDocument(current);
   let replaced = false;
@@ -4238,6 +4573,10 @@ export function replaceProjectMemorySection(
     }
     return section.text;
   });
+  if (!replaced && options.appendIfMissing) {
+    const last = parts.length > 0 ? parts[parts.length - 1]!.replace(/\n*$/, "\n\n") : "";
+    return composeMemoryDocument([...parts.slice(0, -1), last, replacement]);
+  }
   if (!replaced) throw new Error(`갱신할 장기기억 섹션이 없습니다: ${title}`);
   return composeMemoryDocument(parts);
 }
@@ -4318,15 +4657,19 @@ export function prepareProjectMemoryUpdate(input: ProjectMemoryUpdateInput, evid
   // reported "nothing over budget" on the very run where the file is largest. Observed
   // 2026-08-09 — Key Decisions went 19,896 → 22,233 bytes against a 12,000 budget with
   // no compaction asked for.
-  const overweight = selectMemoryNoteToCompact(currentManifest);
+  // Contested Entries waits for a person, so the compaction offer goes to the largest other note over budget.
+  const overweight = selectMemoryNoteToCompact(currentManifest, {exclude: [CONTESTED_SECTION]});
   const deltaContext = projectUpdateContext(root);
+  const monthTitle = projectMemoryMonthSectionTitle(today);
   const targetedTitle = selectProjectMemoryUpdateSection(
     currentSections,
     `${sessions}\n${deltaContext}`,
     overweight?.title,
+    monthTitle,
   );
   const targetedSection = targetedTitle
-    ? currentSections.find(section => section.title === targetedTitle) ?? null
+    ? currentSections.find(section => section.title === targetedTitle)
+      ?? (targetedTitle === monthTitle ? {title: monthTitle, text: `## ${monthTitle}\n\n`, entries: []} : null)
     : null;
   const targetedPart = targetedTitle
     ? currentManifest.parts.find(part => part.title === targetedTitle) ?? null
@@ -4436,12 +4779,13 @@ export function validatePreparedProjectMemoryUpdate(
         targetedTitle,
         extractProjectMemorySection(raw, targetedTitle),
         today,
+        {appendIfMissing: targetedTitle === projectMemoryMonthSectionTitle(today)},
       )
     : stripMarkdownFence(raw);
   const next = stabilizeProjectMemoryEntryIds(candidate, previousIdentity);
-  if (!next.startsWith("# Project Core Memory")) throw new Error("AI 응답에서 유효한 프로젝트 기억 문서를 찾지 못했습니다.");
+  if (!next.startsWith("# Project Core Memory")) throw new ProjectMemoryError("AI 응답에서 유효한 프로젝트 기억 문서를 찾지 못했습니다.", "PROJECT_MEMORY_AGENT_OUTPUT_INVALID");
   const nextBytes = Buffer.byteLength(next, "utf8");
-  if (nextBytes > MAX_MEMORY_BYTES) throw new Error("장기기억 문서가 1MB 제한을 초과했습니다.");
+  if (nextBytes > MAX_MEMORY_BYTES) throw new ProjectMemoryError("장기기억 문서가 1MB 제한을 초과했습니다.", "PROJECT_MEMORY_TOO_LARGE");
   const outputSafetyIssue = inspectProjectMemoryOutputSafety({
     previousMemory: current,
     proposedMemory: next,
@@ -4974,7 +5318,8 @@ export async function registeredProjectRepositoryKey(
   if (!registered) return canonicalProjectRepositoryKey(origin) ?? canonicalProjectRepositoryKey(supplied);
   // A write, so not READ_ONLY_GIT_ENV. Best effort: without it the registry answers the same next time.
   try {
-    Bun.spawnSync(["git", "config", "--local", PINNED_REPOSITORY_KEY_CONFIG, registered], { cwd: root, stdout: "ignore", stderr: "ignore" });
+    const git = macSafeGitCommand();
+    if (git) Bun.spawnSync([git, "config", "--local", PINNED_REPOSITORY_KEY_CONFIG, registered], { cwd: root, stdout: "ignore", stderr: "ignore" });
   } catch { /* see above */ }
   return registered;
 }
@@ -6479,6 +6824,10 @@ export async function pullProjectMemory(input: {
     appDataDir: dirname(input.portalDataFile),
   });
 
+  const ledgerComplete = !('ledgerHasMore' in appendOnlyPull && appendOnlyPull.ledgerHasMore)
+    && !appendOnlyPull.journalPullError && !('feedbackError' in appendOnlyPull && appendOnlyPull.feedbackError)
+    && appendOnlyPull.ledgerQuarantined === 0
+    && readProjectMemoryFeedbackForRecall(root).correctionSearch.complete;
   input.assertActive?.();const localContent = readMemoryDocument(root, local.memoryPath!);
   const localHash = hashContent(localContent);
   if (localHash === latest.content_hash) {
@@ -6493,10 +6842,11 @@ export async function pullProjectMemory(input: {
     config.lastSyncedHash = latest.content_hash;
     saveConfig(root, config);
     const deviceStatus = await reportProjectMemoryDeviceStatus({
-      sb, portal, memoryId: latest.memory_id, contentHash: latest.content_hash, revisionId: latest.id, inSync: true, projectRoot: root,
+      sb, portal, memoryId: latest.memory_id, contentHash: latest.content_hash, revisionId: latest.id, inSync: ledgerComplete, projectRoot: root,
     });
     return {
       success: true,
+      ledgerComplete,
       alreadySynced: !incomingMigration.migrationRequiredPush,
       revisionId: latest.id,
       ...incomingMigration,
@@ -6537,10 +6887,11 @@ export async function pullProjectMemory(input: {
   config.lastUpdatedAt = new Date().toISOString();
   saveConfig(root, config);
   const deviceStatus = await reportProjectMemoryDeviceStatus({
-    sb, portal, memoryId: latest.memory_id, contentHash: latest.content_hash, revisionId: latest.id, inSync: true, projectRoot: root,
+    sb, portal, memoryId: latest.memory_id, contentHash: latest.content_hash, revisionId: latest.id, inSync: ledgerComplete, projectRoot: root,
   });
   return {
     success: true,
+    ledgerComplete,
     revisionId: latest.id,
     restored: true,
     backupPath,

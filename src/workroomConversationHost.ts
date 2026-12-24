@@ -34,6 +34,7 @@ export interface WorkroomHistoryLaunch {
 export interface WorkroomHistoryObserver {
   started(context: WorkroomSessionContext, logicalConversationId?: string, previousSessionId?: string): void;
   ended(context: WorkroomSessionContext): Promise<void>;
+  reattached?(context: WorkroomSessionContext): void;
   /** The session got its first input (w14): kept so a crash cannot make a never-used Codex row claim a rollout. */
   input?(sessionId: string): void;
 }

@@ -19,7 +19,7 @@ const main=await fetch(`${origin}/src/main.tsx`).then(r=>r.text());
 const react=source.match(/"([^"\n]*\/node_modules\/\.vite\/deps\/react\.js[^"\n]*)"/)?.[1];
 const reactDom=main.match(/"([^"\n]*\/node_modules\/\.vite\/deps\/react-dom_client\.js[^"\n]*)"/)?.[1];
 assert.ok(react&&reactDom,'Use the actual Vite dependency versions');
-const PROJECTS=[{targetId:'fixture-target',label:'Fixture'}];
+const PROJECTS=[{targetId:'fixture-target',label:'Fixture'},{targetId:'fixture-customer',label:'고객 프로젝트'}];
 const REFUSAL='CLI의 승인·선택 화면에서는 에포트를 자동 변경하지 않습니다. 원본 워크룸을 확인하세요. 작성한 요청은 유지했습니다.';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(predicate,message,timeout=8000){const end=Date.now()+timeout;while(Date.now()<end){if(await predicate())return;await sleep(25);}assert.fail(message);}
@@ -37,7 +37,8 @@ const sessionOf=id=>id===other.id?other:session;
 const KEY='fixture-host-store';
 const load=()=>JSON.parse(sessionStorage.getItem(KEY)||'{"receipts":{},"calls":[],"typed":[],"mode":"write"}');
 const save=store=>sessionStorage.setItem(KEY,JSON.stringify(store));
-window.__host={get:load,set:patch=>{const store=load();Object.assign(store,patch);save(store);},receipt:(id,state)=>{const store=load();store.receipts[id]=state;save(store);}};
+let releaseWrite=null;
+window.__host={get:load,set:patch=>{const store=load();Object.assign(store,patch);save(store);},receipt:(id,state)=>{const store=load();store.receipts[id]=state;save(store);},release:()=>releaseWrite?.()};
 const receipt=(id,state)=>({id,storeId:'fixture-store',epoch:'fixture-epoch',revision:0,state});
 const decode=data=>new TextDecoder().decode(Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
 const transport=async request=>{
@@ -54,7 +55,8 @@ const transport=async request=>{
   if(store.mode==='refuse-slow')await new Promise(resolve=>setTimeout(resolve,700));
   if(store.mode==='refuse'||store.mode==='refuse-slow'){store.receipts[sub.id]='rejected';save(store);throw new Error(${JSON.stringify(REFUSAL)});}
   if(store.mode==='lose'){store.receipts[sub.id]='prepared';save(store);throw new Error('The operation timed out.');}
-  store.receipts[sub.id]='written';store.typed.push(decode(sub.data));save(store);return {submission:receipt(sub.id,'written')};
+  if(store.mode==='write-wait')await new Promise(resolve=>{releaseWrite=resolve;});
+  const written=load();written.receipts[sub.id]='written';written.typed.push(decode(sub.data));save(written);return {submission:receipt(sub.id,'written')};
 };
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(AiTerminalPanel,{projects:PROJECTS,transport,popout:${popout},
   sessionScope:'refusal-fixture',entry:{nonce:1,targetId:'fixture-target',sessionId:session.id}}));
@@ -90,6 +92,8 @@ for(const popout of [false,true]){
   const singles=async()=>(await host()).calls.filter(call=>call.phase==='single');
   const statusReads=async id=>(await host()).calls.filter(call=>call.phase==='status'&&call.id===id).length;
   const alerts=()=>page.locator('[role="alert"]').allInnerTexts();
+  const switchTo=async sessionId=>{await page.locator(`[role="tab"][data-session-id="${sessionId}"]`).click();await until(async()=>await page.locator(`[role="tab"][data-session-id="${sessionId}"]`).getAttribute('aria-selected')==='true',`Could not switch to ${sessionId}`);};
+  const stored=sessionId=>page.evaluate(key=>sessionStorage.getItem(key),'agentstoz:pending-submission:v1:refusal-fixture:'+sessionId);
   // Submissions are on once the first capability probe answered.
   await until(async()=>await page.evaluate(()=>window.__probed===true),'The panel never probed the host');await sleep(150);
 
@@ -152,8 +156,6 @@ for(const popout of [false,true]){
   });
 
   await check(`${label}: a refusal that answers after a switch to another session settles its own session's record, read once`,async()=>{
-    const switchTo=async sessionId=>{await page.locator(`[role="tab"][data-session-id="${sessionId}"]`).click();await until(async()=>await page.locator(`[role="tab"][data-session-id="${sessionId}"]`).getAttribute('aria-selected')==='true',`Could not switch to ${sessionId}`);};
-    const stored=sessionId=>page.evaluate(key=>sessionStorage.getItem(key),'agentstoz:pending-submission:v1:refusal-fixture:'+sessionId);
     await page.evaluate(()=>window.__host.set({mode:'refuse-slow'}));
     await page.getByLabel('워크룸 입력').fill('여섯 번째 요청');
     await page.locator('[data-testid="workroom-command-composer"] .ai-terminal-start').click();
@@ -161,6 +163,8 @@ for(const popout of [false,true]){
     const refused=(await singles()).at(-1).id;
     assert.equal((await singles()).at(-1).sessionId,'fixture-session-0001');
     await switchTo('fixture-session-0002');
+    assert.equal(await composer.inputValue(),'','The other session cannot show the original draft');
+    await composer.fill('두 번째 세션의 별도 초안');
     // The refusal arrives while the other session is shown: the first session's record goes, read once, nothing re-sent.
     await until(async()=>await statusReads(refused)===1,'No read-only status after the late refusal');
     await until(async()=>await stored('fixture-session-0001')===null,'The refused record of the first session still fences it');
@@ -170,6 +174,47 @@ for(const popout of [false,true]){
     assert.equal(await page.locator('[data-testid="workroom-submission-recovery"]').count(),0,'The first session is still fenced');
     assert.equal(await statusReads(refused),1,'The refused id must be read exactly once');
     assert.equal((await singles()).filter(call=>call.id===refused).length,1,'The refused request was sent again');
+    assert.equal(await composer.inputValue(),'여섯 번째 요청','The original session keeps a refused draft');
+    await switchTo('fixture-session-0002');
+    assert.equal(await composer.inputValue(),'두 번째 세션의 별도 초안','The original refusal must not replace the other draft');
+    await switchTo('fixture-session-0001');
+  });
+
+  await check(`${label}: a written receipt retires the draft in its own session while another session is open`,async()=>{
+    const before=(await singles()).length;
+    await page.evaluate(()=>window.__host.set({mode:'write-wait'}));
+    await composer.fill('첫 세션에서 확인할 요청');
+    await send.click();
+    await until(async()=>(await singles()).length===before+1,'The first session did not submit');
+    const submitted=(await singles()).at(-1);
+    assert.equal(submitted.sessionId,'fixture-session-0001');
+    try{
+      await switchTo('fixture-session-0002');
+      assert.equal(await composer.inputValue(),'두 번째 세션의 별도 초안');
+    }finally{await page.evaluate(()=>window.__host.release());}
+    await until(async()=>await stored('fixture-session-0001')===null,'The original receipt has not settled');
+    assert.equal(await composer.inputValue(),'두 번째 세션의 별도 초안');
+    await switchTo('fixture-session-0001');
+    assert.equal(await composer.inputValue(),'','A written draft must not be offered again');
+    assert.equal((await host()).typed.filter(text=>text==='첫 세션에서 확인할 요청\r').length,1);
+    assert.equal((await singles()).filter(call=>call.id===submitted.id).length,1);
+    assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).some(key=>key.startsWith('portmanager-workroom-composer-draft:'))),false,'Desktop drafts remain in memory');
+  });
+  await check(`${label}: a draft returns with its selected project instead of going to the local session`,async()=>{
+    const before=(await singles()).length;
+    await composer.fill('@고객');
+    const choice=page.getByTestId('workroom-mention-menu').getByRole('option',{name:/고객 프로젝트/});
+    await choice.click();
+    const route=page.getByTestId('workroom-route-chip');
+    assert.match(await route.innerText(),/고객 프로젝트/);
+    await composer.fill('고객 프로젝트의 미전송 요청');
+    await switchTo('fixture-session-0002');
+    assert.equal(await route.count(),0);
+    assert.equal(await composer.inputValue(),'두 번째 세션의 별도 초안');
+    await switchTo('fixture-session-0001');
+    assert.equal(await composer.inputValue(),'고객 프로젝트의 미전송 요청');
+    assert.match(await route.innerText(),/고객 프로젝트/);
+    assert.equal((await singles()).length,before);
   });
   await context.close();
 }

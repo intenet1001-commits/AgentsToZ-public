@@ -11,7 +11,9 @@ let package = Package(
                .executable(name: "AgentsToZViewer", targets: ["AgentsToZViewer"]),
                // Human-run diagnostic only; never included in the Screen/Viewer distribution bundles.
                .executable(name: "AgentsToZInputProbe", targets: ["AgentsToZInputProbe"])],
-    targets: [.target(name: "ScreenControlCore"),
+    targets: [.target(name: "CLibJuice", path: "Vendor/CLibJuice", exclude: ["LICENSE", "UPSTREAM.md"],
+                       publicHeadersPath: "include", cSettings: [.define("JUICE_STATIC"), .define("NO_SERVER")]),
+              .target(name: "ScreenControlCore", dependencies: [.target(name: "CLibJuice", condition: .when(platforms: [.macOS]))]),
               // Mac only: screen capture and the host pipeline. `scripts/build-screen-app.ts` wraps the executable
               // into AgentsToZ Screen.app, the one bundle that holds screen recording permission (DESIGN S0-5).
               .target(name: "ScreenHost", dependencies: ["ScreenControlCore"]),

@@ -85,6 +85,44 @@ async function runHook(command:string,input:unknown,env:Record<string,string>={}
  const p=Bun.spawn(['/bin/sh','-c',command],{stdin:new Blob([JSON.stringify(input)]),stdout:'pipe',stderr:'pipe',env:{...base,...env}});
  const [out,code]=await Promise.all([new Response(p.stdout).text(),p.exited]);return {out,code};
 }
+test.skipIf(process.platform!=='darwin'||!Bun.which('python3'))('Antigravity captures each HOME independently and fences changed login files and connections',async()=>{
+ const f=fixture(),first=join(f.root,'first'),second=join(f.root,'second');
+ for(const home of [f.root,first,second]){
+  if(home!==f.root)mkdirSync(home,{mode:0o700});
+  const dir=join(home,'Library','Keychains');mkdirSync(dir,{recursive:true,mode:0o700});
+  const key=join(dir,home===f.root?'login.keychain-db':'agentstoz-agy.keychain-db');
+  writeFileSync(key,'fixture',{mode:0o600});
+  if(home!==f.root)symlinkSync('agentstoz-agy.keychain-db',join(dir,'login.keychain-db'));
+ }
+ await f.host.perform({operation:'connect',provider:'agy'});
+ await f.host.configureAgyAccount(first,true);
+ await f.host.configureAgyAccount(second,true);
+ const settings=(home:string)=>join(home,'.gemini','antigravity-cli','settings.json');
+ const hook=(home:string)=>JSON.parse(readFileSync(settings(home),'utf8')).statusLine.command;
+ const capture=(command:string,home:string,remaining:number,extra:Record<string,string>={})=>runHook(command,{quota:{
+  'gemini-weekly':{remaining_fraction:remaining},'claude-weekly':{remaining_fraction:0,reset_time:'2000-01-01T00:00:00Z'},
+  'gemini-five-hour':{remaining_fraction:0}},token:'NEVER-WRITE'}, {HOME:home,GEMINI_API_KEY:'',GOOGLE_API_KEY:'',AGY_ADC_AUTH:'',GOOGLE_APPLICATION_CREDENTIALS:'',...extra});
+ await capture(hook(f.root),f.root,.51);
+ await capture(hook(first),second,.01);
+ expect(f.host.agyAccountStatus(first,true).buckets).toEqual([]);
+ await capture(hook(first),first,.73);
+ await capture(hook(second),second,.24);
+ await capture(hook(second),second,.02,{GOOGLE_API_KEY:'fixture-override'});
+ expect(f.host.agyAccountStatus(f.root,false).buckets.map(b=>b.remainingPercent)).toEqual([51]);
+ expect(f.host.agyAccountStatus(first,true).buckets.map(b=>b.remainingPercent)).toEqual([73]);
+ expect(f.host.agyAccountStatus(second,true).buckets.map(b=>b.remainingPercent)).toEqual([24]);
+ expect((await f.host.status())[2]!.buckets.map(b=>b.remainingPercent)).toEqual([51,0]);
+ const observation=join(second,'.gemini','antigravity-cli','.agentstoz-weekly-usage.json');
+ expect(readFileSync(observation,'utf8')).not.toContain('NEVER-WRITE');
+ expect(statSync(observation).mode&0o777).toBe(0o600);
+ writeFileSync(join(second,'Library','Keychains','agentstoz-agy.keychain-db'),'new login metadata');
+ expect(f.host.agyAccountStatus(second,true).buckets).toEqual([]);
+ expect(f.host.agyAccountStatus(first,true).buckets.map(b=>b.remainingPercent)).toEqual([73]);
+ await f.host.configureAgyAccount(first,false);
+ expect(JSON.parse(readFileSync(settings(first),'utf8'))).toEqual({});
+ await f.host.configureAgyAccount(first,true);
+ expect(f.host.agyAccountStatus(first,true).buckets).toEqual([]);
+});
 test.skipIf(process.platform==='win32'||!Bun.which('python3'))('the Claude hook writes the context snapshot the session list reads, with its terminal, and nothing private',async()=>{
  const f=fixture();writeFileSync(f.settings,JSON.stringify({statusLine:{type:'command',command:"printf 'original-line'"}}));
  await f.host.perform({operation:'connect',provider:'claude'});const command=JSON.parse(readFileSync(f.settings,'utf8')).statusLine.command;
@@ -134,12 +172,62 @@ test.skipIf(process.platform==='win32')('an unmodified older app hook is upgrade
  const {WEEKLY_USAGE_HOOK,RELEASED_WEEKLY_USAGE_HOOK_SHA256}=await import('../src/weeklyUsageHook');
  const sha=(text:string)=>new Bun.CryptoHasher('sha256').update(text).digest('hex');
  const v1=readFileSync(join(import.meta.dir,'fixtures','weekly-usage-hook-v1.py'),'utf8');
+ const v2=readFileSync(join(import.meta.dir,'fixtures','weekly-usage-hook-v2.py'),'utf8');
  expect(RELEASED_WEEKLY_USAGE_HOOK_SHA256).toContain(sha(v1));
+ expect(RELEASED_WEEKLY_USAGE_HOOK_SHA256).toContain(sha(v2));
  // Changing the hook without recording the previous hash would strand every connected Mac on the old one.
  expect(RELEASED_WEEKLY_USAGE_HOOK_SHA256).not.toContain(sha(WEEKLY_USAGE_HOOK));
  const f=fixture();mkdirSync(f.host.root,{mode:0o700});const path=join(f.host.root,'statusline-v1.py');
  writeFileSync(path,v1,{mode:0o600});await f.host.status();expect(readFileSync(path,'utf8')).toBe(WEEKLY_USAGE_HOOK);
  const settings=existsSync(f.settings);await f.host.status();expect(readFileSync(path,'utf8')).toBe(WEEKLY_USAGE_HOOK);expect(existsSync(f.settings)).toBe(settings);
+ const h=fixture();mkdirSync(h.host.root,{mode:0o700});const oldPath=join(h.host.root,'statusline-v1.py');
+ writeFileSync(oldPath,v2,{mode:0o600});h.host.upgradeHook();expect(readFileSync(oldPath,'utf8')).toBe(WEEKLY_USAGE_HOOK);
  const g=fixture();mkdirSync(g.host.root,{mode:0o700});const edited=join(g.host.root,'statusline-v1.py');
  writeFileSync(edited,v1+'\n# person edit\n',{mode:0o600});g.host.upgradeHook();expect(readFileSync(edited,'utf8')).toBe(v1+'\n# person edit\n');
+});
+
+// Grok Bot's own weekly reading (src/grokBotWeeklyUsage.ts): a private cache, read-only, unknown shapes never become 0 or 100.
+import {grokBotCacheFileName,grokBotWeeklyUsageKey,parseGrokBotAccountSlot,parseGrokBotWeeklyUsage,readGrokBotWeeklyUsage,GROK_BOT_PERSISTENCE_PATH} from '../src/grokBotWeeklyUsage';
+import {normalizeWeeklyUsageItems} from '../src/weeklyUsage';
+import {toRemoteWeeklyUsage} from '../src/weeklyUsageRemote';
+const grokCache=(over:Record<string,unknown>={},value:Record<string,unknown>={})=>JSON.stringify({schemaVersion:2,value:{kind:'present',selectedTeamId:null,reading:{usage:{percentUsed:46.78223185265439,nextResetMs:1794962201287,isSandTrial:false,hasNonZeroIncludedLimit:true,isTeamSeat:false,onDemand:null,grokPlanLabel:'Grok Bot Plan',unifiedPlanName:'Premium',readForTeamId:null,...over},readAtMs:1794591964529},expiresAtMs:1794678366191,...value}});
+test('Grok Bot cache names are lowercase unpadded base32 of the key, as Grok Bot 1.0.3 writes them',()=>{
+ expect(grokBotCacheFileName('sand.client.slice.client-meta.account-slot')).toBe('onqw4zbomnwgszlooqxhg3djmnss4y3mnfsw45bnnvsxiyjomfrwg33vnz2c243mn52a.blob');
+ expect(grokBotWeeklyUsageKey('google-oauth2|user_X')).toBe('sand.client.slice.account.google-oauth2%7Cuser_X.weekly-usage.cache');
+ expect(parseGrokBotAccountSlot('{"schemaVersion":1,"value":"google-oauth2|user_X"}')).toBe('google-oauth2|user_X');
+ for(const bad of ['{"schemaVersion":2,"value":"a"}','{"schemaVersion":1,"value":""}','{"schemaVersion":1,"value":7}','not json'])expect(parseGrokBotAccountSlot(bad)).toBeNull();
+});
+test('a Grok Bot reading gives one weekly bucket; another shape, team or a missing number is unknown',()=>{
+ expect(parseGrokBotWeeklyUsage(grokCache())).toEqual({remainingPercent:53.2,resetsAt:1794962201.287,checkedAt:new Date(1794591964529).toISOString()});
+ expect(parseGrokBotWeeklyUsage(grokCache({percentUsed:0}))?.remainingPercent).toBe(100);
+ expect(parseGrokBotWeeklyUsage(grokCache({percentUsed:130}))?.remainingPercent).toBe(0);
+ for(const bad of [grokCache({percentUsed:null}),grokCache({percentUsed:-1}),grokCache({nextResetMs:0}),grokCache({hasNonZeroIncludedLimit:false}),grokCache({readForTeamId:'team-a'}),grokCache({},{kind:'absent'}),grokCache({},{selectedTeamId:'team-a'}),JSON.stringify({schemaVersion:3,value:{}}),'{'])
+  expect(parseGrokBotWeeklyUsage(bad)).toBeNull();
+});
+test.skipIf(process.platform==='win32')('this Mac reads the signed-in account\'s cache only; no Grok Bot is no column, an unsafe file is unknown',()=>{
+ const home=mkdtempSync(join(tmpdir(),'grok weekly '));roots.push(home);const apps=join(home,'Apps');mkdirSync(apps);const options={platform:'darwin',applications:[apps]};
+ expect(readGrokBotWeeklyUsage(home,options)).toBeNull();
+ expect(readGrokBotWeeklyUsage(home,{...options,platform:'linux'})).toBeNull();
+ mkdirSync(join(apps,'Grok Bot.app'));
+ expect(readGrokBotWeeklyUsage(home,options)).toEqual({provider:'grok',buckets:[],checkedAt:null,source:'unavailable',connected:false,canConnect:false});
+ const dir=join(home,...GROK_BOT_PERSISTENCE_PATH);mkdirSync(dir,{recursive:true,mode:0o755});
+ writeFileSync(join(dir,grokBotCacheFileName('sand.client.slice.client-meta.account-slot')),'{"schemaVersion":1,"value":"google-oauth2|user_A"}',{mode:0o600});
+ writeFileSync(join(dir,grokBotCacheFileName(grokBotWeeklyUsageKey('google-oauth2|user_B'))),grokCache({percentUsed:10}),{mode:0o600});
+ expect(readGrokBotWeeklyUsage(home,options)?.connected).toBe(false); // another account's reading is not this one's
+ const mine=join(dir,grokBotCacheFileName(grokBotWeeklyUsageKey('google-oauth2|user_A')));writeFileSync(mine,grokCache(),{mode:0o600});
+ expect(readGrokBotWeeklyUsage(home,options)).toEqual({provider:'grok',buckets:[{label:'주간',remainingPercent:53.2,resetsAt:1794962201.287}],checkedAt:new Date(1794591964529).toISOString(),source:'app',connected:true,canConnect:false});
+ rmSync(join(apps,'Grok Bot.app'),{recursive:true});expect(readGrokBotWeeklyUsage(home,options)?.connected).toBe(true); // the data folder alone still counts
+ chmodSync(mine,0o666);expect(readGrokBotWeeklyUsage(home,options)?.connected).toBe(false);chmodSync(mine,0o600);
+ rmSync(mine);symlinkSync(join(dir,grokBotCacheFileName(grokBotWeeklyUsageKey('google-oauth2|user_B'))),mine);expect(readGrokBotWeeklyUsage(home,options)?.connected).toBe(false);
+});
+test('the dock gets a Grok Bot row only from a Mac that has one; the phone and its alerts keep claude/codex/agy',async()=>{
+ const grok:WeeklyUsage={provider:'grok',buckets:[{label:'주간',remainingPercent:53.2,resetsAt:1794962201.287}],checkedAt:new Date().toISOString(),source:'app',connected:true,canConnect:true};
+ const base={home:'/nonexistent',appDataDir:'/nonexistent/app',python:null,available:()=>false,codex:async()=>({rateLimits:{}})};
+ expect((await new WeeklyUsageHost(base).status()).map(r=>r.provider)).toEqual(['claude','codex','agy']);
+ const items=await new WeeklyUsageHost({...base,grok:()=>grok}).status();
+ expect(items.map(r=>r.provider)).toEqual(['claude','codex','agy','grok']);
+ expect((await new WeeklyUsageHost({...base,grok:()=>{throw Error('unreadable');}}).status()).map(r=>r.provider)).toEqual(['claude','codex','agy']);
+ const dock=normalizeWeeklyUsageItems(items).find(r=>r.provider==='grok');
+ expect(dock).toEqual({...grok,canConnect:false}); // nothing to connect: Grok Bot reads its own usage
+ expect(toRemoteWeeklyUsage(items).map(r=>r.provider)).toEqual(['claude','codex','agy']);
 });

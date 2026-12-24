@@ -1,22 +1,25 @@
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {portalLocalMetadataFingerprint} from '../src/portalLocalMetadata.ts';
 const dist=process.argv[2];if(!dist)throw new Error('Pass an isolated Vite build directory');
 const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:req=>{const path=new URL(req.url).pathname;return new Response(Bun.file(join(dist,path==='/'?'index.html':path)));}});
-let browser, savedPorts=[];
+let browser, savedPorts=[], serverLog=null;
+const savedVisits = Object.create(null);
 let profile={state:'unprepared',profileId:null,memoryId:null,displayName:'AgentsToZ',aliases:['agentstoz','아젠투지','에이전츠투지'],projectId:null,revision:null,lastSavedAt:null,problem:null,pendingCount:0,backend:null,coordinationPolicy:'agentstoz'};
 let proposals=[], profileStatusUnavailable=false, navigation=null, entryBodyFailures=1;
 const savedEntry={entryId:'a1'.repeat(12),section:'AgentsToZ 운영 결정',title:'프로젝트 별칭 규칙'};
 // The OPS memory ID sits in the collapsed 「고급 정보」 since the 2026-09 glossary pass.
 const openAdvanced=async panel=>{const d=panel.locator('details').filter({has:panel.page().getByText('고급 정보',{exact:true})}).first();if(await d.count()&&!(await d.evaluate(e=>e.open)))await d.locator('summary').click();};
 try{
- browser=await chromium.launch();const page=await browser.newPage({viewport:{width:1100,height:850}}),errors=[],calls=[];
+ const engine=process.argv.includes('--webkit')?webkit:chromium;
+ browser=await engine.launch();const page=await browser.newPage({viewport:{width:1100,height:850}}),errors=[],calls=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url());
   if(u.pathname.startsWith('/api/')||u.hostname!=='127.0.0.1'){
    calls.push({path:u.pathname,method:req.method(),body:req.postData()});
+   if(u.pathname==='/api/agent-runtime/tester')return route.fulfill({json:{success:false,code:'TESTER_PROJECT_NOT_REGISTERED',error:'테스터가 등록되지 않았습니다.'}});
    if(u.pathname.startsWith('/api/control-profile/')){
     const action=u.pathname.split('/').at(-1);
     if(action==='status'&&profileStatusUnavailable)return route.fulfill({status:503,json:{success:false,error:'fixture profile unavailable'}});
@@ -42,7 +45,27 @@ try{
     savedPorts=[{id:'control-project-id',name:'AgentsToZ-Control',folderPath:'/fixture/projects/AgentsToZ-Control'}];
     return route.fulfill({status:201,contentType:'application/json',body:JSON.stringify({success:true,performed:true,effect:'created-control-center',project:{projectId:'control-project-id',projectName:'AgentsToZ-Control',memoryId:'11111111-1111-4111-8111-111111111111'}})});
    }
+   if(u.pathname.startsWith('/api/log-content/')){
+    const bytes=Buffer.from(serverLog??'');
+    const offset=Number(u.searchParams.get('offset')??0);
+    return route.fulfill({json:{exists:serverLog!==null,size:bytes.length,offset,content:bytes.subarray(offset).toString()}});
+   }
    if(u.pathname==='/api/ports/merge'){savedPorts=JSON.parse(req.postData()).ports;return route.fulfill({status:200,contentType:'application/json',body:'{"success":true}'});}
+   if(u.pathname==='/api/last-visits'){
+    if(req.method()==='POST'){
+     const {portId,timestamp}=JSON.parse(req.postData());
+     assert.ok(savedPorts.some(project=>project.id===portId),'activity is recorded after project registration');
+     assert.ok(Number.isSafeInteger(timestamp)&&timestamp>0,'activity includes a real timestamp');
+     savedVisits[portId]=Math.max(savedVisits[portId]??0,timestamp);
+    }
+    return route.fulfill({json:savedVisits});
+   }
+   if(u.pathname==='/api/create-folder'){
+    return route.fulfill({json:{success:true,path:JSON.parse(req.postData()).folderPath}});
+   }
+   if(u.pathname==='/api/git-init'&&JSON.parse(req.postData()).checkOnly===false){
+    return route.fulfill({status:409,json:{code:'GIT_DEVELOPER_TOOLS_MISSING',error:'Git을 쓰려면 헬프데스크의 「프로그램」에서 Apple 개발자 도구를 준비하세요.'}});
+   }
    if(u.pathname==='/api/agent-runtime/terminals'&&JSON.parse(req.postData()??'{}').operation==='list')return route.fulfill({json:{sessions:[]}});
    const values={
     '/api/onboarding/progress':{success:true,progress:{schemaVersion:1,recipeVersion:1,revision:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',runId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',platform:'mac',steps:[{tool:'codex',state:'configured',checkedAt:new Date().toISOString()}],operation:null,updatedAt:new Date().toISOString()}},
@@ -67,8 +90,29 @@ try{
   const label=await box.evaluate(e=>e.closest('label')?.textContent??'');
   if(/장기기억|완료 후|생성 후/.test(label))assert.equal(await box.isChecked(),false,label);
  }
+ await dialog.getByRole('button',{name:'새 폴더 만들기',exact:true}).click();
+ await dialog.getByLabel('프로젝트 이름',{exact:true}).fill('first-local');
+ await dialog.getByRole('button',{name:'만들기',exact:true}).click();
+ await dialog.waitFor({state:'hidden'});
+ assert.equal(savedPorts[0].folderPath,'/fixture/projects/first-local');
+ const overview=page.getByTestId('detail-project-overview');
+ await overview.getByRole('heading',{name:'first-local',exact:true}).waitFor({timeout:5000});
+ assert.ok(savedVisits[savedPorts[0].id]>0,'new folder registration saves activity');
+ assert.equal(calls.some(c=>/project-memory\/(init|update)|execute-command/.test(c.path)),false);
+ assert.equal(calls.filter(c=>c.path==='/api/git-init').every(c=>JSON.parse(c.body??'{}').checkOnly===true),true);
+
+ // Finish the first project's background reads before resetting the fixture and navigating.
+ await page.waitForLoadState('networkidle');
+ // Exercise the existing-folder entry from the same empty first-install state.
+ savedPorts=[];
+ calls.length=0;
+ await page.reload();
+ await page.getByRole('button',{name:'새 프로젝트 만들기',exact:true}).click();
+ await dialog.waitFor();
  await dialog.getByRole('button',{name:'기존 폴더 등록',exact:true}).click();
- const input=dialog.getByPlaceholder(/폴더.*경로|프로젝트.*경로|Users/).first();
+ const input=dialog.getByLabel('폴더 경로',{exact:true});
+ assert.equal(await input.getAttribute('autocapitalize'),'none');
+ assert.equal(await input.getAttribute('autocorrect'),'off');
  await input.fill('/fixture/existing');
  await dialog.getByText('Git 없이 폴더만 프로젝트로 등록합니다.',{exact:true}).waitFor();
  assert.equal(await dialog.getByText('Git 없이 폴더만 프로젝트로 등록합니다.',{exact:true}).count(),1);
@@ -77,11 +121,60 @@ try{
  await dialog.getByRole('button',{name:'등록',exact:true}).click();
  await dialog.waitFor({state:'hidden'});
  assert.equal(savedPorts.length,1);assert.equal(savedPorts[0].folderPath,'/fixture/existing');
+ await overview.getByRole('heading',{name:'existing',exact:true}).waitFor({timeout:5000});
  const projectId=savedPorts[0].id;
+ assert.ok(savedVisits[projectId]>0,'existing folder registration saves activity');
+ await page.evaluate(()=>localStorage.removeItem('portmanager-last-visits'));
+ const restoredVisits=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/last-visits'&&response.request().method()==='GET'&&response.ok());
  await page.reload();await page.getByText('existing',{exact:true}).first().waitFor({timeout:10000});
+ assert.equal((await (await restoredVisits).json())[projectId],savedVisits[projectId]);
+ await page.getByText('최근 사용 (7일 이내) · 1',{exact:true}).waitFor();
+ assert.equal(await page.getByText(/오래된 프로젝트 1개/).count(),0);
  assert.equal(savedPorts.length,1);assert.equal(savedPorts[0].id,projectId);
  assert.equal(await page.getByRole('button',{name:'새 프로젝트 만들기',exact:true}).count(),0);
+
+ const openProjectDialog=page.getByTestId('header-new-project');
+ await openProjectDialog.click();
+ await dialog.getByRole('button',{name:'프로젝트 추가 닫기',exact:true}).press('Enter');
+ await dialog.waitFor({state:'hidden'});
+
+ const createAttemptStart=calls.length;
+ await openProjectDialog.click();
+ await dialog.getByRole('button',{name:'새 폴더 만들기',exact:true}).click();
+ const name=dialog.getByLabel('프로젝트 이름',{exact:true});
+ assert.equal(await name.getAttribute('autocapitalize'),'none');
+ assert.equal(await name.getAttribute('autocorrect'),'off');
+ assert.equal(await name.getAttribute('spellcheck'),'false');
+ await name.fill('git-tools-missing');
+ await name.press('Tab');
+ assert.equal(await name.inputValue(),'git-tools-missing');
+ await dialog.getByRole('checkbox',{name:/Git 저장소 만들기/}).check();
+ await dialog.getByRole('checkbox',{name:/처음부터 프로젝트 장기기억/}).uncheck();
+ await dialog.getByRole('button',{name:'만들기',exact:true}).click();
+ await dialog.waitFor({state:'hidden'});
+ await page.getByText(/폴더 생성 \+ 프로젝트 등록 완료: git-tools-missing.*Apple 개발자 도구/).waitFor();
+ assert.equal(savedPorts.filter(project=>project.folderPath==='/fixture/projects/git-tools-missing').length,1);
+ assert.equal(calls.slice(createAttemptStart).filter(call=>call.path==='/api/create-folder').length,1);
+ assert.equal(calls.slice(createAttemptStart).filter(call=>call.path==='/api/git-init'&&JSON.parse(call.body).checkOnly===false).length,1);
+
+ await page.getByText('git-tools-missing',{exact:true}).first().click();
+ const projectManage=page.getByTestId('detail-project-manage');
+ await projectManage.getByTestId('detail-project-manage-toggle').click();
+ await projectManage.getByRole('button',{name:'서버 실행 로그 보기',exact:true}).click();
+ const logs=page.getByRole('dialog',{name:'git-tools-missing 서버 실행 로그',exact:true});
+ await logs.getByText('서버를 이 앱에서 실행하면 여기에 로그가 표시됩니다.',{exact:true}).waitFor();
+ await logs.getByText('총 0줄',{exact:true}).waitFor();
+ assert.equal(await logs.getByRole('button',{name:'로그 복사',exact:true}).isDisabled(),true);
+ serverLog='fixture server started\n';
+ await logs.getByText('fixture server started',{exact:true}).waitFor();
+ await logs.getByText('총 1줄',{exact:true}).waitFor();
+ assert.equal(await logs.getByText('서버를 이 앱에서 실행하면 여기에 로그가 표시됩니다.',{exact:true}).count(),0);
+ await logs.getByRole('button',{name:'서버 실행 로그 닫기',exact:true}).click();
+ await logs.waitFor({state:'hidden'});
+
  await page.getByText('도구 및 설정',{exact:true}).click();
+ const collaboration=page.getByTestId('workspace-tools-collaboration');
+ await collaboration.locator(':scope > summary').click();
  const profileEntry=page.getByTestId('control-profile-open');
  assert.equal(await profileEntry.innerText(),'아젠투지 설정');
  await profileEntry.click();
@@ -95,20 +188,39 @@ try{
  await profilePanel.waitFor({state:'hidden'});
  await page.waitForFunction(()=>document.activeElement?.getAttribute('data-testid')==='control-profile-open',null,{timeout:5000}).catch(()=>{throw new Error('Escape returns focus to 아젠투지 설정');});
  await page.keyboard.press('Escape');
- assert.equal(await profileEntry.isVisible(),false,'The next Escape closes the tools popover, one layer at a time');
+ // WebKit retains layout rectangles in a collapsed details subtree. Check the native disclosure and keyboard behavior.
+ assert.equal(await profileEntry.evaluate(entry=>{
+  const tools=entry.closest('details.workspace-tools');
+  const summary=tools?.querySelector(':scope > summary');
+  if(!tools||tools.open||!summary||document.activeElement!==summary)return false;
+  entry.focus();
+  return document.activeElement===summary;
+ }),true,'The next Escape closes the tools popover and restores focus to its trigger');
  await page.getByText('도구 및 설정',{exact:true}).click();
  await profileEntry.click();await profilePanel.waitFor();
  await profilePanel.getByRole('button',{name:'아젠투지 설정 닫기',exact:true}).click();
  await profilePanel.waitFor({state:'hidden'});
  // Since d23b8bdc a press inside a dialog the tools popover opened no longer counts as an outside click, so closing the
  // panel with its own button leaves 도구 및 설정 open. Clicking the toggle again here would close it.
- assert.equal(await profileEntry.isVisible(),true,'Closing the panel keeps the tools popover that opened it');
+ const toolsAreOpen=()=>profileEntry.evaluate(entry=>entry.closest('details.workspace-tools')?.open===true);
+ assert.equal(await toolsAreOpen(),true,'Closing the panel keeps the tools popover that opened it');
  const shortcut=page.getByTestId('control-center-project-shortcut');
- const advancedTools=page.locator('.workspace-tools-advanced').filter({has:shortcut});
+ const support=page.getByTestId('workspace-tools-support');
+ await support.locator(':scope > summary').click();
+ const advancedTools=support.locator('.workspace-tools-advanced').filter({has:shortcut});
  assert.equal(await advancedTools.count(),1,'OPS belongs to the advanced tools group');
- assert.equal(await shortcut.isVisible(),false,'OPS stays folded until the operator chooses advanced tools');
+ const shortcutTrigger=shortcut.locator(':scope > summary');
+ const canFocusShortcut=()=>shortcutTrigger.evaluate(trigger=>{
+  const previous=document.activeElement;
+  trigger.focus();
+  const focusable=document.activeElement===trigger;
+  if(focusable&&previous instanceof HTMLElement)previous.focus();
+  return focusable;
+ });
+ assert.equal(await advancedTools.evaluate(details=>details.open),false);
+ assert.equal(await canFocusShortcut(),false,'OPS cannot receive focus until the operator opens advanced tools');
  await advancedTools.locator(':scope > summary').click();
- assert.equal(await shortcut.isVisible(),true,'Opening advanced tools exposes the existing OPS choices');
+ assert.equal(await canFocusShortcut(),true,'Opening advanced tools exposes the existing OPS choices');
  await shortcut.locator('summary').click();
  await shortcut.getByRole('button',{name:'다른 Mac의 아젠투지 복원',exact:true}).click();
  await dialog.waitFor();
@@ -117,12 +229,12 @@ try{
  assert.equal(calls.some(c=>c.path==='/api/control-center/create'),false,'Choosing restore must not create a new Control');
  await dialog.getByRole('button').first().click();
  await dialog.waitFor({state:'hidden'});
- if(!(await profileEntry.isVisible())) await page.getByText('도구 및 설정',{exact:true}).click();
+ if(!(await toolsAreOpen())) await page.getByText('도구 및 설정',{exact:true}).click();
  await page.locator('[data-help-key="btn-setup-wizard"]').click();
  await page.getByRole('heading',{name:'내 기기와 연결',exact:true}).waitFor();
  await page.getByRole('button',{name:'첫 워크룸 열기',exact:true}).click();
  const directory=page.getByTestId('session-directory');await directory.waitFor();
- await directory.getByRole('heading',{name:'작업 세션',exact:true}).waitFor();
+ await directory.getByRole('heading',{name:'세션',level:2,exact:true}).waitFor();
  const local=directory.locator('[data-testid="session-directory-device"][data-device-key="local"]');
  await local.getByTestId('session-directory-start').locator('summary').click();
  await local.getByTestId('session-directory-start-project').filter({hasText:'existing'}).waitFor();
@@ -191,7 +303,13 @@ try{
  await profilePanel.waitFor({state:'hidden'});
  await page.locator('[data-top-level-tab="common-memory"]').click();
  await page.getByTestId('top-level-common-memory-view').waitFor();
- assert.equal(await page.locator('[data-top-level-tab]').count(),6,'Common memory is a peer navigation tab');
+ assert.equal(await page.locator('[data-top-level-tab]').count(),7,'Common memory and the browser are peer navigation tabs');
+ // The sidebar 「브라우저」 sits right after 「대화 세션」 in the arrow-key order.
+ await page.locator('[data-top-level-tab="terminal"]').focus();await page.locator('[data-top-level-tab="terminal"]').press('ArrowDown');
+ assert.equal(await page.locator('[data-top-level-tab="browser"]').getAttribute('aria-selected'),'true');
+ await page.getByTestId('browser-hub-panel').waitFor();
+ await page.locator('[data-top-level-tab="common-memory"]').click();
+ await page.getByTestId('top-level-common-memory-view').waitFor();
  await page.locator('[data-top-level-tab="common-memory"]').press('ArrowLeft');
  assert.equal(await page.locator('[data-top-level-tab="memory"]').getAttribute('aria-selected'),'true');
  await page.locator('[data-top-level-tab="memory"]').press('ArrowRight');
@@ -217,6 +335,7 @@ try{
  profile={...profile,projectId:'ops-bound',backend:'control-folder'};
  const roleBaseline=JSON.stringify(savedPorts), roleCallStart=calls.length;
  await page.reload();
+ await page.getByTestId('sidebar-filters-toggle').click();
  await page.getByTestId('project-role-filter-ops').waitFor();
  const row=id=>page.locator(`[data-testid="sidebar-project-row"][data-project-id="${id}"]`);
  const selectRow=id=>row(id).getByText(savedPorts.find(project=>project.id===id).name,{exact:true}).first().click();
@@ -265,6 +384,7 @@ try{
  console.log('First-project offline OPS identity check');
  profileStatusUnavailable=true;const offlineCalls=calls.length;
  await page.reload();
+ await page.getByTestId('sidebar-filters-toggle').click();
  await page.getByTestId('project-role-filter-managed').click();
  await selectRow('ops-bound');
  await page.locator('[data-testid="project-memory-role"][data-project-role="unknown"]').waitFor();

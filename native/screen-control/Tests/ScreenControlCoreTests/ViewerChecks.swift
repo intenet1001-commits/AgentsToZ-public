@@ -19,6 +19,14 @@ extension ScreenControlChecks {
             _ = try JSONDecoder().decode(ScreenDeviceAuthentication.self, from: Data("\"unknown\"".utf8))
             throw CheckFailure(description: "unknown authentication mode accepted")
         } catch is DecodingError {}
+        // 「기기 암호도 허용」: only the owner-authentication policy keeps iOS's passcode button; every other policy, and a
+        // biometric-only key's own prompt, hide it as before.
+        let hides = FaceIDApprovedSigner.hidesPasscodeFallback
+        try check(!hides(.deviceOwner, .deviceOwnerAuthentication), "passcode mode keeps the passcode button")
+        try check(hides(.deviceOwner, .deviceOwnerAuthenticationWithBiometrics), "biometric policy hides it on an owner key")
+        try check(hides(.biometricsOnly, .deviceOwnerAuthenticationWithBiometrics), "biometric policy hides it")
+        try check(hides(.biometricsOnly, nil), "a biometric-only key's own prompt hides it")
+        try check(!hides(.deviceOwner, nil), "an owner key's own prompt is unchanged")
     }
     func testLockoutRecoveryRequiresAvailableBiometry() async throws {
         // Reproduces the device report: owner/passcode authentication succeeded but a fresh context still

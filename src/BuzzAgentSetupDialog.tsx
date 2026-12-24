@@ -438,7 +438,13 @@ export function BuzzAgentSetupDialog({
                       <ReadyBadge ready={!!status.project}>{status.project ? "DEV 프로젝트 기억 검증" : "프로젝트 선택 필요"}</ReadyBadge>
                       <ReadyBadge ready={status.serviceMemoryStatus.ready}>{status.serviceMemoryStatus.ready ? "USE 운영기억 준비" : "USE 운영기억 미생성"}</ReadyBadge>
                     </>}
-                  {status.runtimes.map(candidate => <ReadyBadge key={candidate.id} ready={candidate.installed && candidate.configurationState !== "needs-model"}>{candidate.label} {!candidate.installed ? "미감지" : candidate.configurationState === "needs-model" ? "모델 설정 필요" : "사용 가능"}</ReadyBadge>)}
+                  {status.runtimes.map(candidate => {
+                    let problem: string | null = null;
+                    if (!candidate.installed) problem = "미감지";
+                    else if (candidate.configurationState === "needs-model") problem = "모델 설정 필요";
+                    else if (candidate.id === "hermes" && candidate.configurationState === "unknown") problem = "모델 상태 미확인";
+                    return <ReadyBadge key={candidate.id} ready={problem === null}>{candidate.label} {problem ?? "사용 가능"}</ReadyBadge>;
+                  })}
                   <button type="button" onClick={() => void refresh()} disabled={loading || opening || ensuringServiceMemory || installingCodexControl} className="ml-auto inline-flex min-h-9 items-center gap-1 rounded-md border border-[rgb(var(--surface-highlight-rgb))]/10 px-2 text-[10px] text-zinc-400 hover:text-zinc-100 disabled:opacity-40"><RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />다시 확인</button>
                 </div>
                 {status.serviceMemoryStatus.problem && <p className="mb-0 mt-2 text-[10px] text-amber-300">{status.serviceMemoryStatus.problem}</p>}

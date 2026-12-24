@@ -3,7 +3,7 @@
  * 관리·제어 경로는 모두 합성이다. 실제 Supabase·다른 Mac·PTY에 닿지 않는다.
  */
 import assert from 'node:assert/strict';
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
 const origin=process.env.WORKROOM_CHAT_ORIGIN||'http://127.0.0.1:9000';
 assert.equal(new URL(origin).hostname,'127.0.0.1');
 const source=await fetch(`${origin}/src/WorkroomDeviceSwitch.tsx`).then(r=>{assert.equal(r.status,200,'Start isolated Vite first');return r.text();});
@@ -35,14 +35,17 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     React.createElement(WorkroomDeviceSwitch,{projects:LOCAL,transport:localTransport,deviceName:'아젠투지1호',sessionScope:'chat-fixture'})));
 </script>`;
 
-const browser=await chromium.launch({headless:true});
+const engine=process.env.WORKROOM_CHAT_BROWSER==='webkit'?webkit:chromium;
+const browser=await engine.launch({headless:true});
 const context=await browser.newContext({viewport:{width:1100,height:1050},serviceWorkers:'block'});
 const manage=[],blocked=[];
 // The second is the kind of build receipt an AI posted (VOC 2026-10-25 「텍스트가 지저분하게 많다」).
 const RECEIPT='사용자 승인 handoff b91311bd-6ff0-4db7-921b-a14fa7516286의 최종 소스가 d284a5cb663b3187c9cd87d802fb60cfd2715ba6 / 공식 앱749.0.0로 갱신됐습니다. 1호 실제 749 설치·MCP1.35.0+build.749/84 tools/OPS ready를 확인했고 TS0, Bun6109pass/10skip/0fail, Rust73pass, quick5/5 통과했습니다. 공개snapshot f304b334f8e09a51b17b27cd9bf13830937b7b00.';
 let messages=[{seq:1,from:'아젠투지2호 / 아젠투지(OPS)',self:false,kind:'question',text:'빌드 로그 확인했나요?',at:'2026-10-05T01:00:00Z'},
   {seq:2,from:'아젠투지2호 / 아젠투지(OPS)',self:false,kind:'build-receipt',text:RECEIPT,at:'2026-10-05T01:01:00Z'}];
-let unread=1,sendFails=false;
+let unread=1,sendFails=false,loseSendReply=false;
+let roomId='22222222-2222-4222-8222-222222222222',sendBinding='a'.repeat(64);
+const accepted=new Map();
 await context.route('**/*',async route=>{
   const request=route.request(),url=new URL(request.url());
   if(url.origin!==origin){blocked.push(url.origin+url.pathname);return route.abort('blockedbyclient');}
@@ -63,20 +66,30 @@ await context.route('**/*',async route=>{
     manage.push(body);
     if(sendFails&&body?.operation==='community-send'){sendFails=false;return route.fulfill({status:500,json:{success:false,error:'보내지 못했습니다.'}});}
     if(body?.operation==='community-send'){
-      messages=[...messages,{seq:messages.length+1,from:'이 Mac',self:true,kind:'question',text:String(body.text),at:'2026-10-05T02:00:00Z'}];
+      if(body.sendBinding!==undefined&&body.sendBinding!==sendBinding)
+        return route.fulfill({status:409,json:{success:false,error:'보낼 때의 대화 연결이 바뀌었습니다.'}});
+      if(!accepted.has(body.requestId)){
+        const message={seq:messages.length+1,from:'이 Mac',self:true,kind:'question',text:String(body.text),at:'2026-10-05T02:00:00Z'};
+        accepted.set(body.requestId,message);
+        messages=[...messages,message];
+      }
       unread=0;
+      if(loseSendReply){
+        loseSendReply=false;
+        return route.abort('failed');
+      }
     }
     if(body?.operation==='community-read')unread=0;
     // ⚠️ 호스트와 **같은 커서 의미**를 흉내 낸다: 커서를 주지 않은 send 는 메시지를 돌려주지 않고,
     // 준 send 는 그 자리 뒤부터 준다(agentDialogueHost 의 `cursorGiven`). 이 규칙이 픽스처에 없어서
     // 「보낸 말이 12초 동안 안 보인다」가 통과했다.
-    const cursorGiven=Number.isSafeInteger(body?.afterSeq);
+    const cursorGiven=Number.isSafeInteger(body?.afterSeq)&&(body.sendBinding===undefined||body.sendBinding===sendBinding);
     const visible=body?.operation==='community-send'&&!cursorGiven
       ?[]
       :messages.filter(message=>message.seq>(cursorGiven?Number(body.afterSeq):0)-(body?.operation==='community-send'?1:0));
     // 서버는 `remoteCommunityState()`가 만든 모양을 그대로 내보낸다 — 픽스처도 그 모양이어야 하고,
     // 화면의 정규화기가 모르는 키를 통째로 거절하므로 여기서 키를 늘리면 바로 드러난다.
-    return route.fulfill({json:{success:true,community:{inside:true,roomId:'22222222-2222-4222-8222-222222222222',unread,
+    return route.fulfill({json:{success:true,sendBinding,community:{inside:true,roomId,unread,
       members:[{name:'아젠투지2호 / 아젠투지(OPS)',kind:'ops',self:false}],
       devices:[{ref:'aaaaaaaaaaaaaaaa',name:'아젠투지2호',kind:'ops'}],
       messages:visible,nextSeq:messages.length+1}}});
@@ -94,7 +107,8 @@ await check('collapsed, it is one line that names the community and the unread c
   const toggle=page.locator('[data-testid="workroom-community-toggle"]');
   await until(async()=>await toggle.count()>0,'No community line under the device row');
   const text=await toggle.innerText();
-  assert.ok(text.includes('아젠투지 단톡방'),text);
+  assert.ok(text.includes('아젠투지 대화 · '),text);
+  assert.ok(!text.includes('단톡방'),text);
   assert.ok(text.includes('함께 있는 대상 1개'),text);
   assert.ok(text.includes('읽지 않음 1개'),text);
   assert.equal(await page.locator('[data-testid="workroom-community-log"]').count(),0,'The log must stay closed');
@@ -128,7 +142,7 @@ await check('an AI build receipt reads as a short labelled preview, and 전체 �
   assert.ok(!(await log.innerText()).includes('Rust73pass'),'접기 folds it again');
 });
 
-await check('sending puts the text on the manage route and shows it as this Mac',async()=>{
+await check('sending puts the text on the manage route and shows it as this device',async()=>{
   const draft=page.locator('[data-testid="workroom-community-draft"]');
   await draft.fill('빌드 끝났습니다. 612 올렸습니다.');
   await page.locator('[data-testid="workroom-community-send"]').click();
@@ -139,7 +153,7 @@ await check('sending puts the text on the manage route and shows it as this Mac'
   // 커서를 함께 보내야 호스트가 **자기 줄까지** 돌려준다 — 없으면 12초 뒤에야 보인다.
   assert.ok(Number.isSafeInteger(sent.afterSeq),`A send must carry the read cursor, got ${JSON.stringify(sent.afterSeq)}`);
   await until(async()=>(await page.locator('[data-testid="workroom-community-log"]').innerText()).includes('612 올렸습니다'),'The sent message never appeared');
-  assert.ok((await page.locator('[data-testid="workroom-community-log"]').innerText()).includes('이 Mac'));
+  assert.ok((await page.locator('[data-testid="workroom-community-log"]').innerText()).includes('이 기기'));
   assert.equal(await draft.inputValue(),'','The draft must clear after sending');
 });
 
@@ -162,6 +176,54 @@ await check('a failed send keeps the draft',async()=>{
   await until(async()=>await page.locator('[data-testid="workroom-community-error"]').count()>0,'No error after a failed send');
   assert.equal(await draft.inputValue(),'실패해도 남아야 한다','The draft must survive a failed send');
   await draft.fill('');
+});
+
+await check('a stored send whose reply was lost uses one request through collapse and retry',async()=>{
+  const draft=page.getByTestId('workroom-community-draft'),send=page.getByTestId('workroom-community-send'),toggle=page.getByTestId('workroom-community-toggle');
+  const text='응답이 끊겨도 이 글은 한 번만 보냅니다';
+  await draft.fill(text);
+  loseSendReply=true;
+  await send.evaluate(node=>{node.click();node.click();});
+  await page.getByTestId('workroom-community-error').waitFor({timeout:4000});
+  assert.equal(manage.filter(body=>body.operation==='community-send'&&body.text===text).length,1,'Rapid clicks must share one live send');
+  await toggle.click();
+  await toggle.click();
+  assert.equal(await draft.inputValue(),text,'Collapsing must preserve the exact pending text');
+  await send.click();
+  await until(()=>manage.filter(body=>body.operation==='community-send'&&body.text===text).length===2,'No explicit retry sent');
+  const sends=manage.filter(body=>body.operation==='community-send'&&body.text===text);
+  assert.equal(sends[1].requestId,sends[0].requestId,'Retry must keep the original request ID after the first reply was lost');
+  await until(async()=>await draft.inputValue()==='','The acknowledged draft should clear');
+  assert.equal(messages.filter(message=>message.text===text).length,1,'Only one row stored for the request');
+});
+
+await check('a changed membership does not transfer a failed send to another room',async()=>{
+  const draft=page.getByTestId('workroom-community-draft'),send=page.getByTestId('workroom-community-send'),toggle=page.getByTestId('workroom-community-toggle');
+  const text='이전 방에서 쓰던 글입니다';
+  await draft.fill(text);
+  sendFails=true;
+  await send.click();
+  await page.getByTestId('workroom-community-error').waitFor({timeout:4000});
+  const before=manage.filter(body=>body.operation==='community-send'&&body.text===text).length;
+  roomId='33333333-3333-4333-8333-333333333333';
+  sendBinding='b'.repeat(64);
+  messages=[{seq:1,from:'새 방',self:false,kind:'question',text:'새 방 첫 줄',at:'2026-10-05T03:00:00Z'}];
+  await toggle.click();
+  await toggle.click();
+  const log=page.getByTestId('workroom-community-log');
+  await log.getByText('새 방 첫 줄',{exact:true}).waitFor({timeout:5000});
+  assert.equal(await log.getByText('빌드 로그 확인했나요?',{exact:true}).count(),0,'Old room rows must leave the view');
+  assert.equal(await draft.inputValue(),text);
+  await send.click();
+  await page.getByTestId('workroom-community-new-send').waitFor({timeout:4000});
+  assert.equal(manage.filter(body=>body.operation==='community-send'&&body.text===text).length,before,'A stale scope must not send');
+  await page.getByTestId('workroom-community-new-send').click();
+  await send.click();
+  await until(()=>messages.some(message=>message.text===text),'An explicit new send should work in the current room');
+  const sends=manage.filter(body=>body.operation==='community-send'&&body.text===text);
+  assert.equal(sends.length,before+1);
+  assert.notEqual(sends.at(-1).requestId,sends[0].requestId);
+  assert.equal(sends.at(-1).sendBinding,'b'.repeat(64));
 });
 
 await check('polling never touches the typing box, and pauses while Hangul is being composed',async()=>{

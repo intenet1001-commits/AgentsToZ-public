@@ -3,8 +3,6 @@ import {DeviceOperatingMemoryPanel} from './DeviceOperatingMemoryPanel';
 import {OPEN_OPS_VOICE_EVENT} from './VoiceSessionPanel';
 import {TesterOverviewPanel} from './TesterOverviewPanel';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {isTauri} from '@tauri-apps/api/core';
-import {invoke} from '@tauri-apps/api/core';
 import type {ControlProfileStatus} from './controlProfileContract';
 import type {ControlProfileConnection} from './controlProfileConnections';
 import type {ControlMemoryProposal} from './controlProfileStore';
@@ -14,33 +12,48 @@ import {opsLaunchBypassSupported} from './opsLaunchOptions';
 import {isDialogDismissKey} from './dialogEscape';
 import {CandidateCard,FoldSection} from './ControlProfileSections';
 import {ControlMemoryConflictPanel} from './ControlMemoryConflictPanel';
+import {DotLocalConnectionRow} from './DotLocalConnectionRow';
+import {GrokBotConnectionRow,grokBotRowShown} from './GrokBotConnectionRow';
+import {HermesBotConnectionRow} from './HermesBotConnectionRow';
+import {requestControlProfile} from './controlProfileClient';
+import {ExternalOpsMcpSettings} from './ExternalOpsMcpSettings';
+import {OAuthAssistantRow} from './OAuthAssistantRow';
+import {isTauri} from './lib/env';
+/** 아젠투지봇 loads only when its section is opened (src/AgentsToZBotsPanel.tsx). */
+const AgentsToZBotsPanel=React.lazy(()=>import('./AgentsToZBotsPanel').then(module=>({default:module.AgentsToZBotsPanel})));
 
 export type ControlProfileOpenResult = {message: string; warnings: string[]; session?: {id: string; targetId: string; agent: AgentsToZUseWorkroomAgent}};
 
-export async function requestControlProfile(path:string,body?:unknown,signal?:AbortSignal){
- if(path==='memory-conflict'&&isTauri()&&String(import.meta.env.DEV)!=='true'){
-  const response=await invoke<{status:number;body:any}>('control_memory_conflict_request',{body});
-  if(!response||response.status<200||response.status>=300||response.body?.success!==true)throw Error(response?.body?.error??'운영 기억 비교 결과를 확인하지 못했습니다.');
-  return response.body;
- }
- const response=await fetch(`${isTauri()?'http://127.0.0.1:3001':''}/api/control-profile/${path}`,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:signal??AbortSignal.timeout(15_000)});
- const result=await response.json();if(!response.ok||result.success!==true)throw new Error(result.error??'아젠투지 설정 상태를 확인하지 못했습니다.');return result;
-}
+export type ControlProfileReveal = {detail:'bots'|'pending'|'external-mcp'|'connections'|'memory';nonce:number};
+
+export {requestControlProfile};
 const deviceMemoryRequest=(body:Record<string,unknown>,signal?:AbortSignal)=>requestControlProfile('device-memory',body,signal);
 /** A server message is Korean; a fetch, timeout or JSON failure is not, so the panel says what it means instead. */
 const readableError=(error:unknown,fallback:string)=>{const message=error instanceof Error?error.message:'';return /[가-힣]/.test(message)?message:fallback;};
 const STATUS_UNREADABLE='아젠투지 상태를 읽지 못했습니다. 잠시 뒤 「상태 다시 확인」을 누르세요.',SAVED_UNREADABLE='저장된 운영 기억을 읽지 못했습니다. 「상태 다시 확인」을 누르세요.';
 const button='min-h-11 rounded-xl border border-[var(--line)] px-4 py-2 text-sm disabled:opacity-50';
+/** A secondary action that should not compete with the main open button: same touch target, no frame. */
+const quiet='min-h-11 rounded-xl px-2 py-2 text-sm text-[var(--ink-3)] underline-offset-2 hover:text-[var(--ink)] hover:underline disabled:opacity-50';
 const AGENT_NAMES:Record<string,string>={codex:'Codex',claude:'Claude',hermes:'Hermes',agy:'Antigravity'};
 const SURFACE_NAMES:Record<string,string>={app:'외부 AI 앱',workroom:'워크룸','orca-floating':'Orca 플로팅','orca-worktree':'Orca 워크트리',buzz:'Buzz 채널'};
-/** The folded line of AI별 MCP 사용 설정. An outdated entry still works, so it is 「다시 등록 권장」, never 「설치 안 됨」. */
+/** Names in 「AI 연결 (MCP)」: two Claude rows exist, the CLI/Code tab (`~/.claude.json`) and the desktop app's chat. */
+const CONNECTION_NAMES:Record<string,string>={codex:'Codex',claude:'Claude Code','claude-app':'Claude 앱 (채팅)',hermes:'Hermes',agy:'Antigravity'};
+const connectionName=(agent:string)=>CONNECTION_NAMES[agent]??agent;
+/** One state word per row and the one action that fits it (the old row said 「설정 점검·갱신」 for every state). */
+function connectionRowState(c:ControlProfileConnection):{label:string;action:string;tone:string}{
+ if(c.state==='needs-attention')return {label:'확인 필요',action:'다시 확인',tone:'text-amber-600'};
+ if(c.state==='not-configured')return {label:'미등록',action:'연결',tone:'text-[var(--ink-3)]'};
+ if(c.state==='unavailable')return {label:'사용 불가',action:'연결',tone:'text-[var(--ink-3)]'};
+ return c.upgradable?{label:'다시 등록 권장',action:'다시 등록',tone:'text-amber-600'}:{label:'연결됨',action:'다시 확인',tone:'text-[var(--ok)]'};
+}
+/** The folded line of 「AI 연결 (MCP)」. An outdated entry still works, so it is 「다시 등록 권장」, never 「설치 안 됨」. */
 const CONNECTION_GROUPS:Array<[string,(connection:ControlProfileConnection)=>boolean]>=[
  ['확인 필요',c=>c.state==='needs-attention'],['다시 등록 권장',c=>c.state==='configured'&&c.upgradable===true],
  ['연결됨',c=>c.state==='configured'&&c.upgradable!==true],['미등록',c=>c.state==='not-configured'],['사용 불가',c=>c.state==='unavailable']];
 /** Candidates rendered before 「후보 N개 더 보기」; the rest are not in the page until asked for. */
 const CANDIDATE_PAGE=5;
 /** Purpose sections, folded until opened; each is `control-profile-<name>` in the page. */
-type Detail='launch'|'saved-memory'|'device-memory'|'connections'|'tester'|'guide';
+type Detail='launch'|'bots'|'saved-memory'|'device-memory'|'connections'|'tester'|'guide';
 /** Where an action's result is said: next to the control that started it (the status card when that section is folded). */
 type ResultArea='status'|'pending'|'launch'|'connections';
 type SavedMemory={ready:boolean;total:number;entries:Array<{entryId:string;section:string;title:string}>;problem?:string};
@@ -60,7 +73,7 @@ function SavedOperatingMemory({revision,reload,localOnly,expanded,onToggle}:{rev
  const entries=!error&&list?.ready&&list.entries.length>0?list:null;
  return <FoldSection id="control-profile-saved-memory" testId="control-profile-saved-memory" title={`저장된 운영 기억 · ${list?.ready?list.total:'…'}`} open={expanded} onToggle={onToggle} foldable={!!entries}
   summary={error?<p role="alert" className="mt-1 text-sm text-red-500">{error}</p>:!list?<p className="mt-1 text-sm">불러오는 중…</p>:!list.ready?<p className="mt-1 text-sm text-amber-600">{list.problem}</p>:list.entries.length===0?<p className="mt-1 text-sm">아직 저장된 운영 기억이 없습니다. {localOnly?'AI에게 “아젠투지, 이 운영 결정을 기억해”라고 요청하면 여기에 보입니다.':'저장 후보를 저장하면 여기에 보입니다.'}</p>:null}>
-  {entries&&<><p className="mt-1 text-xs">아젠투지가 회상하는 내용입니다. 제목을 누르면 본문을 봅니다. 이 목록은 읽기 전용입니다.</p>
+  {entries&&<><p className="mt-1 text-xs">공유 OPS 운영기억입니다. 제목을 누르면 원본을 봅니다. 운영 결정의 저장 후보는 위에서 검토합니다.</p>
    <ul className="mt-2 space-y-2">{entries.entries.map((entry,index)=>{const expandedEntry=open?.entryId===entry.entryId;return <li key={`${entry.entryId}:${index}`} className="rounded-lg border border-[var(--line)]"><button type="button" aria-expanded={expandedEntry} className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm" onClick={()=>toggle(entry.entryId)}><span className="min-w-0 break-words font-semibold">{entry.title}</span><span className="shrink-0 text-xs text-[var(--ink-3)]">{entry.section}</span></button>{expandedEntry&&<div className="border-t border-[var(--line)] px-3 py-2 text-sm">{open.error?<p role="alert" className="text-red-500">{open.error}</p>:open.body===undefined?<p>불러오는 중…</p>:<><p className="whitespace-pre-wrap break-words">{open.body||'(본문 없음)'}</p>{open.truncated&&<p className="mt-1 text-xs">앞부분만 보여 줍니다.</p>}</>}</div>}</li>;})}</ul>
    {entries.entries.length<entries.total&&<p className="mt-2 text-xs">최근 {entries.entries.length}개만 보여 줍니다.</p>}</>}
  </FoldSection>;
@@ -86,7 +99,7 @@ export function controlProfileWaiting(input:{pending:number;attention:number;res
  * sync state, permission bypass or local-only state in sight while folded. Requests, the reviewed expectedRevision,
  * focus/Escape and the StrictMode opener contract are those of the earlier single-column panel.
  */
-export function ControlProfilePanel({onClose,onOpenWork,onOpenProject,onOpenUserMemory,onOpenUserProfile,onOpenMemoryStatus,onOpened,onRestoreOps,restoreFrom}: {onClose:()=>void;onOpenWork:()=>void;onOpenProject?:(id:string)=>void;onOpenUserMemory?:()=>void;onOpenUserProfile?:()=>void;
+export function ControlProfilePanel({reveal:revealRequest,onClose,onOpenWork,onOpenProject,onOpenUserMemory,onOpenUserProfile,onOpenMemoryStatus,onOpened,onRestoreOps,restoreFrom}: {/** Opens or focuses the requested section. A new nonce focuses it again. */reveal?:ControlProfileReveal|null;onClose:()=>void;onOpenWork:()=>void;onOpenProject?:(id:string)=>void;onOpenUserMemory?:()=>void;onOpenUserProfile?:()=>void;
  /**
   * Navigation only, offered while the OPS memory sync needs attention: the 장기기억 tab's directory shows each Mac's state
   * of the same memory. Nothing here resolves, pulls or pushes; the OPS role does not mount the project memory editor.
@@ -102,14 +115,29 @@ export function ControlProfilePanel({onClose,onOpenWork,onOpenProject,onOpenUser
  const [launchSurface,setLaunchSurface]=useState<'app'|'workroom'|'orca-floating'|'orca-worktree'|'buzz'>('app');
  const [launchMode,setLaunchMode]=useState<'reopen'|'prepare'>('reopen'),[launchBypass,setLaunchBypass]=useState(false);
  const [resultArea,setResultArea]=useState<ResultArea>('status');
- const [details,setDetails]=useState<Record<Detail,boolean>>({launch:false,'saved-memory':false,'device-memory':false,connections:false,tester:false,guide:false});
+ const [details,setDetails]=useState<Record<Detail,boolean>>({launch:false,bots:false,'saved-memory':false,'device-memory':false,connections:false,tester:false,guide:false});
  // The tester overview reads on mount, so it mounts on first opening and stays mounted (and keeps its page) after that.
  const [testerSeen,setTesterSeen]=useState(false),[allCandidates,setAllCandidates]=useState(false);
  const [showConflict,setShowConflict]=useState(false);
  const toggleDetail=(detail:Detail)=>{if(detail==='tester')setTesterSeen(true);setDetails(current=>({...current,[detail]:!current[detail]}));};
  /** Opens a purpose section and moves focus to its heading button, so the to-do and 「열기 방식 바꾸기」 land on it. */
- const reveal=(detail:Detail)=>{if(detail==='tester')setTesterSeen(true);setDetails(current=>({...current,[detail]:true}));document.getElementById(`control-profile-${detail}-toggle`)?.focus();};
+ const reveal=(detail:Detail|ControlProfileReveal['detail'])=>{
+  if(detail==='memory'){
+   setDetails(current=>({...current,'saved-memory':true,'device-memory':true}));
+   return;
+  }
+  if(detail==='pending'){
+   document.getElementById('control-profile-pending-title')?.focus();
+   return;
+  }
+  const section=detail==='external-mcp'?'connections':detail;
+  if(section==='tester')setTesterSeen(true);
+  setDetails(current=>({...current,[section]:true}));
+  (document.getElementById(`control-profile-${section}-toggle`) ??
+   document.getElementById(`control-profile-${section}-heading`))?.focus();
+ };
  const pendingLaunch=useRef(new Map<string,string>());
+ useEffect(()=>{if(revealRequest?.nonce)reveal(revealRequest.detail);},[revealRequest?.nonce]);
  const mounted=useRef(true),serial=useRef(0),launchTouched=useRef(false);
  const launchDraft=useRef({agent:launchAgent,surface:launchSurface,mode:launchMode,bypass:launchBypass});
  const preferenceQueue=useRef<Promise<unknown>>(Promise.resolve());
@@ -159,7 +187,7 @@ export function ControlProfilePanel({onClose,onOpenWork,onOpenProject,onOpenUser
  const localOnly=profile?.state==='ready'&&profile.backend==='app-data';
  const launchLabel=launchSurface==='workroom'?'워크룸으로':launchSurface==='buzz'?'Buzz 채널로':launchSurface==='app'?`${AGENT_NAMES[launchAgent]} 앱으로`:launchSurface==='orca-floating'?'Orca 플로팅으로':'Orca 워크트리로';
  const bypassOn=launchBypass&&opsLaunchBypassSupported(launchAgent,launchSurface);
- const launchSummary=[SURFACE_NAMES[launchSurface],...(launchSurface==='buzz'?[]:[AGENT_NAMES[launchAgent]]),...(launchSurface==='app'&&launchAgent==='codex'?[launchMode==='prepare'?'첫 대화 연결 준비':'기존 대화 열기']:[]),...(bypassOn?['권한 우회 켜짐']:[])].join(' · ');
+ const launchSummary=[SURFACE_NAMES[launchSurface],...(launchSurface==='buzz'?[]:[AGENT_NAMES[launchAgent]]),...(launchSurface==='app'&&launchAgent==='codex'?[launchMode==='prepare'?'첫 대화 연결 준비':'기존 대화 열기']:[])].join(' · ');
  const openSurface=()=>operate(async()=>{
   await preferenceQueue.current;
   // A preference save that finished just now said its result in the options; this open's result belongs with its button.
@@ -185,11 +213,19 @@ export function ControlProfilePanel({onClose,onOpenWork,onOpenProject,onOpenUser
  const otherControls=controls.filter(c=>c.projectId&&c.projectId!==profile?.projectId);
  // A second Mac (2호) otherwise only learned in prose that restoring is how to share; the button is its to-do.
  const restoreOffer=!!onRestoreOps&&(!!restoreFrom||profile?.sync?.state==='not-configured');
- const {sync:syncAttention,waiting}=controlProfileWaiting({pending:pending.length,attention:attention.length,restoreOffer,otherControls:otherControls.length,sync:profile?.sync});
- const connectionLine=connectionsRead==='reading'?'확인 중…':connectionsRead==='failed'?'':connections.length===0?'표시할 AI가 없습니다.':CONNECTION_GROUPS.map(([label,match])=>{const names=connections.filter(match).map(c=>AGENT_NAMES[c.agent]??c.agent);return names.length?`${label}: ${names.join(', ')}`:'';}).filter(Boolean).join(' · ');
+ // The candidates have their own section right under this card, so 지금 할 일 lists only what is not already in sight.
+ const {sync:syncAttention}=controlProfileWaiting({pending:pending.length,attention:attention.length,restoreOffer,otherControls:otherControls.length,sync:profile?.sync});
+ const todo=attention.length>0||syncAttention||restoreOffer||otherControls.length>0;
+ // Preparing again is a write (it can bind, initialize or register), so it is offered only when something is not right.
+ const needsPrepare=!!profile&&(profile.state!=='ready'||syncAttention||!!profile.problem||(!launchReady&&!localOnly));
+ const connectionLine=connectionsRead==='reading'?'확인 중…':connectionsRead==='failed'?'':connections.length===0?'표시할 AI가 없습니다.':CONNECTION_GROUPS.map(([label,match])=>{const names=connections.filter(match).map(c=>connectionName(c.agent));return names.length?`${label}: ${names.join(', ')}`:'';}).filter(Boolean).join(' · ');
  const shownCandidates=allCandidates?pending:pending.slice(0,CANDIDATE_PAGE);
- return <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" onClick={dismiss}>
-  <section ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="control-profile-title" data-testid="control-profile-panel" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 text-[var(--ink)] outline-none" onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(!isDialogDismissKey(e.nativeEvent))return;e.preventDefault();e.stopPropagation();dismiss();}}>
+ // The save warning remains available behind the candidate review it opened.
+ const dialogLayer=revealRequest?.detail==='pending'?'z-[1150]':'z-[90]';
+ const pendingLoaded=statusReads>0;
+ const externalMcpReveal=revealRequest?.detail==='external-mcp'?revealRequest.nonce:undefined;
+ return <div className={`fixed inset-0 ${dialogLayer} flex items-center justify-center bg-black/50 p-4`} onClick={event=>{if(event.target===event.currentTarget)dismiss();}}>
+  <section ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="control-profile-title" data-testid="control-profile-panel" className="max-h-[calc(var(--ui-viewport-height,100dvh)*0.90)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 text-[var(--ink)] outline-none" onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(!isDialogDismissKey(e.nativeEvent))return;e.preventDefault();e.stopPropagation();dismiss();}}>
    <div className="flex items-start justify-between gap-3"><div><h2 id="control-profile-title" className="text-xl font-bold">아젠투지 설정</h2><p className="mt-1 text-sm text-[var(--ink-3)]">어느 프로젝트에서든 쓰는 아젠투지(OPS)의 운영 기억과 연결 상태입니다.</p></div><button type="button" className={`${button} shrink-0 whitespace-nowrap`} onClick={dismiss} aria-label="아젠투지 설정 닫기">닫기</button></div>
    {/* The status card: what is true now, what waits for a person, and the main action — always open. */}
    <div className="mt-4 rounded-xl border border-[var(--line)] p-3" data-testid="control-profile-status">
@@ -197,33 +233,65 @@ export function ControlProfilePanel({onClose,onOpenWork,onOpenProject,onOpenUser
     {profile?.problem&&<p className="mt-1 text-sm text-amber-600">{profile.problem}</p>}
     <OpsFolderMigrationNotice record={migration}/>
     {profile?.sync&&<p role="status" className={`mt-1 text-sm${syncAttention?' text-amber-600':''}`}>{profile.sync.state==='current'?'다른 Mac의 운영 기억과 동기화됨':profile.sync.state==='not-configured'?'이 Mac 사용자에게만 저장 · 다른 Mac과 이으려면 기존 OPS 운영 폴더(AgentsToZ-OPS, 예전 이름 AgentsToZ-Control)를 복원하세요.':profile.sync.problem}</p>}
-    {(waiting||profile?.state==='ready')&&<div className="mt-3" data-testid="control-profile-todo">{waiting?<>
+    {todo&&<div className="mt-3" data-testid="control-profile-todo">
      <h3 className="text-sm font-bold">지금 할 일</h3>
-     {(pending.length>0||attention.length>0)&&<div className="mt-2 flex flex-wrap gap-2">
-      {pending.length>0&&<button type="button" className={button} onClick={()=>document.getElementById('control-profile-pending-title')?.focus()}>{`저장 후보 ${pending.length}개 검토`}</button>}
-      {attention.length>0&&<button type="button" className={button} onClick={()=>reveal('connections')}>{`AI 연결 확인 필요 · ${attention.map(c=>AGENT_NAMES[c.agent]??c.agent).join(', ')}`}</button>}
-     </div>}
+     {attention.length>0&&<div className="mt-2 flex flex-wrap gap-2"><button type="button" className={button} onClick={()=>reveal('connections')}>{`AI 연결 확인 필요 · ${attention.map(c=>connectionName(c.agent)).join(', ')}`}</button></div>}
      {syncAttention&&<div className="mt-2 rounded-lg border border-[var(--line)] p-3 text-sm" data-testid="control-profile-sync-attention"><p className="font-semibold">운영 기억 동기화 확인</p><p className="mt-1">{CONTROL_SYNC_ATTENTION_TEXT}</p>{profile?.state==='ready'&&profile.backend==='control-folder'&&profile.profileId&&profile.memoryId&&<><button type="button" className={`${button} mt-2`} aria-expanded={showConflict} onClick={()=>setShowConflict(v=>!v)}>운영 기억 비교</button>{showConflict&&<ControlMemoryConflictPanel key={`${profile.profileId}:${profile.memoryId}`} profileId={profile.profileId} memoryId={profile.memoryId} request={body=>requestControlProfile('memory-conflict',body)} onResolved={()=>void refresh()}/>}</>}{onOpenMemoryStatus&&<button type="button" className={`${button} mt-2`} onClick={onOpenMemoryStatus}>장기기억 현황 보기</button>}</div>}
      {restoreOffer&&<div className="mt-2 rounded-lg border border-[var(--line)] p-3 text-sm" data-testid="control-profile-restore"><p>{restoreFrom?`${restoreFrom}에서 쓰는 아젠투지(OPS)가 있습니다. 새로 만들면 운영 기억이 갈라지니 복원해서 이어가세요.`:'다른 Mac에서 아젠투지(OPS)를 쓰고 있다면 복원해서 같은 운영 기억을 이어가세요.'}</p><button type="button" className={`${button} mt-2`} onClick={onRestoreOps}>다른 Mac의 아젠투지 복원</button></div>}
      {otherControls.map(c=><div key={c.projectId} className="mt-2 rounded-lg border border-[var(--line)] p-3 text-sm"><p className="break-all">등록된 OPS 운영 폴더의 기억: {c.memoryId}</p><button type="button" className={`${button} mt-2`} disabled={busy} onClick={()=>void operate(()=>profile?.state==='ready'?requestControlProfile('attach',{projectId:c.projectId,expectedProfileId:profile.profileId}):requestControlProfile('prepare',{projectId:c.projectId}))}>이 운영 기억을 아젠투지에 연결</button></div>)}
-    </>:<p className="text-sm text-[var(--ink-3)]">기다리는 후보나 연결 확인이 없습니다.</p>}</div>}
-    {bypassOn&&<p className="mt-3 text-sm font-semibold text-amber-600" data-testid="control-profile-bypass-on">{`권한 우회 켜짐 · ${AGENT_NAMES[launchAgent]}를 승인 없이 실행합니다.`}</p>}
+    </div>}
     <div className="mt-3 flex flex-wrap gap-2">
      <button type="button" className={`${button} bg-[var(--accent)] font-semibold text-[var(--on-accent)]`} disabled={busy||!launchReady} onClick={()=>void openSurface()}>{launchSurface==='app'&&launchAgent==='agy'?'Antigravity 앱 열기 (OPS 폴더는 앱에서 선택)':`아젠투지를 ${launchLabel} 열기`}</button>
-     <button type="button" className={button} onClick={()=>reveal('launch')}>열기 방식 바꾸기</button>
      <button type="button" className={button} disabled={busy||profile?.state!=='ready'||!profile.projectId} title={!profile?.projectId?'OPS 운영 폴더(AgentsToZ-OPS)를 이 Mac에 연결하면 사용할 수 있습니다.':undefined} onClick={onOpenWork}>아젠투지 채팅·워크룸 열기</button>
     </div>
-    {profile&&!launchReady&&<p className="mt-2 text-xs text-[var(--ink-3)]">{localOnly?'로컬 전용 OPS는 패널·기억 호출을 지원합니다. 열기와 채팅·워크룸에는 기존 OPS 운영 폴더(AgentsToZ-OPS, 예전 이름 AgentsToZ-Control) 연결이 필요하며 자동으로 만들지 않습니다.':'OPS 기억과 등록 운영 폴더 연결을 먼저 확인하세요.'}</p>}
-    <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={button} disabled={busy} onClick={()=>void operate(()=>requestControlProfile('prepare',{}))}>{busy?'확인 중…':'아젠투지 준비·연결 다시 확인'}</button><button type="button" className={button} disabled={busy} onClick={()=>void operate(()=>refresh())}>상태 다시 확인</button></div>
+    {/* How the main button opens, in one line; the options themselves fold under 「아젠투지 열기 방식」 below the candidates. */}
+    <div className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-[var(--ink-3)]">
+     <span data-testid="control-profile-launch-summary">{launchSummary}{bypassOn&&<span data-testid="control-profile-bypass-on" className="font-semibold text-amber-600">{` · 권한 우회 켜짐 — ${AGENT_NAMES[launchAgent]}를 승인 없이 실행합니다`}</span>}</span>
+     <button type="button" className={quiet} onClick={()=>reveal('launch')}>열기 방식 바꾸기</button>
+    </div>
+    {profile&&!launchReady&&<p className="mt-1 text-xs text-[var(--ink-3)]">{localOnly?'로컬 전용 OPS는 패널·기억 호출을 지원합니다. 열기와 채팅·워크룸에는 기존 OPS 운영 폴더(AgentsToZ-OPS, 예전 이름 AgentsToZ-Control) 연결이 필요하며 자동으로 만들지 않습니다.':'OPS 기억과 등록 운영 폴더 연결을 먼저 확인하세요.'}</p>}
+    <div className="mt-1 flex flex-wrap items-center gap-2">{needsPrepare&&<button type="button" className={button} disabled={busy} onClick={()=>void operate(()=>requestControlProfile('prepare',{}))}>{busy?'확인 중…':'아젠투지 준비·연결 다시 확인'}</button>}<button type="button" className={quiet} disabled={busy} onClick={()=>void operate(()=>refresh())}>상태 다시 확인</button></div>
     {results('status')}
    </div>
    {/* The one thing here that waits for the user, so it sits right under the status (UX audit 2026-10-25). */}
-   <section className="mt-4" data-testid="control-profile-pending" aria-labelledby="control-profile-pending-title"><h3 id="control-profile-pending-title" tabIndex={-1} className="font-bold">운영 기억 저장 후보 · {pending.length}</h3><p className="mt-1 text-xs">{localOnly&&pending.length===0?'이 Mac 전용 운영 기억은 AI가 남긴 기억을 후보 없이 바로 저장합니다. 저장된 내용은 아래 「저장된 운영 기억」에서 봅니다.':'AI에게 “아젠투지, 이 운영 결정을 기억 후보로 남겨줘”라고 요청한 뒤 여기서 저장합니다. 후보 접수는 저장 완료와 다릅니다.'}</p>
+   <section className="mt-4" data-testid="control-profile-pending" aria-labelledby="control-profile-pending-title">
+    <h3 id="control-profile-pending-title" tabIndex={-1} className="font-bold">운영 기억 저장 후보{pendingLoaded?` · ${pending.length}`:''}</h3>
+    <p className="mt-1 text-xs text-[var(--ink-3)]" role="status">{!pendingLoaded
+      ? statusProblem?'운영 기억 후보를 읽지 못했습니다. 상태를 다시 확인하세요.':'운영 기억 후보를 불러오는 중…'
+      : pending.length>0?'아직 저장되지 않았습니다. 읽고 여기서 저장합니다.'
+      : localOnly?'이 Mac 전용 운영 기억은 AI가 남긴 기억을 후보 없이 바로 저장합니다. 저장된 내용은 아래 「저장된 운영 기억」에서 봅니다.'
+      :'AI에게 “아젠투지, 이 운영 결정을 기억 후보로 남겨줘”라고 요청하면 여기에 옵니다.'}</p>
     <div id="control-profile-pending-list">{shownCandidates.map(p=><CandidateCard key={p.id} candidate={p} busy={busy} saveDisabled={profile?.state!=='ready'} onSave={()=>void operate(()=>requestControlProfile('review',{id:p.id,accept:true,expectedRevision:profile?.revision}),'pending')} onReject={()=>void operate(()=>requestControlProfile('review',{id:p.id,accept:false,expectedRevision:profile?.revision??''}),'pending')}/>)}</div>
     {pending.length>CANDIDATE_PAGE&&<button type="button" className={`${button} mt-3`} aria-expanded={allCandidates} aria-controls="control-profile-pending-list" onClick={()=>setAllCandidates(all=>!all)}>{allCandidates?'후보 접기':`후보 ${pending.length-CANDIDATE_PAGE}개 더 보기`}</button>}
     {results('pending')}
    </section>
-   <FoldSection id="control-profile-launch" testId="control-profile-launch" title="아젠투지 열기 방식" open={details.launch} onToggle={()=>toggleDetail('launch')} summary={<p className="mt-1 text-sm" data-testid="control-profile-launch-summary">{launchSummary}</p>}>
+   {/* 2026-12-11: right under the candidates, because connecting an AI is what a person comes here for most; the Mac's own
+       AIs and outside assistants (Grok Bot, Vooy) are two groups with one state word and one button per row. */}
+   <FoldSection id="control-profile-connections" testId="control-profile-connections" title="AI 연결 (MCP)" open={details.connections} onToggle={()=>toggleDetail('connections')} foldable={connections.length>0}
+    summary={connectionsRead==='failed'?<p role="alert" className="mt-1 text-sm text-red-500">AI별 연결 상태를 읽지 못했습니다. 아젠투지 설정을 다시 열면 다시 확인합니다.</p>:<p className="mt-1 text-sm" data-testid="control-profile-connections-summary">{connectionLine}</p>}>
+    <p className="mt-1 text-xs">각 AI에 아젠투지 도구(agentstoz_use)를 등록합니다. 등록한 AI에서는 “아젠투지, …”라고 부르면 됩니다. 여기 상태는 설정 파일 기준이고, 실제 응답은 그 AI 대화에서 “아젠투지 상태 확인”으로 봅니다.</p>
+    <h4 className="mt-3 text-sm font-bold" data-testid="control-profile-local-ais">이 Mac의 AI</h4>
+    {connections.map(c=>{const row=connectionRowState(c);return <div key={c.agent} className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-[var(--line)] p-2" data-testid="control-profile-connection-row"><div className="min-w-0"><strong>{connectionName(c.agent)}</strong> <span className={`text-xs font-semibold ${row.tone}`} data-testid="control-profile-connection-state">{row.label}</span><p className="text-xs">{c.message}</p></div><button type="button" className={`${button} shrink-0`} disabled={busy||c.state==='unavailable'} onClick={()=>void operate(async()=>{const result=await requestControlProfile('connections',{agent:c.agent});if(mounted.current)setConnections(current=>current.map(item=>item.agent===c.agent?result.connection:item));return result;},'connections')}>{row.action}</button></div>;})}
+    <h4 className="mt-4 text-sm font-bold" data-testid="control-profile-outside-assistants">바깥 AI 비서</h4>
+    <p className="mt-1 text-xs">이 기기의 아젠투지를 AI 비서와 연결합니다. Dot·Grok Bot·Hermes 봇은 연결 글, Claude(Duet)는 로그인 승인, Vooy는 연결 키로 잇습니다.</p>
+    {grokBotRowShown({open:details.connections,read:connectionsRead,count:connections.length})&&<DotLocalConnectionRow/>}
+    {grokBotRowShown({open:details.connections,read:connectionsRead,count:connections.length})&&<GrokBotConnectionRow request={requestControlProfile}/>}
+    {grokBotRowShown({open:details.connections,read:connectionsRead,count:connections.length})&&<HermesBotConnectionRow request={requestControlProfile}/>}
+    {/* Claude (Duet·claude.ai) signs in with OAuth on the same HTTPS address as Vooy, its own connection;
+        read only while this section is open. */}
+    {isTauri()&&details.connections&&profile?.state==='ready'&&!localOnly&&<OAuthAssistantRow provider="claude"/>}
+    {isTauri()&&(profile?.state==='ready'&&!localOnly
+      ?<ExternalOpsMcpSettings reveal={externalMcpReveal}/>
+      :externalMcpReveal!==undefined&&<p role="status" className="mt-2 text-sm">{statusProblem||
+        (pendingLoaded?'Vooy 연결 정보를 발급하려면 위에서 이 기기의 OPS 연결을 준비하세요.':'이 기기의 OPS 연결을 확인하고 있습니다.')}</p>)}
+    {results('connections')}
+   </FoldSection>
+   {/* 「워크룸 새 세션 AI」 and 「브라우저 열기」 are this Mac's app preferences, not OPS: they live in 앱 설정 (2026-11-13). */}
+   <FoldSection id="control-profile-bots" testId="control-profile-bots" title="아젠투지봇" open={details.bots} onToggle={()=>toggleDetail('bots')}>
+    <p className="mt-1 text-xs text-[var(--ink-3)]">이름·범위·도구를 붙여 두고 계속 쓰는 봇입니다.</p>
+    {details.bots&&<React.Suspense fallback={<p className="mt-2 text-sm">불러오는 중…</p>}><AgentsToZBotsPanel request={requestControlProfile} onOpened={result=>onOpened?.({message:result.message,warnings:result.warnings,session:{...result.session,agent:result.session.agent as AgentsToZUseWorkroomAgent}})}/></React.Suspense>}
+   </FoldSection>
+   <FoldSection id="control-profile-launch" testId="control-profile-launch" title="아젠투지 열기 방식" open={details.launch} onToggle={()=>toggleDetail('launch')}>
     <fieldset className="mt-2 rounded-xl border border-[var(--line)] p-3" disabled={busy}>
      <legend className="sr-only">아젠투지 열기</legend>
      <div className="flex flex-wrap gap-3">
@@ -241,22 +309,17 @@ export function ControlProfilePanel({onClose,onOpenWork,onOpenProject,onOpenUser
    </FoldSection>
    {profile?.state==='ready'&&<SavedOperatingMemory revision={profile.revision} reload={statusReads} localOnly={localOnly} expanded={details['saved-memory']} onToggle={()=>toggleDetail('saved-memory')}/>}
    {/* The device panel reads only while visible (its own `visible`), so folded it stays in the page without a request. */}
-   {profile?.state==='ready'&&<FoldSection id="control-profile-device-memory" testId="control-profile-device-memory" title="아젠투지별 기억" open={details['device-memory']} onToggle={()=>toggleDetail('device-memory')} summary={<p className="mt-1 text-xs text-[var(--ink-3)]">이 Mac의 운영 환경과 사용 습관입니다. 펼치면 불러옵니다.</p>}>
+   {profile?.state==='ready'&&<FoldSection id="control-profile-device-memory" testId="control-profile-device-memory" title="이 기기 운영 메모" open={details['device-memory']} onToggle={()=>toggleDetail('device-memory')}>
+    <p className="mt-1 text-xs text-[var(--ink-3)]">이 Mac의 운영 환경과 사용 습관입니다.</p>
     <DeviceOperatingMemoryPanel request={deviceMemoryRequest} visible={details['device-memory']}/>
    </FoldSection>}
-   <FoldSection id="control-profile-connections" testId="control-profile-connections" title="AI별 MCP 사용 설정" open={details.connections} onToggle={()=>toggleDetail('connections')} foldable={connections.length>0}
-    summary={connectionsRead==='failed'?<p role="alert" className="mt-1 text-sm text-red-500">AI별 연결 상태를 읽지 못했습니다. 아젠투지 설정을 다시 열면 다시 확인합니다.</p>:<p className="mt-1 text-sm" data-testid="control-profile-connections-summary">{connectionLine}</p>}>
-    <p className="mt-1 text-xs">이 목록은 설정 등록 상태입니다. 실제 도구 응답은 각 AI 대화에서 “아젠투지 상태 확인”을 요청해 확인합니다.</p>
-    {connections.map(c=><div key={c.agent} className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-[var(--line)] p-2"><div><strong>{AGENT_NAMES[c.agent]??c.agent}</strong><p className="text-xs">{c.message}</p></div><button type="button" className={button} disabled={busy||c.state==='unavailable'} onClick={()=>void operate(async()=>{const result=await requestControlProfile('connections',{agent:c.agent});if(mounted.current)setConnections(current=>current.map(item=>item.agent===c.agent?result.connection:item));return result;},'connections')}>설정 점검·갱신</button></div>)}
-    {results('connections')}
-   </FoldSection>
-   {profile?.state==='ready'&&onOpenProject&&<FoldSection id="control-profile-tester" testId="control-profile-tester" title="프로젝트 테스트 현황" open={details.tester} onToggle={()=>toggleDetail('tester')} summary={<p className="mt-1 text-xs text-[var(--ink-3)]">등록 프로젝트의 검사 결과입니다. 운영 기억의 연결 상태나 AI 응답 성공과는 별개입니다.</p>}>
+   {profile?.state==='ready'&&onOpenProject&&<FoldSection id="control-profile-tester" testId="control-profile-tester" title="프로젝트 테스트 현황" open={details.tester} onToggle={()=>toggleDetail('tester')}>
+    <p className="mt-1 text-xs text-[var(--ink-3)]">등록 프로젝트의 검사 결과입니다. 운영 기억의 연결 상태나 AI 응답 성공과는 별개입니다.</p>
     {testerSeen&&<TesterOverviewPanel transport={async request=>(await requestControlProfile('tester-results',request)).overview} onOpenProject={onOpenProject}/>}
    </FoldSection>}
-   <FoldSection id="control-profile-guide" testId="control-profile-guide" title="기억 종류·호출 안내" open={details.guide} onToggle={()=>toggleDetail('guide')} summary={<>
+   <FoldSection id="control-profile-guide" testId="control-profile-guide" title="기억 종류·호출 안내" open={details.guide} onToggle={()=>toggleDetail('guide')}>
     <p className="mt-1 text-sm">내 지시는 「내가 한 말」에서, 구현·검증 결과는 각 프로젝트 기억에서 확인합니다.</p>
     {(onOpenUserProfile||onOpenUserMemory)&&<div className="mt-2 flex flex-wrap gap-2">{onOpenUserProfile&&<button type="button" className={button} onClick={onOpenUserProfile}>내 프로필 보기</button>}{onOpenUserMemory&&<button type="button" className={button} onClick={onOpenUserMemory}>내 지시·결과 기록 보기</button>}</div>}
-   </>}>
     <div className="mt-3 rounded-xl border border-[var(--line)] p-3 text-sm" data-testid="control-profile-memory-map">
      <dl className="grid gap-3 sm:grid-cols-2"><div><dt className="font-bold">내 프로필</dt><dd>장기기억에서 직접 확인한 나의 선호와 적용 범위를 관리합니다.</dd></div><div><dt className="font-bold">내 지시</dt><dd>「내가 한 말」에서 지시 원문과 연결된 세션 기록을 봅니다. 과거 지시를 선호로 자동 확정하지 않습니다.</dd></div><div><dt className="font-bold">아젠투지 운영 기억</dt><dd>프로젝트 별칭·관계·일하는 방식. 저장된 내용과 저장 후보를 이 화면에서 봅니다.</dd></div><div><dt className="font-bold">프로젝트 기억</dt><dd>각 프로젝트에서 설계·수정·검증 경험을 이어갑니다.</dd></div></dl>
     </div>

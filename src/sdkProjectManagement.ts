@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {existsSync,lstatSync,readFileSync,readdirSync,realpathSync,mkdirSync,writeFileSync,renameSync} from 'node:fs';
 import {join,resolve,relative,dirname,sep} from 'node:path';
+import {macSafeGitOrThrow} from './macDeveloperToolsGuard';
 
 export type SdkModule={id:string;path:string;description:string;goals:string[];prepare:'build-and-test'|'inspect-only';entry?:string};
 export type SdkCatalog={schemaVersion:1;kind:'sdk-project';memoryId:string;repository:string;autoPrepare:boolean;modules:SdkModule[]};
@@ -32,7 +33,7 @@ type Run=(argv:string[],cwd:string)=>Promise<{exitCode:number;output:string}>;
 export async function prepareSdkProject(root:string,options:{bunPath?:string;force?:boolean;run?:Run;signal?:AbortSignal}={}):Promise<SdkProjectStatus>{
   root=realpathSync(root);const status=sdkProjectStatus(root);if(!status.managed)return status;
   const catalog=status.catalog!,bun=options.bunPath??Bun.which('bun');
-  const origin=Bun.spawnSync(['git','remote','get-url','origin'],{cwd:root,stdout:'pipe',stderr:'pipe'});if(origin.exitCode!==0||identity(origin.stdout.toString())!==identity(catalog.repository))throw Error('SDK_REPOSITORY_ID_CHANGED');
+  const origin=Bun.spawnSync([macSafeGitOrThrow(),'remote','get-url','origin'],{cwd:root,stdout:'pipe',stderr:'pipe'});if(origin.exitCode!==0||identity(origin.stdout.toString())!==identity(catalog.repository))throw Error('SDK_REPOSITORY_ID_CHANGED');
   const outputsPresent=catalog.modules.filter(m=>m.prepare==='build-and-test').every(m=>{const path=safePath(root,`${m.path}/dist/${m.entry!.split('/').at(-1)!.replace(/\.tsx?$/,'.js')}`);return existsSync(path)&&!lstatSync(path).isSymbolicLink();});
   if(!options.force&&status.current&&(status.receipt?.state!=='ready'||outputsPresent))return {...status,skipped:true};
   if(!bun)return {...status,state:'tool-missing',error:'Bun을 설치한 뒤 SDK 준비를 다시 실행하세요.'};

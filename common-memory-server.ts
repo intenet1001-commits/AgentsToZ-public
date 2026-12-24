@@ -1,3 +1,4 @@
+import {verifiedCommonMemoryMirrors,verifiedCommonMemoryChanges} from './src/commonMemoryVerifiedRefresh';
 import {commonMemoryWorkroomDraft,commonMemoryUpdateAdvice,commonMemoryTracking} from './src/commonMemoryFollowup';
 import {commonTopicDiscovery,commonTopicProposalText,readCommonTopicEvidence,withCommonTopicEvidence} from './src/commonMemoryTopicEvidence';
 import {COMMON_MEMORY_DISCOVERY_MAX_BYTES,COMMON_MEMORY_DISCOVERY_MAX_ENTRIES} from './src/commonMemoryLessonClusters';
@@ -34,7 +35,8 @@ function record(row:any):CommonMemoryRecord {
 const chainDeadline=new AsyncLocalStorage<AbortSignal>();
 export function withCommonMemoryDeadline<T>(operation:()=>Promise<T>,ms=20_000):Promise<T>{
   const outer=chainDeadline.getStore(),own=AbortSignal.timeout(Math.max(1,ms));
-  return chainDeadline.run(outer?AbortSignal.any([outer,own]):own,operation);
+  // `async`: an operation that throws before its first await must reject — a timer has only `.catch` to stop it.
+  return chainDeadline.run(outer?AbortSignal.any([outer,own]):own,async()=>operation());
 }
 // Module-level read caches. A sidecar builds a fresh client (and often a fresh service) per request, so they are keyed by
 // the cloud scope. Writes through this module clear them; project-memory pushes from elsewhere show up within the TTL.
@@ -102,7 +104,7 @@ export function createCommonMemoryService(client:()=>any,assertActive:()=>void=(
   };
   // Walks ids in input order and throws the first error the former per-id chain would have thrown.
   // Revisions are fetched in one read (hash/meta) or ≤8 at a time with content, stopping at the 2 MB budget.
-  const sourceRows=async(ids:string[],mode:SourceMode)=>{
+  const sourceRows=async(ids:string[],mode:SourceMode,selection?:ReadonlySet<string>)=>{
     const heads:CommonMemorySourceHead[]=[],entries:CommonMemorySourceEntry[]=[],choices:NonNullable<SourceSnapshot['choices']>=[],meta:Array<{name:string;githubUrl:any}>=[];let bytes=0;
     for(let start=0;start<ids.length;start+=64){
       const batch=ids.slice(start,start+64),info=await headBatch([...new Set(batch)]),rows=new Map<string,any>();
@@ -135,6 +137,7 @@ export function createCommonMemoryService(client:()=>any,assertActive:()=>void=(
         heads.push({memoryId:id,revisionId:revision.id,contentHash:revision.content_hash});
         choices.push({memoryId:id,name:commonMemoryText(revision.project_name||id,240),githubUrl:typeof revision.github_url==='string'?normalizeGitHubRepositoryUrl(revision.github_url):null});
         for(const entry of revision.entries as ParsedRevision['entries']){
+          if(selection&&!selection.has(JSON.stringify([id,entry.entryId])))continue;
           if(!entry.body.trim())continue;
           if(Buffer.byteLength(entry.body)>12_000)throw new CommonMemoryError('COMMON_MEMORY_BUDGET_EXCEEDED','원본 항목이 너무 큽니다. 원본에서 항목을 나눠 저장한 뒤 검토하세요.');
           entries.push({memoryId:id,revisionId:revision.id,entryId:entry.entryId,contentHash:entry.contentVersionHash,title:entry.title,excerpt:entry.body,section:entry.section});
@@ -145,12 +148,19 @@ export function createCommonMemoryService(client:()=>any,assertActive:()=>void=(
     return {entries,heads,choices,meta};
   };
   const sources=async(ids:string[],includeEntries=true):Promise<SourceSnapshot>=>{const {entries,heads,choices}=await sourceRows(ids,includeEntries?'content':'hash');return {entries,heads,choices};};
-  const write=async(state:CommonMemory,expectedVersion:number,requestId:string,requestHash:string,scopeId?:string)=>{
+  // Evidence operations select an exact version of a small number of entries. An unrelated large note
+  // must not block verification, but the selected item and its entire source revision still obey their budgets.
+  const evidenceSources=(refs:ReadonlyArray<Pick<CommonMemorySourceEntry,'memoryId'|'entryId'>>)=>
+    sourceRows([...new Set(refs.map(ref=>ref.memoryId))],'content',new Set(refs.map(ref=>JSON.stringify([ref.memoryId,ref.entryId]))));
+
+  const write=async(state:CommonMemory,expectedVersion:number,requestId:string,requestHash:string,scopeId?:string,verifiedHeads?:CommonMemorySourceHead[])=>{
     checkScope(scopeId);
+    if(!verifiedHeads&&requestId.startsWith('verified-refresh:'))
+      throw new CommonMemoryError('COMMON_MEMORY_INPUT_INVALID','자동 갱신 요청 ID는 서버에서 발급합니다.',400);
     commonMemoryTracking(state);
     if(!Number.isSafeInteger(expectedVersion)||expectedVersion<0)throw new CommonMemoryError('COMMON_MEMORY_INPUT_INVALID','현재 공통기억 버전을 확인하세요.',400);
     if(Buffer.byteLength(JSON.stringify(state))>1_000_000)throw new CommonMemoryError('COMMON_MEMORY_BUDGET_EXCEEDED','공통기억의 크기 한도를 넘습니다. 항목이나 근거 범위를 줄이세요.');
-    let data:any;try{data=await result(sb().rpc('portmgr_write_common_memory',{p_group_id:state.id,p_expected_version:expectedVersion,p_state:state,p_request_id:commonMemoryText(requestId,200),p_request_hash:requestHash}));}finally{cacheGeneration++;catalogCache.clear();knowledgeCache.clear();}
+    let data:any;try{data=await result(sb().rpc(verifiedHeads?'portmgr_refresh_common_memory':'portmgr_write_common_memory',{p_group_id:state.id,p_expected_version:expectedVersion,p_state:state,p_request_id:commonMemoryText(requestId,200),p_request_hash:requestHash,...(verifiedHeads?{p_source_heads:verifiedHeads}:{})}));}finally{cacheGeneration++;catalogCache.clear();knowledgeCache.clear();}
     return {...record({group_id:state.id,state:data.state,version:data.version}),...(sb().commonMemoryScope?{scopeId:sb().commonMemoryScope}:{}),...(data.replayed?{replayed:true,committedVersion:Number(data.committedVersion)}:{})};
   };
   // Periodic recommendations read IDs/revisions only, never original bodies or an AI provider.
@@ -200,17 +210,21 @@ export function createCommonMemoryService(client:()=>any,assertActive:()=>void=(
     for(let page=0;page<pages;page++){const next=await catalogPage(after,true);sources.push(...next.sources);if(!next.nextAfter)return {sources,complete:true,scopeId:sb().commonMemoryScope as string};after=next.nextAfter;}
     return {sources,complete:false,scopeId:sb().commonMemoryScope as string};
   };
+  const listedProjects=(rows:Awaited<ReturnType<typeof sourceRows>>)=>rows.heads.map((head,i)=>({...head,...rows.meta[i]!}));
+  const longTermProjectSources=async(memoryId:string)=>{
+    const projects=listedProjects(await sourceRows([commonMemoryId(memoryId)],'meta'));
+    return {version:1,state:{goalVersion:1},scopeId:sb().commonMemoryScope as string,projects};
+  };
   const projectSources=async(groupId:string)=>{
     const current=await get(groupId);if(current.state.archived)throw new CommonMemoryError('COMMON_MEMORY_ARCHIVED','보관된 공통기억은 프로젝트 추가에 사용할 수 없습니다.');const ids=current.state.portableKnowledge?current.state.portableKnowledge.current.members.filter(m=>m.mode==='include').map(m=>m.memoryId):current.state.sourceMemoryIds;
     if(ids.length>16)throw new CommonMemoryError('COMMON_MEMORY_BUDGET_EXCEEDED','적용 프로젝트가 16개를 넘습니다. 관리 화면에서 추가할 묶음을 나눠 선택하세요.');
     // One batched head + metadata read. If any member fails on a knowledge group, retry per id so each bad member
     // reports itself while the healthy ones still list (failures first, as before).
-    const listed=(rows:Awaited<ReturnType<typeof sourceRows>>)=>rows.heads.map((head,i)=>({...head,name:rows.meta[i]!.name,githubUrl:rows.meta[i]!.githubUrl}));
     const projects:Array<CommonMemorySourceHead&{name:string;githubUrl:any}>=[];
-    try{projects.push(...listed(await sourceRows(ids,'meta')));}
+    try{projects.push(...listedProjects(await sourceRows(ids,'meta')));}
     catch(error){
       if(!current.state.portableKnowledge)throw error;const healthy:typeof projects=[];
-      for(const id of ids){try{healthy.push(...listed(await sourceRows([id],'meta')));}catch{projects.push({memoryId:id,revisionId:'',contentHash:'',name:current.state.portableKnowledge.current.members.find(m=>m.memoryId===id)!.name,githubUrl:null});}}
+      for(const id of ids){try{healthy.push(...listedProjects(await sourceRows([id],'meta')));}catch{projects.push({memoryId:id,revisionId:'',contentHash:'',name:current.state.portableKnowledge.current.members.find(m=>m.memoryId===id)!.name,githubUrl:null});}}
       projects.push(...healthy);
     }
     return {...current,projects};
@@ -336,7 +350,7 @@ export function createCommonMemoryService(client:()=>any,assertActive:()=>void=(
     const saved=await result(sb().rpc('portmgr_bind_common_memory',{p_memory_id:id,p_project_goal:goal,p_selections:selected,p_expected_version:prior?Number(prior.version):0}));
     return {projectMemoryId:id,projectGoal:goal,selections:selected,version:Number(saved.version)};
   };
-  const readSource=async(groupId:string,memoryId:string,entryId:string,contentHash:string,scopeId?:string)=>{checkScope(scopeId);const current=await get(groupId),id=commonMemoryId(memoryId);if(!analysisIds(current.state).includes(id))throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','이 공통기억에 연결된 원본을 선택하세요.');const source=await sources([id]);const entry=source.entries.find(e=>e.memoryId===id&&e.entryId===entryId&&e.contentHash===contentHash);if(!entry)throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','원본 항목의 현재 내용·검증값을 다시 확인하세요.');return {entry,scopeId:current.scopeId,groupVersion:current.version};};
+  const readSource=async(groupId:string,memoryId:string,entryId:string,contentHash:string,scopeId?:string)=>{checkScope(scopeId);const current=await get(groupId),id=commonMemoryId(memoryId);if(!analysisIds(current.state).includes(id))throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','이 공통기억에 연결된 원본을 선택하세요.');const source=await evidenceSources([{memoryId:id,entryId}]);const entry=source.entries.find(e=>e.memoryId===id&&e.entryId===entryId&&e.contentHash===contentHash);if(!entry)throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','원본 항목의 현재 내용·검증값을 다시 확인하세요.');return {entry,scopeId:current.scopeId,groupVersion:current.version};};
   const binding=async(memoryId:string)=>{const row=await result(sb().from('portmgr_common_memory_bindings').select('project_goal,selections,version').eq('project_memory_id',commonMemoryId(memoryId)).maybeSingle());return row?{projectGoal:commonMemoryText(row.project_goal),selections:row.selections as CommonMemorySelection[],version:Number(row.version),scopeId:sb().commonMemoryScope}:null;};
   const scope=async()=>sb().commonMemoryScope as string;
   const applicationStatus=async(groupId:string,applicationId:string,scopeId?:string)=>{checkScope(scopeId);const row=await result(sb().from('portmgr_common_memory_applications').select('application_id').eq('group_id',commonMemoryId(groupId)).eq('application_id',commonMemoryId(applicationId)).maybeSingle());return {found:!!row,groupId};};
@@ -354,7 +368,7 @@ export function createCommonMemoryService(client:()=>any,assertActive:()=>void=(
     if(request.expectedRevision!==snapshot.revision)throw new CommonMemoryError('COMMON_MEMORY_VERSION_CHANGED','다른 기기에서 공통기억이 변경됐습니다. 최신 내용을 다시 확인하세요.');
     let editRequest=request;
     if(request.operation==='propose-source-entry'){
-      const source=await sources([...new Set(request.evidence.map(ref=>ref.memoryId))]),refs=request.evidence.map(ref=>{
+      const source=await evidenceSources(request.evidence),refs=request.evidence.map(ref=>{
         const entry=source.entries.find(entry=>entry.memoryId===ref.memoryId&&entry.revisionId===ref.revisionId&&entry.entryId===ref.entryId&&entry.contentHash===ref.contentHash);
         if(!entry)throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','제안의 원본 항목이 바뀌었습니다. 최신 원본으로 후보를 다시 준비하세요.');
         return {memoryId:entry.memoryId,revisionId:entry.revisionId,entryId:entry.entryId,contentHash:entry.contentHash,title:entry.title,memoryName:source.choices?.find(choice=>choice.memoryId===entry.memoryId)?.name??entry.memoryId};
@@ -372,7 +386,7 @@ export function createCommonMemoryService(client:()=>any,assertActive:()=>void=(
     if(request.operation==='save-entry'){const evidence=readCommonTopicEvidence(request.body).evidence;if(evidence)acceptEvidence.push(evidence);}
     const evidenceMemoryIds=[...new Set(acceptEvidence.flatMap(evidence=>evidence.sources.map(ref=>ref.memoryId)))];
     if(evidenceMemoryIds.length>32)throw new CommonMemoryError('COMMON_MEMORY_BUDGET_EXCEEDED','한 번의 검토에서 원본 기억을 32개까지 확인합니다. 후보를 나눠 검토하세요.');
-    const source=acceptEvidence.length?await sources(evidenceMemoryIds):{entries:[],heads:[]};
+    const source=acceptEvidence.length?await evidenceSources(acceptEvidence.flatMap(evidence=>evidence.sources)):{entries:[],heads:[]};
     for(const evidence of acceptEvidence){
       if(evidence.sources.some(ref=>!source.entries.some(entry=>entry.memoryId===ref.memoryId&&entry.revisionId===ref.revisionId&&entry.entryId===ref.entryId&&entry.contentHash===ref.contentHash)))throw new CommonMemoryError('COMMON_MEMORY_SOURCE_CHANGED','검토 중 원본이 바뀌었습니다. 최신 근거로 후보를 다시 준비하세요.');
       for(const head of source.heads)if(!acceptedHeads.some(old=>old.memoryId===head.memoryId))acceptedHeads.push(head);
@@ -403,7 +417,63 @@ export function createCommonMemoryService(client:()=>any,assertActive:()=>void=(
     const draft=commonMemoryWorkroomDraft({kind,scopeId:sb().commonMemoryScope,cloudSources:linkedSources.length?linkedSources:cloudCatalog?.sources.slice(0,16),sourceNextAfter:cloudCatalog&&cloudCatalog.sources.length>16?cloudCatalog.sources[15]!.memoryId:cloudCatalog?.nextAfter,group:state?{id:state.id,name:state.name,version:current!.version,goal:state.goal.objective,sourceMemoryIds:tracked,knowledgeRevision:knowledge!.revision,useProjectMemoryIds:linked.map(m=>m.memoryId)}:undefined});
     return {target:'ops' as const,requiresUserSend:true,scopeId:sb().commonMemoryScope,...draft,...(state?{groupId:state.id,version:current!.version}:{})};
   };
-  const knowledgeHistory=async(groupId:string)=>{const rows=await result(sb().from('portmgr_common_memory_operations').select('created_at,result').eq('group_id',commonMemoryId(groupId)).order('created_at',{ascending:false}).limit(20));return rows.map((r:any)=>({revision:r.result.knowledgeRevision??r.result.version,operation:r.result.knowledgeOperation??'cloud-update',createdAt:r.created_at}));};
+  // A scheduled tick owns this service instance. An uncertain result carries its receipt into later ticks.
+  const unresolvedRefreshes=new Map<string,{requestId:string;hash:string}>();
+  const refreshVerifiedKnowledge=async(groupId:string,scopeId?:string)=>{
+    checkScope(scopeId);
+    const current=await get(groupId),portable=current.state.portableKnowledge;
+    const key=JSON.stringify([current.scopeId,groupId]);
+    const unresolved=unresolvedRefreshes.get(key);
+    if(unresolved){
+      const receipt=await operationStatus(groupId,unresolved.requestId,unresolved.hash,current.scopeId);
+      if(receipt.found)unresolvedRefreshes.delete(key);
+      return {updated:0,pending:!receipt.found};
+    }
+    if(!portable||unresolvedRefreshes.size>=64)return {updated:0};
+    const mirrors=verifiedCommonMemoryMirrors(portable.current);
+    const refs=mirrors.flatMap(mirror=>mirror.evidence.sources);
+    if(!refs.length||refs.length>128||new Set(refs.map(ref=>ref.memoryId)).size>32)return {updated:0};
+    const source=await evidenceSources(refs);
+    const now=new Date().toISOString(),changes=verifiedCommonMemoryChanges(mirrors,source.entries,now);
+    if(!changes.length)return {updated:0};
+    const updated=new Map(changes.map(change=>[change.entry.id,change.entry]));
+    const sourceIds=new Set(changes.flatMap(change=>change.sources.map(ref=>ref.memoryId)));
+    const heads=source.heads.filter(head=>sourceIds.has(head.memoryId));
+    const next=validateMetaMemorySnapshot({...portable.current,revision:portable.current.revision+1,updatedAt:now,
+      entries:portable.current.entries.map(entry=>updated.get(entry.id)??entry)});
+    const state={...current.state,knowledgeSummary:commonKnowledgeSummary(next),portableKnowledge:{...portable,current:next}};
+    const hash=await commonMemoryHash(JSON.stringify({groupId,version:current.version,
+      updates:changes.map(({entry,sources})=>({entryId:entry.id,sources}))}));
+    const requestId='verified-refresh:'+hash;
+    if(client()?.commonMemoryScope!==current.scopeId)
+      throw new CommonMemoryError('COMMON_MEMORY_SCOPE_CHANGED','공통기억이 선택된 클라우드와 현재 연결이 다릅니다. 다시 확인하세요.');
+    chainDeadline.getStore()?.throwIfAborted();
+    try{
+      const saved=await write(state,current.version,requestId,hash,current.scopeId,heads);
+      return {updated:saved.replayed?0:changes.length};
+    }catch(error){
+      if(!(error instanceof CommonMemoryError)||error.code==='COMMON_MEMORY_CLOUD_UNAVAILABLE')
+        unresolvedRefreshes.set(key,{requestId,hash});
+      throw error;
+    }
+  };
+  const refreshVerifiedPage=async(offset:number,scopeId?:string)=>{
+    const page=await updates(scopeId===sb().commonMemoryScope?offset:0);
+    for(const group of page.updates){
+      if(group.unavailableCount||!group.changedCount)continue;
+      try{await refreshVerifiedKnowledge(group.groupId,page.scopeId);}
+      catch(error){
+        if(!(error instanceof CommonMemoryError)||!['COMMON_MEMORY_SOURCE_CHANGED','COMMON_MEMORY_VERSION_CHANGED','COMMON_MEMORY_SOURCE_ARCHIVED','COMMON_MEMORY_SOURCE_ALIAS_CHANGED','COMMON_MEMORY_BUDGET_EXCEEDED'].includes(error.code))throw error;
+      }
+    }
+    return {nextOffset:page.nextOffset!==null&&page.nextOffset<=2000?page.nextOffset:null,scopeId:page.scopeId};
+  };
+  const knowledgeHistory=async(groupId:string):Promise<Array<{revision:number;operation:string;createdAt:string}>>=>{
+    const rows=await result(sb().from('portmgr_common_memory_operations').select('created_at,request_id,result')
+      .eq('group_id',commonMemoryId(groupId)).order('created_at',{ascending:false}).limit(20));
+    return rows.map((r:any)=>({revision:r.result.knowledgeRevision??r.result.version,
+      operation:/^verified-refresh:[a-f0-9]{64}$/.test(r.request_id)?'verified-refresh':r.result.knowledgeOperation??'cloud-update',createdAt:r.created_at}));
+  };
   /** Fresh check (never the catalog cache) that long-term memories exist in the cloud, with their display names. */
   const memoryTargets=async(raw:string[])=>{
     if(!Array.isArray(raw)||raw.length>256)throw new CommonMemoryError('COMMON_MEMORY_INPUT_INVALID','장기기억 선택 범위를 확인하세요.',400);
@@ -457,8 +527,9 @@ export function createCommonMemoryService(client:()=>any,assertActive:()=>void=(
     cacheWrite(knowledgeCache,key,value,256,generation);
     return value;
   };
-  const scoped=<T extends (...args:any[])=>Promise<any>>(operation:T):T=>((...args:Parameters<T>)=>context.getStore()?operation(...args):context.run(sb(),()=>operation(...args))) as T;
-  return {topicCandidates:scoped(topicCandidates),readCloudSource:scoped(readCloudSource),readKnowledge:scoped(readKnowledge),workroomDraft:scoped(workroomDraft),updates:scoped(updates),commit:scoped(write),knowledge:scoped(knowledge),knowledgeHistory:scoped(knowledgeHistory),scope:scoped(scope),binding:scoped(binding),applicationStatus:scoped(applicationStatus),readSource:scoped(readSource),operationStatus:scoped(operationStatus),sources:scoped(sources),catalog:scoped(catalog),catalogAll:scoped(catalogAll),memoryTargets:scoped(memoryTargets),knowledgeForMember:scoped(knowledgeForMember),projectSources:scoped(projectSources),list:scoped(list),listPage:scoped(listPage),get:scoped(get),inspect:scoped(inspect),action:scoped(action),recommend:scoped(recommend),recall:scoped(recall),report:scoped(report),selections:scoped(selections),bind:scoped(bind),history:scoped(history)};
+  // `async`: without a connected cloud `sb()` throws here, and that must reach the caller as a rejection like every other failure.
+  const scoped=<T extends (...args:any[])=>Promise<any>>(operation:T):T=>(async(...args:Parameters<T>)=>context.getStore()?operation(...args):context.run(sb(),()=>operation(...args))) as T;
+  return {topicCandidates:scoped(topicCandidates),readCloudSource:scoped(readCloudSource),readKnowledge:scoped(readKnowledge),workroomDraft:scoped(workroomDraft),updates:scoped(updates),refreshVerifiedKnowledge:scoped(refreshVerifiedKnowledge),refreshVerifiedPage:scoped(refreshVerifiedPage),commit:scoped(write),knowledge:scoped(knowledge),knowledgeHistory:scoped(knowledgeHistory),scope:scoped(scope),binding:scoped(binding),applicationStatus:scoped(applicationStatus),readSource:scoped(readSource),operationStatus:scoped(operationStatus),sources:scoped(sources),catalog:scoped(catalog),catalogAll:scoped(catalogAll),memoryTargets:scoped(memoryTargets),knowledgeForMember:scoped(knowledgeForMember),projectSources:scoped(projectSources),longTermProjectSources:scoped(longTermProjectSources),list:scoped(list),listPage:scoped(listPage),get:scoped(get),inspect:scoped(inspect),action:scoped(action),recommend:scoped(recommend),recall:scoped(recall),report:scoped(report),selections:scoped(selections),bind:scoped(bind),history:scoped(history)};
 }
 
 /** Bind references beside, never inside, the project's authoritative CORE memory. */

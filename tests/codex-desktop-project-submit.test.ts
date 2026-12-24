@@ -54,9 +54,11 @@ describe('Codex Desktop project composer submission', () => {
     const dir = mkdtempSync(join(tmpdir(), 'agentstoz-codex-helper-test-'));
     try {
       const helper = join(dir, 'codex-helper');
-      const source = join(import.meta.dir, '..', 'src-tauri', 'native', 'codex-accessibility-helper', 'main.c');
+      // The helper also hosts omher-new-terminal: compile every source the official build does.
+      const native = join(import.meta.dir, '..', 'src-tauri', 'native', 'codex-accessibility-helper');
       const compile = Bun.spawnSync(['/usr/bin/clang', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-        '-framework', 'ApplicationServices', source, '-o', helper]);
+        '-framework', 'ApplicationServices', ...['main.c', 'omher_terminal.c', 'omher_match.c'].map(file => join(native, file)),
+        '-o', helper]);
       expect(compile.exitCode).toBe(0);
       const result = Bun.spawnSync({ cmd: [helper, '--pid', String(process.pid)], stdin: 'ignore' });
       expect(result.exitCode).toBe(3);

@@ -32,6 +32,12 @@ private struct OwnerHostFixture:@unchecked Sendable {
         source=try signed("source",hostKey:P256.Signing.PrivateKey().publicKey,bio:sourceBIO.publicKey,caps:["screen.view","screen.desktop-trust"])
         target=try signed("target",hostKey:host.publicKey,bio:targetBIO.publicKey,caps:qualifying ? ["screen.receive.view","screen.receive.control","screen.desktop-trust"]+(bootstrap ? ["screen.owner-delegation"]:[]):["screen.view"])
     }
+    /// The same target re-issued at another revision: a policy change the issuer reports.
+    func reissuedTarget(revision:Int64)throws->CommunityAuthorization {
+        var b=try JSONSerialization.jsonObject(with:JSONEncoder().encode(target.body)) as! [String:Any];b["revision"]=revision
+        for key in ["controlKey","agentDeviceId"] where b[key]==nil {b[key]=NSNull()} // The wire keeps both keys, null.
+        return try reply("authorization",b).authorization(authority:authority)
+    }
     func reply(_ kind:String,_ value:Any,id:String=UUID().uuidString.lowercased())throws->CommunityAccessReply {
         let bytes=try CommunityOwnerWire.value([2,kind,id,at,value])
         let e=ScreenCommunityEnvelope(payload:ScreenCommunityRequest.base64(bytes),signature:ScreenCommunityRequest.base64(try issuer.signature(for:Data("agentstoz.community-access.response/v2\0".utf8)+bytes).rawRepresentation))
@@ -56,8 +62,8 @@ private struct OwnerHostFixture:@unchecked Sendable {
         }
         return r
     }
-    func proof(hold:String,connection:String?=nil)throws->CommunityDelegatedInputConfirmation {
-        let r=try CommunityOwnerRecord.verify(reply("owner-recovery",record(hold:hold,connection:connection)).envelope,authority:authority,communityId:target.body.communityId)
+    func proof(hold:String,connection:String?=nil,id:String=UUID().uuidString.lowercased())throws->CommunityDelegatedInputConfirmation {
+        let r=try CommunityOwnerRecord.verify(reply("owner-recovery",record(hold:hold,connection:connection,id:id)).envelope,authority:authority,communityId:target.body.communityId)
         return try CommunityDelegatedInputConfirmation.verify(record:r,authority:authority,currentTarget:target,currentSource:source,currentDelegation:policy())
     }
 }
@@ -123,7 +129,7 @@ private actor OwnerNegativeRemote {
         owner.allowFreshInitialization();_ = try owner.read();return (items,screen,owner)
     }
     func testCap10BootstrapsOnlyIntactPendingSetupAndNeverClearsInputHoldOrLocalOff()async throws {
-        let (_,screen,owner)=try store(),f=try OwnerHostFixture(),hold=ScreenPersistentInputHold(store:screen);hold.arm()
+        let (_,screen,owner)=try store(),f=try OwnerHostFixture(),hold=ScreenPersistentInputHold(store:screen);hold.arm();hold.engage()
         let target=ScreenOwnerRecoveryTarget(store:owner,authority:f.authority,signer:OwnerSoftwareSigner(key:f.host),context:{_ in .init(own:f.target,peers:[f.source],receivingHeld:false)},send:{_,id in try f.round(id)})
         let first=try await target.status();XCTAssertTrue(first.enabled);XCTAssertTrue(hold.held)
         let initial=try owner.read();XCTAssertFalse(initial.pendingSetup);XCTAssertEqual(initial.setupAuthorization,f.target.envelope);XCTAssertNil(initial.positiveRequest)
@@ -145,7 +151,7 @@ private actor OwnerNegativeRemote {
         XCTAssertThrowsError(try replacement.read());XCTAssertTrue(replacement.isBlocked)
     }
     func testDelegatedProofClearsOnlyItsCASAndPersistsSeparateProvenanceAcrossRestart()throws {
-        let (_,screen,owner)=try store(),hold=ScreenPersistentInputHold(store:screen);hold.arm()
+        let (_,screen,owner)=try store(),hold=ScreenPersistentInputHold(store:screen);hold.arm();hold.engage()
         let f=try OwnerHostFixture(),proof=try f.proof(hold:XCTUnwrap(hold.record).generation),local=try owner.read().localGeneration
         let p=CommunityOwnerEffectJournal.Publication(recordId:proof.record.body.requestId,instance:UUID().uuidString.lowercased(),localGeneration:local,holdGeneration:proof.intent.holdGeneration,connectionId:nil,challenge:proof.intent.challenge,targetPolicyDigest:proof.intent.targetPolicyDigest,sourcePolicyDigest:proof.intent.sourcePolicyDigest,delegationRevision:1,expiresAt:proof.intent.expiresAt)
         try owner.update {$0.enabled=true;$0.pendingSetup=false;$0.minimumRevision=1;try $0.effects.publish(p);try $0.effects.reserve(proof)}
@@ -153,10 +159,12 @@ private actor OwnerNegativeRemote {
         XCTAssertTrue(applied);XCTAssertFalse(hold.held);XCTAssertFalse(try XCTUnwrap(hold.record).ownerConfirmed)
         XCTAssertEqual(try XCTUnwrap(hold.record).delegatedConfirmationHash,try CommunityOwnerWire.envelopeHash(proof.record.envelope))
         XCTAssertThrowsError(try owner.update {try $0.effects.reserve(proof)})
-        let restarted=ScreenPersistentInputHold(store:screen);restarted.arm();XCTAssertTrue(restarted.held);XCTAssertFalse(try XCTUnwrap(restarted.record).ownerConfirmed)
+        let restarted=ScreenPersistentInputHold(store:screen);restarted.arm();XCTAssertFalse(restarted.held,"A released hold stays released")
+        XCTAssertFalse(try XCTUnwrap(restarted.record).ownerConfirmed)
+        XCTAssertEqual(try XCTUnwrap(restarted.record).delegatedConfirmationHash,try CommunityOwnerWire.envelopeHash(proof.record.envelope))
     }
     func testLatePositiveAfterLocalOffOrNewHoldCannotClearOrExecuteAgain()throws {
-        let (_,screen,owner)=try store(),hold=ScreenPersistentInputHold(store:screen);hold.arm()
+        let (_,screen,owner)=try store(),hold=ScreenPersistentInputHold(store:screen);hold.arm();hold.engage()
         let f=try OwnerHostFixture(),proof=try f.proof(hold:XCTUnwrap(hold.record).generation),local=try owner.read().localGeneration
         let p=CommunityOwnerEffectJournal.Publication(recordId:proof.record.body.requestId,instance:UUID().uuidString.lowercased(),localGeneration:local,holdGeneration:proof.intent.holdGeneration,connectionId:nil,challenge:proof.intent.challenge,targetPolicyDigest:proof.intent.targetPolicyDigest,sourcePolicyDigest:proof.intent.sourcePolicyDigest,delegationRevision:1,expiresAt:proof.intent.expiresAt)
         try owner.update {$0.enabled=true;$0.minimumRevision=1;try $0.effects.publish(p);try $0.effects.reserve(proof)}
@@ -186,6 +194,17 @@ private actor OwnerNegativeRemote {
         service.unifiedAccessChanged(f.source,peers:[f.source,f.target],held:false)
         XCTAssertEqual(service.communityDesktops.map{$0.deviceId},[f.target.body.deviceId])
         XCTAssertEqual(service.communityDesktops.first?.name,f.target.body.name);XCTAssertTrue(service.communityDesktops.first?.ready==true)
+        XCTAssertNil(service.communityDesktops.first?.hint);XCTAssertTrue(service.communityEntered);XCTAssertFalse(service.communityEntryComplete)
+        // 2026-11-07: 3호's list said 「등록된 다른 Mac이 없습니다」 while 1호 and 2호 were in the community but not approved to
+        // receive. Such a Mac is listed, cannot open, and says on which Mac to finish the one entry.
+        let viewOnly=try OwnerHostFixture(qualifying:false)
+        XCTAssertFalse(viewOnly.target.body.capabilities.contains(.receiveView))
+        service.unifiedAccessChanged(f.source,peers:[viewOnly.target],held:false)
+        XCTAssertEqual(service.communityDesktops.map{$0.deviceId},[viewOnly.target.body.deviceId])
+        XCTAssertFalse(service.communityDesktops.first?.ready==true)
+        XCTAssertEqual(service.communityDesktops.first?.hint,"\(viewOnly.target.body.name)에서 「모든 기능으로 등록 요청」을 한 번 승인받으면 열립니다.")
+        await service.openCommunityDesktop(viewOnly.target.body.enrollmentId)
+        XCTAssertFalse(service.communityDesktopNotice.contains("여는 중"),"a listed Mac that cannot open never starts a connection")
         let replacement=try OwnerHostFixture()
         service.unifiedAccessChanged(f.source,peers:[replacement.target],held:false)
         XCTAssertFalse(service.communityDesktops.first?.ready==true,"A substituted signed peer from another issuer cannot create an action")
@@ -198,8 +217,8 @@ private actor OwnerNegativeRemote {
     func testHostNegativeOffSynchronizesAfterReceiverScopesWereRemovedWithoutPositiveOrBIO()async throws {
         let (_,_,owner)=try store(),f=try OwnerHostFixture(qualifying:false),calls=Recorded<String>()
         try owner.update{$0.enabled=true;$0.pendingSetup=false}
-        let target=ScreenOwnerRecoveryTarget(store:owner,authority:f.authority,signer:OwnerSoftwareSigner(key:f.host),context:{qualifying in
-            if qualifying {throw ScreenCommunityError.service("OWNER_RECEIVER_REQUIRED")}
+        let target=ScreenOwnerRecoveryTarget(store:owner,authority:f.authority,signer:OwnerSoftwareSigner(key:f.host),context:{freshness in
+            if freshness != .stored {throw ScreenCommunityError.service("OWNER_RECEIVER_REQUIRED")}
             return .init(own:f.target,peers:[],receivingHeld:true)
         },send:{e,id in
             let fields=try JSONSerialization.jsonObject(with:ScreenCommunityRequest.decodeBase64(e.payload,max:32_000)) as! [Any],op=fields[1] as! String
@@ -222,8 +241,8 @@ private actor OwnerNegativeRemote {
         try owner.update{$0.enabled=true;$0.minimumRevision=1;try $0.effects.publish(p);try $0.effects.reserve(proof);try $0.effects.finish(proof.record.body.requestId,outcome:.applied)}
         let bytes=try ScreenCommunityRequest.decodeBase64(proof.record.envelope.payload,max:65_536),raw=try JSONSerialization.jsonObject(with:bytes) as! [Any]
         let remote=OwnerResultRemote(f,record:try JSONSerialization.data(withJSONObject:raw[4]))
-        let target=ScreenOwnerRecoveryTarget(store:owner,authority:f.authority,signer:OwnerSoftwareSigner(key:f.host),context:{qualifying in
-            if qualifying {throw ScreenCommunityError.service("OWNER_RECEIVER_REQUIRED")}
+        let target=ScreenOwnerRecoveryTarget(store:owner,authority:f.authority,signer:OwnerSoftwareSigner(key:f.host),context:{freshness in
+            if freshness != .stored {throw ScreenCommunityError.service("OWNER_RECEIVER_REQUIRED")}
             return .init(own:f.target,peers:[],receivingHeld:true)
         },send:{try await remote.send($0,id:$1)})
         for _ in 0..<3 {do{_ = try await target.tick(snapshot:{nil},apply:{_ in XCTFail("A historical outcome cannot run an effect");return false})}catch{}}
@@ -302,6 +321,61 @@ private actor OwnerNegativeRemote {
         let status=try await target.status();XCTAssertFalse(status.enabled);XCTAssertTrue(owner.isBlocked)
         XCTAssertNil(try owner.read().pendingDisable);XCTAssertEqual(try owner.read().archive.first,journal);XCTAssertEqual(calls.all,["receipt","owner-recovery-poll"])
         XCTAssertFalse(try owner.read().enabled);XCTAssertFalse(try owner.read().pendingSetup)
+    }
+
+    /// 2026-11-08 on 3호 each idle 15 s tick sent seven requests: the poll plus three qualifying context reads that each
+    /// forced a two-request refresh. An idle tick now sends only the poll and asks for a recent context once.
+    func testIdleTickSendsOnlyThePollAndReadsTheQualifyingContextOnce()async throws {
+        let (_,_,owner)=try store(),f=try OwnerHostFixture(),events=Recorded<String>()
+        try owner.update {$0.enabled=true;$0.pendingSetup=false;$0.minimumRevision=1}
+        let target=ScreenOwnerRecoveryTarget(store:owner,authority:f.authority,signer:OwnerSoftwareSigner(key:f.host),context:{freshness in
+            events.add("context:\(freshness)");return .init(own:f.target,peers:[f.source],receivingHeld:false)
+        },send:{e,id in
+            let fields=try JSONSerialization.jsonObject(with:ScreenCommunityRequest.decodeBase64(e.payload,max:32_000)) as! [Any]
+            events.add("send:"+(fields[1] as! String));return try f.round(id)
+        })
+        for _ in 0..<2 {
+            let result=try await target.tick(snapshot:{nil},apply:{_ in XCTFail("idle");return false})
+            XCTAssertTrue(result.enabled);XCTAssertEqual(result.notice,"위임 등록 유지 · Screen 켜짐·잠금 해제·입력 보류 상태를 기다립니다.")
+        }
+        XCTAssertEqual(events.all,Array(repeating:["context:stored","context:recent","send:owner-recovery-poll","context:stored"],count:2).flatMap{$0},
+                       "per tick: stored identity for outcomes, one recent context, the poll, and a local re-read")
+    }
+
+    /// 2026-11-08 idle churn: read-only polls now reuse a refresh under a minute old, so releasing an input hold must not.
+    /// The issuer is asked right before the release, and a policy that moved meanwhile stops it before any reservation.
+    func testReleasingAnInputHoldAsksTheIssuerFirstAndStopsOnAChangedPolicy()async throws {
+        let f=try OwnerHostFixture(),hold=UUID().uuidString.lowercased(),recordId=UUID().uuidString.lowercased()
+        let proof=try f.proof(hold:hold,id:recordId),instance=UUID().uuidString.lowercased()
+        let snapshot=ScreenOwnerRecoveryTarget.Snapshot(instance:instance,holdGeneration:hold,connectionId:nil)
+        func prepared()throws->ScreenOwnerRecoveryStore {
+            let (_,_,owner)=try store(),local=try owner.read().localGeneration
+            let p=CommunityOwnerEffectJournal.Publication(recordId:recordId,instance:instance,localGeneration:local,holdGeneration:hold,connectionId:nil,challenge:proof.intent.challenge,targetPolicyDigest:proof.intent.targetPolicyDigest,sourcePolicyDigest:proof.intent.sourcePolicyDigest,delegationRevision:1,expiresAt:proof.intent.expiresAt)
+            try owner.update {$0.enabled=true;$0.pendingSetup=false;$0.minimumRevision=1;try $0.effects.publish(p)}
+            return owner
+        }
+        func target(_ owner:ScreenOwnerRecoveryStore,issued:CommunityAuthorization,events:Recorded<String>)->ScreenOwnerRecoveryTarget {
+            ScreenOwnerRecoveryTarget(store:owner,authority:f.authority,signer:OwnerSoftwareSigner(key:f.host),context:{freshness in
+                events.add("context:\(freshness)")
+                return .init(own:freshness == .issuer ? issued:f.target,peers:[f.source],receivingHeld:false)
+            },send:{e,id in
+                let fields=try JSONSerialization.jsonObject(with:ScreenCommunityRequest.decodeBase64(e.payload,max:32_000)) as! [Any],op=fields[1] as! String
+                events.add("send:"+op);XCTAssertEqual(op,"owner-recovery-poll")
+                return try f.round(id,records:[f.record(hold:hold,id:recordId)])
+            })
+        }
+        let owner=try prepared(),events=Recorded<String>()
+        let result=try await target(owner,issued:f.target,events:events).tick(snapshot:{snapshot},apply:{_ in events.add("apply");return false})
+        XCTAssertEqual(result.notice,"대상 상태가 바뀌어 이전 위임 승인을 적용하지 않았습니다.")
+        let order=events.all
+        XCTAssertEqual(order.filter{$0=="context:issuer"}.count,1,"\(order)")
+        XCTAssertEqual(order.suffix(2),["context:issuer","apply"],"the issuer answers right before the release: \(order)")
+        XCTAssertNotNil(try owner.read().effects.entries[recordId]?.reservationHash)
+
+        let moved=try prepared(),refused=Recorded<String>()
+        do {_ = try await target(moved,issued:f.reissuedTarget(revision:2),events:refused).tick(snapshot:{snapshot},apply:{_ in refused.add("apply");return true});XCTFail("a changed policy cannot release")}
+        catch ScreenCommunityError.service(let code) {XCTAssertEqual(code,"OWNER_CONTEXT_CHANGED")}
+        XCTAssertFalse(refused.all.contains("apply"));XCTAssertNil(try moved.read().effects.entries[recordId]?.reservationHash)
     }
 
 }

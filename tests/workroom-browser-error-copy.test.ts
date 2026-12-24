@@ -7,6 +7,7 @@ import {
  workroomBrowserErrorMessages,
  workroomBrowserPageErrorCopy,
  workroomBrowserPageErrorMessages,
+ pageErrorTryList,
 } from '../src/workroomBrowserErrorCopy';
 
 const placeholders=(text:string)=>[...text.matchAll(/\{(\w+)\}/g)].map(m=>m[1]).sort();
@@ -20,6 +21,10 @@ function collectPageErrorStrings(lang:Lang):Array<{path:string;text:string}>{
   {path:'tryServer',text:page.tryServer},
   {path:'tryAddress',text:page.tryAddress},
   {path:'tryNetwork',text:page.tryNetwork},
+  {path:'tryRemoteAddress',text:page.tryRemoteAddress},
+  {path:'tryRemoteLater',text:page.tryRemoteLater},
+  {path:'remoteCauses.load-refused',text:page.remoteCauses['load-refused']},
+  {path:'remoteCauses.load-timeout',text:page.remoteCauses['load-timeout']},
   {path:'retry',text:page.retry},
   {path:'editAddress',text:page.editAddress},
  ];
@@ -169,6 +174,27 @@ describe('Workroom browser error and load-failure copy (7 languages)',()=>{
     text,
     hasBatchimParticle:false,
    });
+  }
+ });
+});
+
+describe('what to check on a page that did not load',()=>{
+ test('a dev server and a port are suggested only for this Mac or the local network',()=>{
+  for(const {id} of APP_LANGUAGES){
+   const page=workroomBrowserPageErrorCopy(id);
+   for(const host of ['localhost:5173','127.0.0.1:3001','[::1]:8080','0.0.0.0:9000','192.168.0.12:5173','10.0.0.4','studio.local:3000']){
+    expect({id,host,list:pageErrorTryList(page,host,'load-refused')}).toEqual({id,host,list:page.tryList});
+   }
+   // 2026-11-06: 「네이버」 and a Google search showed 「개발 서버가 실행 중인지 확인하세요」.
+   for(const host of ['www.naver.com','www.google.com','example.com:8443','','8.8.8.8']){
+    for(const code of ['load-refused','load-timeout','load-name-not-resolved','load-certificate','no-document']){
+     const list=pageErrorTryList(page,host,code);
+     expect({id,host,code,server:list.includes(page.tryServer),port:list.includes(page.tryAddress)}).toEqual({id,host,code,server:false,port:false});
+     expect(list).toEqual([page.tryRemoteAddress,page.tryNetwork,page.tryRemoteLater]);
+    }
+   }
+   expect(pageErrorTryList(page,'localhost:5173','load-offline')).toEqual([page.tryNetwork]);
+   expect(pageErrorTryList(page,'www.naver.com','load-offline')).toEqual([page.tryNetwork]);
   }
  });
 });

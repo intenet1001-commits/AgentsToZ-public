@@ -42,7 +42,7 @@ final class ControlService {
     private(set) var approving: String?
     @ObservationIgnored private let authentication = ApprovalAuthentication()
     /// Tag of the Secure Enclave approval key, created on the person's first approval only.
-    static let approvalKeyTag = Data("com.intenet.agentstozbycs.control.approval-key.v1".utf8)
+    static let approvalKeyTag = ControlKeychainQuery.approvalKeyTag
 
     func startedListening() { listening = true }
 
@@ -113,7 +113,7 @@ final class ControlService {
         var next: [String: ReviewInfo] = [:]
         for entry in pending {
             let described = ComputerUseEngine.describe(entry.target)
-            let current = try? ComputerUseEngine.identity(pid: entry.target.pid, window: entry.target.windowId)
+            let current = try? ComputerUseEngine.identity(pid: entry.target.pid, window: entry.target.windowId, liveHands: entry.caller.lane == LiveHandsTarget.lane)
             next[entry.approvalId] = ReviewInfo(appName: described?.app ?? entry.target.bundleId,
                                                 windowTitle: described?.window ?? "", matches: current == entry.target)
         }
@@ -130,15 +130,16 @@ final class ControlService {
         if let scoped = try? ScopeControlRequest.decode(data) {
             return await ScopedControlShared.service.handle(scoped, owner: owner)
         }
-        let request: ControlRequest
-        do { request = try ControlRequest.decode(data).request } catch { return ControlResponse.failure(.invalid) }
+        let decoded: (channel: ControlChannel, request: ControlRequest)
+        do { decoded = try ControlRequest.decode(data) } catch { return ControlResponse.failure(.invalid) }
+        let request = decoded.request
         let mutation = ["press", "set-value", "click"].contains(request.operation)
         guard ProcessGeneration.alive(owner) else {
             state.prune()
             return ControlResponse.failure(.refuse("owner-unavailable"))
         }
         do {
-            return try await run(request, owner: owner)
+            return try await run(request, owner: owner, channel: decoded.channel)
         } catch let error as ControlError {
             // Only press/set-value/click can have reached an app; every other failure dispatched nothing.
             let reported = mutation ? error : ControlError(error.code, notDispatched: true, retryAfterMs: error.retryAfterMs)
@@ -152,7 +153,7 @@ final class ControlService {
     /// For requests naming a grant: whether the main app must treat it as stopped (gone, or stopped by anyone).
     private func halted(_ request: ControlRequest) -> Bool {
         let id: String? = switch request {
-        case .observe(let g, _), .capture(let g, _, _), .click(let g, _, _, _, _, _), .press(let g, _, _, _, _), .setValue(let g, _, _, _, _, _), .receipt(let g, _, _), .revoke(let g, _): g
+        case .liveHandsPoint(let g, _, _, _), .observe(let g, _), .capture(let g, _, _), .click(let g, _, _, _, _, _), .press(let g, _, _, _, _), .setValue(let g, _, _, _, _, _), .receipt(let g, _, _), .revoke(let g, _): g
         default: nil
         }
         guard let id else { return false }
@@ -161,13 +162,14 @@ final class ControlService {
     private func sync(_ id: String, _ session: TargetSession) { if session.halted { state.halt(id, reason: "worker-halted") } }
     private func stop(sessionsOf ids: [String]) { for id in ids { sessions[id]?.stop(); sessions[id] = nil } }
 
-    private func run(_ request: ControlRequest, owner: ControlOwner) async throws -> Data {
+    private func run(_ request: ControlRequest, owner: ControlOwner, channel: ControlChannel) async throws -> Data {
         switch request {
         case .status:
             let mine = state.approvals(of: owner)
             return ControlResponse.status(accessibility: ComputerUseEngine.accessibilityTrusted, secureInput: ComputerUseEngine.secureInput,
                                           pendingApprovals: mine.filter { $0.state == .pending }.count,
-                                          grants: state.grants.values.filter { $0.owner == owner }.count)
+                                          grants: state.grants.values.filter { $0.owner == owner }.count,
+                                          screenRecording: channel == .management ? CGPreflightScreenCaptureAccess() : nil)
         case .showReview:
             // Opening review is an explicit main-UI action. Do not steal focus after the person changed apps.
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == owner.pid,
@@ -178,6 +180,19 @@ final class ControlService {
                 throw ControlError("review-visibility-unconfirmed")
             }
             return ControlResponse.confirmedReviewPresentation()
+        case .liveHandsTarget:
+            return ControlResponse.success(["target": ControlResponse.target(try ComputerUseEngine.focusedLiveHandsTarget())])
+        case let .liveHandsPoint(id, caller, snapshotId, element):
+            let grant = try state.access(id, caller: caller, owner: owner)
+            guard grant.caller.lane == LiveHandsTarget.lane, let session = sessions[id] else {
+                throw ControlError.refuse("target-refused")
+            }
+            try session.pointLiveHands(snapshotId: snapshotId, element: element)
+            return ControlResponse.success(["pointed": true])
+        case let .liveHandsStop(caller):
+            let ended = state.revokeCaller(caller, owner: owner)
+            stop(sessionsOf: ended.revoked)
+            return ControlResponse.success(["revoked": ended.revoked.count, "cancelled": ended.cancelled])
         case .catalog:
             return ControlResponse.success(["windows": ComputerUseEngine.catalog()])
         case .approvals:
@@ -203,8 +218,11 @@ final class ControlService {
             // Everything is checked, the engine included, before the one-use approval is consumed.
             ScopedControlShared.service.state.prune()
             guard ScopedControlShared.service.state.grant == nil else { throw ControlError.refuse("scope-conflict") }
+            guard !ScopedControlShared.service.state.applicationOccupancies.values.contains(where: {
+                $0.application.pid == target.pid
+            }) else { throw ControlError.refuse("application-occupied") }
             try state.checkOpen(id, caller: caller, target: target, owner: owner)
-            let session = TargetSession(target: target)
+            let session = TargetSession(target: target, liveHands: caller.lane == LiveHandsTarget.lane)
             try session.validate()
             let grant = try state.openGrant(id, caller: caller, target: target, owner: owner)
             sessions[grant.id] = session
@@ -222,6 +240,7 @@ final class ControlService {
         case let .capture(id, caller, snapshotId):
             let grant = try state.access(id, caller: caller, owner: owner)
             guard let session = sessions[grant.id] else { throw ControlError.refuse("worker-halted") }
+            guard grant.caller.lane != LiveHandsTarget.lane else { throw ControlError.refuse("unsupported-action") }
             let ticket = try state.beginCapture(grant.id, snapshotId: snapshotId)
             let body: [String: Any]
             do { body = try await session.capture(snapshotId: snapshotId, screenAccessApproved: grant.screenAccessApproved) }
@@ -266,6 +285,9 @@ final class ControlService {
         let grant: GrantEntry
         do { grant = try state.access(id, caller: caller, owner: owner) } catch let error as ControlError { throw ControlError.refuse(error.code) }
         guard let session = sessions[grant.id] else { throw ControlError.refuse("worker-halted") }
+        guard grant.caller.lane != LiveHandsTarget.lane || operation == "press" else {
+            throw ControlError.refuse("unsupported-action")
+        }
         let ticket = try state.beginMutation(grant.id, requestId: requestId, snapshotId: snapshotId)
         let body: [String: Any]
         do {
@@ -304,7 +326,7 @@ final class ControlService {
         guard ComputerUseEngine.accessibilityTrusted else {
             problem = "AgentsToZ Control에 손쉬운 사용 권한이 없어 승인해도 제어할 수 없습니다. 설정에서 권한을 확인하세요."; return
         }
-        guard (try? ComputerUseEngine.identity(pid: entry.target.pid, window: entry.target.windowId)) == entry.target else {
+        guard (try? ComputerUseEngine.identity(pid: entry.target.pid, window: entry.target.windowId, liveHands: entry.caller.lane == LiveHandsTarget.lane)) == entry.target else {
             problem = "요청한 창이 바뀌었거나 닫혔습니다. 거부하고 다시 요청받으세요."; return
         }
         let context = LAContext()
@@ -312,7 +334,10 @@ final class ControlService {
         approving = approvalId
         defer { if approving == approvalId { approving = nil }; authentication.complete(approvalId, now: nowMs()); refresh() }
         // The prompt names screen images whenever the person turned them on for this request.
-        let reason = ControlConsentText.approvalReason(screenAccess: screenAccessApproved)
+        let liveHands = entry.caller.lane == LiveHandsTarget.lane
+        let allowImages = !liveHands && screenAccessApproved
+        let reason = liveHands ? "Live Hands에서 지정한 ChatGPT 창의 사이드바 버튼 제어" :
+            ControlConsentText.approvalReason(screenAccess: allowImages)
         let authenticated = await authenticate(context, reason: reason)
         guard authentication.complete(approvalId, now: nowMs()) else {
             problem = "인증하는 동안 요청이 끝났습니다. 현재 대기 중인 요청을 다시 확인하세요."; return
@@ -330,7 +355,7 @@ final class ControlService {
                                           issuedAt: nowMs(), expiresAt: entry.expiresAt)
             let signed = SignedApproval(payload: payload, signature: try ComputerUseApproval.sign(payload, with: key),
                                         publicKey: try ComputerUseApproval.publicPoint(of: key))
-            try state.approve(approvalId, signed: signed, screenAccessApproved: screenAccessApproved)
+            try state.approve(approvalId, signed: signed, screenAccessApproved: allowImages)
         } catch let error as ControlError {
             problem = error.code == "grant-limit" ? "이미 8개 창을 제어 중입니다. 하나를 중단한 뒤 다시 승인하세요."
                 : "그사이 요청이 끝났거나 바뀌었습니다. 아무것도 허용되지 않았습니다."

@@ -45,7 +45,9 @@ export function workroomThreadLifecycleHost(deps:{
       ||context.targetFingerprint!==original.targetFingerprint||context.accountFingerprint!==original.accountFingerprint||workroomThreadProjectFingerprint(context.cwd)!==r.fingerprint)throw Error('워크룸 프로젝트 또는 원래 CLI 계정이 변경되었습니다.');
    };
    await validate(await deps.terminal.prepareHistoryContext(original));
-   const authority={owner:'thread:'+id,targets:new Set([r.targetId]),isActive:active,deviceConsentActive:active,accountSelectionAllowed:()=>active(),validateTarget:(_id:string,cwd:string)=>{if(workroomThreadProjectFingerprint(cwd)!==r.fingerprint)throw Error('프로젝트 폴더가 변경되었습니다.');}};
+   // A thread another community device owns reopens without 「더 올리기」, like its start and replies (workroomThreadTerminalAdapter).
+   const authority={owner:'thread:'+id,targets:new Set([r.targetId]),isActive:active,deviceConsentActive:active,accountSelectionAllowed:()=>active(),validateTarget:(_id:string,cwd:string)=>{if(workroomThreadProjectFingerprint(cwd)!==r.fingerprint)throw Error('프로젝트 폴더가 변경되었습니다.');},
+    ...(/^community(?::|$)/.test(r.owner)?{noEffortRaise:true as const}:{})};
    const response=await deps.terminal.perform({operation:'start',requestId,targetId:r.targetId,agent:r.agent,accountId:original.accountId,cols:100,rows:28,bypassPermissions:false},authority,{startGuard:validate});
    return response.session;
   },

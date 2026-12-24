@@ -51,7 +51,13 @@ export function realAppDataDir(home: string = realHome()): string {
 }
 
 /** 운영 Supabase 프로젝트 ref. 어떤 자식 환경·픽스처 값에도 들어가면 안 된다(설계 §1). */
-export const PRODUCTION_SUPABASE_REFS = Object.freeze(['yfbivsatsorbidfutkvb']);
+const configuredProjectRefs = [
+  process.env.SUPABASE_PROJECT_REF,
+  process.env.SUPABASE_PROJECT_ID,
+  process.env.SUPABASE_URL?.match(/^https?:\/\/([a-z0-9]{16,64})\.supabase\./i)?.[1],
+  process.env.VITE_SUPABASE_URL?.match(/^https?:\/\/([a-z0-9]{16,64})\.supabase\./i)?.[1],
+].filter((ref): ref is string => typeof ref === 'string' && /^[a-z0-9]{16,64}$/i.test(ref));
+export const PRODUCTION_SUPABASE_REFS = Object.freeze(['production-fixture-ref', ...configuredProjectRefs]);
 
 /** 설치 사이드카(3001)·실제 AgentsToZ Screen(52741)·Appium(4723). 연결·바인딩·API_PORT 모두 금지. */
 export const RESERVED_LOOPBACK_PORTS = Object.freeze([3001, 52741, 4723] as const);
@@ -212,7 +218,8 @@ function isLoopbackUrl(value: string): {ok: boolean; port: number | null} {
 }
 
 export function mentionsProductionSupabase(value: string): boolean {
-  return PRODUCTION_SUPABASE_REFS.some(ref => value.includes(ref));
+  return /\b[a-z0-9]{16,64}\.supabase\.(?:co|in|red)\b/i.test(value)
+    || PRODUCTION_SUPABASE_REFS.some(ref => value.includes(ref));
 }
 
 /** 레인 덮어쓰기 하나를 검사한다. 문제가 없으면 null, 있으면 사유. */

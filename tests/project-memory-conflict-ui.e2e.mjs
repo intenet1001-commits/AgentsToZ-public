@@ -226,6 +226,9 @@ try {
   await sessionEnd.click();
   await resolver.waitFor({state:'visible'});
   const launcher=page.getByTestId('memory-conflict-terminal-launcher');
+  // K-2a: every installed AI is offered, Hermes included (its first request is now typed into an open session).
+  const offered=await launcher.getByRole('combobox').locator('option').evaluateAll(options=>options.map(option=>option.value));
+  assert(['codex','claude','hermes','agy'].every(agent=>offered.includes(agent)),`conflict review offers every installed AI (${offered.join(',')})`);
   await launcher.getByRole('combobox').selectOption('claude');
   await launcher.getByRole('button').click();
   await page.getByTestId('ai-terminal-panel').waitFor({state:'visible'});

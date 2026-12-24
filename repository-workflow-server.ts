@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync
 import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { GIT_VOLATILE_ARTIFACT_PATHSPECS } from "./git-worktree-status";
+import { macSafeGitOrThrow } from "./src/macDeveloperToolsGuard";
 
 export const CURRENT_REPOSITORY_WORKFLOW_VERSION = 2;
 
@@ -77,7 +78,9 @@ function runGit(
   gitPath = "git",
   options: { preserveLeadingSpace?: boolean } = {},
 ): string {
-  const result = spawnSync(gitPath, args, {
+  // /usr/bin/git is a stub on a Mac without Apple's developer tools: running it opens an installer window.
+  const git = gitPath === "git" ? macSafeGitOrThrow() : gitPath;
+  const result = spawnSync(git, args, {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 2 * 1024 * 1024,

@@ -190,7 +190,9 @@ final class CommunityScreenSafetyChecks:XCTestCase {
         }
         let valid=try sign(body)
         XCTAssertNoThrow(try CommunitySafetyRound.verifyAcknowledgement(valid,authority:authority,own:own,activationId:ids["activation"]!,request:request,now:at))
-        XCTAssertThrowsError(try CommunitySafetyRound.verify(valid,authority:authority,own:own,activationId:ids["activation"]!,request:request,now:at))
+        XCTAssertThrowsError(try CommunitySafetyRound.verify(valid,authority:authority,own:own,activationId:ids["activation"]!,request:request,now:at)) {
+            XCTAssertEqual($0 as? ScreenCommunityError, .service("SAFETY_NO_WATCHER"), "an empty but genuine round says why")
+        }
         body["pollNonce"]=ScreenCommunityRequest.base64(Data(repeating:99,count:32))
         XCTAssertThrowsError(try CommunitySafetyRound.verifyAcknowledgement(sign(body),authority:authority,own:own,activationId:ids["activation"]!,request:request,now:at))
     }

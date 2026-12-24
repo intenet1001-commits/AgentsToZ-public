@@ -42,4 +42,18 @@ describe('배포 포털 시작 기기 정책', () => {
       mode: 'fixed', lastViewedDeviceId: '', fixedDeviceId: 'retired', devices,
     })).toEqual({ selectedDeviceId: '', shouldOpenPicker: true });
   });
+
+  test('휴대폰이 이미 Mac을 고른 상태면 저장된 기기가 없어도 목록을 저절로 펼치지 않는다', () => {
+    // iPhone 13 (2026-12-12): the 프로젝트 tab opened with the list covering 「설정」 while the phone worked with its Mac.
+    expect(resolvePortalDeviceSelection({
+      mode: 'recent', lastViewedDeviceId: '', fixedDeviceId: '', devices, deviceChosenElsewhere: true,
+    })).toEqual({ selectedDeviceId: '', shouldOpenPicker: false });
+    // Nothing is picked for the person: a saved choice still wins, and with no Mac chosen at all the list opens as before.
+    expect(resolvePortalDeviceSelection({
+      mode: 'recent', lastViewedDeviceId: 'mac-old', fixedDeviceId: '', devices, deviceChosenElsewhere: true,
+    })).toEqual({ selectedDeviceId: 'mac-current', shouldOpenPicker: false });
+    expect(resolvePortalDeviceSelection({
+      mode: 'recent', lastViewedDeviceId: '', fixedDeviceId: '', devices, deviceChosenElsewhere: false,
+    })).toEqual({ selectedDeviceId: '', shouldOpenPicker: true });
+  });
 });

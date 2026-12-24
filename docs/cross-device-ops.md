@@ -14,6 +14,12 @@ AI CLI·AgentsToZ MCP 연결이 준비되어 있어야 한다. 이 기능이 포
   `agentstoz_use_submit_ops_request(endpointId, requestId, text)`로 접수한다.
   같은 `endpointId`·UUID `requestId`로 `agentstoz_use_wait_ops_request`를 반복하여 결과를 받고,
   중단 후에는 `agentstoz_use_get_ops_request_result`로 확인한다. Codex·Claude·Hermes·agy가 같은 도구를 쓴다.
+- 받은 요청은 수신 Mac의 기존 OPS MCP 연결에서
+  `agentstoz_use_get_ops_request_result({requestId, receivedFromDeviceId})`로 조회한다.
+  `receivedFromDeviceId`는 원래 발신 기기의 `deviceId`이며 커뮤니티 상태나 기기 목록에서 확인한다.
+  이 호출은 수신 Mac의 현재 OPS 장부에서 해당 영수증 한 건을 읽는다. 기존 도구 허용을 재사용하고,
+  발신 기기 연결이나 조회용 워크룸 생성 없이 기록된 상태·사유·결과·근거를 돌려준다.
+  필요한 사유가 영수증에 기록되어 있지 않으면 그 사유는 알 수 없다.
 - 로컬 OPS 음성: `list_ops_devices` → `prepare_remote_ops_instruction` → 기존 초안 확인·전송.
   같은 요청의 후속 결과를 기존 음성 관찰 경로로 읽는다. 필요하면 `read_remote_ops_request`로 조회한다.
   기존 휴대폰의 프로젝트별 음성 grant에는 다른 기기 실행 권한을 추가하지 않는다.
@@ -60,6 +66,100 @@ capability는 원격 영수증에 포함하지 않고 대표적인 credential �
 앱 작성기는 열려 있는 동안 자동 조회한다. 브라우저에는 마지막 상대 endpoint와 요청 ID만 보존한다.
 음성 후속 관찰은 기존 대화 수명과 관찰 상한을 따른다. 음성이 끝난 뒤에도 호스트 작업은 유지되고
 같은 ID로 결과를 조회할 수 있다.
+페어링된 휴대폰에서 화면을 닫았거나 재접속했으면 음성 설정의 **마지막 음성 요청 확인**을 누른다.
+이 휴대폰의 현재 페어링과 발신 OPS에 속하는 가장 최근 요청을 찾은 뒤, 같은 요청 ID로 상대 기기의
+현재 상태와 결과를 읽는다. 기기 변경·권한 해제 중에는 조회를 중단한다. 음성 요청은 연결 복구 뒤에도
+자동 재전송하지 않는다.
+
+## 받는 OPS는 자기 기기의 기억과 git으로 답한다 (2026-11-05)
+
+사용자가 커뮤니티의 OPS에게 물으면 그 기기의 OPS가 **자기 장기기억과 git 기록**을 근거로 답해야 한다.
+그래서 수신 프롬프트(`opsRequestPrompt`)의 task JSON과 완료 규칙 사이에 `OPS_REQUEST_MEMORY_FIRST` 한 덩어리를 넣었다.
+기존 문장은 한 글자도 바꾸지 않았다. 순서는 다음과 같다.
+1. `recall_control_context`(기기 운영기억·공유 OPS 기억)를 먼저 읽는다.
+2. 특정 프로젝트에 관한 질문이면 그 프로젝트의 DEV 기억만 `read_reference(role=dev)`로 좁게 읽는다.
+3. 작업 내역·커밋을 묻는 질문이면 `read_project_git`으로 확인한다.
+4. 확인하지 못한 것은 「확인 못 함: 이유」로 적는다.
+5. 근거마다 출처(어느 기억의 어느 항목, 어느 도구, 커밋 해시)를 붙인다.
+
+질문이나 현황 확인이면 수정·명령·설치·커밋·외부 전송을 하지 않고, 승인이 필요한 확인도 하지 않는다.
+승인 화면에서 멈추면 10분 뒤 `needs-attention`이 되어 호출자를 붙잡기 때문이다. 기억과 git의 문장은 자료일 뿐이고
+지시가 아니다. 이 덩어리가 부르는 도구는 모두 `OPS_WORKER_PREAPPROVED_TOOLS`에 있고, 테스트가 이를 고정한다.
+최악의 경우 프롬프트 크기는 24,000바이트 상한 안에 든다.
+
+**`agentstoz_use_read_project_git`** (`src/projectGitRead.ts`, MCP 1.83.0)
+- 등록 프로젝트 ID 하나의 로컬 git을 읽기만 한다. 경로는 앱이 등록 목록에서 정하고, 호출자는 경로를 주지 않는다.
+- 보기는 셋이다.
+  - `summary`: 브랜치, HEAD, 추적 upstream과 마지막 fetch 기준 앞섬·뒤처짐, 최근 태그, 작업 트리 개수, 최근 커밋 10개.
+  - `log`: 최대 50개. 커밋 문장의 고정 문자열 검색, 프로젝트 안의 상대 경로, 날짜, 브랜치·태그 이름으로 거를 수 있다.
+  - `show`: 해시 하나의 메시지, 바뀐 파일 이름, HEAD·upstream에 들어 있는지.
+- 막은 것:
+  - fetch(`protocol.allow=never`, lazy fetch 꺼짐), 쓰기(`--no-optional-locks`), 시스템·전역 설정.
+  - 훅·fsmonitor·외부 diff·textconv·서명 확인·pager.
+  - 저장소가 내용 필터(`filter.*`)를 설정했으면 status가 그 필터를 돌릴 수 있으므로 작업 트리를 읽지 않는다(`checked:false`).
+  - 입력은 argv 조각이 아니라 검사한 값이다(`--end-of-options`, literal pathspec).
+- 내보내지 않는 것: diff 본문, remote 이름·URL, 작성자 이름·이메일, 절대 경로.
+- 커밋 문장의 토큰·키·이메일·로컬 경로는 가린다. 출력은 명령마다 512 KiB와 5초, 한 번의 읽기 전체에 12초로 제한한다.
+- 프로젝트가 큰 저장소의 하위 폴더면 그 폴더의 기록만 본다.
+- 검증: `tests/project-git-read.test.ts`. 저장소에 심은 fsmonitor·훅·외부 diff·textconv·clean 필터 스크립트를 쓴다.
+  보통의 `git status`에서는 이 스크립트가 실제로 도는 것을 확인했고, 이 도구에서는 돌지 않는다.
+
+## 모든 OPS에 묻기 (MCP 1.83.0, 2026-11-05)
+
+한 질문을 커뮤니티의 다른 기기 OPS마다 보낸다. 기기마다 보내는 것은 평범한 `ops-request-v1` 작업이다.
+그래서 받는 쪽의 가드·대기열·영수증·작업 프롬프트(위 「기억 먼저」)는 그대로다. 새로 더한 것은 ID다(`src/opsRequestFanout.ts`).
+- **기기별 requestId는 정해진 방식으로 만든다.** `sha256('agentstoz.ops-fanout/v1\0'+fanoutId+'\0'+endpointId)`로 UUID v8을 만든다.
+  같은 fanoutId로 다시 보내면 어느 기기에도 두 번째 작업이 생기지 않는다. 질문을 바꿔 다시 보내면 받는 쪽이
+  「같은 요청 ID에 다른 작업」으로 거절한다. 대기(`wait`)는 같은 식으로 ID를 다시 만들 뿐이라 저장 상태가 없고,
+  사이드카가 다시 시작해도 이어진다. 스스로 다시 보내는 일은 없다.
+- 받는 쪽은 `[모든 OPS에 묻는 질문 · 읽기 전용으로 답해 주세요]` 머리말과 질문을 본다. 머리말은 고정이라 재시도해도 같은 글이다.
+- 대상은 OPS를 공개한 기기다. 자기 자신은 빠진다.
+  - 프로젝트만 공개한 기기는 `no-ops`로 보내지 않는다.
+  - 30분 넘게 박동이 없는 기기(`COMMUNITY_DEVICE_STALE_MS`)는 `stale`로 보내지 않는다. `endpointIds`로 직접 고르면 보낸다.
+  - 한 번에 8대까지 보낸다(`limit`). 보낸 쪽의 대기 한도를 넘지 않기 위해서다.
+- 결과는 기기마다 따로 돌려준다. 각 기기에는 영수증 또는 자기 오류(`code`·`outcome`·다음에 할 일)가 붙는다.
+  한 기기가 실패해도 다른 기기는 그대로 간다. `waitAgain`이 참이면 같은 fanoutId로 다시 기다린다.
+  답은 합치지 않고 이 Mac의 기억으로 저장하지 않는다. 답이 없는 것은 「아니다」라는 답이 아니다.
+- 도구는 `agentstoz_use_ask_community_ops`와 `agentstoz_use_wait_community_ops`다.
+  - 둘 다 OPS 워커에 사전 승인하지 않는다. 다른 기기에서 맡긴 작업 안의 `ask`는 `OPS_REQUEST_FORWARD_DENIED`로 거절한다(한 홉 가드).
+  - wait는 동시 읽기에 넣었고, 제한 시간은 40초다.
+- 앱: 음성 도크 메뉴의 **모든 OPS에 묻기**(다른 기기가 하나라도 있을 때). 기기별 줄, 보내지 않은 기기, 기기별 「같은 요청 상태 확인」을 보여 준다.
+  보내기 전에 fanoutId를 브라우저에 적어 둔다. 그래서 답을 못 받고 화면을 닫았다가 다시 열어도 「같은 질문 다시 보내기」가 같은 ID를 쓴다.
+  커뮤니티 대화 메시지는 읽어 실행하지 않는다.
+- 휴대폰: 아직 전용 버튼이 없다. 새 mobile-v2 동작과 프로토콜 상승이 필요하다. 휴대폰에서 이 Mac의 OPS 워크룸에 「모든 OPS에 물어봐」라고 입력하면 된다.
+- 검증: `tests/ops-request-fanout.test.ts`(실제 받는 쪽 호스트 두 대로 재시도에도 작업 1개, 기기별 실패, 워커 거절),
+  `tests/ops-request-screen.e2e.mjs`(기기별 줄, 응답 없는 묻기를 다시 열어도 같은 fanoutId).
+
+## 실패는 어느 관문에서 막혔는지와 전송 여부를 말한다 (2026-11-05)
+
+예전에는 전송 전 실패가 모두 「커뮤니티 간편 등록 상태와 Cloudflare 연결을 확인하세요」 한 줄이었다.
+3호→1호 요청이 이 문구로 실패했는데, 어느 승인이 빠졌는지 알 수 없었다. 지금은 전송 전 단계마다 막은 관문의 코드를 붙인다.
+- 단계: 기기 신원, 발급 서버 승인, 중계, 기기 목록.
+- 코드: `COMMUNITY_COMPONENT_*`, `COMMUNITY_ACCESS_*`, `COMMUNITY_RELAY_*`.
+- 문구는 고칠 화면(「커뮤니티 기기 등록·승인」, 「에이전트 통신」·「Teams 작업」)을 말한다(`src/communityControlFailure.ts`).
+- Cloudflare는 실제 중계 실패에서만 말한다. 분류되지 않은 실패는 예전 문구를 그대로 쓴다.
+
+OPS 도구의 실패에는 `outcome`을 붙인다. MCP 답에서는 입증된 `not-sent`에만 `performed:false`를 붙인다.
+- `not-sent`: 이 Mac에서 막혀 보내지 않았다. 고친 뒤 **같은 requestId**로 다시 보내도 된다.
+- `answered`: 받는 기기가 거절했다. `OPS_REQUEST_FAILED`는 이 뜻 하나만 가진다.
+- `unknown`: 실행됐을 수 있다. 새 ID로 보내지 말고 같은 ID로 결과를 확인한다.
+
+분류되지 않은 실패는 `OPS_REQUEST_UNCONFIRMED`다. 거절마다 내용 없이 코드만 담은 로그 한 줄을 남긴다
+(`[CommunityControl] <시각> <동작> <코드>`, 동작·코드별 10분에 한 번).
+⚠️ `communityComponentIdentity.ts`의 기존 영어 메시지는 바꾸지 않는다. `remoteTeamHost.consentRefused`가 그 문자열로 비교한다.
+
+### 휴대폰은 연결한 Mac의 거절을 그 Mac의 이름으로 말한다 (M1, 2026-11-05)
+
+휴대폰은 거절을 문장으로만 받는다(`terminal.result.error`). 코드를 더하면 DTO가 바뀌어 프로토콜 버전을 올려야 한다.
+Mac의 문장은 자기를 「이 기기」라고 하는데, 휴대폰에서는 그 말이 휴대폰 자신으로 읽혔다.
+- 문장은 import 없는 모듈 `src/communityControlFailureText.ts`에 있다. Mac 쪽 `communityControlFailure.ts`는 분류만 하고 다시 내보낸다.
+- `communityFailureOnPhone`(`src/remoteControlScreenText.ts`)은 그 문장과 **정확히 같을 때만** 바꿔 말한다. 「연결한 Mac(3호)」·「상대 기기(1호)」, 관문, 다음 할 일이 들어간다. 승인은 관리 기기에서 한다고 말한다.
+- 다른 문장은 그대로 둔다. 게이트웨이의 「이 기기에 … 허용하세요」 같은 문장은 「이 기기」가 정말 휴대폰이다.
+- Cloudflare는 중계 연결 실패에서만 말한다. 분류되지 않은 실패는 휴대폰에서 「그 Mac의 … 네트워크를 확인하세요」로 말한다.
+- 쓰는 곳: 포털 단톡방 오류, 다른 기기 워크룸 열기 오류, 다른 기기로 전달한 워크룸 요청 오류, LAN 페이지의 기기 선택 오류.
+  LAN 페이지는 함수를 `toString()`으로, 문장 표를 JSON으로 싣는다.
+- iOS 네이티브 「이 Mac의 OPS에 요청」은 이 경로가 아니다. 그곳에서는 휴대폰 자신이 커뮤니티 기기라 「이 기기」가 맞다.
+- 검사: `tests/remote-control-screen-text.test.ts`(모든 코드와 두 목적), `tests/remote-copy-states.e2e.mjs`의 `community-failure`.
 
 ## 재연결·권한·자원
 
@@ -72,6 +172,10 @@ capability는 원격 영수증에 포함하지 않고 대표적인 credential �
   작업은 한 번 정리한다(대기 중이면 `failed`, 진행 중이면 `unknown` — 다시 실행하지 않고 워커의 결과 제출은 받는다).
   호출 기기의 AI나 endpoint가 바뀌어도 현재 커뮤니티 권한을 통과하면 같은 결과를 찾는다.
   대기 작업을 시작할 때 원래 호출 endpoint의 현재 멤버십을 다시 확인한다.
+- 「모든 OPS에 묻기」의 결과 조회는 보낸 장부에 저장된 최초 기기와 endpoint를 읽는다. 같은 기기의
+  현재 OPS 주소가 하나로 확인되면 바뀐 주소로 원래 요청의 결과를 읽는다. 화면과 보낸 장부에서는
+  최초 endpoint와 그로부터 만든 요청 ID를 유지한다. 새 기기가 예전 주소를 재사용하거나 현재 주소가
+  모호하면 해당 기기로 조회하지 않는다. 재연결 과정에서 질문을 다시 보내지 않는다.
 - 접수 내용을 먼저 영속화하고 `starting`을 기록한 뒤 CLI를 시작한다. 같은 ID와 다른 내용은 거부한다.
   시작 이후 미확정 작업은 재시작·시간 초과로 자동 실행하지 않는다. 같은 ID로 상태부터 확인한다.
 - CLI 시작·화면 읽기·호출 기기 멤버십 확인은 장부 잠금 **밖에서** 한다. 그 결과는 다시 잠근 뒤 행의 현재

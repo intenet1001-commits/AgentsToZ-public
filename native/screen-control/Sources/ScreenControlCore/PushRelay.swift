@@ -59,6 +59,25 @@ extension Data {
     var pushHex: String { map { String(format: "%02x", $0) }.joined() }
 }
 
+/// One poll's answer (`ScreenPushClient.fetchReply`).
+public struct PushFetchReply: Sendable {
+    public let commands: [SignedPushMessage]
+    public let watching: Int?
+}
+
+public struct WorkroomPushReceipt: Decodable, Sendable, Equatable {
+    public struct Delivery: Decodable, Sendable, Equatable {
+        public let attempted: Int
+        public let rejected: Int
+        public let unconfirmed: Int
+    }
+
+    fileprivate let ok: Bool
+    public let sent: Int
+    /// Older relays report only how many APNs requests Apple accepted.
+    public let delivery: Delivery?
+}
+
 public struct ScreenPushClient: Sendable {
     public let endpoint: PushEndpoint?
     let transport: any PushTransport
@@ -74,6 +93,15 @@ public struct ScreenPushClient: Sendable {
     private struct FetchBody: Decodable {
         struct Command: Decodable { let message: String; let signature: String }
         let commands: [Command]
+        /// How many of the devices the poll named hold a token for this Mac at the relay. Absent from a relay older than it.
+        /// Read on its own: a count the Mac cannot use opens nothing, and must not cost it the remote-stop commands.
+        let watching: Int?
+        private enum CodingKeys: String, CodingKey { case commands, watching }
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            commands = try container.decode([Command].self, forKey: .commands)
+            watching = (try? container.decodeIfPresent(Int.self, forKey: .watching)) ?? nil
+        }
     }
     private struct ResultBody: Decodable { let result: String? }
 
@@ -111,16 +139,50 @@ public struct ScreenPushClient: Sendable {
         return true
     }
 
+    /// Returns the relay's aggregate APNs receipt, or nil when no endpoint is configured. The caller makes one attempt.
+    @discardableResult
+    public func notify(_ activity: WorkroomActivityEvent, signer: TranscriptSigner) async throws -> WorkroomPushReceipt? {
+        guard isEnabled else { return nil }
+        let data = try await post("workroom-activity", try await activity.signed(by: signer))
+        guard data.count <= 256, let receipt = try? JSONDecoder().decode(WorkroomPushReceipt.self, from: data),
+              receipt.ok, (0...activity.recipients.count).contains(receipt.sent) else {
+            throw PushClientError.malformedResponse
+        }
+        if let delivery = receipt.delivery {
+            guard (receipt.sent...activity.recipients.count).contains(delivery.attempted),
+                  (0...delivery.attempted).contains(delivery.rejected),
+                  (0...delivery.attempted).contains(delivery.unconfirmed),
+                  receipt.sent + delivery.rejected + delivery.unconfirmed == delivery.attempted else {
+                throw PushClientError.malformedResponse
+            }
+        }
+        return receipt
+    }
+
+    @discardableResult
+    public func notify(_ report: LiveReportPush, signer: TranscriptSigner) async throws -> Bool {
+        guard isEnabled else { return false }
+        _ = try await post("live-report", try await report.signed(by: signer))
+        return true
+    }
+
     /// The commands waiting for this Mac. Empty, having signed and sent nothing, without an endpoint.
     public func fetch(_ fetch: MacFetch, signer: TranscriptSigner) async throws -> [SignedPushMessage] {
-        guard isEnabled else { return [] }
+        try await fetchReply(fetch, signer: signer).commands
+    }
+
+    /// The commands waiting for this Mac, and how many of the devices the poll named would hear this Mac's notifications
+    /// (they turned on 「알림 받기」 for it). `watching` is nil without an endpoint or from a relay that does not say it.
+    public func fetchReply(_ fetch: MacFetch, signer: TranscriptSigner) async throws -> PushFetchReply {
+        guard isEnabled else { return PushFetchReply(commands: [], watching: nil) }
         let data = try await post("fetch", try await fetch.signed(by: signer))
         guard let body = try? JSONDecoder().decode(FetchBody.self, from: data) else { throw PushClientError.malformedResponse }
-        return try body.commands.prefix(PushWire.maxDevices).map { command in
+        let commands = try body.commands.prefix(PushWire.maxDevices).map { command in
             guard let message = Data(base64Encoded: command.message), message.count <= 4096,
                   let signature = Data(base64Encoded: command.signature) else { throw PushClientError.malformedResponse }
             return SignedPushMessage(message: message, signature: signature)
         }
+        return PushFetchReply(commands: commands, watching: body.watching.flatMap { (0...PushWire.maxDevices).contains($0) ? $0 : nil })
     }
 
     // MARK: Phone
@@ -203,10 +265,23 @@ public final class RemoteStopPoller: Sendable {
     /// host can deliver them at once.
     @discardableResult
     public func round(deviceIDs: [Data], apply: @Sendable (RemoteCommand) async -> RemoteCommandOutcome) async throws -> Int {
-        guard client.isEnabled else { return 0 }
+        try await poll(deviceIDs: deviceIDs, apply: apply).added
+    }
+
+    /// What one poll did: the results it added, and how many of `deviceIDs` the relay says would hear this Mac's
+    /// notifications (nil from a relay that does not say; never more than were named).
+    public struct Round: Sendable, Equatable {
+        public let added: Int
+        public let watching: Int?
+    }
+
+    /// `round`, also handing back the relay's count of devices watching this Mac.
+    public func poll(deviceIDs: [Data], apply: @Sendable (RemoteCommand) async -> RemoteCommandOutcome) async throws -> Round {
+        guard client.isEnabled else { return Round(added: 0, watching: nil) }
         let carried = undelivered()
-        let commands = try await client.fetch(try MacFetch(macKey: signer.publicKey, deviceIDs: deviceIDs, results: carried),
-                                              signer: signer)
+        let reply = try await client.fetchReply(try MacFetch(macKey: signer.publicKey, deviceIDs: deviceIDs, results: carried),
+                                                signer: signer)
+        let commands = reply.commands
         delivered(carried)
         var added = 0
         for signed in commands {
@@ -216,7 +291,7 @@ public final class RemoteStopPoller: Sendable {
             keep(try await RemoteCommandResult.make(commandID: id, outcome: outcome, signer: signer))
             added += 1
         }
-        return added
+        return Round(added: added, watching: reply.watching.map { min($0, deviceIDs.count) })
     }
 
     /// Delivers waiting results without taking new commands: the one last poll after screen control turned off.

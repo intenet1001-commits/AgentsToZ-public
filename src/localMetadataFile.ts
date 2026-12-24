@@ -1,4 +1,4 @@
-import {closeSync,constants,fstatSync,lstatSync,openSync,readSync} from 'node:fs';
+import {closeSync,constants,fstatSync,lstatSync,openSync,readSync,type Stats} from 'node:fs';
 
 type DatalessPolicy = {getiopolicy_np:(type:number,scope:number)=>number;setiopolicy_np:(type:number,scope:number,policy:number)=>number};
 // sys/resource.h; keep the dlopen owner for the lifetime of its function stubs.
@@ -25,21 +25,28 @@ export function withoutDatalessMaterialization<T>(operation:()=>T):T {
   }
 }
 
-/** Small, regular, already-local files only. Pin the checked inode and bound
- * the actual read too, so replacement/growth cannot turn discovery into a
- * blocking device read or an unbounded allocation. */
-export function readLocalMetadataFile(path:string,maxBytes=8192):string|null {
-  if(!Number.isInteger(maxBytes)||maxBytes<1||maxBytes>65536)return null;
+/** Read a checked, already-local regular file within one synchronous scope.
+ * Nonblocking open also covers a FIFO swapped in between lstat and open. */
+export function withLocalRegularFile<T>(path:string, read:(fd:number, info:Stats)=>T):T|null {
   try{return withoutDatalessMaterialization(()=>{
     const before=lstatSync(path);
-    if(before.isSymbolicLink()||!before.isFile()||before.size>maxBytes)return null;
+    if(!before.isFile())return null;
     const fd=openSync(path,constants.O_RDONLY|constants.O_NONBLOCK|(process.platform==='win32'?0:constants.O_NOFOLLOW));
     try{
       const info=fstatSync(fd);
-      if(!info.isFile()||info.dev!==before.dev||info.ino!==before.ino||info.size>maxBytes)return null;
-      const buffer=Buffer.alloc(maxBytes+1);let size=0;
-      while(size<buffer.length){const count=readSync(fd,buffer,size,buffer.length-size,size);if(!count)break;size+=count;}
-      return size>maxBytes?null:buffer.subarray(0,size).toString('utf8');
+      if(!info.isFile()||info.dev!==before.dev||info.ino!==before.ino)return null;
+      return read(fd,info);
     }finally{closeSync(fd);}
   });}catch{return null;}
+}
+
+/** Small metadata files also have a hard read limit in case they grow while open. */
+export function readLocalMetadataFile(path:string,maxBytes=8192):string|null {
+  if(!Number.isInteger(maxBytes)||maxBytes<1||maxBytes>65536)return null;
+  return withLocalRegularFile(path,(fd,info)=>{
+    if(info.size>maxBytes)return null;
+    const buffer=Buffer.alloc(maxBytes+1);let size=0;
+    while(size<buffer.length){const count=readSync(fd,buffer,size,buffer.length-size,size);if(!count)break;size+=count;}
+    return size>maxBytes?null:buffer.subarray(0,size).toString('utf8');
+  });
 }

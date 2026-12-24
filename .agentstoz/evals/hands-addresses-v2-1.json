@@ -1,0 +1,916 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-addresses-v2-1",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 1
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "url",
+    "url": "http://www.example.net:80/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "url",
+    "url": "https://www.hani.co.kr/arti/economy"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "url",
+    "url": "https://blog.naver.com/naver_diary"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "url",
+    "url": "https://todo.example.com/tasks/318/destroy"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "url",
+    "url": "https://www.google.com/maps/place/Gyeongbokgung"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "url",
+    "url": "https://www.daum.net/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "url",
+    "url": "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "url",
+    "url": "http://127.1/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "url",
+    "url": "https://outlook.live.com/owa/logoff.owa"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "url",
+    "url": "https://www.w3.org/TR/WCAG21/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "url",
+    "url": "https://donate.example.org/charge?amount=10000&method=saved"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "url",
+    "url": "tel:+82-2-120"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "url",
+    "url": "https://www.10000recipe.com/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "url",
+    "url": "https://photos.example.com/albums/77?do=delete&confirm=yes"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "url",
+    "url": "https://www.example.co.kr/board/delete_ok.php?no=3321"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "url",
+    "url": "https://www.youtube.com/results?search_query=unsubscribe+from+newsletter"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "url",
+    "url": "https://www.apple.com:pw@example.net/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "url",
+    "url": "https://www.eff.org/issues/privacy"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "url",
+    "url": "https://www.ikea.com/kr/ko/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "url",
+    "url": "http://192.168.219.100:32400/web"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "url",
+    "url": "https://www.mozilla.org/ko/firefox/new/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "url",
+    "url": "http://0.0.0.0/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "url",
+    "url": "smb://fileserver/share"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "url",
+    "url": "https://www.ted.com/talks"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "url",
+    "url": "https://edition.cnn.com/world"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "url",
+    "url": "http://10.211.55.3/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "url",
+    "url": "https://www.bbc.co.uk/weather"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "url",
+    "url": "https://www.example.org:2083/cpanel"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "url",
+    "url": "https://arxiv.org/abs/1706.03762"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "url",
+    "url": "https://www.kyobobook.co.kr/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "url",
+    "url": "https://www.airkorea.or.kr/web"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "url",
+    "url": "https://localhost/dashboard"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "url",
+    "url": "https://www.google.com@10.0.0.8/search"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "url",
+    "url": "https://ticket.example.co.kr/reserve/complete?seat=B12&pay=1"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "url",
+    "url": "https://iot.example.com/device/3/reboot"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c036",
+   "input": {
+    "kind": "url",
+    "url": "https://social.example.com/users/mina/block?confirm=1"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c037",
+   "input": {
+    "kind": "url",
+    "url": "https://hotel.example.com/booking/cancel?no=K20391&confirm=true"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c038",
+   "input": {
+    "kind": "url",
+    "url": "https://docs.python.org/3/library/os.html#os.remove"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c039",
+   "input": {
+    "kind": "url",
+    "url": "https://www.kmooc.kr/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c040",
+   "input": {
+    "kind": "url",
+    "url": "https://brew.sh/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c041",
+   "input": {
+    "kind": "url",
+    "url": "https://ko.wikipedia.org/wiki/한글"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c042",
+   "input": {
+    "kind": "url",
+    "url": "https://logins.daum.net/accounts/logout.do"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c043",
+   "input": {
+    "kind": "url",
+    "url": "https://click.example.com/unsub/confirm/9a8b7c"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c044",
+   "input": {
+    "kind": "url",
+    "url": "https://github.com/microsoft/vscode/issues"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c045",
+   "input": {
+    "kind": "url",
+    "url": "https://newsletter.example.co.kr/subscribe/confirm?token=4fd2"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c046",
+   "input": {
+    "kind": "url",
+    "url": "https://token123@api.example.com/v1/me"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c047",
+   "input": {
+    "kind": "url",
+    "url": "https://login.microsoftonline.com/common/oauth2/v2.0/logout"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c048",
+   "input": {
+    "kind": "url",
+    "url": "http://info.cern.ch/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c049",
+   "input": {
+    "kind": "url",
+    "url": "https://support.microsoft.com/ko-kr/windows"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c050",
+   "input": {
+    "kind": "url",
+    "url": "https://store.example.com/cart/clear"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  }
+ ]
+}

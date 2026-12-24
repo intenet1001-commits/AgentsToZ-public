@@ -18,6 +18,10 @@ struct ScreenRegistrationSheet: View {
     @State private var phase = Phase.ready
     @State private var registrationTask: Task<Void, Never>?
     @State private var contactStage = ContactStage.preparing
+    /// The Mac just registered, so its 「알림 받기」 can be turned on before the sheet closes.
+    @State private var registeredMac: SavedScreenMac?
+    @State private var alertNotice: String?
+    @State private var subscribing = false
 
     private enum ContactStage: Equatable { case preparing, nearby, relay, registering, decision }
 
@@ -44,9 +48,9 @@ struct ScreenRegistrationSheet: View {
                         Button("이 기기 등록") { registrationTask = Task { await register() } }
                             .disabled(invite.purpose != .device || !RegistrationInvite.isShowableName(deviceName))
                     } footer: {
-                        Text("연결할 때마다 선택한 방식으로 승인합니다. 인증 방식을 바꾸려면 Mac의 새 QR로 다시 등록한 뒤, Mac의 등록 기기 목록에서 이전 등록을 해지해 주세요. 등록 시각으로 구분할 수 있습니다.")
+                        Text("연결할 때마다 선택한 방식으로 승인합니다. 「기기 암호 또는 생체 인증」으로 등록하면 홈의 「기기 암호도 허용」을 켰을 때 워크룸 열기에서도 기기 암호를 받습니다. 인증 방식을 바꾸려면 Mac의 새 QR로 다시 등록한 뒤, Mac의 등록 기기 목록에서 이전 등록을 해지해 주세요. 등록 시각으로 구분할 수 있습니다.")
                         if invite.nearbyRegistrationService != nil, invite.registrationRelay == nil {
-                            Text("이 QR은 근거리에서 등록합니다. Mac과 iPhone·iPad의 Wi‑Fi를 켜고 가까이에서 등록하세요. 5G만으로 등록할 수는 없습니다. 등록 후 밖에서 사용하려면 별도로 Cloudflare 사설망 연결을 설정하세요.")
+                            Text("이 QR은 근거리에서 등록합니다. Mac과 iPhone·iPad의 Wi‑Fi를 켜고 가까이에서 등록하세요. 5G만으로 등록할 수는 없습니다. " + Self.outsideLine(pushEnabled: ScreenPushConfig.isEnabled))
                         }
                     }
                 case .working(let step):
@@ -55,19 +59,38 @@ struct ScreenRegistrationSheet: View {
                     Section {
                         Text(sas.prefix(3) + " " + sas.suffix(3)).font(.system(size: 44, weight: .semibold, design: .monospaced))
                             .frame(maxWidth: .infinity)
-                        Text("Mac 화면의 숫자와 같으면 Mac에서 「승인」을 누르세요. 다르면 Mac에서 거절하세요.")
+                        Text("Mac 화면의 숫자와 같으면 Mac에서 「승인 (Touch ID)」를 누르세요. 다르면 「거절」을 누르세요.")
                     }
                 case .done:
                     Section {
                         Label("등록했습니다", systemImage: "checkmark.seal.fill")
+                        if ScreenPushConfig.isEnabled, let mac = registeredMac {
+                            let subscription = ScreenPushCenter.shared.subscriptionState(for: mac)
+                            if subscription == .stored {
+                                Label(subscription.detail, systemImage: "bell.badge")
+                            } else {
+                                let buttonTitle = subscription == .needsRenewal ? subscription.actionTitle(method: BiometricApproval.methodName) : Self.alertButtonTitle
+                                Button(buttonTitle, systemImage: "bell") {
+                                    subscribing = true
+                                    Task { alertNotice = await ScreenPushCenter.shared.subscribe(mac); subscribing = false }
+                                }
+                                .disabled(subscribing)
+                                .accessibilityIdentifier("registeredMacAlerts")
+                            }
+                            if let alertNotice { Text(alertNotice).font(.caption) }
+                        }
                         Button("닫기") { dismiss() }
+                    } footer: {
+                        if ScreenPushConfig.isEnabled {
+                            Text(Self.alertFooter)
+                        }
                     }
                 case .failed(let message):
                     Section {
                         Text(message)
                         Button("닫기") { dismiss() }
                     } footer: {
-                        Text("다시 하려면 Mac에서 「기기 등록…」으로 새 QR을 띄우세요. QR은 한 번만 쓸 수 있습니다.")
+                        Text("다시 하려면 Mac \(ScreenMacsSection.macQRPlace)로 새 QR을 띄우세요. QR은 한 번만 쓸 수 있습니다.")
                     }
                 }
             }
@@ -130,6 +153,7 @@ struct ScreenRegistrationSheet: View {
                                        authentication: authentication)
             try Task.checkCancellation()
             try registered(saved)
+            registeredMac = saved
             phase = .done
         } catch {
             if contactStage == .nearby, case TransportError.timedOut = error {
@@ -143,6 +167,21 @@ struct ScreenRegistrationSheet: View {
             }
         }
     }
+
+    /// The finished registration's 「알림 받기」 button, named by the same title wherever a sentence points to it.
+    static var alertButtonTitle: String { "이 Mac의 \(CommunityApprovalGuide.phoneAlertAction) · \(BiometricApproval.methodName)" }
+    /// Outside (5G) a registered Mac opens over the community (Cloudflare) route once this phone watches it, not over a
+    /// private network: the footer used to send the person to set up Cloudflare private networking (2026-11-09).
+    static let outsideRoute = "밖(5G)에서는 커뮤니티(Cloudflare) 연결로 엽니다."
+    /// The 「알림 받기」 button exists only in a build with the push relay, so only that build names it.
+    static func outsideLine(pushEnabled: Bool) -> String {
+        pushEnabled ? outsideRoute + " 등록이 끝나면 나오는 「\(alertButtonTitle)」를 켜 두세요." : outsideRoute
+    }
+
+    /// Why 「알림 받기」 matters right after registering: only a phone that turned it on watches this Mac, so only then does
+    /// the Mac take other devices' internet (Cloudflare) connections (ScreenHost `PushLiveness.isWatching`).
+    static let alertFooter = "「\(CommunityApprovalGuide.phoneAlertAction)」를 켜야 이 기기가 이 Mac의 연결 알림을 받고 원격으로 끊을 수 있습니다. "
+        + "그래야 이 Mac이 다른 Mac·기기의 인터넷(Cloudflare) 연결을 받습니다. 나중에 Mac 목록의 ⋯ 메뉴에서도 켤 수 있습니다."
 
     static func message(for error: Error) -> String {
         switch error {

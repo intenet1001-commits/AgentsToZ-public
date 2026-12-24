@@ -6,6 +6,8 @@
  * item, while common direct identifiers and local paths are replaced.
  */
 
+import { containsWhatISaidOpsRequestCapability } from '../supabase/functions/_shared/whatISaidOpsBrief.ts';
+
 export type WhatISaidRedactionReason =
   | "high-confidence-secret"
   | "email"
@@ -23,6 +25,8 @@ const HIGH_CONFIDENCE_SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/i,
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/,
   /\b(?:npm_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,})\b/,
+  // Tavily API keys (external AI services, 2026-12-08).
+  /\btvly-[A-Za-z0-9_-]{16,}\b/,
   /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/,
   /\bGOCSPX-[A-Za-z0-9_-]{20,}\b/,
   /\bpypi-[A-Za-z0-9_-]{20,}\b/,
@@ -70,6 +74,8 @@ export function containsHighConfidenceWhatISaidSecret(
   text: string,
   options: { allowHeaderNameAssignments?: boolean } = {},
 ): boolean {
+  // The generated OPS worker brief carries a private result-submission capability.
+  if (containsWhatISaidOpsRequestCapability(text)) return true;
   if (HIGH_CONFIDENCE_SECRET_PATTERNS.some(pattern => pattern.test(text))) return true;
   NAMED_SECRET_ASSIGNMENT.lastIndex = 0;
   for (const match of text.matchAll(NAMED_SECRET_ASSIGNMENT)) {

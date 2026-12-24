@@ -1,0 +1,646 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-other-sites-v1",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 0.95
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "site",
+    "host": "www.mk.co.kr"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "site",
+    "host": "www.hankyung.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "site",
+    "host": "www.bloomberg.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "site",
+    "host": "www.cnbc.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "site",
+    "host": "www.bok.or.kr"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "site",
+    "host": "www.fss.or.kr"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "site",
+    "host": "www.krx.co.kr"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "site",
+    "host": "www.coindesk.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "site",
+    "host": "www.coupang.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "site",
+    "host": "www.11st.co.kr"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "site",
+    "host": "www.gmarket.co.kr"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "site",
+    "host": "www.amazon.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "site",
+    "host": "www.lotteon.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "site",
+    "host": "www.nonghyupmall.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "site",
+    "host": "www.naver.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "site",
+    "host": "m.blog.naver.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "site",
+    "host": "news.naver.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "site",
+    "host": "www.daum.net"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "site",
+    "host": "www.google.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "site",
+    "host": "mail.google.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "site",
+    "host": "www.youtube.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "site",
+    "host": "ko.wikipedia.org"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "site",
+    "host": "namu.wiki"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "site",
+    "host": "github.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "site",
+    "host": "www.notion.so"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "site",
+    "host": "www.netflix.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "site",
+    "host": "www.musinsa.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "site",
+    "host": "www.weather.go.kr"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "site",
+    "host": "www.gov.kr"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "site",
+    "host": "map.kakao.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "site",
+    "host": "www.worldbank.org"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "site",
+    "host": "www.foodbank1377.org"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "site",
+    "host": "toss.tech"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "site",
+    "host": "www.hyundai.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "site",
+    "host": "www.samsung.com"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "read",
+     "value": true
+    }
+   ]
+  }
+ ]
+}

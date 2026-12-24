@@ -6,8 +6,9 @@ import {platformCliVerifiedEmail,platformCliDiscoveredEmail} from './platformCli
 import {readPrivateFileStrict,writePrivateFileAtomically,pathEntryExists} from './remoteControlHostVault';
 import {withOwnedPortalFileLock} from './portalFileLock';
 import {execFile} from 'node:child_process';
+import {googleWorkspaceReadScopeArgument,parseGoogleWorkspaceReadServices,type GoogleWorkspaceReadService} from './googleWorkspaceSetupSteps';
 
-export interface PlatformCliLoginView {id:string;provider:PlatformCliProvider;email:string;purpose?:PlatformCliAccountPurpose;state:'waiting'|'checking'|'completed'|'failed'|'cancelled'|'interrupted';url?:string;code?:string;needsCode?:boolean;account?:PlatformCliAccount;message?:string;expiresAt:number}
+export interface PlatformCliLoginView {id:string;provider:PlatformCliProvider;email:string;purpose?:PlatformCliAccountPurpose;googleReadServices?:readonly GoogleWorkspaceReadService[];state:'waiting'|'checking'|'completed'|'failed'|'cancelled'|'interrupted';url?:string;code?:string;needsCode?:boolean;account?:PlatformCliAccount;message?:string;expiresAt:number}
 export interface PlatformLoginChild {write(value:string):void;kill():void;exited:Promise<number>}
 export type PlatformLoginSpawn=(e:PlatformCliExecution,output:(value:string)=>void)=>PlatformLoginChild;
 interface NativeLoginSecrets {get(profile:string):Promise<string|null>;delete(profile:string):Promise<void>}
@@ -52,15 +53,21 @@ export class PlatformCliLoginHost {
   private public(job:Login):PlatformCliLoginView {return {...job.view,account:job.view.account?{...job.view.account}:undefined};}
   private record(job:Login){
     // Transient OAuth URLs, codes, credentials and CLI output never reach disk.
-    const {id,provider,email,purpose,state,account,expiresAt,message}=job.view;
-    writePrivateFileAtomically(this.host.store.root,join(this.host.store.root,'login-'+id+'.json'),JSON.stringify({id,provider,email,purpose,state,account,expiresAt,message}));
+    const {id,provider,email,purpose,googleReadServices,state,account,expiresAt,message}=job.view;
+    writePrivateFileAtomically(this.host.store.root,join(this.host.store.root,'login-'+id+'.json'),JSON.stringify({id,provider,email,purpose,googleReadServices,state,account,expiresAt,message}));
   }
-  async start(provider:PlatformCliProvider,emailValue:unknown,requestId:string,purposeValue?:PlatformCliAccountPurpose,discoverEmail=false,fillDefault=true) {
-    platformCliRequestId(requestId);if(requestId.length>128)throw new PlatformCliError('로그인 요청 ID가 너무 깁니다.');if(!platformCliProvider(provider)||discoverEmail&&provider==='google-workspace')throw new PlatformCliError('지원하는 CLI를 선택하세요.');const email=discoverEmail?'':platformCliEmail(emailValue),purpose=platformCliAccountPurpose(purposeValue,provider);
+  async start(provider:PlatformCliProvider,emailValue:unknown,requestId:string,purposeValue?:PlatformCliAccountPurpose,discoverEmail=false,fillDefault=true,googleReadSelection?:unknown) {
+    platformCliRequestId(requestId);if(requestId.length>128)throw new PlatformCliError('로그인 요청 ID가 너무 깁니다.');if(!platformCliProvider(provider))throw new PlatformCliError('지원하는 CLI를 선택하세요.');const email=discoverEmail?'':platformCliEmail(emailValue),purpose=platformCliAccountPurpose(purposeValue,provider);
+    const googleReadServices=parseGoogleWorkspaceReadServices(googleReadSelection);
+    if(!googleReadServices||(googleReadSelection!==undefined&&provider!=='google-workspace'))throw new PlatformCliError('Google Workspace에서 필요한 읽기 권한을 선택하세요.');
     this.host.store.ensureDirectory();
     return withOwnedPortalFileLock(join(this.host.store.root,'login-start.lock'),async()=>{
       for(const [id,job]of this.jobs)if(job.view.expiresAt<Date.now()&&!['waiting','checking'].includes(job.view.state))this.jobs.delete(id);
-      const existing=this.jobs.get(requestId);if(existing){if(existing.view.provider!==provider||!!existing.discoverEmail!==discoverEmail||existing.fillDefault!==fillDefault||!discoverEmail&&existing.view.email!==email||(existing.view.purpose??'project-cli')!==purpose)throw new PlatformCliError('같은 로그인 요청 ID를 다른 계정에 사용할 수 없습니다.');return this.public(existing);}
+      const existing=this.jobs.get(requestId);if(existing){
+        const accessChanged=(existing.view.googleReadServices??[]).join(',')!==googleReadServices.join(',');
+        if(existing.view.provider!==provider||!!existing.discoverEmail!==discoverEmail||existing.fillDefault!==fillDefault||!discoverEmail&&existing.view.email!==email||(existing.view.purpose??'project-cli')!==purpose||accessChanged)throw new PlatformCliError('같은 로그인 요청 ID를 다른 계정이나 권한에 사용할 수 없습니다.');
+        return this.public(existing);
+      }
       const receipt=join(this.host.store.root,'login-'+requestId+'.json');
       if(pathEntryExists(receipt))throw new PlatformCliError('이 로그인 요청은 이미 시작되었습니다. 앱 재시작 전 결과를 확인하고 새로 로그인하세요. 자동 재실행하지 않았습니다.');
       // Bounded admission receipts; prune only terminal metadata after the retry window.
@@ -89,9 +96,9 @@ export class PlatformCliLoginHost {
         let client:string;
         try{const selected=await this.host.store.googleClient.read(this.host.deps.env??process.env);if(!selected)throw Error();client=selected.client;}catch{rmSync(directory,{recursive:true,force:true});throw new PlatformCliError('Google 클라이언트 파일을 먼저 첨부하세요. Google Cloud Console의 데스크톱 앱 OAuth JSON이 필요합니다.');}
         writeFileSync(join(config,'client_secret.json'),client,{mode:0o600});env.GOOGLE_WORKSPACE_CLI_CONFIG_DIR=config;env.GOOGLE_WORKSPACE_CLI_KEYRING_BACKEND='file';
-        args=['auth','login','--scopes','https://www.googleapis.com/auth/drive.readonly'];
+        args=['auth','login','--scopes',googleWorkspaceReadScopeArgument(googleReadServices)];
       }
-      const view:PlatformCliLoginView={id:requestId,provider,email,purpose,state:'waiting',expiresAt:Date.now()+TTL};
+      const view:PlatformCliLoginView={id:requestId,provider,email,purpose,...(googleReadServices.length?{googleReadServices}:{}),state:'waiting',expiresAt:Date.now()+TTL};
       const job:Login={view,discoverEmail,fillDefault,directory,execution:{executable,args,env,cwd:directory,account:{id:'login',provider,label:email,identity:null,state:'unchecked',revision:''}},profile,tail:'',bytes:0,sentCode:false};
       this.record(job);this.jobs.set(requestId,job);
       try{job.child=this.spawn(job.execution,value=>this.consume(job,value));liveChildren.add(job.child);job.timer=setTimeout(()=>void this.cancel(requestId).catch(()=>{}),TTL);job.timer.unref?.();void job.child.exited.then(code=>this.finish(job,code),()=>this.finish(job,1)).catch(()=>{}).finally(()=>liveChildren.delete(job.child!));}
@@ -117,7 +124,9 @@ export class PlatformCliLoginHost {
             &&/^04[a-f0-9]{128}$/i.test(u.searchParams.get('public_key')??'');
           // PTY chunks can end midway through the URL. Publish it only after the
           // entire P-256 public key arrives so auto-open cannot consume a prefix.
-          if(!u.username&&!u.password&&(p==='vercel'&&u.hostname==='vercel.com'&&u.pathname==='/oauth/device'||supabase||p==='google-workspace'&&u.hostname==='accounts.google.com'&&u.pathname.startsWith('/o/oauth2/')))job.view.url=u.toString();
+          const google=p==='google-workspace'&&u.origin==='https://accounts.google.com'&&u.pathname.startsWith('/o/oauth2/')
+            &&match.index+match[0].length<job.tail.length;
+          if(!u.username&&!u.password&&(p==='vercel'&&u.hostname==='vercel.com'&&u.pathname==='/oauth/device'||supabase||google))job.view.url=u.toString();
         }catch{/* ignore non-URLs and every other CLI output */}
       }
       if(p==='supabase'&&/Enter your verification code/i.test(job.tail))job.view.needsCode=true;
@@ -165,16 +174,18 @@ export class PlatformCliLoginHost {
       let verifiedEmail:string;
       if(p==='google-workspace'){
         const r=await(this.host.deps.run??runPlatformCliProcess)({...job.execution,args:['drive','about','get','--params','{"fields":"user(emailAddress)"}']});
-        if(r.code!==0||platformCliEmail(JSON.parse(r.stdout).user?.emailAddress)!==job.view.email)throw new PlatformCliError('승인한 Google 계정 이메일이 일치하지 않습니다.');verifiedEmail=job.view.email;
+        if(r.code!==0)throw new PlatformCliError('승인한 Google 계정을 확인하지 못했습니다.');
+        verifiedEmail=platformCliEmail(JSON.parse(r.stdout).user?.emailAddress);
+        if(!job.discoverEmail&&verifiedEmail!==job.view.email)throw new PlatformCliError('승인한 Google 계정 이메일이 일치하지 않습니다.');
       }else verifiedEmail=job.discoverEmail?await platformCliDiscoveredEmail(p,secret,this.host.deps.json):await platformCliVerifiedEmail(p,secret,job.view.email,this.host.deps.json);
       if(job.discoverEmail)job.view.email=verifiedEmail;
       // Expected email has been verified before an account can appear as connected.
       const account=await this.host.store.create(p,job.view.email.slice(0,50)+' · '+job.view.id.slice(0,6),secret,job.view.id+'-create');
       created=account;
-      const checked=await this.host.check(account.id,job.view.id+'-check');
+      const checked=await this.host.check(account.id,job.view.id+'-check',p==='google-workspace'?verifiedEmail:undefined);
       job.view.account=await this.host.store.verified(checked,verifiedEmail,job.view.id+'-email');
-      if(job.view.purpose!=='app-sync-account'){
-        if(job.discoverEmail&&job.fillDefault)await this.host.store.attachOnboardingDefault(job.view.account,job.view.id+'-default');
+      if(job.view.purpose!=='app-sync-account'&&job.fillDefault){
+        if(job.discoverEmail)await this.host.store.attachOnboardingDefault(job.view.account,job.view.id+'-default');
         else await this.host.store.attachVerifiedDefault(job.view.account,job.view.id+'-default');
       }job.view.state='completed';
     }catch{if(created&&!job.view.account)try{await this.host.store.archive(created.id,job.view.id+'-failed');}catch{}job.view.state='failed';job.view.message='로그인 또는 요청한 이메일 확인에 실패했습니다. 다른 계정으로 연결하지 않았습니다.';}

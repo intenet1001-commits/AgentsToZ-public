@@ -46,7 +46,8 @@ describe("project memory size budget", () => {
     const body = updateProjectMemoryBody();
     expect(body).toContain("const currentSections = splitMemoryDocument(current)");
     expect(body).toContain("const currentManifest = buildMemoryNoteManifest(currentSections).manifest");
-    expect(body).toContain("selectMemoryNoteToCompact(currentManifest)");
+    // Contested Entries waits for a person, so it is excluded from the compaction offer (2026-12-11).
+    expect(body).toContain("selectMemoryNoteToCompact(currentManifest, {exclude: [CONTESTED_SECTION]})");
     expect(body).not.toContain("selectMemoryNoteToCompact(readMemoryManifest(root)");
   });
 

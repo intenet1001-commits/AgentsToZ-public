@@ -13,6 +13,7 @@ import {
   ComputerUseOutgoing, ComputerUseRemoteNotice, ComputerUseRemoteReceive, ComputerUseScopeForm, ComputerUseScopeGrants,
   computerUseOutgoingView, computerUseRemoteStateText, computerUseRemoteView, computerUseStandingWho, objectParticle,
 } from '../src/ComputerUseScopeControls';
+import {CommunityReceiveAuthorization} from '../src/communityReceiveAuthorization';
 import {ComputerUseRecovery} from '../src/computerUseRecovery';
 import {computerScopeApprovalBytes} from '../src/computerUseScopeApproval';
 import {COMPUTER_USE_SCOPE_LIMITS, COMPUTER_USE_SCOPE_OPERATIONS, COMPUTER_USE_SCOPE_PERMISSIONS} from '../src/computerUseScopeProtocol';
@@ -95,7 +96,7 @@ const TAG_A = 'a'.repeat(32), TAG_B = 'b'.repeat(32), SESSION = '1'.repeat(32), 
 const owner = {pid: 912, start: '100001'};
 
 /** A fake Control that approves a desktop request itself while the standing allowance is on (as Control does). */
-function fixture(options: {standing?: number | null; acceptRemote?: boolean; settings?: ComputerUseRemoteSettingsStore; link?: ComputerUseRemoteLink} = {}) {
+function fixture(options: {standing?: number | null; acceptRemote?: boolean; settings?: ComputerUseRemoteSettingsStore; link?: ComputerUseRemoteLink; receiveAuthorization?: CommunityReceiveAuthorization} = {}) {
   const pair = generateKeyPairSync('ec', {namedCurve: 'prime256v1'}), jwk = pair.publicKey.export({format: 'jwk'});
   const helperPublicKey = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, 'base64url'), Buffer.from(jwk.y!, 'base64url')]).toString('base64');
   const recovery = new ComputerUseRecovery(':memory:'), requests = new Map<string, any>(), answers = new Map<string, string>();
@@ -125,7 +126,8 @@ function fixture(options: {standing?: number | null; acceptRemote?: boolean; set
   }};
   const runtime = new ComputerUseRuntime(channel, recovery, {now: () => clock, callerHost: async () => ({state: 'known', bundleIds: ['com.stablyai.orca']}),
     acceptRemote: options.acceptRemote !== false, remoteSettings: options.settings ?? computerUseRemoteSettingsMemory(), remoteHumanInput: async () => null,
-    ...(options.link ? {remoteLink: () => options.link!} : {}), sleep: async ms => { clock += ms; }});
+    ...(options.link ? {remoteLink: () => options.link!} : {}), ...(options.receiveAuthorization ? {receiveAuthorization: options.receiveAuthorization} : {}),
+    sleep: async ms => { clock += ms; }});
   const remote = (body: Record<string, unknown>, peer: Record<string, unknown> = {}, session = SESSION): Promise<any> =>
     runtime.remote(session, {deviceId: DEVICE, deviceName: '1호 / 아젠투지(OPS)', instance: TAG_A, client: 'codex-mcp-client', host: 'Codex', ...peer}, body);
   return {runtime, remote, now: () => clock, advance: (ms: number) => { clock += ms; }, close() { runtime.dispose(); recovery.close(); }};
@@ -341,6 +343,58 @@ test('without the shared control-folder link the receiving side says it cannot r
   } finally { broken.close(); }
 });
 
+/*
+ * S2 (2026-11-14). After this Mac registers again, Control's stored receive policy names the old registration: it allowed
+ * nothing, bootstrap never ran again and the panel's switch was disabled, so receiving could never come back on. Control now
+ * says `rebindable` (receive protocol 2); the switch turns it on through the one Control approval, which keeps every block.
+ */
+function rebindingControl() {
+  const control = {bound: false, allowRemote: true, revision: 4, review: 'pending', sent: [] as any[]};
+  const link = {verifiedMain: true, async request(v: any): Promise<Record<string, unknown>> {
+    control.sent.push(v);
+    if (v.operation === 'community-receive-status') {
+      const body = {success: true, halted: false, receiveProtocolVersion: 1, configured: true, authorized: control.bound, communityId: DEVICE, profileId: DEVICE,
+        deviceId: DEVICE, issuerRevision: 2, expiresAt: Date.now() + 5000,
+        policy: {revision: control.revision, allowRemote: control.allowRemote, blockedDevices: [DEVICE2], blockedConnections: []}, restorationRequiresAuthentication: true};
+      return v.receiveProtocolVersion === 2 ? {...body, receiveProtocolVersion: 2, rebindable: !control.bound} : body;
+    }
+    if (v.operation === 'community-receive-review' || v.operation === 'community-receive-review-status')
+      return {success: true, halted: false, reviewId: v.requestId ?? v.reviewId, state: control.review};
+    throw Error('unexpected ' + v.operation);
+  }};
+  return {control, authorization: new CommunityReceiveAuthorization(link),
+    /** The person's prompt in Control succeeded: Control committed the new registration on its own. */
+    approve() { control.bound = true; control.allowRemote = true; control.revision++; control.review = 'approved'; }};
+}
+test('after this Mac registers again the receiving switch turns it back on through one Control approval, and the blocks stay', async () => {
+  const rebind = rebindingControl(), f = fixture({receiveAuthorization: rebind.authorization});try {
+    const ui = panel(f);await ui.load();
+    // Off for the new registration, with the old blocks still shown, and nothing of another Mac is received.
+    expect(ui.state!.remote).toMatchObject({allowRemote: false, rebindable: true, nativeAuthorized: false, restorationSupported: true, accepting: false});
+    expect(ui.state!.remote.blockedDevices.map((d: any) => d.deviceId)).toEqual([DEVICE2]);
+    const view = computerUseRemoteView(ui.state)!;
+    expect([view.rebindable, view.allowRemote]).toEqual([true, false]);
+    expect(computerUseRemoteStateText(view)).toBe('꺼짐 · 이 Mac을 다시 등록해 받기가 멈췄습니다. 다시 받으려면 스위치를 켜고 Control에서 한 번 인증하세요.');
+    expect(await refused(f.remote({operation: 'scope-status'}))).toBe('REMOTE_UNSUPPORTED');
+    // The switch is reachable (it was disabled before) and asks Control once; it is not turned on by itself.
+    await ui.press(ComputerUseRemoteReceive, 'computer-use-remote-switch');
+    expect(ui.sent.at(-1)).toEqual({operation: 'scope-remote-set', allowRemote: true});
+    expect(ui.notices.at(-1)).toBe('공통 권한관리 복구 인증을 기다리는 중입니다. 평소 연결에는 인증을 다시 요구하지 않습니다.');
+    expect(rebind.control.sent.filter(v => v.operation === 'community-receive-review').map(v => [v.expectedRevision, v.change])).toEqual([[4, {allowRemote: true}]]);
+    expect(ui.state!.remote).toMatchObject({allowRemote: false, rebindable: true});
+    expect(find(ComputerUseRemoteReceive({state: ui.state, busy: false, run: async () => {}, request: async () => ({}), refresh: async () => {}, onNotice: () => {}}),
+      'computer-use-remote-switch')[0]!.props.disabled).toBe(true);
+    expect(await refused(f.remote({operation: 'scope-status'}))).toBe('REMOTE_UNSUPPORTED');
+    // The person authenticated in Control: the new registration receives, and the blocked device is still refused.
+    rebind.approve();await ui.load();
+    expect(ui.state!.remote).toMatchObject({allowRemote: true, nativeAuthorized: true, accepting: true});expect('rebindable' in ui.state!.remote).toBe(false);
+    expect(ui.state!.remote.blockedDevices.map((d: any) => d.deviceId)).toEqual([DEVICE2]);
+    expect(await refused(f.remote({operation: 'scope-status'}))).toBe('no refusal');
+    expect(await refused(f.remote({operation: 'scope-status'}, {deviceId: DEVICE2, deviceName: '2호'}, '2'.repeat(32)))).toBe('REMOTE_DEVICE_BLOCKED');
+    expect(rebind.control.sent.filter(v => v.operation === 'community-receive-review')).toHaveLength(1);
+  } finally { f.close(); }
+});
+
 test('the standing allowance text names who it lets in (D1), and the old 「맡긴 작업도 이 Mac의 AI가」 sentence is gone', async () => {
   const f = fixture();try {
     // The panel's capability check reads Control, which tells the host the allowance is on.
@@ -393,6 +447,20 @@ test('the remote view keeps only rows it can act on, groups cut connections by d
   expect(computerUseRemoteView({connections})).toBeNull();expect(computerUseRemoteView(null)).toBeNull();
   expect(renderToStaticMarkup(React.createElement(ComputerUseRemoteReceive, {state: {connections}, busy: false, run: async () => {}, request: async () => ({}), refresh: async () => {}, onNotice: () => {}}))).toBe('');
   expect(computerUseOutgoingView({outgoing: [{deviceId: DEVICE, deviceName: '1호', since: 'x', lastCallAt: 1}]})).toEqual([]);
+});
+
+test('application occupancy names the source and offers a human takeover outside a live grant', () => {
+  const state={scoped:{applicationClaims:[
+    {id:'claim-live',bundleId:'com.openai.codex',label:'Live session',source:'live',state:'awaiting-grant'},
+    {id:'claim-use',bundleId:'sh.paseo.desktop',label:'USE session',source:'use',state:'person'},
+  ]}};
+  const html=renderToStaticMarkup(React.createElement(ComputerUseScopeGrants,{state,busy:false,
+    run:async()=>{},request:async()=>({}),refresh:async()=>{}}));
+  expect(html).toContain('아젠투지 라이브 · com.openai.codex');
+  expect(html).toContain('아젠투지 유즈 · sh.paseo.desktop');
+  expect(html).toContain('점유 중 · 입력 권한 대기');
+  expect(html).toContain('>직접 하기</button>');
+  expect(html).toContain('>점유 해제</button>');
 });
 
 test('the object particle follows the device name', () => {

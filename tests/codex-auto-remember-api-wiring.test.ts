@@ -10,7 +10,8 @@ describe('Codex automatic remember API wiring', () => {
     expect(observations).toContain('readCodexAutoRememberObservations()');expect(observations).toContain('readClaudeAutoRememberObservations()');
     const tick=api.slice(api.indexOf('async function tickWorkroomMemory'),api.indexOf('// Background capture is independent'));
     expect(tick).toContain('if(threadCheckpointTickRunning)return');
-    expect(tick).toContain('await workroomThreadService.checkpointTick();await codexAutoRememberCoordinator.tick();');
+    // Each step runs on its own since 2026-12-06 (tests/desktop-automations.test.ts); the checkpoint still runs right before auto-remember.
+    expect(tick).toContain("{name:'thread-checkpoints',run:()=>workroomThreadService.checkpointTick()},\n    {name:'codex-auto-remember',run:()=>codexAutoRememberCoordinator.tick()},");
     expect(tick).toContain('finally{threadCheckpointObservations=null;threadCheckpointTickRunning=false;}');
     expect(tick).toContain('setInterval(() => {void tickWorkroomMemory().catch(()=>{});}, 15_000)');
     expect(tick).toContain('queueMicrotask(() => { void tickWorkroomMemory().catch(()=>{}); });');
@@ -21,7 +22,12 @@ describe('Codex automatic remember API wiring', () => {
     const checkpoint = api.slice(api.indexOf('const prepareCodexAutoRememberProjectResolver'), api.indexOf('const server = Bun.serve({'));
     expect(checkpoint).toContain('readRegistered: readPortsFileStrict');
     expect(checkpoint).toContain('detectIdentity: detectProjectMemoryIdentity');
-    expect(checkpoint).toContain('prepareProjectResolver: prepareCodexAutoRememberProjectResolver');
+    // The automatic writer resolver: the same registration and identity evidence, minus the shared OPS root.
+    const writer = checkpoint.slice(checkpoint.indexOf('const prepareAutomaticMemoryWriterResolver'), checkpoint.indexOf('let threadCheckpointObservations'));
+    expect(writer).toContain('readRegistered: readPortsFileStrict');
+    expect(writer).toContain('detectIdentity: detectProjectMemoryIdentity');
+    expect(writer).toContain('excluded: root => controlProfileHost.store.protectsSharedRoot(root)');
+    expect(checkpoint).toContain('prepareProjectResolver: prepareAutomaticMemoryWriterResolver');
     expect(checkpoint).not.toContain('candidate => detectProjectMemory(candidate)');
     expect(checkpoint).toContain('withManagedWorkspaceLease(');
     expect(checkpoint.indexOf('withManagedWorkspaceLease(')).toBeLessThan(checkpoint.indexOf('await project.validateRegistration?.()'));

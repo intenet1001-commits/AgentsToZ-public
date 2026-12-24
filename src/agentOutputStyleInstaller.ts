@@ -10,7 +10,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { withSharedOutputStyle } from './agentOutputStyle';
+import {
+  ALL_SHARED_OUTPUT_STYLE_SECTIONS,
+  NO_SHARED_OUTPUT_STYLE_SECTIONS,
+  sharedOutputStyleSectionsIn,
+  withSharedOutputStyle,
+  type SharedOutputStyleSections,
+} from './agentOutputStyle';
 
 export type DeviceOutputStyleTarget = 'claude' | 'codex' | 'antigravity' | 'agy' | 'hermes';
 
@@ -39,22 +45,63 @@ export interface DeviceOutputStyleInstallResult {
 export function installDeviceSharedOutputStyle(input: {
   home: string;
   hermesHome?: string | null;
+  /** What the person agreed to (src/agentInstructionsConsent.ts); none removes the block. Default: everything. */
+  sections?: SharedOutputStyleSections;
 }): DeviceOutputStyleInstallResult[] {
-  const targets: Array<[DeviceOutputStyleTarget, string]> = [
-    ['claude', join(input.home, '.claude', 'CLAUDE.md')],
-    ['codex', join(input.home, '.codex', 'AGENTS.md')],
-    ['antigravity', join(input.home, '.gemini', 'GEMINI.md')],
-  ];
-  const agyConfig = agyGlobalConfigDir(input.home);
-  if (agyConfig) targets.push(['agy', join(agyConfig, 'GEMINI.md')]);
-  if (input.hermesHome) targets.push(['hermes', join(input.hermesHome, 'SOUL.md')]);
-
-  return targets.map(([target, path]) => {
+  const sections = input.sections ?? ALL_SHARED_OUTPUT_STYLE_SECTIONS;
+  return deviceOutputStyleTargets(input.home, input.hermesHome ? [input.hermesHome] : []).map(([target, path]) => {
     const existing = existsSync(path) ? readFileSync(path, 'utf8') : '';
-    const next = withSharedOutputStyle(existing);
+    const next = withSharedOutputStyle(existing, sections);
     if (next !== existing) atomicWritePreservingSymlink(path, next);
     return { target, path, changed: next !== existing };
   });
+}
+
+/**
+ * Bring only the blocks that already exist to `sections`; no file or folder is created. With no section
+ * this is the undo: only the AgentsToZ shared-output-style block is cut out, every byte outside it kept.
+ * Hermes homes are looked at whether or not the CLI is still there.
+ */
+export function reshapeDeviceSharedOutputStyle(input: {
+  home: string;
+  hermesHomes?: readonly string[];
+  sections: SharedOutputStyleSections;
+}): DeviceOutputStyleInstallResult[] {
+  return deviceOutputStyleTargets(input.home, input.hermesHomes ?? []).map(([target, path]) => {
+    const existing = existsSync(path) ? readFileSync(path, 'utf8') : '';
+    const next = sharedOutputStyleSectionsIn(existing) ? withSharedOutputStyle(existing, input.sections) : existing;
+    if (next !== existing) atomicWritePreservingSymlink(path, next);
+    return { target, path, changed: next !== existing };
+  });
+}
+
+export function removeDeviceSharedOutputStyle(input: { home: string; hermesHomes?: readonly string[] }): DeviceOutputStyleInstallResult[] {
+  return reshapeDeviceSharedOutputStyle({ ...input, sections: NO_SHARED_OUTPUT_STYLE_SECTIONS });
+}
+
+/** Which sections any global file holds now (status for the consent card; no write). */
+export function deviceSharedOutputStyleSections(input: { home: string; hermesHomes?: readonly string[] }): SharedOutputStyleSections {
+  const found = { ...NO_SHARED_OUTPUT_STYLE_SECTIONS };
+  for (const [, path] of deviceOutputStyleTargets(input.home, input.hermesHomes ?? [])) {
+    let sections: SharedOutputStyleSections | null = null;
+    try { sections = sharedOutputStyleSectionsIn(readFileSync(path, 'utf8')); } catch {}
+    found.englishTranslation ||= !!sections?.englishTranslation;
+    found.integration ||= !!sections?.integration;
+    found.promptClarity ||= !!sections?.promptClarity;
+  }
+  return found;
+}
+
+function deviceOutputStyleTargets(home: string, hermesHomes: readonly string[]): Array<[DeviceOutputStyleTarget, string]> {
+  const targets: Array<[DeviceOutputStyleTarget, string]> = [
+    ['claude', join(home, '.claude', 'CLAUDE.md')],
+    ['codex', join(home, '.codex', 'AGENTS.md')],
+    ['antigravity', join(home, '.gemini', 'GEMINI.md')],
+  ];
+  const agyConfig = agyGlobalConfigDir(home);
+  if (agyConfig) targets.push(['agy', join(agyConfig, 'GEMINI.md')]);
+  for (const hermesHome of new Set(hermesHomes)) targets.push(['hermes', join(hermesHome, 'SOUL.md')]);
+  return targets;
 }
 
 function atomicWritePreservingSymlink(path: string, content: string): void {

@@ -31,4 +31,8 @@ static bool peer_pin_matches(const peer_pin *pin, int descriptor, const audit_to
     return pin->prepared && pin->pinned && pin->descriptor == descriptor &&
         memcmp(&pin->token, token, sizeof(*token)) == 0;
 }
+/* A reserve must come from the pinned Main on a different descriptor. */
+static bool peer_pin_same_main(const peer_pin *pin, int descriptor, const audit_token_t *token) {
+    return descriptor != pin->descriptor && peer_pin_matches(pin, pin->descriptor, token);
+}
 #endif

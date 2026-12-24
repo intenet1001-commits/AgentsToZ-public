@@ -24,15 +24,30 @@ interface Handoff {version: 1; provider: WeeklyUsageAlert['provider']; mark: Wee
 
 const HANDOFF_NAME = /^(\d{13})-(?:claude|codex|agy)-\d{1,2}-[0-9a-f]{8}\.json$/;
 
-function ownedDirectory(path: string): void {
+export function ownedDirectory(path: string, refusal = '주간 사용량 알림 폴더의 안전성을 확인하지 못했습니다.'): void {
   const s = lstatSync(path);
   if (!s.isDirectory() || s.isSymbolicLink() || process.platform !== 'win32' && (s.uid !== process.getuid?.() || (s.mode & 0o077) !== 0)) {
-    throw Error('주간 사용량 알림 폴더의 안전성을 확인하지 못했습니다.');
+    throw Error(refusal);
   }
 }
 
+/** What AgentsToZ Screen last said about itself (its status.json), only to tell the person whether it can send now. Shared
+ * with src/workroomPushHost.ts. */
+export function readScreenPushStatus(path: string | undefined): WeeklyUsagePushScreen {
+  const text = path ? readLocalMetadataFile(path, 4096) : null;
+  if (text === null) return {state: 'missing'};
+  try {
+    const value = JSON.parse(text);
+    const pid = value?.pid;
+    if (value?.version !== 1 || !Number.isInteger(pid) || pid <= 0 || !['off', 'starting', 'waiting', 'on'].includes(value.power)
+      || !Number.isInteger(value.devices) || value.devices < 0 || value.devices > 10_000) return {state: 'missing'};
+    try { process.kill(pid, 0); } catch (error: any) { if (error?.code !== 'EPERM') return {state: 'missing'}; }
+    return {state: value.power, devices: value.devices};
+  } catch { return {state: 'missing'}; }
+}
+
 /** Write, flush, rename into place, then flush the folder: the file is on disk before the caller goes on. */
-function durableWrite(directory: string, name: string, text: string): void {
+export function durableWrite(directory: string, name: string, text: string): void {
   const temporary = join(directory, `.${name}.${randomBytes(4).toString('hex')}.tmp`);
   try {
     const fd = openSync(temporary, 'wx', 0o600);
@@ -108,19 +123,7 @@ export class WeeklyUsagePushHost {
   }
 
   /** What AgentsToZ Screen last said about itself, only to tell the person whether it can send now. */
-  private screen(): WeeklyUsagePushScreen {
-    const path = this.deps.screenStatusPath;
-    const text = path ? readLocalMetadataFile(path, 4096) : null;
-    if (text === null) return {state: 'missing'};
-    try {
-      const value = JSON.parse(text);
-      const pid = value?.pid;
-      if (value?.version !== 1 || !Number.isInteger(pid) || pid <= 0 || !['off', 'starting', 'waiting', 'on'].includes(value.power)
-        || !Number.isInteger(value.devices) || value.devices < 0 || value.devices > 10_000) return {state: 'missing'};
-      try { process.kill(pid, 0); } catch (error: any) { if (error?.code !== 'EPERM') return {state: 'missing'}; }
-      return {state: value.power, devices: value.devices};
-    } catch { return {state: 'missing'}; }
-  }
+  private screen(): WeeklyUsagePushScreen { return readScreenPushStatus(this.deps.screenStatusPath); }
 
   async status(): Promise<WeeklyUsagePushStatus> {
     return this.serial(() => ({enabled: this.read().enabled, screen: this.screen()}));

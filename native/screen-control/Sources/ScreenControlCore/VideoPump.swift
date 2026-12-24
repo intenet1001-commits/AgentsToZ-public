@@ -31,6 +31,9 @@ public struct SessionFeatures: Sendable {
     public var lockStates: (@Sendable () -> AsyncStream<Bool>)?
     /// The displays the phone may choose between, and the cursor in the picture.
     public var capture: (any CaptureControl)?
+    /// Lets an authenticated, locked host start the stream after macOS unlocks. Until then it drops input.
+    public var prepareCapture: (@Sendable () async throws -> Void)?
+    public var captureReady: @Sendable () -> Bool
     /// Turns screen control off at the Mac, as its menu's 끄기 does. The pump has already ended the session with
     /// `turnedOffFromDevice` when it calls this. Without it, the phone's request changes nothing, and so does a request
     /// read after the Mac ended the session for another reason.
@@ -52,14 +55,31 @@ public struct SessionFeatures: Sendable {
     /// session's first input availability. Without it, and whenever the grant is `view`, such a session hears `viewOnly`;
     /// an older session hears `permissionsRequired` as before.
     public var viewOnlyReason: ScreenInputAvailability?
+    /// Saves files a desktop Viewer sends, on a channel both ends offered them on (ScreenFileTransfer.swift). Only while the
+    /// session may control and the person at this Mac does not hold its input; otherwise each offer is refused.
+    public var files: (any ScreenFileReceiving)?
+    /// This Mac's pointer shape now, then each change, encoded (ScreenCursorShape.swift). Read only on a channel both ends
+    /// offered shapes on; the stream ends with the session.
+    public var cursorShapes: (@Sendable () -> AsyncStream<Data>)?
+    /// Lets a desktop Viewer ask for files back (가져오기, ScreenFilePull.swift), on a channel both ends agreed to it on.
+    /// Under the same conditions as `files`, read again before each step: a pull stops when they no longer hold.
+    public var filePull: (any ScreenFilePullServing)?
 
     public init(lockStates: (@Sendable () -> AsyncStream<Bool>)? = nil, capture: (any CaptureControl)? = nil,
                 turnOff: (@Sendable () -> Void)? = nil, desktop: (any DesktopControlling)? = nil,
                 reportsInputAvailability: Bool = false, pointerPosition: (@Sendable () -> ScreenPointerPosition?)? = nil,
                 grant: ScreenSessionGrant? = nil, addressHint: [ScreenPrivateNetworkRoute] = [],
-                unenrollSelf: (@Sendable () -> Void)? = nil, viewOnlyReason: ScreenInputAvailability? = nil) {
+                unenrollSelf: (@Sendable () -> Void)? = nil, viewOnlyReason: ScreenInputAvailability? = nil,
+                prepareCapture: (@Sendable () async throws -> Void)? = nil,
+                captureReady: @escaping @Sendable () -> Bool = { true }, files: (any ScreenFileReceiving)? = nil,
+                cursorShapes: (@Sendable () -> AsyncStream<Data>)? = nil, filePull: (any ScreenFilePullServing)? = nil) {
+        self.files = files
+        self.cursorShapes = cursorShapes
+        self.filePull = filePull
         self.lockStates = lockStates
         self.capture = capture
+        self.prepareCapture = prepareCapture
+        self.captureReady = captureReady
         self.turnOff = turnOff
         self.desktop = desktop
         self.reportsInputAvailability = reportsInputAvailability
@@ -140,6 +160,9 @@ public final class VideoPump: @unchecked Sendable {
     private let coding = OSAllocatedUnfairLock(initialState: Coding())
     private let ending: OSAllocatedUnfairLock<Ending>
     private let qualityLimiter = OSAllocatedUnfairLock(initialState: TokenBucket(perSecond: 1, burst: 2))
+    /// Round-trip probes come every two seconds, at most eight unanswered (ScreenLinkProbe): an honest Viewer never runs
+    /// this dry, even when eight held up in the relay arrive at once. A flood past it is read and not answered.
+    private let probeLimiter = OSAllocatedUnfairLock(initialState: TokenBucket(perSecond: 4, burst: 16))
 
     /// Without `input`, the phone's input records are read and dropped: a view-only session, as is a version-5 session
     /// granted `view` (`SessionFeatures.grant`) whatever `input` is. `localInput` lets
@@ -282,8 +305,8 @@ public final class VideoPump: @unchecked Sendable {
     public func run(features: SessionFeatures = SessionFeatures()) async throws {
         defer {
             sink.finish()
-            connection.close()
             input?.finish(at: clock.now())
+            connection.close()
         }
         guard endReason == nil else {
             // Ended before it ran: closing now would cut off the goodbye that names the reason.
@@ -298,6 +321,18 @@ public final class VideoPump: @unchecked Sendable {
         // A version-5 controller is told it may only watch, and why; an older peer hears the reason it always heard.
         let initialAvailability = receiver?.availability ?? features.availabilityWithoutInput(version: connection.version)
         let initialHold = receiver?.heldAtMac == true
+        if let receiver, receiver.observesPhysicalInput {
+            connection.installDirectInputHost(.init(ready: { [weak self] in
+                guard let self, self.endReason == nil else { return false }
+                return features.captureReady() && receiver.availability == .ready && !receiver.heldAtMac
+            }, input: { [weak self] payload in
+                guard let self, self.endReason == nil, features.captureReady() else { return false }
+                let now = self.clock.now()
+                guard receiver.receiveDirect(payload, at: now) else { return false }
+                self.ending.withLock { $0.timer.noteInput(at: now) }
+                return true
+            }, release: { [clock] in receiver.releaseHeld(at: clock.now()) }))
+        }
         do {
             if connection.version >= 5 {
                 let limits = ControlMessage.wireLimits(ending.withLock { $0.timer.limits })
@@ -320,42 +355,102 @@ public final class VideoPump: @unchecked Sendable {
                         // Nothing after the goodbye. Draining rather than returning keeps the group, and with it the
                         // connection, open until the goodbye has left.
                         guard ending.withLock({ $0.reason == nil }) else { continue }
+                        if await connection.prepareDirectVideoKeyframe() { self.requestKeyframe() }
                         let payload = frame.encoded()
-                        try await connection.send(.video, payload)
+                        let sent = try await connection.sendVideo(payload, isKeyframe: frame.isKeyframe)
+                        if !sent { self.requestKeyframe() }
                         coding.withLock {
                             $0.backlog -= 1
-                            $0.statistics.sent += 1
-                            $0.statistics.bytes += payload.count
+                            if sent {
+                                $0.statistics.sent += 1
+                                $0.statistics.bytes += payload.count
+                            }
                         }
                     }
                     return true
                 }
+                if connection.channel.supportsCursorShapes, let cursorShapes = features.cursorShapes {
+                    group.addTask {
+                        // Shapes only, never the pointer's place: input already tells the Viewer where it put it.
+                        for await shape in cursorShapes() {
+                            guard ending.withLock({ $0.reason == nil }) else { continue }
+                            try await connection.send(.cursor, shape)
+                        }
+                        return false
+                    }
+                }
+                if let prepareCapture = features.prepareCapture {
+                    group.addTask {
+                        try await prepareCapture()
+                        if let capture = features.capture {
+                            let choice = await capture.choice()
+                            try await connection.send(ControlMessage.displays(count: choice.count, current: choice.current))
+                        }
+                        return false
+                    }
+                }
                 group.addTask {
-                    // Displays are announced from this task alone, so the phone hears them in the order they changed.
-                    if let capture = features.capture {
+                    // An already-started capture announces here. A deferred capture announces after its first start.
+                    if features.prepareCapture == nil, let capture = features.capture {
                         let choice = await capture.choice()
                         try await connection.send(ControlMessage.displays(count: choice.count, current: choice.current))
                     }
                     while true {
                         let record = try await connection.receive()
                         switch record.type {
-                        case .close: return true
+                        case .close:
+                            receiver?.finish(at: clock.now())
+                            connection.retireDirectInputHost()
+                            return true
+                        case .inputPath:
+                            try await connection.answerDirectInputPath(record.payload)
                         case .control:
                             let message = try ControlMessage(decoding: record.payload, version: connection.version)
                             guard message.sender == .device else { throw ScreenControlWireError.malformed }
                             if try await self.answer(message, features) { return true }
                         case .input:
+                            if connection.directInputStage == .active,
+                               try InputCodec.decode(record.payload, version: connection.version).permitsDirectInput {
+                                throw ChannelError.malformed
+                            }
                             // Input keeps the session alive even while it is paused or view-only: someone is there.
                             let now = clock.now()
                             ending.withLock { $0.timer.noteInput(at: now) }
-                            if let receiver {
+                            if features.captureReady(), let receiver {
                                 if let (id, result) = try receiver.receive(record.payload, version: connection.version, at: now) {
                                     try await connection.send(ControlMessage.textAndReturnResult(id: id, result))
                                 }
                             } else if case let .textAndReturn(id, _) = try InputCodec.decode(record.payload, version: connection.version) {
                                 try await connection.send(ControlMessage.textAndReturnResult(id: id, .blocked))
                             }
-                        case .video: continue
+                        case .file:
+                            let message = try ScreenFileMessage(decoding: record.payload)
+                            guard message.sender == .device else { throw ScreenControlWireError.malformed }
+                            // 가져오기 only on a channel both ends agreed to it on, as a tag the channel does not know.
+                            if message.isPull, !connection.channel.supportsFilePull { throw ScreenControlWireError.malformed }
+                            // Someone is there sending it: a long file keeps the session from going idle, like input.
+                            let now = clock.now()
+                            ending.withLock { $0.timer.noteInput(at: now) }
+                            guard self.endReason == nil else { continue }
+                            let replies: [ScreenFileMessage]
+                            if message.isPull {
+                                if let pulls = features.filePull {
+                                    // The conditions files are received under, read again before each step of the pull.
+                                    let captureReady = features.captureReady
+                                    replies = await pulls.receive(message, allowed: { [receiver] in
+                                        (receiver?.allowsFiles ?? false) && captureReady()
+                                    }, send: { [connection] reply in try await connection.send(.file, reply.encoded) })
+                                } else if case .pull(let id) = message {
+                                    replies = [.pullEnded(id: id, .notAllowed)]
+                                } else { replies = [] }
+                            } else if let files = features.files {
+                                let allowed = receiver?.allowsFiles ?? false
+                                replies = await files.receive(message, allowed: allowed && features.captureReady())
+                            } else if case .offer(let id, _, _) = message {
+                                replies = [.refused(id: id, .notAllowed)]
+                            } else { replies = [] }
+                            for reply in replies { try await connection.send(.file, reply.encoded) }
+                        case .video, .videoPath, .cursor: continue
                         }
                     }
                 }
@@ -378,6 +473,7 @@ public final class VideoPump: @unchecked Sendable {
                             try await clock.sleep(clock.now() + receiver.localPriority.pollInterval)
                             let change = receiver.checkLocalInput(localInput, at: clock.now())
                             let availability = receiver.availability
+                            if availability != .ready { connection.retireDirectInputHost() }
                             if reportsInputAvailability, connection.version >= 3, availability != previousAvailability {
                                 try await connection.send(ControlMessage.inputAvailability(availability))
                                 previousAvailability = availability
@@ -404,6 +500,7 @@ public final class VideoPump: @unchecked Sendable {
                         // Told when it changes, not each time the system repeats itself. Ends quietly with the session.
                         var told: Bool?
                         for await locked in makeStates() where locked != told {
+                            if locked { connection.retireDirectInputHost() }
                             told = locked
                             try await connection.send(locked ? ControlMessage.macLocked : .macUnlocked)
                         }
@@ -433,7 +530,11 @@ public final class VideoPump: @unchecked Sendable {
                 while let over = try await group.next(), !over {}
                 group.cancelAll()
             }
+            await features.files?.sessionEnded()
+            await features.filePull?.sessionEnded()
         } catch {
+            await features.files?.sessionEnded()
+            await features.filePull?.sessionEnded()
             // Ending closes the connection, which the other tasks see as an error; the session ended as the Mac meant.
             guard endReason == nil else { return }
             throw coding.withLock({ $0.error }) ?? error
@@ -451,7 +552,9 @@ public final class VideoPump: @unchecked Sendable {
         case .requestKeyframe:
             requestKeyframe()
         case .nextDisplay, .selectDisplay:
-            guard let capture = features.capture else { return false }
+            guard features.captureReady(), let capture = features.capture else { return false }
+            // These requests can be sent outside the input queue. A delayed UDP event must not hit the new display.
+            connection.retireDirectInputHost()
             ending.withLock { $0.timer.noteInput(at: clock.now()) }
             let choice: DisplayChoice
             do {
@@ -494,13 +597,13 @@ public final class VideoPump: @unchecked Sendable {
             guard let desktop = features.desktop else { throw ScreenControlWireError.malformed }
             ending.withLock { $0.timer.noteInput(at: clock.now()) }
             // A view grant changes nothing at the Mac (SR-21): the controller hears the keyboard as it is, and why.
-            let (state, result) = features.grantsViewOnly(version: connection.version)
+            let (state, result) = !features.captureReady() || features.grantsViewOnly(version: connection.version)
                 ? (await desktop.keyboardState(), ScreenControlResult.blocked) : await desktop.keyboard(action)
             try await connection.send(ControlMessage.keyboardState(id: id, state, result))
         case .navigateSpace(let action):
             guard let desktop = features.desktop else { throw ScreenControlWireError.malformed }
             ending.withLock { $0.timer.noteInput(at: clock.now()) }
-            guard !features.grantsViewOnly(version: connection.version) else {
+            guard features.captureReady(), !features.grantsViewOnly(version: connection.version) else {
                 try await connection.send(ControlMessage.spaceResult(action, .blocked))
                 return false
             }
@@ -508,13 +611,19 @@ public final class VideoPump: @unchecked Sendable {
             requestKeyframe()
             try await connection.send(ControlMessage.spaceResult(action, result))
         case .setVideoQuality(let quality):
-            guard let capture = features.capture, qualityLimiter.withLock({ $0.admit(at: clock.now()) }) else { return false }
+            guard features.captureReady(), let capture = features.capture, qualityLimiter.withLock({ $0.admit(at: clock.now()) }) else { return false }
             ending.withLock { $0.timer.noteInput(at: clock.now()) }
             try await capture.setVideoQuality(quality)
             try await connection.send(ControlMessage.videoQuality(quality))
+        case .latencyProbe(let id):
+            // Only on a channel both ends agreed to probes on (ScreenLinkQuality.swift). The answer is all it does: it is
+            // not activity (the idle limit runs on), needs no capture and changes nothing here.
+            guard connection.channel.supportsLatencyProbe else { throw ScreenControlWireError.malformed }
+            guard probeLimiter.withLock({ $0.admit(at: clock.now()) }) else { return false }
+            try await connection.send(ControlMessage.latencyEcho(id: id))
         case .remoteInputPaused, .remoteInputResumed, .macLocked, .macUnlocked, .displays,
              .keyboardState, .spaceResult, .spaceChanged, .videoQuality, .inputAvailability, .pointerPosition, .textAndReturnResult,
-             .sessionLimits, .addressHint, .inputHeldAtMac:
+             .sessionLimits, .addressHint, .inputHeldAtMac, .latencyEcho:
             // The Mac's own messages, sent by the phone.
             throw ScreenControlWireError.malformed
         }

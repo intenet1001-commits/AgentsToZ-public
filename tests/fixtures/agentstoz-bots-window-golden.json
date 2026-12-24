@@ -1,0 +1,13 @@
+{
+  "bots": [
+    {"bot": "none", "valid": true},
+    {"bot": "bot_0123456789abcdef01234567", "valid": true},
+    {"bot": "bot_0123456789ABCDEF01234567", "valid": false},
+    {"bot": "bot_0123456789abcdef0123456", "valid": false},
+    {"bot": "bot_0123456789abcdef012345678", "valid": false},
+    {"bot": "", "valid": false},
+    {"bot": "all", "valid": false},
+    {"bot": "bot_0123456789abcdef01234567&x=1", "valid": false},
+    {"bot": "../bot_0123456789abcdef01234567", "valid": false}
+  ]
+}

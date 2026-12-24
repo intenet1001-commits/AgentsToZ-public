@@ -3,6 +3,7 @@ import {
   MACOS_RUNTIME_PRODUCTION_CANARY_IDENTIFIER,
   MACOS_RUNTIME_PRODUCTION_CANARY_MAX_OUTPUT_BYTES,
   MACOS_RUNTIME_PRODUCTION_CANARY_TIMEOUT_MS,
+  assertMacOSDeveloperIdSigningAccess,
   inspectMacOSRuntimeProductionSigningCanaryForTest,
   type MacOSRuntimeProductionCanaryCommandOptions,
   type MacOSRuntimeProductionCanaryCommandResult,
@@ -123,6 +124,26 @@ class Host implements MacOSRuntimeProductionCanaryDependencies {
 }
 
 describe('macOS production signing canary', () => {
+  test('checks the exact selected key offline, verifies the signature, and reaps the scratch copy', async () => {
+    const host = new Host();
+    await assertMacOSDeveloperIdSigningAccess(FINGERPRINT, host, 'darwin');
+    expect(host.calls.map(x => x.args)).toEqual([
+      ['--force', '--sign', FINGERPRINT, '--identifier', MACOS_RUNTIME_PRODUCTION_CANARY_IDENTIFIER,
+        '--options', 'runtime', '--timestamp=none', CANARY_PATH],
+      ['--verify', '--strict', '--all-architectures', CANARY_PATH],
+    ]);
+    expect(host.calls[0]!.options.timeoutMs).toBe(MACOS_RUNTIME_PRODUCTION_CANARY_TIMEOUT_MS);
+    expect(host.removed).toEqual([host.stage]);
+  });
+
+  test('a listed identity with an inaccessible key fails before building and the scratch copy is removed', async () => {
+    const host = new Host();
+    host.results[0] = commandResult('', 'errSecInternalComponent', { exitCode: 1 });
+    await expect(assertMacOSDeveloperIdSigningAccess(FINGERPRINT, host, 'darwin')).rejects.toThrow('signing preflight failed (canary-sign-failed)');
+    expect(host.calls).toHaveLength(1);
+    expect(host.removed).toEqual([host.stage]);
+  });
+
   test('proves key possession and exact Developer ID properties without granting runtime authority', async () => {
     const host = new Host();
     const result = await inspectMacOSRuntimeProductionSigningCanaryForTest(host, 'darwin');

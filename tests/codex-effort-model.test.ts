@@ -8,7 +8,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {CODEX_EFFORT_CATALOG, CODEX_EFFORT_CONFIG_MAX_BYTES, codexEffortModel, codexTopLevelConfig, type CodexEffortConfigFiles} from '../src/codexEffortModel';
+import {CODEX_EFFORT_CATALOG, CODEX_EFFORT_CONFIG_MAX_BYTES, CODEX_MODELS_CACHE_MAX_BYTES, codexEffortModel, codexTopLevelConfig, type CodexEffortConfigFiles} from '../src/codexEffortModel';
 import {teamEffortLevels} from '../src/teamEffortCatalog';
 
 const dirs: string[] = [];
@@ -146,4 +146,49 @@ test('a model the app passes with -m (a team member) is the one proven; config m
   expect(chosen({[user]: 'model_provider = "ollama"\n'}, 'gpt-6.1-sol')).toEqual({ok: false, why: 'provider'});
   expect(chosen({[user]: 'profile = "work"\n'}, 'gpt-6.1-sol')).toEqual({ok: false, why: 'profile'});
   expect(chosen({}, 'gpt-6.1-sol', ['-m', 'gpt-5.5'])).toEqual({ok: false, why: 'launch-args'});
+});
+
+test('a model the catalog does not know is proven by Codex\'s own models_cache.json, with exactly the levels it lists (2026-11-23)', () => {
+  // gpt-6.2-astra, this Mac's default, was missing from the catalog, so a terminal Codex was never sized; Codex 0.169's
+  // cache lists it with low…ultra. Only a model whose cache entry carries low, medium and high is proven.
+  const user = `${CODEX_HOME}/config.toml`, cache = `${CODEX_HOME}/models_cache.json`;
+  const entry = (slug: string, levels: unknown[]) => ({slug, supported_reasoning_levels: levels.map(effort => ({effort, description: 'x'}))});
+  const files = (models: unknown) => {
+    const m = memory({[user]: 'model = "gpt-6.2-astra"\n'});
+    return {...m, readModelsCache: (path: string) => { m.reads.push(path); return path === cache ? JSON.stringify({fetched_at: 'x', models}) : null; }};
+  };
+  const run = (models: unknown, extra: {launchModel?: string} = {}) =>
+    codexEffortModel({env: {HOME}, cwd: CWD, args: [], managedConfigPath: '/fixture/etc/managed_config.toml', ...extra}, files(models));
+  expect(run([entry('gpt-6.2-astra', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])]))
+    .toEqual({ok: true, model: 'gpt-6.2-astra', allowed: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']});
+  // Only the listed levels, in Codex's order, and only words Codex's levels can be.
+  expect(run([entry('gpt-6.2-astra', ['high', 'low', 'medium', 'turbo'])])).toEqual({ok: true, model: 'gpt-6.2-astra', allowed: ['low', 'medium', 'high']});
+  // Missing low, medium or high; another slug; a malformed or absent cache: unproven, as before.
+  for (const models of [[entry('gpt-6.2-astra', ['medium', 'high'])], [entry('gpt-6.2-sol', ['low', 'medium', 'high'])],
+    [{slug: 'gpt-6.2-astra', supported_reasoning_levels: [{effort: 1}]}], 'not-a-list', null])
+    expect(run(models)).toEqual({ok: false, why: 'model'});
+  const broken = {...memory({[user]: 'model = "gpt-6.2-astra"\n'}), readModelsCache: () => '{not json'};
+  expect(codexEffortModel({env: {HOME}, cwd: CWD, args: [], managedConfigPath: '/fixture/etc/managed_config.toml'}, broken)).toEqual({ok: false, why: 'model'});
+  const unreadable = {...memory({[user]: 'model = "gpt-6.2-astra"\n'}), readModelsCache: () => { throw new Error('too large'); }};
+  expect(codexEffortModel({env: {HOME}, cwd: CWD, args: [], managedConfigPath: '/fixture/etc/managed_config.toml'}, unreadable)).toEqual({ok: false, why: 'model'});
+  // A launch model the cache names is proven the same way; the cache is read once.
+  const once = files([entry('gpt-6.2-astra', ['low', 'medium', 'high']), entry('gpt-next', ['low', 'medium', 'high'])]);
+  expect(codexEffortModel({env: {HOME}, cwd: CWD, args: [], managedConfigPath: '/fixture/etc/managed_config.toml', launchModel: 'gpt-next'}, once)).toMatchObject({ok: true});
+  expect(once.reads.filter(path => path === cache)).toHaveLength(1);
+  // A catalog model never needs the cache.
+  const catalog = {...memory({[user]: 'model = "gpt-6-sol"\n'}), readModelsCache: () => { throw new Error('must not be read'); }};
+  expect(codexEffortModel({env: {HOME}, cwd: CWD, args: [], managedConfigPath: '/fixture/etc/managed_config.toml'}, catalog)).toMatchObject({ok: true, model: 'gpt-6-sol'});
+});
+
+test('the real cache reader is bounded and treats a missing file as absent', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atz-codex-cache-')); dirs.push(dir);
+  const home = join(dir, 'home'), codexHome = join(home, '.codex');
+  mkdirSync(codexHome, {recursive: true});
+  writeFileSync(join(codexHome, 'config.toml'), 'model = "gpt-6.2-astra"\n');
+  const env = {HOME: home};
+  expect(codexEffortModel({env, cwd: dir, args: []})).toEqual({ok: false, why: 'model'});
+  writeFileSync(join(codexHome, 'models_cache.json'), JSON.stringify({models: [{slug: 'gpt-6.2-astra', supported_reasoning_levels: ['low', 'medium', 'high'].map(effort => ({effort}))}]}));
+  expect(codexEffortModel({env, cwd: dir, args: []})).toEqual({ok: true, model: 'gpt-6.2-astra', allowed: ['low', 'medium', 'high']});
+  writeFileSync(join(codexHome, 'models_cache.json'), ' '.repeat(CODEX_MODELS_CACHE_MAX_BYTES + 1));
+  expect(codexEffortModel({env, cwd: dir, args: []})).toEqual({ok: false, why: 'model'});
 });

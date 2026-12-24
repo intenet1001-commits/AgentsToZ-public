@@ -1,5 +1,6 @@
 import {CommunityDeviceRegistration} from './CommunityDeviceRegistration';
-import {computerUseEntryRows,computerUseStatusCurrent,type ComputerUseEntryAction,type ComputerUseEntryRow,type ComputerUseStatusPhase} from './computerUseEntryState';
+import {HandsAllowListSection} from './HandsAllowListSection';
+import {computerUseEntryMain,computerUseEntryRows,computerUseStatusCurrent,type ComputerUseEntryAction,type ComputerUseEntryRow,type ComputerUseStatusPhase} from './computerUseEntryState';
 import {restoreDialogFocus} from './dialogFocus';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {computerUseApprovalLabel,requestComputerUse,requestComputerUseNative,type ComputerUseManagementRequester,type ComputerUseNativeRequester} from './computerUseClient';
@@ -11,7 +12,9 @@ type WindowChoice=ComputerTarget&{title:string;appName:string};
 const button='min-h-11 rounded-xl border border-[var(--line)] px-4 py-2 text-sm disabled:opacity-50';
 const field='min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-input)] px-3 py-2 text-base';
 const message=(error:unknown)=>error instanceof Error&&/[가-힣]/.test(error.message)?error.message:'상태를 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.';
-const nativeMessage=(code:unknown)=>(code==='signed-main-required'||code==='signed-main-link-required')?'컴퓨터 유즈를 지원하는 최신 Mac 앱으로 업데이트해 주세요.':code==='signed-helper-required'?'AgentsToZ Control 도우미를 설치한 뒤 열어 주세요.':(code==='installed-main-required'||code==='unsupported-platform')?'이 기능은 macOS 14 이상에서 서명된 Mac 앱으로 사용할 수 있습니다.':'AgentsToZ Control 앱을 열고 연결 준비를 완료하세요.';
+const nativeMessage=(code:unknown)=>(code==='signed-main-required'||code==='signed-main-link-required')?'컴퓨터 유즈를 지원하는 최신 Mac 앱으로 업데이트해 주세요.':code==='signed-helper-required'?'AgentsToZ Control이 아직 없습니다. 「도우미 열기」를 누르면 앱에 함께 든 Control을 설치하고 엽니다.':(code==='installed-main-required'||code==='unsupported-platform')?'이 기능은 macOS 14 이상에서 서명된 Mac 앱으로 사용할 수 있습니다.':'AgentsToZ Control 앱을 열고 연결 준비를 완료하세요.';
+/** An open that found no signed Control says why the carried one could not be installed (computer_use_bridge `open`). */
+const openFailure=(result:Record<string,unknown>)=>typeof result.detail==='string'&&result.detail.trim()?result.detail.trim().slice(0,300):nativeMessage(result.code);
 const helperReady=(native:any)=>native?.success===true&&native.accessibility===true&&native.secureInput!==true;
 /**
  * The helper's connection lines. A Control that answers status but does not list capture and click in `operations` is
@@ -42,7 +45,7 @@ export function liveComputerUsePending<T extends {expiresAt?:unknown}>(pending:r
   return pending.filter(p=>typeof p?.expiresAt!=='number'||p.expiresAt>now);
 }
 /** This panel can request or retire control. Only Control's own native window can approve it. */
-export function ComputerUsePanel({onClose,request=requestComputerUse,native=requestComputerUseNative,returnFocusTo}:{onClose:()=>void;request?:ComputerUseManagementRequester;native?:ComputerUseNativeRequester;returnFocusTo?:HTMLElement|null}){
+export function ComputerUsePanel({onClose,request=requestComputerUse,native=requestComputerUseNative,returnFocusTo,onReturnToEffort}:{onClose:()=>void;request?:ComputerUseManagementRequester;native?:ComputerUseNativeRequester;returnFocusTo?:HTMLElement|null;onReturnToEffort?:()=>void}){
   const [state,setState]=useState<Record<string,any>|null>(null),[windows,setWindows]=useState<WindowChoice[]>([]),[nativeState,setNativeState]=useState<Record<string,any>|null>(null);
   const [connection,setConnection]=useState(''),[windowId,setWindowId]=useState(''),[busy,setBusy]=useState(false),[problem,setProblem]=useState(''),[notice,setNotice]=useState('');
   const [statusPhase,setStatusPhase]=useState<ComputerUseStatusPhase>('loading'),[checkedAt,setCheckedAt]=useState<number|null>(null);
@@ -96,7 +99,7 @@ export function ComputerUsePanel({onClose,request=requestComputerUse,native=requ
   // Another Mac's AI has its own row (「끊기」·「이 기기의 AI 막기」): it is never a connection to pick for one window or to end here.
   const localConnections=(displayState?.connections??[]).filter((c:any)=>c?.scope!=='remote-connection');
   const remoteProps={busy,run,request,refresh:()=>refresh(),onNotice:setNotice};
-  const openControl=()=>void run(async()=>{const result=await native('open');if(result.success!==true)throw Error(nativeMessage(result.code));setNotice(permissionsMissing?'시스템 설정에서 AgentsToZ Control 스위치를 직접 확인한 뒤 상태 다시 확인을 누르세요.':'Control에서 현재 상시 허용·수신 동의 또는 대기 중인 승인을 직접 확인하세요.');});
+  const openControl=()=>void run(async()=>{const result=await native('open');if(result.success!==true)throw Error(openFailure(result));setNotice(permissionsMissing?'시스템 설정에서 AgentsToZ Control 스위치를 직접 확인한 뒤 상태 다시 확인을 누르세요.':'Control에서 현재 상시 허용·수신 동의 또는 대기 중인 승인을 직접 확인하세요.');});
   const openReview=()=>void run(async()=>{setReviewProblem('');try{const result=await native('review');if(result.success!==true||result.opened!==true||result.visibilityConfirmed!==true)setReviewProblem('승인 검토 창이 현재 화면에 보이는지 확인하지 못했습니다. 메뉴 막대의 AgentsToZ Control에서 검토를 다시 열어 주세요.');}catch{setReviewProblem('승인 검토 창을 확인하지 못했습니다. 메뉴 막대의 AgentsToZ Control에서 검토를 열어 주세요.');}});
   const jump=(element:HTMLElement|null)=>{element?.scrollIntoView({block:'start'});element?.focus({preventScroll:true});};
   const next=(action:ComputerUseEntryAction)=>{if(action==='control')openControl();else if(action==='review')openReview();else if(action==='refresh')void run(()=>refresh(true,modeRef.current));else jump(action==='scope'?scopeEntry.current:action==='remote'?remoteEntry.current:registrationEntry.current);};
@@ -107,7 +110,8 @@ export function ComputerUsePanel({onClose,request=requestComputerUse,native=requ
       if(event.key==='Tab'){const elements=Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not([disabled]),select:not([disabled]),input:not([disabled]),[tabindex="0"]')??[]).filter(e=>e.getClientRects().length);const first=elements[0],last=elements.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===dialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}
     }}>
       <header className="sticky -top-5 z-10 -mx-5 -mt-5 bg-[var(--surface)] px-5 pb-3 pt-5">
-        <div className="flex items-start justify-between gap-3"><div className="min-w-0 flex-1"><h2 id="computer-use-title" className="text-xl font-semibold">컴퓨터 유즈</h2><p className="mt-1 text-sm text-[var(--text-muted)]">이 Mac의 AI와 다른 Mac의 AI 수신 준비를 각각 확인하세요. 사용할 범위와 동의는 직접 선택합니다.</p></div><button type="button" className={button+' shrink-0 whitespace-nowrap'} onClick={onClose}>닫기</button></div>
+        {onReturnToEffort&&<div className="mb-3 text-sm"><button type="button" className={button} onClick={onReturnToEffort}>에포트 연결로 돌아가기</button><p className="mt-2 text-[var(--text-muted)]">에포트 자동 조절도 이 컴퓨터 유즈 허용으로 화면을 확인하고 바꿉니다.</p></div>}
+        <div className="flex items-start justify-between gap-3"><div className="min-w-0 flex-1"><h2 id="computer-use-title" className="text-xl font-semibold">컴퓨터 유즈</h2><p className="mt-1 text-sm text-[var(--text-muted)]">맨 위 카드에서 이 Mac의 컴퓨터 유즈를 켜고 끕니다. 다른 Mac과 함께 쓰는 준비는 그 아래에서 확인합니다.</p></div><button type="button" className={button+' shrink-0 whitespace-nowrap'} onClick={onClose}>닫기</button></div>
         {hasPending&&<section className="mt-3 rounded-xl border border-[var(--line)] p-3" aria-label="승인 대기">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">승인 대기</h3><button type="button" className={button+' shrink-0 whitespace-nowrap'} disabled={busy} onClick={()=>void run(async()=>{setReviewProblem('');try{const result=await native('review');if(result.success!==true||result.opened!==true||result.visibilityConfirmed!==true)setReviewProblem(result.code==='review-visibility-unconfirmed'||(result.success===true&&result.opened===true&&result.visibilityConfirmed!==true)?'승인 검토 창이 현재 화면에 보이는지 확인하지 못했습니다. 승인 요청은 대기 중입니다. 메뉴 막대의 AgentsToZ Control에서 검토를 다시 열어 주세요.':'승인 검토 창을 확인하지 못했습니다. 승인 요청은 대기 중입니다. 메뉴 막대의 AgentsToZ Control에서 검토를 열어 주세요.');}catch{setReviewProblem('승인 검토 창을 확인하지 못했습니다. 승인 요청은 대기 중입니다. 메뉴 막대의 AgentsToZ Control에서 검토를 열어 주세요.');}})}>승인 검토 열기</button></div>
           {reviewProblem&&<>
@@ -120,7 +124,7 @@ export function ComputerUsePanel({onClose,request=requestComputerUse,native=requ
       <ComputerUseEntryOverview rows={computerUseEntryRows(state,statusCurrent,clock,statusPhase==='loading')} busy={busy} onNext={next}/>
       <section className="mt-4 rounded-xl border border-[var(--line)] p-4" aria-label="도우미 연결 상태">
         <ComputerUseHelperStatus state={displayState} nativeState={nativeState} statusCurrent={statusCurrent}/>
-        <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={button} disabled={busy} onClick={()=>void run(async()=>{const result=await native('open');if(result.success!==true)throw Error(nativeMessage(result.code));setNotice(permissionsMissing?'시스템 설정에서 AgentsToZ Control 스위치를 켠 뒤 상태 다시 확인을 누르세요.':'Control 앱에서 연결 준비 또는 대기 중인 승인을 확인하세요.');})}>{permissionsMissing?'권한 켜기':'도우미 열기'}</button><button type="button" className={button} disabled={busy} onClick={()=>void run(()=>refresh(true,modeRef.current))}>상태 다시 확인</button></div>
+        <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={button} disabled={busy} onClick={()=>void run(async()=>{const result=await native('open');if(result.success!==true)throw Error(openFailure(result));setNotice(permissionsMissing?'시스템 설정에서 AgentsToZ Control 스위치를 켠 뒤 상태 다시 확인을 누르세요.':'Control 앱에서 연결 준비 또는 대기 중인 승인을 확인하세요.');})}>{permissionsMissing?'권한 켜기':'도우미 열기'}</button><button type="button" className={button} disabled={busy} onClick={()=>void run(()=>refresh(true,modeRef.current))}>상태 다시 확인</button></div>
       </section>
       {problem&&<p role="alert" className="mt-3 text-sm">{problem}</p>}{notice&&<p role="status" className="mt-3 text-sm">{notice}</p>}
       <ComputerUseRemoteNotice state={displayState} {...remoteProps}/>
@@ -145,6 +149,7 @@ export function ComputerUsePanel({onClose,request=requestComputerUse,native=requ
       {!!displayState?.grants?.length&&<section className="mt-5" aria-label="현재 제어 허용"><h3 className="font-semibold">현재 허용</h3>{displayState!.grants.map((g:any)=><div key={g.id} className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-[var(--line)] p-3"><div className="min-w-0"><p className="break-words text-sm">{g.label}</p><p className="text-xs text-[var(--text-muted)]">{g.halted?'중지됨':'사용 시 대상과 권한 재확인'} · {g.target.bundleId}</p></div><button type="button" className={button} disabled={busy} onClick={()=>void run(async()=>{await request({operation:'revoke',id:g.id});await refresh();})}>허용 종료</button></div>)}</section>}
       {!!displayState?.recovery?.length&&<section className="mt-5" aria-label="결과 확인 필요"><h3 className="font-semibold">결과를 확인할 작업</h3><p className="mt-1 text-sm text-[var(--text-muted)]">자동으로 다시 실행하지 않습니다. 해당 앱의 현재 상태를 직접 확인해 주세요.</p>{displayState!.recovery.map((r:any)=><div key={r.id} className="mt-2 rounded-xl border border-[var(--line)] p-3"><p className="break-words text-sm">{r.bundleId} · {r.operation}</p><label className="mt-2 flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={reviewed[r.id]===true} onChange={e=>setReviewed(old=>({...old,[r.id]:e.target.checked}))}/>앱의 현재 상태를 직접 확인했습니다</label><button type="button" className={button} disabled={busy||reviewed[r.id]!==true} onClick={()=>void run(async()=>{await request({operation:'review-recovery',id:r.id,confirmed:true});await refresh();})}>검토 완료</button></div>)}</section>}
       <ComputerUseScopeGrants state={displayState} busy={busy} run={run} request={request} refresh={()=>refresh()}/>
+      <HandsAllowListSection request={request}/>
       <section ref={registrationEntry} tabIndex={-1} data-testid="computer-use-registration-guide" className="mt-5 rounded-xl border border-[var(--line)] p-3" aria-label="커뮤니티 기능 등록 안내"><h3 className="font-semibold">커뮤니티 기능 등록</h3><p className="mt-1 text-sm text-[var(--text-muted)]">대화에 참여한 것만으로 화면·AI 기능의 등록 완료를 판단하지 않습니다. Mac 앱의 등록 안내에서 사용할 기능과 승인 상태를 확인하세요.</p><CommunityDeviceRegistration/></section>
       <details className="mt-5 border-t border-[var(--line)] pt-3"><summary className="min-h-11 cursor-pointer text-sm">사용 범위와 연결 종료</summary><p className="text-sm text-[var(--text-muted)]">접근성 조작을 지원하지 않는 화면은 사람이 이어서 처리합니다. 보안 입력·사람의 화면 사용·대상 변경·결과 불명에서는 AI 제어가 중지되거나 거부됩니다. 외부 AI 앱의 모델·에포트 자동 변경은 별도의 연결 검증이 필요합니다.</p>{localConnections.map((c:any)=><div key={c.id} className="mt-2 flex items-center justify-between gap-3 text-sm"><span className="min-w-0"><code className="block break-all">{c.code}</code><span className="block break-words">표시 이름: {c.label}</span></span><button type="button" className={button} disabled={busy} onClick={()=>void run(async()=>{await request({operation:'disconnect',connectionId:c.id});await refresh();})}>연결 종료</button></div>)}</details>
     </div>
@@ -152,6 +157,27 @@ export function ComputerUsePanel({onClose,request=requestComputerUse,native=requ
 }
 
 /** Pure display: a next-step click opens an existing path; it never enables a grant or standing permission. */
+/**
+ * One main card says whether computer use is on for this Mac and where it is turned on or off; working with other Macs
+ * sits below it, smaller. Four equal cards hid which button turned it on (2026-11-10).
+ */
 export function ComputerUseEntryOverview({rows,busy,onNext}:{rows:ComputerUseEntryRow[];busy:boolean;onNext:(action:ComputerUseEntryAction)=>void}){
-  return <section className="mt-4" aria-label="컴퓨터 유즈 준비 상태" data-testid="computer-use-entry-overview"><h3 className="font-semibold">지금 무엇을 준비하면 되나요?</h3><ol className="mt-2 grid gap-2 sm:grid-cols-2">{rows.map(row=><li key={row.id} data-testid={'computer-use-entry-'+row.id} className="rounded-xl border border-[var(--line)] p-3"><h4 className="text-sm font-semibold">{row.title}</h4><p role="status" className={'mt-1 text-sm font-semibold '+(row.ready?'text-[var(--ok)]':'text-[var(--ink)]')}>{row.label}</p><p className="mt-1 text-xs text-[var(--text-muted)]">{row.detail}</p><button type="button" className={button+' mt-2 w-full'} disabled={busy} aria-label={row.title+' · '+row.button} onClick={()=>onNext(row.action)}>{row.button}</button></li>)}</ol></section>;
+  const main=computerUseEntryMain(rows),others=rows.filter(row=>row.id==='remote'||row.id==='registration');
+  return <section className="mt-4" aria-label="컴퓨터 유즈 준비 상태" data-testid="computer-use-entry-overview">
+    <div data-testid="computer-use-entry-main" className="rounded-xl border-2 border-[var(--accent)] p-4">
+      <h3 className="font-semibold">이 Mac에서 컴퓨터 유즈</h3>
+      <p role="status" className={'mt-1 text-lg font-semibold '+(main.ready?'text-[var(--ok)]':'text-[var(--ink)]')}>{main.label}</p>
+      <p className="mt-1 text-sm text-[var(--text-muted)]">{main.detail}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={button+' flex-1 border-[var(--accent)] bg-[var(--accent)] font-semibold text-[var(--on-accent)]'} disabled={busy} aria-label={'컴퓨터 유즈 · '+main.button} onClick={()=>onNext(main.action)}>{main.button}</button>
+        {main.secondary&&<button type="button" className={button} disabled={busy} aria-label={'컴퓨터 유즈 · '+main.secondary.button} onClick={()=>onNext(main.secondary!.action)}>{main.secondary.button}</button>}
+      </div>
+    </div>
+    <h3 className="mt-4 text-sm font-semibold text-[var(--text-muted)]">다른 Mac과 함께 쓰기</h3>
+    <ul className="mt-2 grid gap-2">{others.map(row=><li key={row.id} data-testid={'computer-use-entry-'+row.id} className="rounded-xl border border-[var(--line)] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0"><h4 className="text-sm font-semibold">{row.title}</h4><p role="status" className={'text-sm '+(row.ready?'text-[var(--ok)]':'text-[var(--ink)]')}>{row.label}</p></div>
+        <button type="button" className={button+' shrink-0'} disabled={busy} aria-label={row.title+' · '+row.button} onClick={()=>onNext(row.action)}>{row.button}</button></div>
+      <p className="mt-1 text-xs text-[var(--text-muted)]">{row.detail}</p>
+    </li>)}</ul>
+  </section>;
 }

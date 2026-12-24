@@ -8,6 +8,7 @@ import {
   WORKROOM_RELAY_REQUEST_MARGIN_BYTES,
   workroomRelayRequestBytes,
   workroomScreenAwaitsAnswer,
+  workroomScreenInputBlock,
   workroomScreenExcerpt,
   workroomStartCarriesPrompt,
   workroomStartPromptRefused,
@@ -80,6 +81,60 @@ describe('what a receiving session is showing (M2)', () => {
     }
   });
 
+  test('Hermes native numbered confirmation also holds input in Korean', async () => {
+    const confirm = screen(
+      '│ ❯ [1] 이번만 승인 — 이번만 진행 │',
+      '│   [2] 항상 승인                 │',
+      '│   [3] 취소                      │',
+      '│ 1/2/3을 입력하거나 ↑/↓로 선택한 뒤 Enter를 누르세요. ESC/Ctrl+C로 취소해요. │',
+    );
+    expect(workroomScreenInputBlock(await lines(confirm))).toBe('question');
+    expect(workroomScreenInputBlock(await lines(screen(confirm, '>')))).toBeNull();
+    expect(workroomScreenInputBlock(await lines(screen('❯ [1] first item', '[2] second item', '[3] third item')))).toBeNull();
+  });
+
+  test('the Hermes first-run data choice holds automated input until its menu closes', async () => {
+    const telemetry = screen(
+      'Help improve Hermes?',
+      'Details: https://hermes-agent.nousresearch.com/docs/developer-guide/relay-shared-metrics',
+      'Change it any time: hermes setup telemetry',
+      '  ↑↓ navigate  ENTER/SPACE select  ESC cancel',
+      '   (○) Collect and send to Nous',
+      '   (○) Collect locally only',
+      ' → (●) No thanks',
+    );
+    expect(workroomScreenInputBlock(await lines(telemetry))).toBe('question');
+    expect(workroomScreenInputBlock(await renderWith(telemetry, 52, 6))).toBe('question');
+    expect(workroomScreenInputBlock(await lines(screen(telemetry, '❯ Find and fix a failing test')))).toBeNull();
+    expect(workroomScreenInputBlock(await lines(screen('Help improve Hermes?', 'No thanks')))).toBeNull();
+  });
+
+  test('Antigravity first-run data sharing holds delivery on the checkbox and footer buttons', async () => {
+    const checkbox = screen(
+      'Terms of Service & Data Use',
+      '  > [x] Yes, I agree to help improve Antigravity CLI by allowing',
+      '      Google to collect and use my Interactions data,',
+      '      - Terms of Service: https://antigravity.google/terms',
+      '      - Privacy Policy: https://policies.google.com/privacy',
+      '    [Previous]      [Done]',
+      '  ↑/↓ Navigate · enter Toggle',
+      '                                      plan · Gemini 3.1 Pro · low',
+    );
+    const buttons = screen(
+      '      - Terms of Service: https://antigravity.google/terms',
+      '      - Privacy Policy: https://policies.google.com/privacy',
+      '  >  Previous       [Done]',
+      '  ↑/↓ Navigate · enter Confirm',
+      '                                      plan · Gemini 3.1 Pro · low',
+    );
+    expect(workroomScreenInputBlock(await lines(checkbox))).toBe('question');
+    expect(workroomScreenInputBlock(await renderWith(buttons, 68, 5))).toBe('question');
+    expect(workroomScreenInputBlock(await lines(screen(checkbox, CLAUDE_IDLE)))).toBeNull();
+    expect(workroomScreenInputBlock(await lines(screen(
+      'Terms of Service & Data Use', '[Previous] [Done]', '↑/↓ Navigate · enter Confirm',
+    )))).toBeNull();
+  });
+
   test('an idle composer is not a question, even with Allow, numbered lists or a question in the transcript', async () => {
     expect(workroomScreenAwaitsAnswer(await lines(CLAUDE_IDLE))).toBe(false);
     expect(workroomScreenAwaitsAnswer(await lines(CODEX_IDLE))).toBe(false);
@@ -107,6 +162,31 @@ describe('what a receiving session is showing (M2)', () => {
   test('a real dialog BELOW an old idle composer still counts as waiting', async () => {
     expect(workroomScreenAwaitsAnswer(await lines(screen('⏺ earlier turn', '>', AGY_ALLOW)))).toBe(true);
     expect(workroomScreenAwaitsAnswer(await lines(screen(CLAUDE_IDLE, CLAUDE_PERMISSION)))).toBe(true);
+  });
+
+  test('Antigravity Context Usage holds input only while its native panel is visible', async () => {
+    const footer = '↑/↓ Scroll · pgup/pgdown Page · ctrl+end Bottom · ctrl+home Top · esc Close';
+    const panel = screen('>', '────────────────────', '└ Context Usage', 'Gemini 4 Neon (High) · 40.2k/1.0M tokens (3.8%)', footer, 'auto · Gemini 4 Neon · high');
+    expect(workroomScreenInputBlock(await lines(panel))).toBe('context-panel');
+    expect(workroomScreenAwaitsAnswer(await lines(panel))).toBe(true);
+    expect(workroomScreenInputBlock(await lines(screen(footer, CLAUDE_IDLE)))).toBeNull();
+    expect(workroomScreenInputBlock(await lines(screen('└ Context Usage', '>', '? for shortcuts')))).toBeNull();
+    expect(workroomScreenInputBlock(await lines(screen('Related: /artifact · /skill · /rewind', footer)))).toBe('context-panel');
+    const wrapped = screen('>', '└ Context Usage', '↑/↓ Scroll · pgup/pgdown Page', 'ctrl+end Bottom · ctrl+home Top · esc Close');
+    expect(workroomScreenInputBlock(await renderWith(wrapped, 48, 28))).toBe('context-panel');
+  });
+
+  test('Antigravity model selection holds input only while the native picker is visible', async () => {
+    const title = 'Switch Model';
+    const effort = 'Effort ◂ ● ● ◉ ▸';
+    const footer = 'Keyboard: ↑/↓ Navigate ←/→ Effort enter Select esc Go Back';
+    const picker = screen(title, '> Gemini 4 Carbon (current)', effort, footer);
+    expect(workroomScreenInputBlock(await lines(picker))).toBe('model-panel');
+    expect(workroomScreenAwaitsAnswer(await lines(picker))).toBe(true);
+    expect(workroomScreenInputBlock(await lines(screen(picker, CLAUDE_IDLE)))).toBeNull();
+    expect(workroomScreenInputBlock(await lines(screen(title, footer)))).toBeNull();
+    const wrapped = screen(title, effort, 'Keyboard: ↑/↓ Navigate ←/→ Effort', 'enter Select esc Go Back');
+    expect(workroomScreenInputBlock(await renderWith(wrapped, 48, 28))).toBe('model-panel');
   });
 
   test('only the bottom of the screen counts: an answered question scrolled up does not block', async () => {
@@ -909,7 +989,81 @@ describe('an @ route opens a new session through a launch receipt', () => {
     expect(a).toEqual(b);
     const shape = (requests: any[]) => requests.map(r => ({...r, ...(r.submission ? {submission: {...r.submission, id: 'x'}} : {})}));
     expect(shape(withLaunch.requests)).toEqual(shape(without.requests));
-    expect(withLaunch.requests.filter(r => r.operation === 'start').map(r => r.prompt ?? null)).toEqual([null]);
+    // A whole-request submission cannot carry it, so no session is opened for it (it used to open one, then fail to type).
+    expect(withLaunch.requests.filter(r => r.operation === 'start').map(r => r.prompt ?? null)).toEqual([]);
+    expect(a).toEqual({error: '요청은 24,000바이트 안의 완전한 텍스트와 마지막 Enter 하나로 작성하세요. 작성 내용은 유지했습니다.'});
+  });
+
+  // A destination that takes whole-request submissions types through them, and they stop at 24,000 bytes of text without
+  // control characters. That refusal came only at typing time: after the dialog, and for a new session after its CLI had
+  // been opened — nothing delivered, one more empty session on every retry.
+  describe('a handoff a submission cannot carry is refused before anything is opened or asked', () => {
+    const RECEIVER = summary('beta-claude', 'fixture-target-beta', 'claude');
+    const REFUSAL = '요청은 24,000바이트 안의';
+    const sent = (host: {requests: any[]}) => host.requests.filter(r => r.operation === 'start' || r.operation === 'input' || r.operation === 'submission');
+    const big = '한'.repeat(9000);
+
+    test('a new session: no start, no input, no submission, no dialog — with or without launches', async () => {
+      for (const withLaunch of [true, false]) {
+        const host = launchHost({sessions: [SOURCE]});
+        const {launch, ...plain} = host.submission;
+        const {run, confirms} = route(host as any, {request: host.request, submission: withLaunch ? host.submission : plain, task: big});
+        await expect(run()).rejects.toThrow(REFUSAL);
+        expect(sent(host)).toEqual([]);
+        expect(confirms).toEqual([]);
+        expect(host.sessions.map(s => s.id)).toEqual([SOURCE.id]);
+        expect(host.pendingLaunches()).toEqual([]);
+      }
+    });
+
+    test('a running receiver: refused before the dialog, nothing typed and no record left', async () => {
+      const host = launchHost({sessions: [SOURCE, RECEIVER]});
+      host.screens[RECEIVER.id] = CLAUDE_IDLE;
+      const {run, confirms} = route(host as any, {request: host.request, submission: host.submission, task: big});
+      await expect(run()).rejects.toThrow(REFUSAL);
+      expect(sent(host)).toEqual([]);
+      expect(confirms).toEqual([]);
+    });
+
+    test('a receiver waiting on a question: the new session it would open instead is not opened either', async () => {
+      const host = launchHost({sessions: [SOURCE, RECEIVER]});
+      host.screens[RECEIVER.id] = CLAUDE_PERMISSION;
+      const {run, confirms} = route(host as any, {request: host.request, submission: host.submission, task: big});
+      await expect(run()).rejects.toThrow(REFUSAL);
+      expect(sent(host)).toEqual([]);
+      expect(confirms).toEqual([]);
+    });
+
+    test('an unsettled record on the receiver is still what the user is told first', async () => {
+      const host = launchHost({sessions: [SOURCE, RECEIVER]});
+      host.screens[RECEIVER.id] = CLAUDE_IDLE;
+      const submission = {...host.submission, pending: () => ({id: 'fixture-earlier-1', sessionId: RECEIVER.id, receipt: null})};
+      await expect(route(host as any, {request: host.request, submission, task: big}).run()).rejects.toThrow('전달 결과가 아직 미확정');
+      expect(sent(host)).toEqual([]);
+    });
+
+    test('a control character: a refused first request does not open a session the text could not be typed into', async () => {
+      // No launches here: a plain start would carry this text, and it is refused for this AI (L6) — the typed path is next.
+      const host = launchHost({sessions: [SOURCE]});
+      const {launch, ...plain} = host.submission;
+      const base = host.request;
+      const request = async (r: Omit<AiTerminalRequest, 'requestId'>) => { if (r.operation === 'start' && r.prompt !== undefined) { host.requests.push(r); throw new Error(AI_TERMINAL_PROMPT_REFUSED_ERROR); } return base(r); };
+      await expect(route(host as any, {request, submission: plain, task: '색을 \x1b[31m 빨갛게'}).run()).rejects.toThrow(REFUSAL);
+      expect(host.requests.filter(r => r.operation === 'start').map(r => r.prompt === undefined)).toEqual([false]);
+      expect(host.sessions.map(s => s.id)).toEqual([SOURCE.id]);
+      // Where it is carried as the first request, it still is.
+      const carried = launchHost({sessions: [SOURCE]});
+      const result = await route(carried as any, {request: carried.request, submission: plain, task: '색을 \x1b[31m 빨갛게'}).run();
+      expect(result).toMatchObject({status: 'delivered', receiver: {id: 'fixture-started-1'}});
+      expect(carried.requests.filter(r => r.operation === 'input' || r.operation === 'submission')).toEqual([]);
+    });
+
+    test('a destination without submissions keeps typing a long handoff raw after start (M1)', async () => {
+      const host = launchHost({sessions: [SOURCE]});
+      const result = await route(host as any, {request: host.request, submission: {...host.submission, supported: false}, task: big}).run();
+      expect(result).toMatchObject({status: 'delivered', receiver: {id: 'fixture-started-1'}});
+      expect(typed(host as any, 'fixture-started-1').map(r => r.data).join('')).toBe(instructionFor(big) + '\r');
+    });
   });
 });
 

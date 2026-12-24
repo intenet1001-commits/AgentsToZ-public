@@ -99,8 +99,11 @@ test('the portal opts in on a phone and keeps its tab history from stacking on t
  // both phone Workroom panels (this Mac and a community device)
  expect(portal.match(/<AiTerminalPanel[^>]*sessionFullscreen=\{sessionFullscreen\}/g)?.length).toBe(2);
  // both say when the Workroom is on screen apart from loading (an automatic project sweep hides the panel, not the pane)
- expect(portal.match(/onScreen=\{visible\}/g)?.length).toBe(2);
- expect(portal).toContain('visible={visible&&!loadingAll} onScreen={visible}');
+ expect(portal.match(/onScreen=\{visible(?:\|\|lockedOnScreen)?\}/g)?.length).toBe(2);
+ // This Mac's panel also stays on screen for a lock that left the controller out of 「연결됨」 (2026-12-12): the pane is still
+ // shown there, on the Workroom tab only, and the panel still runs nothing (`visible` is unchanged).
+ expect(portal).toContain('visible={visible&&!loadingAll} onScreen={visible||lockedOnScreen}');
+ expect(portal).toContain("const lockedOnScreen=workspaceTab==='workroom'&&remotePane==='workroom'&&lockHold.current===(selectedHostId??'');");
  expect(portal).toMatch(/if \(isWorkroomSessionViewState\(history\.state\) \|\| isWorkroomNewTaskState\(history\.state\)\) history\.replaceState\(next, ''\); else history\.pushState\(next, ''\);/);
  // the signed-in cleanup keeps the tab in the entry (an entry without one reads as 홈 on back)
  expect(portal).not.toContain("window.history.replaceState(null, '', '/remote/');\n        return;");
@@ -128,4 +131,46 @@ test('the 새 작업 sheet entry: marked, stale across loads, stripped by the ta
  expect(withoutWorkroomNewTask(entry)).toEqual({workspaceTab:'workroom'});
  expect(withoutWorkroomSessionView({...entry,workroomSessionView:token})).toEqual({workspaceTab:'workroom'});
  expect(isWorkroomSessionViewState(entry)).toBe(false);
+});
+
+// Build 4048 audit, D18: the ⋯ sheet's 「세션 종료」 pressed the footer's button with `.click()`. While the footer's own 기억하기
+// request was on its way that button was disabled, so the sheet closed, no dialog opened and nothing was said.
+import {WORKROOM_SESSION_CLOSE_SELECTOR,pressWorkroomSessionClose,workroomSessionCloseNotice} from '../src/workroomSessionView';
+test('세션 종료 away from the footer opens the footer dialog, or says why it did not', () => {
+ const button=(disabled:boolean)=>{const el={disabled,clicks:0,click(){if(!el.disabled)el.clicks++;}};return el;};
+ const rootWith=(el:unknown)=>({querySelector:(selector:string)=>selector===WORKROOM_SESSION_CLOSE_SELECTOR?el:null});
+ const ready=button(false);
+ expect(pressWorkroomSessionClose(rootWith(ready))).toBe('opened');
+ expect(ready.clicks).toBe(1);
+ // Disabled (the footer's save request is in flight): nothing is pressed, and the caller is told.
+ const saving=button(true);
+ expect(pressWorkroomSessionClose(rootWith(saving))).toBe('busy');
+ expect(saving.clicks).toBe(0);
+ expect(pressWorkroomSessionClose(rootWith(null))).toBe('missing');
+ expect(pressWorkroomSessionClose(null)).toBe('missing');
+ // The selector is the footer's own button, and that button is what the footer turns off during its save.
+ expect(WORKROOM_SESSION_CLOSE_SELECTOR).toBe('[data-testid="workroom-session-close"]');
+ expect(readFileSync(new URL('../src/WorkroomSessionFooter.tsx',import.meta.url),'utf8')).toContain('data-testid="workroom-session-close" disabled={session.state!==\'running\'||busy}');
+ // An opened dialog needs no words; anything else says the session still runs and what to do next.
+ expect(workroomSessionCloseNotice('opened')).toBe('');
+ for(const press of ['busy','missing'] as const){
+  const said=workroomSessionCloseNotice(press);
+  expect(said).toContain('세션은 계속 실행 중입니다');
+  expect(said).toContain('다시 눌러 주세요');
+ }
+ expect(workroomSessionCloseNotice('busy')).toContain('기억하기 요청을 보내는 중');
+});
+
+test('every 세션 종료 outside the footer goes through that press, and a press that opened nothing is said', () => {
+ const panel=readFileSync(new URL('../src/AiTerminalPanel.tsx',import.meta.url),'utf8');
+ expect(panel).toContain("const pressSessionClose=(root:ParentNode|null)=>{const said=workroomSessionCloseNotice(pressWorkroomSessionClose(root));if(said){setError('');setNotice(said);}};");
+ // The phone's ⋯ sheet, the header menu and the finder: none presses the button blind any more.
+ expect(panel).toContain('data-testid="workroom-sheet-end" disabled={activeSession.state!==\'running\'||busy}');
+ expect(panel).toContain('onClick={()=>{setViewMenuOpen(false);pressSessionClose(viewRoot.current);}}>세션 종료</button>');
+ expect(panel).toContain('onSelect={()=>pressSessionClose(panel.current)}>세션 종료</WorkroomHeaderMenuItem>');
+ expect(panel).toContain('run:()=>pressSessionClose(panel.current)},');
+ expect(panel).not.toContain('[data-testid="workroom-session-close"]\')?.click()');
+ expect(panel).not.toContain("press('workroom-session-close')");
+ // The phone's session view draws the notice under its bar, in sight once the sheet has closed.
+ expect(panel).toContain('{phoneErrorLine}{noticeLine}</div>}');
 });

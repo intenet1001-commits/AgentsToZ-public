@@ -12,11 +12,19 @@ export function float32ToPcm16Base64(input:Float32Array,inputRate:number,outputR
   let binary='';for(let i=0;i<bytes.length;i+=0x4000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x4000));return btoa(binary);
 }
 
-function pcm16Base64(samples:Float32Array):string {
+function pcm16Bytes(samples:Float32Array):Uint8Array {
   const bytes=new Uint8Array(samples.length*2),view=new DataView(bytes.buffer);
   for(let i=0;i<samples.length;i++){const sample=Math.max(-1,Math.min(1,samples[i]!));view.setInt16(i*2,sample<0?sample*0x8000:sample*0x7fff,true);}
+  return bytes;
+}
+function bytesBase64(bytes:Uint8Array):string {
   let binary='';for(let i=0;i<bytes.length;i+=0x4000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x4000));return btoa(binary);
 }
+function pcm16Base64(samples:Float32Array):string {return bytesBase64(pcm16Bytes(samples));}
+
+// Keep the existing 4,000-byte wire limit. One second of waiting PCM absorbs short local scheduling
+// stalls (412 ms observed in the installed app); sustained congestion still fails instead of dropping speech.
+const PCM_PACKET_BYTES=4000,PCM_QUEUE_BYTES=32_000;
 
 /**
  * Microphone buffers to 16 kHz PCM as one continuous stream (Gemini Live input). A windowed-sinc low-pass at 7 kHz
@@ -69,8 +77,9 @@ function decodePcm16(data:string):Float32Array {
 export class GeminiPcmClient {
   private context:AudioContext|null=null;private source:MediaStreamAudioSourceNode|null=null;private processor:ScriptProcessorNode|null=null;
   private silent:GainNode|null=null;private output:GainNode|null=null;private sources=new Set<AudioBufferSourceNode>();private nextPlay=0;
-  private stopped=false;private reading=false;private sending:Promise<void>|null=null;private queue:string[]=[];
+  private stopped=false;private reading=false;private sending:Promise<void>|null=null;private queue:Uint8Array[]=[];private queuedBytes=0;
   private ending:Promise<void>|null=null;private inputFailure:Error|null=null;
+  private audioResume:Promise<void>|null=null;private cancelAudioResume:(()=>void)|null=null;
   /** The host answered that the conversation is over; nothing more is sent or read. */
   private finished=false;
   private textOnly=false;
@@ -80,13 +89,25 @@ export class GeminiPcmClient {
   private hostEnded(result:VoiceResponse):boolean{
     const session=result.session;
     if(!session||session.state!=='ended'&&session.state!=='failed')return false;
-    if(!this.finished&&!this.stopped){this.finished=true;this.queue=[];this.onEnded(session);}
+    if(!this.finished&&!this.stopped){this.finished=true;this.clearInputQueue();this.onEnded(session);}
     return true;
   }
+  private resumeAudio(context:AudioContext):Promise<void>{
+    if(this.audioResume)return this.audioResume;
+    const pending=new Promise<void>((resolve,reject)=>{
+      let settled=false;
+      const finish=(error?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);this.cancelAudioResume=null;error?reject(error):resolve();};
+      const timer=setTimeout(()=>finish(Error('스피커 연결을 시작하지 못했습니다. 음성을 다시 시작하세요.')),5000);
+      this.cancelAudioResume=()=>finish(Error('대화 연결이 종료되었습니다.'));
+      try{void context.resume().then(()=>finish(),()=>finish(Error('스피커 연결을 시작하지 못했습니다. 음성을 다시 시작하세요.')));}catch{finish(Error('스피커 연결을 시작하지 못했습니다. 음성을 다시 시작하세요.'));}
+    });
+    this.audioResume=pending;
+    const release=()=>{if(this.audioResume===pending)this.audioResume=null;};void pending.then(release,release);return pending;
+  }
   private async prepareAudio(){
-    if(this.context)return this.context;
+    if(this.context){await this.resumeAudio(this.context);return this.context;}
     const Context=globalThis.AudioContext??(globalThis as any).webkitAudioContext;if(!Context)throw Error('이 브라우저는 PCM 음성 연결을 지원하지 않습니다.');
-    const context=new Context();this.context=context;await context.resume();if(this.stopped||this.finished)throw Error('대화 연결이 종료되었습니다.');this.output=context.createGain();this.output.gain.value=this.textOnly?0:1;this.output.connect(context.destination);
+    const context=new Context();this.context=context;await this.resumeAudio(context);if(this.stopped||this.finished)throw Error('대화 연결이 종료되었습니다.');this.output=context.createGain();this.output.gain.value=this.textOnly?0:1;this.output.connect(context.destination);
     this.silent=context.createGain();this.silent.gain.value=0;this.silent.connect(context.destination);
     return context;
   }
@@ -104,10 +125,11 @@ export class GeminiPcmClient {
     this.processor.onaudioprocess=event=>{
       if(this.stopped||this.finished||this.inputFailure)return;
       try{
-        if(this.queue.length>=6)throw Error('음성 전송이 밀려 발화를 온전히 전달하지 못했습니다. 연결을 확인하고 다시 말씀해 주세요.');
         resampler??=new PcmStreamResampler(context.sampleRate);
         const samples=resampler.process(event.inputBuffer.getChannelData(0));if(!samples.length)return;
-        this.queue.push(pcm16Base64(samples));void this.pump();
+        const bytes=pcm16Bytes(samples);
+        if(this.queuedBytes+bytes.length>PCM_QUEUE_BYTES)throw Error('음성 전송이 밀려 발화를 온전히 전달하지 못했습니다. 연결을 확인하고 다시 말씀해 주세요.');
+        this.queue.push(bytes);this.queuedBytes+=bytes.length;void this.pump();
       }catch(error){this.failInput(error instanceof Error?error:Error('마이크 음성을 변환하지 못했습니다.'));}
     };
   }
@@ -117,9 +139,20 @@ export class GeminiPcmClient {
     if(this.stopped||this.finished)throw Error('Gemini 음성 연결이 종료되었습니다. 새 대화로 시작하세요.');
     const context=await this.prepareAudio();
     if(this.inputFailure)throw this.inputFailure;
-    if(this.source)return;await context.resume();if(this.stopped||this.finished)return;this.attachInput(stream,context);
+    if(this.source||this.stopped||this.finished)return;this.attachInput(stream,context);
   }
-  private failInput(error:Error){if(this.inputFailure||this.stopped||this.finished)return;this.inputFailure=error;this.queue=[];this.onError(error);}
+  private clearInputQueue(){this.queue=[];this.queuedBytes=0;}
+  private failInput(error:Error){if(this.inputFailure||this.stopped||this.finished)return;this.inputFailure=error;this.clearInputQueue();this.onError(error);}
+  /** Coalesce already waiting samples, never delay the first frame or concatenate padded base64 strings. */
+  private nextPacket():string{
+    const packet=new Uint8Array(Math.min(PCM_PACKET_BYTES,this.queuedBytes));let offset=0;
+    while(offset<packet.length){
+      const head=this.queue[0]!,count=Math.min(head.length,packet.length-offset);
+      packet.set(head.subarray(0,count),offset);offset+=count;this.queuedBytes-=count;
+      if(count===head.length)this.queue.shift();else this.queue[0]=head.subarray(count);
+    }
+    return bytesBase64(packet);
+  }
   private pump():Promise<void>{
     if(this.sending)return this.sending;
     if(this.stopped||this.finished||this.inputFailure)return Promise.resolve();
@@ -127,7 +160,7 @@ export class GeminiPcmClient {
     void pending.then(()=>{if(this.sending===pending)this.sending=null;});return pending;
   }
   private async drain(){
-    try{while(this.queue.length&&!this.stopped&&!this.finished&&!this.inputFailure){const result=await this.request('media.append',this.queue.shift()!);if(this.stopped||this.finished)return;this.consume(result.media??[]);if(this.hostEnded(result))return;}}
+    try{while(this.queue.length&&!this.stopped&&!this.finished&&!this.inputFailure){const result=await this.request('media.append',this.nextPacket());if(this.stopped||this.finished)return;this.consume(result.media??[]);if(this.hostEnded(result))return;}}
     catch(error){this.failInput(error instanceof Error?error:Error('Gemini로 음성을 보내지 못했습니다.'));}
   }
   private async readLoop(){while(this.reading&&!this.stopped&&!this.finished){try{const result=await this.request('media.read');this.consume(result.media??[]);if(this.hostEnded(result))return;}catch(error){if(!this.stopped&&!this.finished)this.onError(error instanceof Error?error:Error('Gemini 음성 응답을 받지 못했습니다.'));return;}}}
@@ -147,5 +180,5 @@ export class GeminiPcmClient {
     await this.pump();if(this.stopped||this.finished)return;if(this.inputFailure)throw this.inputFailure;
     const result=await this.request('media.end');if(this.stopped||this.finished)return;this.consume(result.media??[]);this.hostEnded(result);
   }
-  async close(){if(this.stopped)return;this.stopped=true;this.reading=false;this.queue=[];this.clearPlayback();if(this.processor)this.processor.onaudioprocess=null;this.processor?.disconnect();this.source?.disconnect();this.silent?.disconnect();this.output?.disconnect();await this.context?.close().catch(()=>{});this.context=null;}
+  async close(){if(this.stopped)return;this.stopped=true;this.reading=false;this.cancelAudioResume?.();this.clearInputQueue();this.clearPlayback();if(this.processor)this.processor.onaudioprocess=null;this.processor?.disconnect();this.source?.disconnect();this.silent?.disconnect();this.output?.disconnect();await this.context?.close().catch(()=>{});this.context=null;}
 }

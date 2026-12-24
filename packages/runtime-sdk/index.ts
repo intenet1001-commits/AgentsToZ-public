@@ -1,5 +1,5 @@
 /** Bun host entry. Consumers supply registered targets, durable journals and execution gates. */
-export const RUNTIME_SDK_VERSION = '0.4.0';
+export const RUNTIME_SDK_VERSION = '0.6.0';
 export * from '../../src/codexAgentRuntime';
 export * from '../../src/codexRuntimeExecutable';
 export * from '../../src/agentRuntimeService';
@@ -21,3 +21,5 @@ export * from '../../src/platformCliProtocol';
 export * from '../../src/platformCliStore';
 export * from '../../src/platformCliHost';
 export * from '../../src/platformGithubPush';
+
+export type {CliAccountLaunch,RuntimeCliAccounts} from '../../src/cliAccountHostContract';

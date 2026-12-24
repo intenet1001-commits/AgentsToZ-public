@@ -41,4 +41,18 @@ final class TextAndReturnTests: XCTestCase {
         XCTAssertEqual(partial, .unknown)
         XCTAssertEqual(events, ["partial"])
     }
+
+    func testLockScreenPasswordKeysCoverPrintableASCII() {
+        let us = LockScreenKeys.usANSI
+        XCTAssertEqual(us["a"], .init(code: 0x00, shift: false))
+        XCTAssertEqual(us["A"], .init(code: 0x00, shift: true))
+        XCTAssertEqual(us["!"], .init(code: 0x12, shift: true))
+        XCTAssertEqual(us[" "], .init(code: 0x31, shift: false))
+        XCTAssertEqual(us["\""], .init(code: 0x27, shift: true))
+        XCTAssertNil(us["한"], "a character no key types goes as a Unicode event instead")
+        let current = LockScreenKeys.current()
+        for ascii in UInt8(0x20)...UInt8(0x7E) {
+            XCTAssertNotNil(current[Character(UnicodeScalar(ascii))], "printable ASCII \(ascii) has a key")
+        }
+    }
 }

@@ -9,19 +9,23 @@ import {
 export interface UserProfileProject {memoryId: string; name: string}
 export interface UserProfilePanelProps {
   request: (body: Record<string, unknown>, signal?: AbortSignal) => Promise<{
-    profile?: UserProfileSnapshot; projects?: UserProfileProject[];
+    profile?: UserProfileSnapshot; projects?: UserProfileProject[]; communityBinding?: string;
+    /** CEO mode: where the profile lives now, and rules this Mac kept before it joined a community. */
+    ceoState?: 'local' | 'shared'; localPending?: number;
   }>;
   language?: 'ko' | 'en';
   projects?: UserProfileProject[];
   onOpenUserMemory?: () => void;
+  community?: boolean;
 }
-type SaveRequest = {operation: 'save'; expectedRevision: string; entries: UserProfileEntry[]; confirmed: true};
+type SaveRequest = {operation: 'save' | 'community-save'; expectedRevision: string; entries: UserProfileEntry[]; confirmed: true};
 const sameEntries = (a: UserProfileEntry[], b: UserProfileEntry[]) => JSON.stringify(a) === JSON.stringify(b);
 type ProfileConflict = {id: string; draft: UserProfileEntry | null; saved: UserProfileEntry | null};
 // A timestamp alone does not mean that the person changed a preference.
 const sameEntryValue = (a: UserProfileEntry | undefined | null, b: UserProfileEntry | undefined | null) =>
   !a || !b ? a == null && b == null : a.id === b.id && a.title === b.title && a.body === b.body
-    && a.scope === b.scope && a.projectMemoryId === b.projectMemoryId && a.state === b.state && a.origin === b.origin;
+    && a.scope === b.scope && a.projectMemoryId === b.projectMemoryId && a.state === b.state && a.origin === b.origin
+    && a.ruleKey === b.ruleKey && a.expiresAt === b.expiresAt;
 const sameProfileValues = (a: UserProfileEntry[], b: UserProfileEntry[]) =>
   a.length === b.length && a.every((entry, index) => sameEntryValue(entry, b[index]));
 function mergeProfileDraft(base: UserProfileEntry[], draft: UserProfileEntry[], saved: UserProfileEntry[]) {
@@ -76,6 +80,8 @@ const ko = {
   scopeMatch: '활성 상태와 적용 범위로 선택했습니다.', topicMatch: '일치한 주제', modified: '마지막 수정',
   overlapHint: '같은 제목의 다른 내용이 겹칩니다. 두 항목과 적용 범위를 검토해 주세요. 자동으로 하나를 우선하지 않습니다.',
   previewError: '작업 주제를 더 짧게 입력한 뒤 다시 확인해 주세요.',
+  bindingChanged: '선임 프로필의 공유 연결이 변경되었습니다. 필요한 초안 내용을 복사한 뒤 선임 프로필을 다시 여세요.',
+  adopted: '이 Mac에만 있던 기준을 모든 기기가 함께 쓰는 선임 프로필로 옮겼습니다.',
 };
 const en: Record<keyof typeof ko, string> = {
   title: 'My profile', localOnly: 'For the current OS user on this Mac only. Stored encrypted on this device, with no sync to other devices.',
@@ -110,12 +116,65 @@ const en: Record<keyof typeof ko, string> = {
   scopeMatch: 'Selected by active state and scope.', topicMatch: 'Matching terms', modified: 'Last edited',
   overlapHint: 'Different content shares the same title. Review both entries and their scope. Neither is automatically given priority.',
   previewError: 'Enter a shorter task topic and try again.',
+  bindingChanged: 'The CEO profile sharing connection changed. Copy any draft content you need, then reopen the CEO profile.',
+  adopted: 'The rules kept only on this Mac now belong to the CEO profile every device shares.',
 };
 type CopyKey = keyof typeof ko;
+// The CEO profile is the boss's standing rules for every OPS and every project. Writing one is like writing long-term
+// memory: type it and save. No consent, scope or confirmation step stands in front of it.
+const ceoCopy = {
+  ko: {title:'선임 프로필', localOnly:'모든 OPS와 모든 프로젝트가 따르는 사장의 기준입니다. 커뮤니티의 모든 기기가 이 기준을 함께 씁니다.',
+    authority:'CEO 역할에 적용할 기준입니다. 요청을 받을 선임 기기는 「자리·선임」에서 지정합니다. 지금 내린 지시가 우선하며 계정·권한·모델 설정은 바꾸지 않습니다.',
+    allProjects:'모든 기기의 모든 프로젝트', saved:'선임 프로필을 저장했습니다.', loaded:'',
+    merged:'다른 창이나 기기의 변경을 보존했습니다. 합쳐진 내용을 확인한 뒤 저장해 주세요.',
+    checking:'읽는 중…', checkSave:'저장 상태 확인', reread:'다시 읽기', loading:'선임 프로필을 읽는 중…',
+    readError:'선임 프로필을 읽지 못했습니다. 작성 중인 내용은 보존했습니다.',
+    empty:'아직 적은 기준이 없습니다. 「기준 추가」를 눌러 첫 기준을 적어 주세요.',
+    entry:'기준', add:'기준 추가', entryTitle:'제목 (비워 두면 내용 첫 줄)', body:'내용', scope:'적용',
+    titleLabel:'CEO 기준 제목', bodyLabel:'CEO 기준 내용', scopeLabel:'CEO 기준 적용 범위', projectLabel:'CEO 기준 적용 프로젝트',
+    projectOnly:'한 프로젝트만',
+    invalid:'각 기준의 내용을 적어 주세요. 제목은 120자, 내용은 4,000바이트까지입니다.',
+    inactiveHint:'「사용 중지」한 기준은 OPS와 프로젝트가 읽지 않습니다. 「다시 사용」으로 되살립니다.',
+    save:'저장', saving:'저장 중…'},
+  en: {title:'AgentsToZ CEO profile', localOnly:'The boss’s rules that every OPS and every project follows. Every device in the community shares them.',
+    authority:'These rules guide the CEO role. Choose the lead device under Seats & Lead. Your current instructions take priority, and this profile leaves accounts, permissions and model settings as they are.',
+    allProjects:'Every project on every device', saved:'CEO profile saved.', loaded:'',
+    merged:'Changes from other windows and devices were preserved. Check the merged rules, then save.',
+    checking:'Reading…', checkSave:'Check save status', reread:'Read again', loading:'Reading the CEO profile…',
+    readError:'Could not read the CEO profile. Your draft has been preserved.',
+    empty:'No rules yet. Choose “Add rule” to write the first one.',
+    entry:'Rule', add:'Add rule', entryTitle:'Title (blank uses the first line)', body:'Content', scope:'Applies to',
+    titleLabel:'CEO rule title', bodyLabel:'CEO rule content', scopeLabel:'CEO rule scope', projectLabel:'CEO rule project',
+    projectOnly:'One project only',
+    invalid:'Write the content of each rule. Titles allow up to 120 characters and content up to 4,000 bytes.',
+    inactiveHint:'OPS and projects do not read a rule you stop using. “Use again” brings it back.',
+    save:'Save', saving:'Saving…'},
+};
+/** Outside a community the CEO profile is this Mac's own; joining one shares it without another step. */
+const ceoLocalCopy = {
+  ko: {localOnly:'모든 OPS와 모든 프로젝트가 따르는 사장의 기준입니다. 지금은 이 Mac에 저장하며, 커뮤니티에 들어가면 모든 기기가 함께 씁니다.',
+    allProjects:'이 Mac의 모든 프로젝트'},
+  en: {localOnly:'The boss’s rules that every OPS and every project follows. They are kept on this Mac for now; joining a community shares them with every device.',
+    allProjects:'Every project on this Mac'},
+};
+const adoptCopy = {
+  ko: {hint:(n: number) => `이 Mac에만 저장해 둔 기준 ${n}개가 있습니다.`, action:'모든 기기에서 함께 쓰기'},
+  en: {hint:(n: number) => `${n} rule${n === 1 ? '' : 's'} are kept only on this Mac.`, action:'Share with every device'},
+};
+/** A blank CEO title takes the first line of its content, so a rule needs nothing but what it says. */
+function withTitle(entry: UserProfileEntry): UserProfileEntry {
+  if (entry.title.trim()) return entry;
+  const line = entry.body.split(/\r?\n/).map(part => part.trim()).find(Boolean) ?? '';
+  return {...entry, title: Array.from(line.replace(/[\x00-\x1f\x7f]/g, ' ')).slice(0, 60).join('').trim()};
+}
 
 /** A directly reviewed local preference draft. Reading never saves or applies it to an execution setting. */
-export function UserProfilePanel({request, language = 'ko', projects: suppliedProjects, onOpenUserMemory}: UserProfilePanelProps) {
-  const t = language === 'ko' ? ko : en, locale = language === 'ko' ? 'ko-KR' : 'en-US';
+export function UserProfilePanel({request, language = 'ko', projects: suppliedProjects, onOpenUserMemory, community = false}: UserProfilePanelProps) {
+  const copy = language === 'ko' ? ko : en;
+  const [ceoState, setCeoState] = useState<'local' | 'shared' | null>(null);
+  const [localPending, setLocalPending] = useState(0);
+  const t = community ? {...copy, ...ceoCopy[language], ...(ceoState === 'local' ? ceoLocalCopy[language] : {})} : copy;
+  const locale = language === 'ko' ? 'ko-KR' : 'en-US';
   const [base, setBase] = useState<UserProfileSnapshot | null>(null);
   const [entries, setEntries] = useState<UserProfileEntry[]>([]);
   const [projects, setProjects] = useState<UserProfileProject[]>(suppliedProjects ?? []);
@@ -127,6 +186,8 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
   const [reading, setReading] = useState(false), [saving, setSaving] = useState(false);
   const [pending, setPending] = useState<SaveRequest | null>(null);
   const [error, setError] = useState<CopyKey | ''>(''), [notice, setNotice] = useState<CopyKey | ''>('');
+  const bindingRef = useRef<string | null>(null);
+  const [bindingChanged, setBindingChanged] = useState(false);
   const [previewProject, setPreviewProject] = useState(''), [previewQuery, setPreviewQuery] = useState('');
   const [preview, setPreview] = useState<UserProfileRecall | null>(null), [previewError, setPreviewError] = useState(false);
   useEffect(() => {setPreview(null); setPreviewError(false);}, [base, dirty, latest, pending, previewProject, previewQuery, projects]);
@@ -143,9 +204,19 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
     const serial = ++readSerial.current, version = generation.current, edits = editVersion.current;
     setReading(true); setError('');
     try {
-      const result = await request({operation: 'read'}, signal);
+      const result = await request({operation: community ? 'community-read' : 'read'}, signal);
       const profile = normalizeUserProfileSnapshot(result.profile);
       if (!alive.current || signal?.aborted || version !== generation.current || serial !== readSerial.current) return;
+      if (community) {
+        if (typeof result.communityBinding !== 'string') throw Error('invalid CEO profile binding');
+        if (bindingRef.current !== null && bindingRef.current !== result.communityBinding && (dirtyRef.current || pendingRef.current)) {
+          setBindingChanged(true); setConfirmed(false); setLatest(null); setError('bindingChanged'); return;
+        }
+        bindingRef.current = result.communityBinding;
+        setBindingChanged(false);
+        setCeoState(result.ceoState === 'local' ? 'local' : 'shared');
+        setLocalPending(typeof result.localPending === 'number' && result.localPending > 0 ? result.localPending : 0);
+      }
       const attempt = pendingRef.current;
       if (attempt && sameEntries(profile.entries, attempt.entries)) {
         accept(profile); setNotice('savedConfirmed');
@@ -167,7 +238,7 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
     alive.current = true; generation.current++;
     const controller = new AbortController(); void read(controller.signal);
     return () => {alive.current = false; generation.current++; readSerial.current++; controller.abort();};
-  }, [request]);
+  }, [request, community]);
   useEffect(() => {
     if (suppliedProjects !== undefined) {setProjects(suppliedProjects); setProjectsReady(true); setProjectError(''); return;}
     let current = true; const controller = new AbortController(); setProjectsReady(false);
@@ -191,15 +262,20 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
     const id = crypto.randomUUID(); newIds.current.add(id);
     change([...draftRef.current, {id, title: '', body: '', scope: 'all-projects', projectMemoryId: null, state: 'active', updatedAt: new Date().toISOString(), origin: 'user-confirmed'}]);
   };
+  // The CEO editor saves on the button alone: pressing 「저장」 is the person's own confirmation.
+  const confirmedToSave = community || confirmed;
   const save = async () => {
-    if (!base || !confirmed || !dirtyRef.current || saveLock.current || pendingRef.current || latest || conflicts.length) return;
+    if (!base || !confirmedToSave || !dirtyRef.current || saveLock.current || pendingRef.current || latest || conflicts.length || bindingChanged) return;
     let payload: SaveRequest;
     try {
-      const normalized = normalizeUserProfileSave({expectedRevision: base.revision, entries: draftRef.current});
-      if (normalized.entries.some(entry => entry.state === 'active' && entry.scope === 'project' && (!projectsReady || !projects.some(project => project.memoryId === entry.projectMemoryId)))) {
+      const normalized = normalizeUserProfileSave({expectedRevision: base.revision, entries: community ? draftRef.current.map(withTitle) : draftRef.current});
+      const before = new Map(base.entries.map(entry => [entry.id, entry]));
+      if (normalized.entries.some(entry => entry.state === 'active' && entry.scope === 'project'
+        && (!community || !sameEntryValue(entry, before.get(entry.id)))
+        && (!projectsReady || !projects.some(project => project.memoryId === entry.projectMemoryId)))) {
         setError('projectRequired'); return;
       }
-      payload = {operation: 'save', ...normalized, confirmed: true};
+      payload = {operation: community ? 'community-save' : 'save', ...normalized, confirmed: true};
     } catch {setError('invalid'); return;}
     const version = generation.current;
     // A read started before this write must not replace the just-saved snapshot when it finishes late.
@@ -209,6 +285,7 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
       const result = await request(payload);
       const profile = normalizeUserProfileSnapshot(result.profile);
       if (!alive.current || version !== generation.current) return;
+      if (community && result.communityBinding !== bindingRef.current) throw Error('invalid CEO profile binding');
       accept(profile); setNotice('saved');
     } catch (failure) {
       if (!alive.current || version !== generation.current) return;
@@ -219,6 +296,27 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
       } else {
         setError('uncertain');
       }
+    } finally {
+      saveLock.current = false;
+      if (alive.current && version === generation.current) setSaving(false);
+    }
+  };
+  /** One click moves the rules this Mac kept on its own into the shared CEO profile. Repeating it adds nothing twice. */
+  const adoptLocal = async () => {
+    if (!base || dirtyRef.current || saveLock.current || pendingRef.current || latest || conflicts.length || bindingChanged) return;
+    const version = generation.current;
+    readSerial.current++; setReading(false);
+    saveLock.current = true; setSaving(true); setError(''); setNotice('');
+    try {
+      const result = await request({operation: 'community-adopt-local', expectedRevision: base.revision});
+      const profile = normalizeUserProfileSnapshot(result.profile);
+      if (!alive.current || version !== generation.current) return;
+      if (result.communityBinding !== bindingRef.current) throw Error('invalid CEO profile binding');
+      accept(profile); setLocalPending(0); setNotice('adopted');
+    } catch (failure) {
+      if (!alive.current || version !== generation.current) return;
+      const code = failure && typeof failure === 'object' && 'code' in failure ? String(failure.code) : '';
+      setError(/CONFLICT|REVISION/.test(code) ? 'conflictError' : 'uncertain');
     } finally {
       saveLock.current = false;
       if (alive.current && version === generation.current) setSaving(false);
@@ -255,9 +353,13 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
     </header>
     <div style={row}><button type="button" style={button} disabled={reading || saving || conflicts.length > 0} onClick={() => void read()}>{reading ? t.checking : pending ? t.checkSave : t.reread}</button>
       {base && <span style={{color: 'var(--ink-2)'}}>{entries.length}/{USER_PROFILE_MAX_ENTRIES}{t.items} · {dirty ? t.unsaved : t.clean}</span>}</div>
-    {notice && <p role="status" style={{margin: 0}}>{t[notice]}</p>}
+    {notice && t[notice] && <p role="status" style={{margin: 0}}>{t[notice]}</p>}
     {error && <p role="alert" style={{margin: 0, color: 'var(--danger)', overflowWrap: 'anywhere'}}>{t[error]}</p>}
     {projectError && <p role="alert" style={{margin: 0, color: 'var(--warn)'}}>{t[projectError]}</p>}
+    {community && localPending > 0 && base && !latest && conflicts.length === 0 && <div data-testid="ceo-profile-adopt" style={{...row, padding: 12, border: '1px solid var(--line-2)', borderRadius: 10}}>
+      <span>{adoptCopy[language].hint(localPending)}</span>
+      <button type="button" style={button} disabled={reading || saving || dirty || !!pending || bindingChanged} onClick={() => void adoptLocal()}>{adoptCopy[language].action}</button>
+    </div>}
     {latest && base && <div style={{padding: 12, border: '1px solid var(--line-2)', borderRadius: 10}}>
       <p style={{margin: '0 0 8px'}}>{t.reviewHint}</p>
       <button type="button" style={button} disabled={reading || saving || !!pending} onClick={reviewLatest}>{t.review}</button>
@@ -273,7 +375,7 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
       </div>
     </section>)}
     {!base ? <p style={{margin: 0}}>{reading ? t.loading : t.readFirst}</p> : <>
-      <details data-testid="user-profile-preview" style={{...box, border: '1px solid var(--line)', borderRadius: 10, padding: 12}}>
+      {!community && <details data-testid="user-profile-preview" style={{...box, border: '1px solid var(--line)', borderRadius: 10, padding: 12}}>
         <summary style={{minHeight: 44, cursor: 'pointer', fontWeight: 600}}>{t.previewTitle}</summary>
         <p>{t.previewHint}</p>
         <div style={{display: 'grid', gap: 10}}>
@@ -283,7 +385,7 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
           <label>{t.previewQuery}<input aria-label={t.previewQuery} style={field} value={previewQuery} maxLength={240} onChange={event => setPreviewQuery(event.target.value)}/></label>
           {(dirty || !!latest || !!pending || conflicts.length > 0) && <p style={{margin: 0}}>{t.previewSaveFirst}</p>}
           <button type="button" style={{...button, justifySelf: 'start'}} disabled={reading || saving || dirty || !!latest || !!pending || conflicts.length > 0 || !!previewProject && (!projectsReady || !projects.some(p => p.memoryId === previewProject))}
-            onClick={() => {try {setPreview(selectUserProfileRecall(base, {projectMemoryId: previewProject || null, query: previewQuery, includeExplanation: true})); setPreviewError(false);} catch {setPreview(null); setPreviewError(true);}}}>{t.previewAction}</button>
+            onClick={() => {try {setPreview(selectUserProfileRecall(base, {projectMemoryId: previewProject || null, query: previewQuery, includeExplanation: true}, {community})); setPreviewError(false);} catch {setPreview(null); setPreviewError(true);}}}>{t.previewAction}</button>
           {previewError && <p role="alert">{t.previewError}</p>}
           {preview && <div data-testid="user-profile-preview-result" style={{display: 'grid', gap: 8}}>
             <p role="status" style={{margin: 0}}>{preview.entries.length ? `${t.previewCount}: ${preview.entries.length}` : t.previewEmpty}</p>
@@ -297,7 +399,7 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
             </article>;})}
           </div>}
         </div>
-      </details>
+      </details>}
       {entries.length === 0 && <p style={{margin: 0}}>{t.empty}</p>}
       <fieldset disabled={saving || !!pending || conflicts.length > 0} style={{...box, border: 0, padding: 0, margin: 0, display: 'grid', gap: 12}}>
         {entries.map((entry, index) => index < page.limit || newIds.current.has(entry.id) ? <article key={entry.id} data-testid="user-profile-entry" data-entry-id={entry.id} data-state={entry.state} style={{...box, display: 'grid', gap: 10, padding: 14, border: '1px solid var(--line)', borderRadius: 12}}>
@@ -317,8 +419,8 @@ export function UserProfilePanel({request, language = 'ko', projects: suppliedPr
         <button type="button" style={{...button, justifySelf: 'start'}} disabled={entries.length >= USER_PROFILE_MAX_ENTRIES} onClick={add}>{t.add}</button>
       </fieldset>
       <p style={{margin: 0, fontSize: 13, color: 'var(--ink-2)'}}>{t.inactiveHint}</p>
-      <label style={{...row, minHeight: 44, alignItems: 'flex-start'}}><input type="checkbox" aria-label={t.confirmLabel} style={{width: 20, height: 20, marginTop: 2, flexShrink: 0}} disabled={saving || !!pending || !dirty || !!latest || conflicts.length > 0} checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/><span>{t.confirmation}</span></label>
-      <button type="button" data-testid="user-profile-save" style={{...button, background: 'var(--raised)', fontWeight: 700, justifySelf: 'start'}} disabled={!dirty || !confirmed || saving || !!pending || !!latest || conflicts.length > 0} onClick={() => void save()}>{saving ? t.saving : t.save}</button>
+      {!community && <label style={{...row, minHeight: 44, alignItems: 'flex-start'}}><input type="checkbox" aria-label={t.confirmLabel} style={{width: 20, height: 20, marginTop: 2, flexShrink: 0}} disabled={saving || !!pending || !dirty || !!latest || conflicts.length > 0 || bindingChanged} checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/><span>{t.confirmation}</span></label>}
+      <button type="button" data-testid="user-profile-save" style={{...button, background: 'var(--raised)', fontWeight: 700, justifySelf: 'start'}} disabled={!dirty || !confirmedToSave || saving || !!pending || !!latest || conflicts.length > 0 || bindingChanged} onClick={() => void save()}>{saving ? t.saving : t.save}</button>
     </>}
   </section>;
 }

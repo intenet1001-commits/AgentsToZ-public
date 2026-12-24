@@ -5,7 +5,7 @@
  * paste, a DOM drop (with its overlay), both request blocks on send, an older Mac without save-file, the phone.
  */
 import assert from 'node:assert/strict';
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
 const origin=process.argv[2]||process.env.WORKROOM_ORIGIN||'http://127.0.0.1:9000';
 assert.equal(new URL(origin).hostname,'127.0.0.1');
 const source=await fetch(`${origin}/src/AiTerminalPanel.tsx`).then(r=>{assert.equal(r.status,200,'Start isolated Vite first');return r.text();});
@@ -13,8 +13,10 @@ const main=await fetch(`${origin}/src/main.tsx`).then(r=>r.text());
 const react=source.match(/"([^"\n]*\/node_modules\/\.vite\/deps\/react\.js[^"\n]*)"/)?.[1];
 const reactDom=main.match(/"([^"\n]*\/node_modules\/\.vite\/deps\/react-dom_client\.js[^"\n]*)"/)?.[1];
 assert.ok(react&&reactDom,'Use the actual Vite dependency versions');
-const A='fixture-project-alpha',SA='fixture-session-alpha';
-const projects=[{targetId:A,projectTargetId:A,label:'첨부테스트',scope:'main',branch:'main',locked:false,worktreeCapable:false}];
+const A='fixture-project-alpha',SA='fixture-session-alpha',SB='fixture-session-bravo';
+const REFERENCE='fixture-project-reference';
+const projects=[{targetId:A,projectTargetId:A,label:'첨부테스트',scope:'main',branch:'main',locked:false,worktreeCapable:false},
+  {targetId:REFERENCE,projectTargetId:REFERENCE,label:'참고 프로젝트',scope:'main',branch:'main',locked:false,worktreeCapable:false}];
 const session=(id,state='running',agent='codex')=>({id,targetId:A,agent,state,createdAt:'2026-10-16T00:46:40Z',exitCode:state==='running'?null:0,cols:100,rows:28});
 const APP='/Users/fixture/Library/Application Support/com.portmanager.portmanager';
 const IMAGE_PATH=`${APP}/workroom-images/2026-10-16/153012-aaaaaaaa.png`;
@@ -34,11 +36,12 @@ document.documentElement.dataset.appTheme='gray';
 const {AiTerminalPanel}=await import('/src/AiTerminalPanel.tsx');
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement('main',{style:{padding:'16px'}},React.createElement(AiTerminalPanel,{projects:${JSON.stringify(projects)},visible:true,remote:${!!options.remote},popout:${!!options.popout},sessionScope:${JSON.stringify(options.popout?'popout':'local')},entry:{nonce:1,targetId:${JSON.stringify(A)},sessionId:${JSON.stringify(SA)}},workspaceTransport:request=>fetch('/api/agent-runtime/terminals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}).then(r=>r.json())})));
 </script>`;
-const browser=await chromium.launch({headless:true}),results=[];
+const browserType=process.env.WORKROOM_ATTACH_ENGINE==='webkit'?webkit:chromium;
+const browser=await browserType.launch({headless:true}),results=[];
 async function fixture(options={}){
   const context=await browser.newContext({viewport:{width:1100,height:1000},serviceWorkers:'block'});
   if(options.windows)await context.addInitScript(()=>{Object.defineProperty(Navigator.prototype,'platform',{get:()=>'Win32'});});
-  const state={sessions:[session(SA)],requests:[],errors:[],blocked:[]};
+  const state={sessions:[session(SA),...(options.secondSession?[session(SB,'running','claude')]:[])],requests:[],errors:[],blocked:[],fileSaveBarrier:null,submissionBarrier:null};
   await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.origin!==origin){state.blocked.push(url.origin+url.pathname);return route.abort('blockedbyclient');}
@@ -48,12 +51,26 @@ async function fixture(options={}){
     const respond=(json,status=200)=>route.fulfill({json,status}).catch(()=>{});
     if(url.pathname==='/api/agent-runtime/targets')return respond({protocolVersion:'agentstoz-tasks-v2',targets:projects,complete:true});
     if(url.pathname==='/api/ai-usage/codex')return respond({rateLimits:null});
+    // Reads the panel makes on open that this harness predates (Hermes variants, the team list, ports): answered as empty.
+    if(['/api/agent-runtime/hermes-variants','/api/agent-runtime/workroom-teams','/api/ports'].includes(url.pathname))return respond({error:'Not part of this fixture'},404);
     if(url.pathname==='/api/agent-runtime/terminals/access')return respond({connections:[]});
     if(url.pathname==='/api/agent-runtime/terminals/memory')return respond({jobs:[]});
+    if(url.pathname==='/api/agent-runtime/model-auto'&&!Object.keys(body??{}).length)return respond({mode:'off'});
+    if(url.pathname==='/api/agent-runtime/generic-clis')return respond({choices:[]});
+    if(url.pathname==='/api/agent-runtime/terminals/history'&&['restart.get','sessions.get','list'].includes(body?.operation))
+      return respond({protocolVersion:'workroom-history-v1',storeInstanceId:'fixture-history',records:[],restart:null});
+    if(url.pathname==='/api/agent-runtime/terminals/accounts'&&(body?.operation==='list'||body?.accountAction==='list'))
+      return respond({accounts:{agent:body.agent,selectedAccountId:'host-default',items:[]}});
+    if(url.pathname==='/api/agent-runtime/workroom-browser'){
+      if(body?.operation==='spaces')return respond({success:true,spaces:[]});
+      if(body?.operation==='profiles')return respond({success:true,profiles:[]});
+      if(['availability','status'].includes(body?.operation))return respond({success:false,error:'Native browser is unavailable in this fixture'},404);
+    }
     if(url.pathname==='/api/agent-runtime/terminals/images'){
       if(body.operation==='save'){if(!(typeof body.data==='string'&&body.data.length>8))state.blocked.push('save '+JSON.stringify(body).slice(0,120));return respond({path:IMAGE_PATH,name:'153012-aaaaaaaa.png',bytes:2048,thumbnail:THUMB});}
       if(body.operation==='save-file'){
         if(options.legacy)return respond({error:'이미지 요청이 올바르지 않습니다.'},400);
+        if(state.fileSaveBarrier)await state.fileSaveBarrier;
         if(Object.keys(body).sort().join(',')!=='data,name,operation'||!(body.data.length>0))state.blocked.push('save-file '+JSON.stringify(body).slice(0,120));
         return respond({kind:'file',path:`${FILE_DIR}/153013-bbbbbbbb-${body.name}`,name:body.name,bytes:Buffer.from(body.data,'base64').length});
       }
@@ -61,7 +78,16 @@ async function fixture(options={}){
     }
     if(url.pathname==='/api/agent-runtime/terminals'){
       if(body.operation==='workspace')return respond({kind:'workspace',action:'workroom.status',workroom:{sessionId:body.workspace.sessionId,initialized:true,lastSavedAt:null,context:{usedPercent:null,observedAt:null,source:'unavailable'},save:{requestId:null,state:'idle',localSaved:false,backupSaved:false,message:''}}});
-      if(body.operation==='list')return respond({sessions:state.sessions});
+      if(body.operation==='list')return respond({sessions:state.sessions,...(options.submissions&&body.capabilities?{features:['terminal-submission-v1']}: {})});
+      if(body.operation==='launch-choices')return respond({launchChoices:{hermes:[]}});
+      if(options.submissions&&body.operation==='submission'){
+        const submission=body.submission;
+        if(submission.phase==='recent')return respond({submissions:[]});
+        if(submission.phase==='single'){
+          if(state.submissionBarrier)await state.submissionBarrier;
+          return respond({submission:{id:submission.id,storeId:'fixture-store',epoch:'fixture-epoch',revision:0,state:'written'}});
+        }
+      }
       if(body.operation==='accounts')return respond({accounts:{agent:body.agent,selectedAccountId:'host-default',items:[{id:'host-default',agent:body.agent,label:'현재 CLI 계정',authState:'unknown',checkedAt:null,loginState:'idle'}]}});
       const selected=state.sessions.find(current=>current.id===body.sessionId);if(!selected){state.blocked.push('terminal '+JSON.stringify(body).slice(0,200));return respond({error:'Unknown fixture terminal'},400);}
       if(body.operation==='read')return respond({session:selected,chunks:body.after<1?[{seq:1,text:'> 준비됨\r\n'}]:[],nextCursor:Math.max(1,body.after),truncated:false,hasMore:false});
@@ -77,7 +103,7 @@ async function fixture(options={}){
 }
 async function run(name,body,options){
   const f=await fixture(options);
-  try{await body(f);assert.deepEqual(f.state.errors,[],'No page errors');assert.deepEqual(f.state.blocked,[],'No unmocked request');results.push({name,status:'passed'});console.log('✓',name);}
+  try{await body(f);assert.deepEqual(f.state.errors,[],'No page errors');assert.deepEqual(f.state.blocked,[],'No unmocked request '+JSON.stringify(f.state.blocked));results.push({name,status:'passed'});console.log('✓',name);}
   catch(error){results.push({name,status:'failed',error:String(error?.stack??error)});console.error('✗',name,error);}
   finally{await f.context.close();}
 }
@@ -93,11 +119,28 @@ async function drag(locator,files,{drop=true}={}){
     if(drop)element.dispatchEvent(new DragEvent('drop',at));
   },{files:files.map(f=>({name:f.name,type:f.type,bytes:[...f.bytes]})),drop});
 }
+async function selectSession(panel,id){
+  const tab=panel.locator(`[role="tab"][data-session-id="${id}"]`);
+  await tab.click();
+  await until(async()=>await tab.getAttribute('aria-selected')==='true',`Session ${id} is selected`);
+}
+
 const shots=process.env.WORKROOM_SHOT;
 
 try{
   for(const popout of [false,true]){
     await run(`${popout?'pop-out':'main window'}: 「사진 첨부」·「파일 첨부」·「화면 캡처 ▾」 are visible, with exactly one file input`,async({page,panel})=>{
+      if(popout){
+        // ux-a (2026-12-01): a wide desktop pop-out folds the three into one 「+」 at the start of the composer.
+        assert.equal(await panel.getByTestId('workroom-attach-photo').count(),0,'The pop-out shows one 「+」 instead of three buttons');
+        assert.equal(await panel.locator('input[type=file]').count(),1);
+        await panel.getByTestId('workroom-attach-menu').click();
+        for(const id of ['workroom-attach-photo','workroom-attach-file','workroom-capture-region','workroom-capture-window','workroom-capture-screen'])assert.ok(await panel.getByTestId(id).isVisible(),id);
+        if(shots)await page.screenshot({path:shots.replace('.png','-popout-menu.png')});
+        await page.keyboard.press('Escape');await until(async()=>await panel.getByTestId('workroom-attach-photo').count()===0,'Esc closes the 「+」 menu');
+        assert.equal(await page.evaluate(()=>document.activeElement?.dataset?.testid),'workroom-attach-menu','Focus returns to 「+」');
+        return;
+      }
       for(const id of ['workroom-attach-photo','workroom-attach-file','workroom-capture-menu'])assert.ok(await panel.getByTestId(id).isVisible(),id);
       assert.equal(await panel.locator('input[type=file]').count(),1);
       assert.equal(await panel.getByTestId('workroom-capture-region').count(),0,'Capture modes stay in the menu until it opens');
@@ -211,6 +254,99 @@ try{
     await page.keyboard.press('Enter');
     await until(()=>page.evaluate(()=>document.activeElement?.getAttribute('aria-label')==='워크룸 입력'),'The last chip leaves focus in the composer');
   });
+  await run('each desktop session keeps its own files and only sends those files',async({page,panel,state})=>{
+    const chips=panel.getByTestId('workroom-file-chip');
+    const pick=async name=>{
+      const [file]=await Promise.all([page.waitForEvent('filechooser'),panel.getByTestId('workroom-attach-file').click()]);
+      await file.setFiles({name,mimeType:'application/pdf',buffer:PDF});
+      await chips.getByText(name,{exact:true}).waitFor();
+    };
+    await pick('alpha.pdf');
+    await selectSession(panel,SB);
+    assert.equal(await chips.count(),0,'Bravo cannot see Alpha’s file');
+    await pick('bravo.pdf');
+    await selectSession(panel,SA);
+    assert.deepEqual(await chips.locator(':scope > span').allTextContents(),['alpha.pdf']);
+    await selectSession(panel,SB);
+    assert.deepEqual(await chips.locator(':scope > span').allTextContents(),['bravo.pdf']);
+    const composer=panel.getByLabel('워크룸 입력');
+    await composer.fill('Bravo의 작업');
+    await panel.getByRole('button',{name:'현재 세션에 전송',exact:true}).click();
+    await until(()=>inputs(state).includes('bravo.pdf'),'The Bravo payload contains its own file');
+    assert.ok(state.requests.filter(r=>r.operation==='input').every(r=>r.sessionId===SB));
+    assert.ok(!inputs(state).includes('alpha.pdf'),'The other file is not sent');
+    await selectSession(panel,SA);
+    await chips.getByText('alpha.pdf',{exact:true}).waitFor();
+  },{secondSession:true});
+
+  await run('a file finished after a tab change goes back to the session that added it',async({panel,state})=>{
+    let release;
+    state.fileSaveBarrier=new Promise(resolve=>{release=resolve;});
+    try{
+      await drag(panel.getByTestId('workroom-command-composer'),[{name:'waiting.pdf',type:'application/pdf',bytes:PDF}]);
+      await until(()=>saves(state,'save-file').length===1,'The original session started saving the file');
+      await selectSession(panel,SB);
+    }finally{release();}
+    await until(async()=>!(await panel.getByTestId('workroom-images').innerText()).includes('첨부하는 중'),'The file finished');
+    assert.equal(await panel.getByTestId('workroom-file-chip').count(),0,'A delayed file never appears in Bravo');
+    await selectSession(panel,SA);
+    await panel.getByTestId('workroom-file-chip').getByText('waiting.pdf',{exact:true}).waitFor();
+    assert.equal(inputs(state),'','Switching sessions sends no PTY input');
+  },{secondSession:true});
+
+  await run('a file picker belongs to the tab that opened it',async({page,panel})=>{
+    const [file]=await Promise.all([page.waitForEvent('filechooser'),panel.getByTestId('workroom-attach-file').click()]);
+    await selectSession(panel,SB);
+    await file.setFiles({name:'chosen-for-alpha.pdf',mimeType:'application/pdf',buffer:PDF});
+    await until(async()=>!(await panel.getByTestId('workroom-images').innerText()).includes('첨부하는 중'),'The chosen file finished');
+    assert.equal(await panel.getByTestId('workroom-file-chip').count(),0);
+    await selectSession(panel,SA);
+    await panel.getByTestId('workroom-file-chip').getByText('chosen-for-alpha.pdf',{exact:true}).waitFor();
+  },{secondSession:true});
+
+  await run('a late written receipt clears only the files it sent from the original session',async({panel,state})=>{
+    const add=name=>drag(panel.getByTestId('workroom-command-composer'),[{name,type:'application/pdf',bytes:PDF}]);
+    const chips=panel.getByTestId('workroom-file-chip');
+    await add('sent-by-alpha.pdf');
+    await chips.getByText('sent-by-alpha.pdf',{exact:true}).waitFor();
+    const field=panel.getByLabel('워크룸 입력');
+    await field.fill('Alpha의 작업');
+    let release;
+    state.submissionBarrier=new Promise(resolve=>{release=resolve;});
+    try{
+      await panel.getByRole('button',{name:'현재 세션에 전송',exact:true}).click();
+      await until(()=>state.requests.some(r=>r.submission?.phase==='single'),'Alpha starts a whole request');
+      await selectSession(panel,SB);
+      await add('stay-with-bravo.pdf');
+      await chips.getByText('stay-with-bravo.pdf',{exact:true}).waitFor();
+    }finally{release();}
+    await field.fill('Bravo의 별도 초안');
+    await until(async()=>await panel.getByRole('button',{name:'현재 세션에 전송',exact:true}).isEnabled(),'The first receipt settled');
+    const submissions=state.requests.filter(r=>r.submission?.phase==='single');
+    assert.equal(submissions.length,1);
+    assert.equal(submissions[0].sessionId,SA);
+    assert.match(Buffer.from(submissions[0].submission.data,'base64').toString('utf8'),/sent-by-alpha\.pdf/);
+    assert.deepEqual(await chips.locator(':scope > span').allTextContents(),['stay-with-bravo.pdf']);
+    await selectSession(panel,SA);
+    assert.equal(await chips.count(),0,'The delivered Alpha file is not offered again');
+    assert.equal(await field.inputValue(),'');
+  },{secondSession:true,submissions:true});
+
+  await run('the selected project reference returns only with the original desktop draft',async({panel,state})=>{
+    const field=panel.getByLabel('워크룸 입력');
+    await field.fill('#참고');
+    await panel.getByTestId('workroom-mention-menu').getByRole('option',{name:/참고 프로젝트/}).click();
+    const chip=panel.getByTestId('workroom-reference-chip');
+    assert.match(await chip.innerText(),/참고 프로젝트/);
+    await selectSession(panel,SB);
+    assert.equal(await chip.count(),0);
+    await selectSession(panel,SA);
+    assert.match(await chip.innerText(),/참고 프로젝트/);
+    await panel.getByRole('button',{name:'현재 세션에 전송',exact:true}).click();
+    await until(()=>state.requests.some(r=>r.operation==='input'&&r.references?.includes(REFERENCE)),'The original project binding was sent');
+    assert.ok(state.requests.filter(r=>r.operation==='input').every(r=>r.sessionId===SA));
+  },{secondSession:true});
+
   // Review 2026-10-16: Windows showed ⌘V and 「이 Mac」.
   await run('on Windows the copy says Ctrl+V and 이 PC, and the capture menu stays hidden',async({panel})=>{
     assert.equal(await panel.getByTestId('workroom-capture-menu').count(),0);

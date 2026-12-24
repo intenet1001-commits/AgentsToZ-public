@@ -51,5 +51,29 @@ final class CommunityEnrollmentConfirmationTests: XCTestCase {
         let changed = try review(self.plan(name: "Mac3", capabilities: [.screenView, .screenControl]), id: first.planId, admin: first.admin, challenge: first.challenge)
         XCTAssertFalse(confirmation.isConfirmed(for: changed, now: now))
     }
+    // Revision 5 (2026-11-07, the person chose 「One tap」): the code comparison only when the name could point at two devices.
+    func testOneTapUnlessTheNameIsAmbiguousOrManagementChanges() throws {
+        let host = P256.Signing.PrivateKey().publicKey.x963Representation
+        let own = try CommunityAccessPlan(profileId: UUID().uuidString.lowercased(), deviceId: UUID().uuidString.lowercased(), name: "1호", kind: .desktop,
+            hostKey: host, biometricKey: P256.Signing.PrivateKey().publicKey.x963Representation,
+            operationKey: P256.Signing.PrivateKey().publicKey.x963Representation, capabilities: [.screenView, .screenControl])
+        let plain = try review(own)
+        let other = CommunityEnrollmentComparison.Member(name: "2호", hostKey: P256.Signing.PrivateKey().publicKey.x963Representation)
+        // A new name, or the same device asking again (its own key), is one tap.
+        XCTAssertEqual(CommunityEnrollmentComparison.judge(review: plain, pendingNames: ["1호"], members: [other]), .notNeeded)
+        XCTAssertEqual(CommunityEnrollmentComparison.judge(review: plain, pendingNames: ["1호"], members: [other, .init(name: "1호", hostKey: host)]), .notNeeded)
+        XCTAssertTrue(CommunityEnrollmentConfirmation.isApprovable(plain, now: now))
+        XCTAssertFalse(CommunityEnrollmentConfirmation.isApprovable(plain, now: now.addingTimeInterval(60)), "an expired review is never approvable")
+        // A look-alike: a member already named like it (spaces and letter case ignored) with another key, or two such requests.
+        let lookAlike = CommunityEnrollmentComparison.Member(name: " 1 호", hostKey: P256.Signing.PrivateKey().publicKey.x963Representation)
+        XCTAssertEqual(CommunityEnrollmentComparison.judge(review: plain, pendingNames: ["1호"], members: [other, lookAlike]), .nameMatchesOtherDevice)
+        XCTAssertEqual(CommunityEnrollmentComparison.judge(review: plain, pendingNames: ["1호", "1 호"], members: [other]), .duplicatePending)
+        // No member list read: compare (fail closed). A management-role change always compares.
+        XCTAssertEqual(CommunityEnrollmentComparison.judge(review: plain, pendingNames: ["1호"], members: nil), .membersUnknown)
+        for verdict in [CommunityEnrollmentComparison.nameMatchesOtherDevice, .duplicatePending, .membersUnknown, .managementChange] {
+            XCTAssertTrue(verdict.required); XCTAssertNotNil(verdict.reason)
+        }
+        XCTAssertFalse(CommunityEnrollmentComparison.notNeeded.required); XCTAssertNil(CommunityEnrollmentComparison.notNeeded.reason)
+    }
 }
 #endif

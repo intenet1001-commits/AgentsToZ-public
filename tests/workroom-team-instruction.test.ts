@@ -90,3 +90,57 @@ test('remote computer-use guidance also follows an explicitly assigned English m
  expect(text).toContain('devices로 대상을 확인');
  expect(parseTeamSelectionBlock(text).members[0]).toMatchObject({agent:'codex',task:'Use remote computer-use on the named Mac'});
 });
+// T4 D1/D3/D4/D5 and T2: the skill every connected agent carries. A leader outside a Workroom started members from the
+// primary checkout, was told to press keys the host refuses it, to hand work to conversations through an inbox that never
+// wakes them, and that a missing tool always meant an old app (a running conversation keeps the tools it started with).
+test('the team skill names the base checkout, the Workroom-only routes, the two session numbers and what a missing tool means',()=>{
+ for(const part of [
+  'never AgentsToZ-generated files',
+  'otherwise the `baseCheckout` you pass to `agentstoz_use_create_team`',
+  'moving with cd or EnterWorktree during the conversation does not change it); otherwise the primary checkout',
+  'do not create the team if they differ',
+  // Review TF3: without baseCheckout the host still uses the folder the AI app was started in (MCP 1.130+ sends it), so
+  // that, not the primary, is what a leader on an older tool list compares.
+  'If your create_team has no `baseCheckout`, the host uses the folder your AI app was started in when that is a checkout of this repository, otherwise the primary',
+  'compare that checkout\'s branch and HEAD',
+  'or start the leader conversation in the checkout where you will merge',
+  'call `agentstoz_use_close_team` at once',
+  '`appGeneratedChanges`',
+  'Joining an open session needs a Workroom leader',
+  '`agentstoz_use_send_workroom_keys` (from any leader)',
+  'operation keys (only from a Workroom leader',
+  'pass that view\'s `questionCursor` as `afterQuestionCursor`',
+  'One AI conversation has two numbers',
+  'AI 메시지함 번호',
+  '`connection.identified: false`',
+  'the tool its row names in `sendTool`',
+  'it never wakes a conversation',
+  'ask the person to open a new conversation',
+  'AGENTSTOZ_USE_HOST_OUTDATED',
+  '`thisDevice.contract`',
+  'Never improvise with the shell, raw terminal typing or computer use',
+ ]) expect(AGENTSTOZ_TEAM_SKILL).toContain(part);
+ expect(AGENTSTOZ_TEAM_SKILL).not.toContain('If the team tools are missing, say that the AgentsToZ app needs an update');
+ expect(AGENTSTOZ_TEAM_SKILL).not.toContain('Use its `selfSessionNumber` for your own connection');
+ expect(AGENTSTOZ_TEAM_SKILL).not.toContain('compare the primary\'s branch and HEAD');
+ // Kept as they were: the worktree limit and the per-reader cursor.
+ expect(AGENTSTOZ_TEAM_SKILL).toContain('linked + members >= limits.hardLimit');
+ expect(AGENTSTOZ_TEAM_SKILL).toContain('passing `afterCursor` = the `settledCursor`');
+});
+
+test('local Paseo guidance carries an exact one-time approval without changing team launch choices',()=>{
+ const members=[{agent:'codex' as const,task:'화면 검사'}];
+ const ordinary=teamLeaderInstruction({goal:'브라우저 검증',members});
+ const paseo=teamLeaderInstruction({goal:'파세오 병렬 세션의 브라우저 검증',members});
+ expect(parseTeamSelectionBlock(paseo)).toEqual(parseTeamSelectionBlock(ordinary));
+ expect(ordinary).not.toContain('paseo permit allow');
+ expect(paseo).toContain('같은 승인을 다시 묻지 않습니다');
+ expect(paseo).toContain('paseo permit allow <agent-id> <permission-id> --json');
+ expect(AGENTSTOZ_TEAM_SKILL).toContain('A new request cannot reuse an earlier approval');
+ for(const instructions of [paseo,AGENTSTOZ_TEAM_SKILL]){
+   expect(instructions).toContain('paseo-approve-task');
+   expect(instructions).toContain('--edit-existing');
+   expect(instructions).toContain('--craft-read-only');
+ }
+ expect(ordinary).not.toContain('paseo-approve-task');
+});

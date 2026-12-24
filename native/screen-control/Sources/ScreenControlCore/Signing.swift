@@ -34,6 +34,18 @@ public struct SecureEnclaveTranscriptSigner: TranscriptSigner {
 public enum ScreenControlIdentity {
     /// SHA-256 of the uncompressed point: the Mac fingerprint in the QR and the device ID in the registry.
     public static func fingerprint(of key: P256.Signing.PublicKey) -> Data { sha256(key.x963Representation) }
+
+    /// Validates an uncompressed public key before deriving its device fingerprint.
+    public static func fingerprint(ofEncodedPublicKey key: Data) throws -> Data {
+        try fingerprint(of: P256.Signing.PublicKey(x963Representation: key))
+    }
+
+    /// A hint selects one already registered key. The connection still has to prove ownership of that key.
+    public static func matchesRegisteredFingerprint(_ hint: String, id: String, publicKey: Data) -> Bool {
+        guard hint.utf8.count == 64, hint == id,
+              let key = try? P256.Signing.PublicKey(x963Representation: publicKey) else { return false }
+        return fingerprint(of: key).map { String(format: "%02x", $0) }.joined() == hint
+    }
 }
 
 /// The Mac identity key as the phone keeps it. It exists only when the key matches the fingerprint the phone

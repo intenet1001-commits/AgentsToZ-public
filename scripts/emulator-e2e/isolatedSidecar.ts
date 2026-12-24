@@ -158,7 +158,7 @@ export function writeSidecarFixtures(root: IsolatedRoot, fixtures: SidecarFixtur
   for (const [index, entry] of (fixtures.workspaceRoots ?? []).entries()) assertScratchPath(`workspaceRoots[${index}].path`, entry.path, scratchRoot);
   if (fixtures.portal) {
     assertLoopbackSupabase(fixtures.portal.supabaseUrl);
-    if (JSON.stringify(fixtures.portal).match(/yfbivsatsorbidfutkvb/)) throw new Error('portal.json mentions the production Supabase project');
+    if (mentionsProductionSupabase(JSON.stringify(fixtures.portal))) throw new Error('portal.json mentions the production Supabase project');
   }
   mkdirSync(root.appDataDir, {recursive: true, mode: 0o700});
   if (fixtures.ports) writeFileSync(join(root.appDataDir, 'ports.json'), JSON.stringify(fixtures.ports, null, 2), {mode: 0o600});

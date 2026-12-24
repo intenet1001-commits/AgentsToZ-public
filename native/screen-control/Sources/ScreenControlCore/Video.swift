@@ -186,6 +186,13 @@ public enum ControlMessage: Equatable, Sendable {
     case unenrollSelf
     /// Version 5, Mac → controller: the person at B explicitly holds input until they hand it back.
     case inputHeldAtMac(Bool)
+    /// Version 6, Viewer → Mac, only on a channel both ends agreed to it on (`SecureChannel.supportsLatencyProbe`, 2-V):
+    /// a round-trip probe with a nonzero id. The Mac answers `latencyEcho` with the same id and does nothing else: it is
+    /// not activity and changes nothing there. Neither tag is sent to a peer that did not agree (`SecureConnection.send`),
+    /// since an unknown tag ends a session there, and either one on a channel that did not agree ends the session here.
+    case latencyProbe(id: UInt32)
+    /// Version 6, Mac → Viewer: the answer to `latencyProbe`.
+    case latencyEcho(id: UInt32)
 
     /// The most displays a session names; a Mac with more offers the first sixteen.
     public static let maxDisplays = 16
@@ -198,7 +205,7 @@ public enum ControlMessage: Equatable, Sendable {
         case requestKeyframe = 1, remoteInputPaused, remoteInputResumed, macLocked, macUnlocked, displays, nextDisplay,
              selectDisplay, hideCursor, showCursor, turnOff, keyboardAction, keyboardState, navigateSpace,
              spaceResult, spaceChanged, setVideoQuality, videoQuality, inputAvailability, pointerPosition, textAndReturnResult,
-             sessionLimits, addressHint, unenrollSelf, inputHeldAtMac
+             sessionLimits, addressHint, unenrollSelf, inputHeldAtMac, latencyProbe, latencyEcho
     }
 
     /// `limits` as `sessionLimits` can carry them: whole seconds, rounded up, within 1...`maxLimitSeconds`.
@@ -283,6 +290,10 @@ public enum ControlMessage: Equatable, Sendable {
         case (.inputHeldAtMac, 2):
             guard bytes[1] <= 1 else { throw ScreenControlWireError.malformed }
             message = .inputHeldAtMac(bytes[1] == 1)
+        case (.latencyProbe, 5), (.latencyEcho, 5):
+            let id = bytes[1...4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+            guard id != 0 else { throw ScreenControlWireError.malformed }
+            message = tag == .latencyProbe ? .latencyProbe(id: id) : .latencyEcho(id: id)
         default: throw ScreenControlWireError.malformed
         }
         guard message.minimumVersion <= version else { throw ScreenControlWireError.malformed }
@@ -292,16 +303,17 @@ public enum ControlMessage: Equatable, Sendable {
     public var sender: ChannelRole {
         switch self {
         case .requestKeyframe, .nextDisplay, .selectDisplay, .hideCursor, .showCursor, .turnOff,
-             .keyboardAction, .navigateSpace, .setVideoQuality, .unenrollSelf: .device
+             .keyboardAction, .navigateSpace, .setVideoQuality, .unenrollSelf, .latencyProbe: .device
         case .remoteInputPaused, .remoteInputResumed, .macLocked, .macUnlocked, .displays,
              .keyboardState, .spaceResult, .spaceChanged, .videoQuality, .inputAvailability, .pointerPosition, .textAndReturnResult,
-             .sessionLimits, .addressHint, .inputHeldAtMac: .mac
+             .sessionLimits, .addressHint, .inputHeldAtMac, .latencyEcho: .mac
         }
     }
 
     /// The first session version that carries this message.
     public var minimumVersion: UInt16 {
         switch self {
+        case .latencyProbe, .latencyEcho: 6
         case .sessionLimits, .addressHint, .unenrollSelf, .inputHeldAtMac: 5
         case .inputAvailability(let reason): reason.minimumVersion
         case .textAndReturnResult: 4
@@ -343,6 +355,16 @@ public enum ControlMessage: Equatable, Sendable {
             Data([Tag.addressHint.rawValue, UInt8(clamping: routes.count)]) + Data(routes.flatMap(\.octets))
         case .unenrollSelf: Data([Tag.unenrollSelf.rawValue])
         case .inputHeldAtMac(let held): Data([Tag.inputHeldAtMac.rawValue, held ? 1 : 0])
+        case .latencyProbe(let id): Data([Tag.latencyProbe.rawValue]) + id.bigEndianData
+        case .latencyEcho(let id): Data([Tag.latencyEcho.rawValue]) + id.bigEndianData
+        }
+    }
+
+    /// A round-trip probe or its answer: sent only on a channel both ends agreed to them on.
+    var isLatencyProbe: Bool {
+        switch self {
+        case .latencyProbe, .latencyEcho: true
+        default: false
         }
     }
 
@@ -408,6 +430,15 @@ public final class VideoEncoder: @unchecked Sendable {
                 throw VideoError.codec(result)
             }
         }
+        // Latency hints, best effort: an encoder that does not take one keeps its default rather than failing.
+        // No frame may wait inside the encoder, and a keyframe burst is capped near 1.5× the average rate each second
+        // so it cannot sit in front of the frames that follow it for long.
+        let hints: [CFString: Any] = [
+            kVTCompressionPropertyKey_MaxFrameDelayCount: 0,
+            kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality: true,
+            kVTCompressionPropertyKey_DataRateLimits: [settings.averageBitRate * 3 / 16, 1] as CFArray,
+        ]
+        for (key, value) in hints { _ = VTSessionSetProperty(created, key: key, value: value as CFTypeRef) }
         VTCompressionSessionPrepareToEncodeFrames(created)
         session = created
         self.output = output

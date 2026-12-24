@@ -32,12 +32,18 @@ export function resolvePortalDeviceSelection(input: {
   lastViewedDeviceId: string;
   fixedDeviceId: string;
   devices: readonly SelectablePortalDevice[];
+  /**
+   * The surface around the catalog already works with a device the person chose (the phone's selected Mac). Nothing is
+   * picked for them, but the list does not open by itself either: it covered the 「설정」 row on the phone's 프로젝트 tab
+   * (iPhone 13, 2026-12-12). The empty page's 「기기 선택」 opens it.
+   */
+  deviceChosenElsewhere?: boolean;
 }): { selectedDeviceId: string; shouldOpenPicker: boolean } {
   if (input.mode === 'none') return { selectedDeviceId: '', shouldOpenPicker: false };
   const candidate = input.mode === 'fixed' ? input.fixedDeviceId : input.lastViewedDeviceId;
   const selectedDeviceId = resolveAvailableDeviceId(input.devices, candidate);
   return {
     selectedDeviceId,
-    shouldOpenPicker: !selectedDeviceId && input.devices.length > 0,
+    shouldOpenPicker: !selectedDeviceId && input.devices.length > 0 && !input.deviceChosenElsewhere,
   };
 }

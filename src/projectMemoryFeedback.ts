@@ -9,12 +9,15 @@ import {
 } from "./projectMemoryDurability";
 
 /**
- * Positive feedback promotion is fail-closed until v2 evidence carries stable
- * entry/content identity plus independent task/session outcome receipts. v1
- * events remain readable and syncable for audit. Only version-bound corrections
- * withdraw claims; positive or unbound legacy feedback cannot influence Recall.
+ * Agent-submitted positive feedback (`applied`/`confirmed` on /api/project-memory/feedback) is refused, permanently:
+ * the caller is the agent whose work would be graded, and this ledger sits in the project folder it can write.
+ * Existing positive rows remain readable and syncable for audit only.
+ *
+ * Positive promotion (feedback v2, 2026-11-22) comes from task outcome receipts instead — the host's own delivery
+ * receipt plus a person's attestation on this Mac (src/projectMemoryTaskOutcome.ts). Only version-bound corrections
+ * from this ledger withdraw claims.
  */
-export const PROJECT_MEMORY_FEEDBACK_PROMOTION_ENABLED = false;
+export const PROJECT_MEMORY_AGENT_POSITIVE_FEEDBACK_ACCEPTED = false;
 
 /** A correction withdraws a claim; it never promotes the agent's own assessment. */
 export function isProjectMemoryCorrection(kind:unknown):kind is 'corrected'|'contradicted'{return kind==='corrected'||kind==='contradicted';}
@@ -119,6 +122,7 @@ interface ProjectMemoryFeedbackSnapshot {
   events: ProjectMemoryFeedbackEvent[];
   ids: Set<string>;
   estimatedBytes: number;
+  complete: boolean;
 }
 
 const projectMemoryFeedbackCache = new ProjectMemoryJournalCache<ProjectMemoryFeedbackSnapshot>();
@@ -202,28 +206,30 @@ function appendFeedbackLines(path: string, lines: string): void {
 }
 
 /** Pure parser shared by bounded curated readers; malformed lines never hide earlier evidence. */
-export function parseProjectMemoryFeedbackText(text: string, options: {rejectInvalid?: boolean} = {}): ProjectMemoryFeedbackEvent[] {
-  const result: ProjectMemoryFeedbackEvent[] = [];
+function parseFeedback(text: string, rejectInvalid = false) {
+  const events: ProjectMemoryFeedbackEvent[] = [];
   const seen = new Set<string>();
+  let complete = true;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      const event = JSON.parse(line) as unknown;
-      if (!validEvent(event)) { if(options.rejectInvalid)throw new SyntaxError('Invalid feedback event'); continue; }
+      const event: unknown = JSON.parse(line);
+      if (!validEvent(event)) throw new SyntaxError("Invalid feedback event");
       if (seen.has(event.id)) continue;
       seen.add(event.id);
-      result.push(event);
+      events.push(event);
     } catch {
-      if(options.rejectInvalid)throw new SyntaxError('Invalid feedback event');
-      // One interrupted/corrupt line must not hide earlier durable feedback.
+      if (rejectInvalid) throw new SyntaxError("Invalid feedback event");
+      // Keep valid evidence while marking the ledger unsafe for unverified recall.
+      complete = false;
     }
   }
-  return result.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) || a.id.localeCompare(b.id));
+  events.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) || a.id.localeCompare(b.id));
+  return { events, complete };
 }
 
-function parseProjectMemoryFeedbackFile(root: string): ProjectMemoryFeedbackEvent[] {
-  const path = feedbackFile(root);
-  return existsSync(path) ? parseProjectMemoryFeedbackText(readFileSync(path, "utf8")) : [];
+export function parseProjectMemoryFeedbackText(text: string, options: {rejectInvalid?: boolean} = {}): ProjectMemoryFeedbackEvent[] {
+  return parseFeedback(text, options.rejectInvalid).events;
 }
 
 function feedbackSnapshot(root: string): ProjectMemoryFeedbackSnapshot {
@@ -232,8 +238,9 @@ function feedbackSnapshot(root: string): ProjectMemoryFeedbackSnapshot {
   const cached = projectMemoryFeedbackCache.get(canonicalRoot);
   if (cached?.stamp === stamp) return cached;
   projectMemoryFeedbackCache.delete(canonicalRoot);
-  const events = parseProjectMemoryFeedbackFile(canonicalRoot);
-  const snapshot = { stamp, events, ids: new Set(events.map(event => event.id)),
+  const path = feedbackFile(canonicalRoot);
+  const { events, complete } = parseFeedback(existsSync(path) ? readFileSync(path, "utf8") : "");
+  const snapshot = { stamp, events, complete, ids: new Set(events.map(event => event.id)),
     estimatedBytes: events.reduce((bytes, event) => bytes + feedbackEventBytes(event), 0) };
   cacheFeedbackSnapshot(canonicalRoot, snapshot);
   return snapshot;
@@ -248,6 +255,26 @@ export function resetProjectMemoryFeedbackCache(root?: string): void {
 
 export function readProjectMemoryFeedback(root: string): ProjectMemoryFeedbackEvent[] {
   return feedbackSnapshot(root).events.map(event => ({ ...event }));
+}
+
+/** A corrupt or unreadable ledger cannot certify a current rule for reuse. */
+export function readProjectMemoryFeedbackForRecall(root: string) {
+  let events: ProjectMemoryFeedbackEvent[] = [];
+  let complete = false;
+  try {
+    const snapshot = feedbackSnapshot(root);
+    events = snapshot.events.map(event => ({ ...event }));
+    complete = snapshot.complete;
+  } catch {
+    // Report uncertainty without echoing filesystem paths or raw ledger data.
+  }
+  return {
+    events,
+    correctionSearch: {
+      complete,
+      ...(!complete ? { warning: '교정 기록을 모두 확인하지 못해 현재 기억 지침의 재사용을 보류했습니다. 기록을 복구한 뒤 다시 검색하세요.' } : {}),
+    },
+  };
 }
 
 export interface ProjectMemoryFeedbackInput {

@@ -58,6 +58,9 @@ const NOT_FOUND_TEXT='상대 기기에서 이 요청을 찾지 못했습니다. 
  */
 const RECEIVER_ANSWER_CODES=new Set(['OPS_REQUEST_FAILED']);
 const errorCode=(e:unknown)=>typeof (e as {code?:unknown})?.code==='string'?(e as {code:string}).code:'';
+/** A current Mac says whether the request reached the receiver; an older one sends no outcome and the code sets decide. */
+const errorOutcome=(e:unknown)=>typeof (e as {outcome?:unknown})?.outcome==='string'?(e as {outcome:string}).outcome:'';
+const notSent=(e:unknown)=>errorOutcome(e)==='not-sent'||!errorOutcome(e)&&NOT_SENT_CODES.has(errorCode(e));
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const byteLength=(value:string)=>new TextEncoder().encode(value).length;
 
@@ -113,7 +116,7 @@ export function OpsRequestPanel({endpointId,deviceName,onClose,onViewWorkroom}:{
     try{const value=await callOpsFromApp({operation:'submit',endpointId,requestId:id,text:task});maybeSent.current=true;if(alive.current&&currentRequest.current===id)setReceipt(normalizeOpsReceipt(value.receipt));}
     catch(e){
       if(alive.current&&currentRequest.current===id){
-        if(NOT_SENT_CODES.has(errorCode(e))&&!maybeSent.current){forget();setError(`${errorText(e)} 요청은 보내지 않았습니다.`);}
+        if(notSent(e)&&!maybeSent.current){forget();setError(`${errorText(e)} 요청은 보내지 않았습니다.`);}
         // An AgentsToZ without OPS requests certainly admitted nothing: the answer is to update it, not to wait.
         else if(errorCode(e)==='OPS_HOST_OUTDATED'){maybeSent.current=true;setNotAdmitted(true);setError(errorText(e));}
         else{
@@ -144,11 +147,122 @@ export function OpsRequestPanel({endpointId,deviceName,onClose,onViewWorkroom}:{
       </div>}
       {error&&<p role="alert" className="my-3 text-sm">{error}</p>}
       <div className="mt-4 flex flex-wrap gap-3">
-        {!requestId&&<button type="button" disabled={sending||!text.trim()||tooLong} onClick={()=>void send()}>상대 OPS 열고 작업 보내기</button>}
+        {!requestId&&<button type="button" disabled={sending||!text.trim()||tooLong} onClick={()=>void send()}>상대 OPS 열고 작업 맡기기</button>}
         {requestId&&<button type="button" disabled={sending} onClick={()=>void read(requestId).catch(e=>{if(!NOT_ADMITTED_CODES.has(errorCode(e)))setError(errorText(e));})}>같은 요청 상태 확인</button>}
         {requestId&&!receipt&&text&&<button type="button" disabled={sending} onClick={()=>void send()}>같은 요청 다시 접수</button>}
         {(terminal||notAdmitted)&&<button type="button" disabled={sending} onClick={()=>{forget();if(terminal)setText('');setError('');}}>새 작업 작성</button>}
         <button type="button" onClick={onViewWorkroom}>상대 워크룸 보기</button>
+        <button type="button" onClick={onClose}>닫기</button>
+      </div>
+    </section>
+  </dialog>;
+}
+
+const LAST_FANOUT='agentstoz:ops-fanout:v1';
+/** Byte budget of the question: the fixed header the receivers see is counted too (src/opsRequestFanout.ts). */
+const FANOUT_HEADER_BYTES=byteLength('[모든 OPS에 묻는 질문 · 읽기 전용으로 답해 주세요]\n'),FANOUT_MAX_BYTES=OPS_REQUEST_MAX_TEXT_BYTES-FANOUT_HEADER_BYTES;
+interface FanoutRow {endpointId:string;displayName:string;requestId:string;receipt?:OpsRequestReceipt;error?:{code:string;error:string;outcome:string}}
+interface FanoutSkip {endpointId:string;displayName:string;reason:string;message:string}
+interface FanoutSaved {fanoutId:string;endpointIds:string[]}
+function savedFanout():FanoutSaved|null{
+  try{const r=JSON.parse(localStorage.getItem(LAST_FANOUT)??'null');if(!r||!Array.isArray(r.endpointIds))return null;
+    return {fanoutId:opsRequestId(r.fanoutId),endpointIds:r.endpointIds.slice(0,8).map(opsRequestId)};}catch{return null;}
+}
+const PENDING_STATES=['queued','starting','running','needs-attention'];
+function fanoutRows(value:Record<string,unknown>):FanoutRow[]{
+  return (Array.isArray(value.devices)?value.devices:[]).flatMap((item:any)=>{
+    try{return [{endpointId:opsRequestId(item.endpointId),displayName:String(item.displayName||'상대 기기'),requestId:opsRequestId(item.requestId),
+      ...(item.receipt?{receipt:normalizeOpsReceipt(item.receipt)}:{}),
+      ...(item.error?{error:{code:String(item.error.code??''),error:String(item.error.error??''),outcome:String(item.error.outcome??'')}}:{})}];}
+    catch{return [];}
+  });
+}
+
+/**
+ * 「모든 OPS에 묻기」: one question to every current community OPS. Each device answers from its own memory and git and
+ * its answer stays its own row; nothing is merged or saved as this Mac's memory. The receiving IDs are derived from one
+ * fanoutId, so 「같은 질문 다시 보내기」 can never create a second task on any device. Only IDs persist in the browser.
+ */
+export function OpsAskAllPanel({devices,onClose}:{devices:readonly {key:string;name:string}[];onClose:()=>void}){
+  // A stored fan-out with no device list was being sent when this screen last closed: it may have reached some devices.
+  const [restored]=useState(()=>savedFanout());
+  const [question,setQuestion]=useState(''),[saved,setSaved]=useState<FanoutSaved|null>(()=>restored?.endpointIds.length?restored:null);
+  const [rows,setRows]=useState<FanoutRow[]>([]),[skipped,setSkipped]=useState<FanoutSkip[]>([]);
+  const [error,setError]=useState(''),[sending,setSending]=useState(false),[pollKey,setPollKey]=useState(0);
+  // A fan-out that failed as a whole with an unknown outcome keeps its fanoutId: re-sending it is safe by construction.
+  const [unsure,setUnsure]=useState<string|null>(()=>restored&&!restored.endpointIds.length?restored.fanoutId:null);
+  const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const current=useRef(saved?.fanoutId??null);current.current=saved?.fanoutId??unsure;
+  const nameOf=(endpointId:string)=>devices.find(d=>d.key===endpointId)?.name??'상대 기기';
+  const merge=(next:FanoutRow[])=>setRows(prior=>{
+    const byId=new Map(prior.map(row=>[row.endpointId,row]));
+    for(const row of next)byId.set(row.endpointId,{...row,displayName:row.displayName||byId.get(row.endpointId)?.displayName||nameOf(row.endpointId)});
+    return [...byId.values()];
+  });
+  const read=async(target:FanoutSaved,only?:string)=>{
+    const value=await callOpsFromApp({operation:'ask-wait',fanoutId:target.fanoutId,endpointIds:only?[only]:target.endpointIds,timeoutMs:0});
+    if(alive.current&&current.current===target.fanoutId){merge(fanoutRows(value));setError('');}
+    return value;
+  };
+  useEffect(()=>{
+    if(!saved)return;let stopped=false,timer:ReturnType<typeof setTimeout>;
+    const poll=async()=>{
+      try{const value=await read(saved);if(value.waitAgain!==true)return;}
+      catch(e){if(!stopped&&alive.current)setError(`${errorText(e)} 같은 질문의 기기별 상태를 다시 확인합니다.`);}
+      if(!stopped)timer=setTimeout(poll,5000);
+    };void poll();return()=>{stopped=true;clearTimeout(timer);};
+  },[saved?.fanoutId,pollKey]);
+  const bytes=byteLength(question),tooLong=bytes>FANOUT_MAX_BYTES;
+  const send=async()=>{
+    if(tooLong){setError(`질문이 너무 깁니다 (${bytes.toLocaleString()} / ${FANOUT_MAX_BYTES.toLocaleString()}바이트).`);return;}
+    let text:string;try{text=opsRequestText(question,FANOUT_MAX_BYTES);}catch(e){setError(errorText(e));return;}
+    const fanoutId=unsure??crypto.randomUUID();current.current=fanoutId;
+    // Written before sending, like the single composer's request ID: a closed screen can still resend under the same ID.
+    try{localStorage.setItem(LAST_FANOUT,JSON.stringify({fanoutId,endpointIds:[]}));}catch{}
+    setSending(true);setError('');
+    try{
+      const value=await callOpsFromApp({operation:'ask',fanoutId,question:text});
+      if(!alive.current)return;
+      const next=fanoutRows(value),endpointIds=next.map(row=>row.endpointId);
+      setSkipped((Array.isArray(value.skipped)?value.skipped:[]).map((s:any)=>({endpointId:String(s.endpointId),displayName:String(s.displayName||'상대 기기'),reason:String(s.reason),message:String(s.message)})));
+      setRows(next);setUnsure(null);
+      if(endpointIds.length){
+        const target={fanoutId,endpointIds};
+        try{localStorage.setItem(LAST_FANOUT,JSON.stringify(target));}catch{/* The rows on screen still allow a status check. */}
+        setSaved(target);setPollKey(k=>k+1);
+      }else{try{localStorage.removeItem(LAST_FANOUT);}catch{}setError(typeof value.message==='string'?value.message:'물을 수 있는 OPS 기기가 없습니다.');}
+    }catch(e){
+      if(!alive.current)return;
+      if(notSent(e)&&!unsure){try{localStorage.removeItem(LAST_FANOUT);}catch{}setUnsure(null);setError(`${errorText(e)} 질문은 보내지 않았습니다.`);}
+      else{setUnsure(fanoutId);setError(`${errorText(e)} 어느 기기에 접수됐는지 확인하지 못했습니다. 「같은 질문 다시 보내기」는 기기마다 같은 요청 ID를 쓰므로 두 번 실행되지 않습니다.`);}
+    }finally{if(alive.current)setSending(false);}
+  };
+  const forget=()=>{try{localStorage.removeItem(LAST_FANOUT);}catch{}current.current=null;setSaved(null);setRows([]);setSkipped([]);setUnsure(null);setQuestion('');setError('');};
+  const settled=saved!==null&&rows.length>0&&rows.every(row=>row.error||row.receipt&&!PENDING_STATES.includes(row.receipt.state));
+  const composing=!saved;
+  return <dialog className="ops-request-modal" aria-labelledby="ops-ask-all-title" ref={node=>{if(node&&!node.open)node.showModal();}} onCancel={e=>{e.preventDefault();onClose();}}>
+    <section className="w-full max-w-xl max-h-[90vh] overflow-auto rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5" data-testid="ops-ask-all-panel">
+      <h2 id="ops-ask-all-title" className="text-lg font-semibold">모든 OPS에 묻기</h2>
+      <p className="my-3 text-sm">커뮤니티의 다른 기기 OPS마다 같은 질문을 보냅니다. 각 기기는 자기 장기기억과 git 기록을 읽기 전용으로 확인해 답하고, 답은 기기별로 따로 보여 줍니다.</p>
+      {composing&&<label className="block">질문<textarea aria-label="모든 OPS에 물을 질문" className="my-2 min-h-28 w-full rounded-lg border border-[var(--line)] bg-transparent p-3" value={question} onChange={e=>setQuestion(e.target.value)}/></label>}
+      {composing&&bytes>FANOUT_MAX_BYTES*0.8&&<p className="text-xs" data-testid="ops-ask-all-bytes" data-over={tooLong?'true':'false'}>{bytes.toLocaleString()} / {FANOUT_MAX_BYTES.toLocaleString()}바이트{tooLong?' · 너무 깁니다':''}</p>}
+      {saved&&question&&<p className="my-3 whitespace-pre-wrap text-sm">물은 질문: {question}</p>}
+      {rows.length>0&&<ul aria-live="polite" className="my-3" data-testid="ops-ask-all-rows">{rows.map(row=><li key={row.endpointId} className="ops-ask-all__device" data-testid={'ops-ask-all-row-'+row.endpointId}>
+        <p className="font-semibold">{row.displayName||nameOf(row.endpointId)} · {row.receipt?OPS_STATE_LABELS[row.receipt.state]:row.error?.outcome==='not-sent'?'보내지 않음':row.error?.outcome==='unknown'?'접수 미확정':'거절됨'}</p>
+        {row.receipt?.message&&<p className="text-sm">{row.receipt.message}</p>}
+        {row.receipt?.result&&<p className="whitespace-pre-wrap">{row.receipt.result}</p>}
+        {row.receipt?.evidence&&<p className="mt-2 whitespace-pre-wrap text-sm">근거: {row.receipt.evidence}</p>}
+        {row.receipt?.state==='needs-attention'&&<p className="text-sm">그 기기의 아젠투지(OPS)에서 로그인·신뢰·승인 화면을 확인해 주세요.</p>}
+        {row.error&&<p role="alert" className="text-sm">{row.error.error}</p>}
+        {saved&&<button type="button" disabled={sending} onClick={()=>void read(saved,row.endpointId).catch(e=>setError(errorText(e)))}>같은 요청 상태 확인</button>}
+      </li>)}</ul>}
+      {skipped.length>0&&<div className="my-3 text-sm" data-testid="ops-ask-all-skipped"><p className="font-semibold">보내지 않은 기기</p>
+        <ul>{skipped.map(s=><li key={s.endpointId}>{s.displayName}: {s.message}</li>)}</ul></div>}
+      {error&&<p role="alert" className="my-3 text-sm">{error}</p>}
+      <div className="mt-4 flex flex-wrap gap-3">
+        {composing&&!unsure&&<button type="button" disabled={sending||!question.trim()||tooLong} onClick={()=>void send()}>모든 OPS에 보내기</button>}
+        {composing&&unsure&&<button type="button" disabled={sending||!question.trim()||tooLong} onClick={()=>void send()}>같은 질문 다시 보내기</button>}
+        {(settled||unsure)&&<button type="button" disabled={sending} onClick={forget}>새 질문 작성</button>}
         <button type="button" onClick={onClose}>닫기</button>
       </div>
     </section>

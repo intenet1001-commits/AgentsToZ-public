@@ -1,6 +1,12 @@
 .workroom-browser-frame{min-width:0;min-height:0;color:var(--ink);font-size:13px}
+.workroom-browser-view-strip{display:contents}
+.workroom-browser-terminal-tools[hidden]{display:none}
 .workroom-browser-tabs{display:inline-flex;align-self:flex-start;flex:none;gap:2px;padding:3px;background:var(--sunken);border:1px solid var(--line);border-radius:8px;margin:4px 0 6px;max-width:100%;min-width:0}
 .workroom-browser-tabs>.ai-terminal-btn{flex-shrink:0;border-color:transparent;background:transparent;color:var(--ink-2);padding:4px 10px;border-radius:5px;font-size:12px;line-height:18px}
+/* r5: the AI waits for the person in this browser — a warn chip in the switch, in every view; gone when the wait ends. */
+.workroom-browser-wait-badge{display:inline-flex;align-items:center;align-self:center;flex:none;gap:5px;height:20px;padding:0 8px;margin-left:2px;border-radius:10px;background:var(--warn-soft);color:var(--warn);font-size:11.5px;font-weight:700;line-height:1;white-space:nowrap}
+.workroom-browser-wait-dot{width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.workroom-browser-tabs[data-waiting]{border-color:rgb(var(--warn-rgb) / .45)}
 .workroom-browser-preserved{align-self:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 6px;color:var(--ink-2);font-size:12px;line-height:18px}
 .workroom-browser-tabs>.ai-terminal-btn[aria-pressed=true]{background:var(--raised);border-color:var(--line);color:var(--ink);box-shadow:0 1px 2px rgb(var(--surface-shade-rgb) / .08)}
 .workroom-browser-tabs>.ai-terminal-btn:focus-visible,.workroom-browser-panel :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -29,26 +35,62 @@
 :is(.workroom-popout,.workroom-session-dialog-content) .workroom-browser-frame:not([data-layout=terminal]) .workroom-browser-panes{flex:1 1 0;height:auto}
 .workroom-browser-frame:not([data-layout=terminal]) .workroom-browser-terminal{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
 .workroom-browser-frame[data-layout=split] .workroom-browser-terminal{overflow-y:auto;overscroll-behavior:contain}
+/* r5 (2026-12-01): the rail footer bleeds into the panel's padding (margin 0 -16px -10px) in the terminal view; in the split
+ * column there is no padding to bleed into, so it overflowed the column by 10px and its bottom row (memory chip, 세션 종료)
+ * was clipped at 1280×800 and 1000×700. Here it sits inside the column. tests/workroom-desktop-chrome.e2e.mjs 「split」. */
+.ai-terminal-panel--rail .workroom-browser-frame[data-layout=split] .workroom-browser-terminal>.workroom-session-footer{margin:0}
 /* Beside the page the switch heads the terminal column. It shares the column's cell and covers a transparent top border
    of its measured height, so the column's box still starts beside the page top while its scrolling content starts below
    the switch and never passes under it. */
-.workroom-browser-frame[data-layout=split] .workroom-browser-panes>.workroom-browser-tabs{grid-column:1;grid-row:1;align-self:start;justify-self:start;position:relative;z-index:1;flex-wrap:wrap;margin:0}
+.workroom-browser-frame[data-layout=split] .workroom-browser-view-strip>.workroom-browser-tabs{grid-column:1;grid-row:1;align-self:start;justify-self:start;position:relative;z-index:1;flex-wrap:wrap;margin:0}
 .workroom-browser-frame[data-layout=split] .workroom-browser-terminal{border-top:var(--workroom-browser-switch-block,48px) solid transparent}
 .ai-terminal-panel .workroom-browser-frame[data-layout=split] .workroom-browser-terminal .ai-terminal-surface{flex:1 1 0;height:auto;min-height:160px}
 /* A full page keeps the composer close, without allowing it to displace the native view. */
 .workroom-browser-frame[data-layout=browser] .workroom-browser-panes{display:flex;flex-direction:column;gap:6px}
-.workroom-browser-frame[data-layout=browser] .workroom-browser-panes{min-height:calc(var(--workroom-browser-min-height,200px) + 134px)}
-.workroom-browser-frame[data-layout=browser] .workroom-browser-column{order:-1;flex:1 1 0}
+.workroom-browser-frame[data-layout=browser] .workroom-browser-panes{min-height:var(--workroom-browser-min-frame-height,0px)}
+.workroom-browser-frame[data-layout=browser] .workroom-browser-view-strip>.workroom-browser-tabs{margin-bottom:0}
+.workroom-browser-frame[data-layout=browser] .workroom-browser-column{flex:1 1 0}
 .workroom-browser-frame[data-layout=browser] .workroom-browser-column[data-height-custom]{flex:0 0 calc(var(--workroom-browser-height) + 8px)}
 .workroom-browser-frame[data-layout=browser] .workroom-browser-panes:has(.workroom-browser-column[data-height-custom])>.workroom-browser-terminal{flex:1 1 0;max-height:none}
 .workroom-browser-frame[data-layout=browser] .workroom-browser-terminal{position:relative;flex:0 1 auto;max-height:min(30%,200px);overflow:hidden auto}
+/* A wide Workroom fits the view controls beside the composer; the page owns the top row. */
+@media (pointer:fine) and (min-width:880px){
+ .ai-terminal-panel--rail .workroom-browser-frame[data-layout=browser] .workroom-browser-panes:has(.ai-terminal-command){
+  display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;column-gap:8px;
+ }
+ .ai-terminal-panel--rail .workroom-browser-frame[data-layout=browser] .workroom-browser-panes:has(.ai-terminal-command):has(>.workroom-browser-column[data-height-custom]){
+  grid-template-rows:calc(var(--workroom-browser-height) + 8px) minmax(0,1fr);
+ }
+ .ai-terminal-panel--rail .workroom-browser-frame[data-layout=browser] .workroom-browser-panes:has(.ai-terminal-command)>.workroom-browser-column{grid-area:1 / 1 / 2 / -1}
+ .ai-terminal-panel--rail .workroom-browser-frame[data-layout=browser] .workroom-browser-panes:has(.ai-terminal-command) .workroom-browser-view-strip>.workroom-browser-tabs{grid-area:2 / 1;align-self:start;flex-wrap:wrap;margin:4px 0 0;max-width:min(100%,380px)}
+ .ai-terminal-panel--rail .workroom-browser-frame[data-layout=browser] .workroom-browser-panes:has(.ai-terminal-command)>.workroom-browser-terminal{grid-area:2 / 2;max-height:min(23dvh,200px)}
+ .ai-terminal-panel--rail .workroom-browser-frame[data-layout=browser] .workroom-browser-panes:has(>.workroom-browser-column[data-height-custom])>.workroom-browser-terminal{max-height:none}
+}
 .ai-terminal-panel .workroom-browser-frame[data-layout=browser] .workroom-browser-terminal .ai-terminal-surface{position:absolute;inset:0;min-height:0;height:auto;visibility:hidden;pointer-events:none}
 .workroom-browser-frame[data-layout=browser] .workroom-browser-terminal>:is(.ai-terminal-slash-bar,.ai-terminal-slash-pad,.ai-terminal-keys,.workroom-shared-shell,.workroom-session-footer){display:none}
+/* The full-page view is about the page: the composer's key legend (still in the terminal and split views and in the
+   field's own tooltip) gives its line back to the page. The slot itself has no fixed height here — it is what the
+   column has left once the composer's content height is taken (2026-12-01). */
+.workroom-browser-frame[data-layout=browser] .workroom-browser-terminal .ai-terminal-hint:not([data-testid=workroom-inline-ime-hint],[role=status],[role=alert]){display:none}
+/* The rail layout wraps the slash bar and keys in a toolstrip, which slipped past the direct-child rule above and kept
+   an invisible 28px row (clipped by the cap) under the composer. */
+.workroom-browser-frame[data-layout=browser] .workroom-browser-terminal>.ai-terminal-toolstrip{display:none}
 .owned-workroom-browser{display:flex;flex-direction:column;flex:1 1 0;min-width:0;min-height:0}
-.workroom-browser-tab-row{flex:none;height:32px;min-width:0;background:var(--bg)}
+.workroom-browser-tab-row{display:flex;align-items:center;flex:none;height:32px;min-width:0;background:var(--bg)}
+/* The strip takes the whole row (less the occupancy badge) so it can measure where its ›N menu starts. */
+.workroom-browser-tab-row>.wb-tabs{flex:1 1 0;min-width:0}
+/* No tab strip (one tab, or before the first page): no empty 32px band above the address bar. With only the occupancy
+   badge the row is as tall as the badge. */
+.workroom-browser-tab-row:empty{display:none}
+.workroom-browser-tab-row:not(:has(>.wb-tabs)){height:auto;padding:4px 0}
 .workroom-browser-stage{position:relative;flex:1 1 0;min-height:0;min-width:0;padding:2px;background:var(--sunken);border-top:1px solid var(--line-2);outline:2px solid transparent;outline-offset:-2px;transition:outline-color 160ms ease}
 .workroom-browser-stage[data-ai]{outline-color:var(--violet)}
 .owned-workroom-browser-slot{position:relative;width:100%;height:100%;min-width:0;min-height:0;margin:0;overflow:hidden;background:var(--sunken);border:0;border-radius:0}
+/* 「내 Chrome으로 열기」 / 「이 작업용 브라우저로 돌아가기」: a quiet text link in place of the old two-button source switch. */
+.wb-source-links{display:flex;justify-content:center;width:100%}
+.wb-source-link{display:inline-flex;align-items:center;gap:6px;min-height:28px;margin:0;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);font:600 12px/1.3 var(--font-sans);text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px;cursor:pointer}
+.wb-source-link:hover{color:var(--ink);text-decoration-color:currentColor}
+.wb-source-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .owned-workroom-browser-slot>.wb-empty{height:100%;overflow:auto;overscroll-behavior:contain;padding:16px}
 .owned-workroom-browser-slot>:is(.wb-state-card,.wb-page-error){height:100%;max-height:100%;overflow:auto}
 .workroom-browser-page-message{flex:none;min-height:24px;height:24px;display:flex;align-items:center;gap:6px;min-width:0;padding:0 8px;background:var(--raised);border-top:1px solid var(--line);color:var(--ink-2);font-size:12px}

@@ -28,18 +28,23 @@ export const WORKROOM_FIXTURE_APP_SOURCES: readonly string[] = Object.freeze([
   'mobile/ios/App/PortalSchemeHandler.swift',
   'mobile/ios/App/WorkroomStoreWipe.swift',
   'mobile/ios/App/LANWorkroomView.swift',
+  'mobile/ios/App/MobileAZBrowser.swift',
+  'mobile/ios/App/PhoneBrowserLoginLibrary.swift',
   'mobile/ios/App/ScreenMacsSection.swift',
   'mobile/ios/App/CommunityActions.swift',
   'mobile/ios/App/CommunityActionsView.swift',
   'mobile/ios/App/ScreenCommunityDevices.swift',
   'mobile/ios/App/ScreenCommunityUseSession.swift',
   'mobile/ios/App/ScreenUnifiedEnrollment.swift',
+  'mobile/ios/App/PublicCommunityEnrollment.swift',
   'mobile/ios/App/ScreenMacStore.swift',
   'mobile/ios/App/ScreenRegistrationSheet.swift',
   'mobile/ios/App/ScreenRemoteStopMenu.swift',
   'mobile/ios/App/ScreenPushRegistration.swift',
   'mobile/ios/App/ScreenViewerView.swift',
+  'mobile/ios/App/ScreenWorkroomConnector.swift',
   'mobile/ios/App/QRScannerSheet.swift',
+  'mobile/ios/App/PhoneUnlockSettings.swift',
 ]);
 
 /** The probe (the `@main` test app) of each fixture script. */

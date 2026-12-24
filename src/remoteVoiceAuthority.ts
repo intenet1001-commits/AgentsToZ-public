@@ -10,5 +10,6 @@
  */
 export function remoteVoiceAllowedTargets(voice:{action:string;target?:{kind:string}},targetId:string,granted?:ReadonlySet<string>):ReadonlySet<string>{
   if(!granted)return new Set([targetId]);
+  if(voice.action==='ops.receipt'||voice.action==='ops.recover')return granted.has(targetId)?new Set([targetId]):new Set();
   return voice.action!=='prepare'||voice.target?.kind==='ops'?granted:new Set([targetId]);
 }

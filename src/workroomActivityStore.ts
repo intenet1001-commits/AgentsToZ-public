@@ -70,8 +70,9 @@ export function createWorkroomActivityStore(deps: WorkroomActivityStoreDependenc
       const page = normalizeWorkroomActivityResponse(await deps.request({operation: 'activity', ...(cursor ? {after: cursor} : {}), waitMs: holdMs}));
       failures = 0;
       cursor = {bootId: page.bootId, seq: page.cursor};
+      // onPage first: a reader woken by the publish (the turn timeline) then already sees what the page recorded.
+      try { deps.onPage?.(page); } catch { /* a recorder never stops the loop */ }
       publish({status: 'live', bootId: page.bootId, sessions: new Map(page.sessions.map(entry => [entry.sessionId, entry])), updatedAt: now()});
-      deps.onPage?.(page);
       if (owners > 0) schedule(Math.max(0, gapMs - (now() - started)));
     } catch (error) {
       if (workroomActivityUnsupported(error)) {

@@ -31,6 +31,8 @@ public struct CommunityEnrollmentConfirmation: Sendable {
     public func isConfirmed(for review: CommunityAccessReview, now: Date = Date()) -> Bool {
         Self.isCurrent(review, now: now) && binding == Binding(review)
     }
+    /// The same currency checks without a comparison, for a one-tap approval (`CommunityEnrollmentComparison.notNeeded`).
+    public static func isApprovable(_ review: CommunityAccessReview, now: Date = Date()) -> Bool { isCurrent(review, now: now) }
     private static func isCurrent(_ review: CommunityAccessReview, now: Date) -> Bool {
         review.expiresAt > Int64(now.timeIntervalSince1970 * 1000) &&
         review.hasValidManagementBinding && CommunityEnrollmentCode.formatted(digest: review.digest) != nil && (try? review.plan.digest) == review.digest

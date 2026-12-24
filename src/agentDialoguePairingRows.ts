@@ -57,10 +57,15 @@ export function withAgentDialoguePairingStates(rows:unknown):unknown{
   });
 }
 
-export function agentDialoguePairingRows({peers,pairings,search}:{
+export function agentDialoguePairingRows({peers,pairings,search,selfDeviceId}:{
   peers:readonly AgentDialoguePairingPeer[]|null;
   pairings:readonly AgentDialoguePairingRecord[]|null;
   search?:string;
+  /**
+   * This Mac. Its own targets are not a 「상대」: pairing 아젠투지 1호's OPS with 아젠투지 1호's own project showed
+   * 「상대 수락 대기」 for a counterpart that is this same Mac (2026-11-28 screenshot). They are left out.
+   */
+  selfDeviceId?:string;
 }):AgentDialoguePairingRow[]{
   const byPeer=new Map<string,AgentDialoguePairingRecord>();
   for(const record of pairings??[]){
@@ -71,6 +76,7 @@ export function agentDialoguePairingRows({peers,pairings,search}:{
   const seen=new Set<string>();
   for(const peer of peers??[]){
     if(typeof peer.endpointId!=='string'||seen.has(peer.endpointId))continue;
+    if(selfDeviceId&&peer.deviceId===selfDeviceId)continue;
     seen.add(peer.endpointId);
     const record=byPeer.get(peer.endpointId);
     rows.push({

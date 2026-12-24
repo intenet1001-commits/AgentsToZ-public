@@ -18,9 +18,12 @@ import {
   disableRemoteControlHostRecord,
   isRemoteControlHostLocallyDisabled,
   markRemoteControlHostLocallyDisabled,
+  readRemoteControlHostDisabledCause,
+  remoteControlHostDisabledLogLine,
   normalizeRemoteControlHostRecord,
   readRemoteControlHostRecord,
   remoteControlHostRejected,
+  readPrivateFileStrict,
   remoteControlHostDisabledPath,
   remoteControlHostRecordPath,
   writeRemoteControlHostRecord,
@@ -172,7 +175,7 @@ describe('stored internet remote-control host identity', () => {
   test('keeps a durable local-disable tombstone authoritative when vault unlink fails', () => {
     const dir = scratch();
     writeRemoteControlHostRecord(dir, record());
-    markRemoteControlHostLocallyDisabled(dir);
+    markRemoteControlHostLocallyDisabled(dir, 'person-disabled', () => {});
     expect(isRemoteControlHostLocallyDisabled(dir)).toBe(true);
     expect(statSync(remoteControlHostDisabledPath(dir)).mode & 0o077).toBe(0);
 
@@ -192,12 +195,44 @@ describe('stored internet remote-control host identity', () => {
     expect(readRemoteControlHostRecord(dir)).toBeNull();
     expect(clearRemoteControlHostDisabledTombstone(dir)).toBe(true);
     expect(readRemoteControlHostRecord(dir)).toEqual(record());
-    disableRemoteControlHostRecord(dir);
+    disableRemoteControlHostRecord(dir, 'person-disabled', () => {});
     expect(readRemoteControlHostRecord(dir)).toBeNull();
     expect(isRemoteControlHostLocallyDisabled(dir)).toBe(true);
   });
 
-  test('fails closed on symlinks, permissive Unix modes, and multiply-linked inodes', () => {
+  // 1호's relay host was off from 12-04 with no log line, so nobody could say whether a person or an empty record did it.
+  test('logs the cause once whenever the local-disable tombstone appears or its cause changes (2026-12-12)', () => {
+    const dir = scratch();
+    const lines: string[] = [];
+    const log = (line: string) => { lines.push(line); };
+    expect(readRemoteControlHostDisabledCause(dir)).toBeNull();
+    markRemoteControlHostLocallyDisabled(dir, 'no-active-pairing', log);
+    expect(lines).toEqual([remoteControlHostDisabledLogLine('no-active-pairing')]);
+    expect(lines[0]).toContain('사유=no-active-pairing');
+    expect(lines[0]).toContain('자동으로 다시 켜지지 않습니다');
+    expect(readRemoteControlHostDisabledCause(dir)).toBe('no-active-pairing');
+    expect(statSync(remoteControlHostDisabledPath(dir)).mode & 0o077).toBe(0);
+    // The agent reports an empty record on every persist: the same cause is not logged again.
+    markRemoteControlHostLocallyDisabled(dir, 'no-active-pairing', log);
+    expect(lines).toHaveLength(1);
+    // A person's 「전체 끄기」 afterwards is its own line and the recorded cause.
+    disableRemoteControlHostRecord(dir, 'person-disabled', log);
+    expect(lines).toEqual([remoteControlHostDisabledLogLine('no-active-pairing'), remoteControlHostDisabledLogLine('person-disabled')]);
+    expect(readRemoteControlHostDisabledCause(dir)).toBe('person-disabled');
+    expect(isRemoteControlHostLocallyDisabled(dir)).toBe(true);
+    // An older marker (no cause) still disables, and the first caused write says so.
+    clearRemoteControlHostDisabledTombstone(dir);
+    writeFileSync(remoteControlHostDisabledPath(dir), '{"schemaVersion":1,"disabled":true}\n', { mode: 0o600 });
+    expect(isRemoteControlHostLocallyDisabled(dir)).toBe(true);
+    expect(readRemoteControlHostDisabledCause(dir)).toBeNull();
+    markRemoteControlHostLocallyDisabled(dir, 'relay-rejected', log);
+    expect(lines.at(-1)).toBe(remoteControlHostDisabledLogLine('relay-rejected'));
+    for (const cause of ['person-disabled', 'no-active-pairing', 'relay-rejected', 'enable-failed'] as const) {
+      expect(remoteControlHostDisabledLogLine(cause)).toMatch(/^\[RemoteControl\] 외부 인터넷 원격제어를 껐습니다 · 사유=/);
+    }
+  });
+
+  test('fails closed on symlinks and permissive Unix modes', () => {
     const dir = scratch();
     const path = remoteControlHostRecordPath(dir);
     const trusted = join(dir, 'trusted.json');
@@ -216,12 +251,19 @@ describe('stored internet remote-control host identity', () => {
       writeRemoteControlHostRecord(dir, record());
       chmodSync(path, 0o644);
       expect(readRemoteControlHostRecord(dir)).toBeNull();
-
-      chmodSync(path, 0o600);
-      linkSync(path, join(dir, 'second-name.json'));
-      expect(statSync(path).nlink).toBe(2);
-      expect(readRemoteControlHostRecord(dir)).toBeNull();
     }
+  });
+
+  test('rejects a private record through both names of a hard link', () => {
+    const dir = scratch();
+    const path = remoteControlHostRecordPath(dir);
+    const alias = join(dir, 'second-name.json');
+    writeRemoteControlHostRecord(dir, record());
+    linkSync(path, alias);
+    expect(statSync(path).nlink).toBe(2);
+    expect(readPrivateFileStrict(path)).toBeNull();
+    expect(readPrivateFileStrict(alias)).toBeNull();
+    expect(readRemoteControlHostRecord(dir)).toBeNull();
   });
 
   test('does not follow or overwrite the old predictable temporary symlink', () => {

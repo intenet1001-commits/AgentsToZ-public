@@ -1,0 +1,14 @@
+{
+ "note": "agy (Antigravity CLI) 1.5.27, 150x45 isolated tmux, 2026-12-13: the host screen at Enter with a 174-character one-line request the composer word-wrapped over two rows. Rows from the composer rule down.",
+ "cols": 150,
+ "rows": [
+  "──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "> Write a short friendly two-sentence note to a coworker saying the team lunch on Friday moved from noon to one o clock, and please ask them to tell",
+  "  the others on the team too.",
+  "──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "                                                                                                                           auto · Gemini 4 Neon · high"
+ ],
+ "cursorRow": 2,
+ "cursorCol": 29,
+ "alternate": false
+}

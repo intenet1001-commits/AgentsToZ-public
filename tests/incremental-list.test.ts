@@ -38,17 +38,18 @@ describe('incremental list primitive', () => {
 
 describe('long lists render in pages, not all at once', () => {
   test('bookmarks, 내가 한 말, cleanup review and the archive use the shared primitive', () => {
-    for (const file of ['PortalManager.tsx', 'WhatISaidPanel.tsx', 'App.tsx', 'memory/MemoryArchivePanel.tsx']) {
+    // The bookmarks list lives in PortalBookmarkList.tsx since the 2026-11-23 rebuild.
+    for (const file of ['PortalBookmarkList.tsx', 'WhatISaidPanel.tsx', 'App.tsx', 'memory/MemoryArchivePanel.tsx']) {
       const source = read(file);
       expect(source).toContain('useIncrementalRender(');
       expect(source).toContain('<IncrementalListMore');
     }
-    // Every bookmark map now goes through the budget instead of the raw arrays.
-    const portal = read('PortalManager.tsx');
-    expect(portal).not.toContain('{unpinnedItems.map(item =>');
-    expect(portal).not.toContain('{catItems.map(item =>');
-    // Search typing must not re-filter 2000 cards per keystroke.
-    expect(portal).toContain('useDeferredValue(search)');
+    // Every bookmark row goes through the budget instead of the raw array.
+    const list = read('PortalBookmarkList.tsx');
+    expect(list).not.toContain('{shown.map(item =>');
+    expect(list).toContain('const visibleRows = shown.slice(0, page.limit);');
+    // Search typing must not re-filter 2000 bookmarks per keystroke.
+    expect(read('PortalManager.tsx')).toContain('useDeferredValue(search)');
     expect(read('memory/MemoryArchivePanel.tsx')).not.toContain('{filtered.map(item =>');
     expect(read('App.tsx')).not.toContain('{v3IdleStale.map(item =>');
     expect(read('WhatISaidPanel.tsx')).not.toContain('{listState.items.map(item =>');

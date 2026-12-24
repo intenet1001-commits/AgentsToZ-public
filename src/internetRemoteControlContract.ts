@@ -11,6 +11,7 @@ export const INTERNET_REMOTE_CONTROL_PATHS = {
   approveSession: '/api/remote-control/internet/sessions/approve',
   updateSessionScopes: '/api/remote-control/internet/sessions/scopes',
   revokeSession: '/api/remote-control/internet/sessions/revoke',
+  workroomPeerApproval: '/api/remote-control/internet/workroom-peer-approval',
   disable: '/api/remote-control/internet/disable',
 } as const;
 

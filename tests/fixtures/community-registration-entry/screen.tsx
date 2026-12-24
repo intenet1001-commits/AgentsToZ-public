@@ -8,6 +8,11 @@ import '../../../src/workspaceDesign.css';
 // Only in-memory DTOs and native-command stand-ins. No installed app, approval, port or remote session.
 const f=window as any,params=new URLSearchParams(location.search);
 f.isTauri=params.get('native')!=='0';
+const testEntry=params.get('community')==='1';
+const ownEndpoint={target:'ops',kind:'ops',endpointId:'fixture-local-ops',deviceId:'fixture-device',displayName:'이 기기 OPS'};
+const peerEndpoint={kind:'ops',endpointId:'fixture-peer-ops',deviceId:'fixture-peer',displayName:'다른 기기 OPS'};
+let enabled=false,inside=false;
+let failJoin=params.get('failJoin')==='1';
 let status={supported:true,installed:true,bundled:true,running:false,updatePending:false,otherInstanceRunning:false,instanceStatusUnknown:false};
 f.calls=[];f.workspaceCalls=[];f.failStatus=false;f.holdNextStatus=false;f.openVerified=true;f.failOpen=false;
 const held:{value:unknown;resolve:(value:unknown)=>void;reject:(error:Error)=>void}[]=[];
@@ -31,8 +36,22 @@ f.__TAURI_INTERNALS__={invoke:async(command:string,args:unknown={})=>{
     return {verified:f.openVerified};
   }
   if(command==='agent_dialogue_management_request'){
-    const operation=(args as any).body.operation;
-    if(operation==='status')return {status:200,body:{success:true,enabled:[],pending:[],remoteRevocationPending:0}};
+    const {operation,source,consent}=(args as {body:{operation:string;source?:{target?:string};consent?:boolean}}).body;
+    const reply=(body:Record<string,unknown>)=>({status:200,body:{success:true,...body}});
+    if(operation==='status')return reply({enabled:enabled?[ownEndpoint]:[],pending:[],remoteRevocationPending:0});
+    if(testEntry&&source?.target==='ops'){
+      if(operation==='enable'&&consent===true&&!enabled){enabled=true;return reply({endpointId:ownEndpoint.endpointId});}
+      if(enabled){
+        const members=()=>inside?[peerEndpoint,ownEndpoint]:[peerEndpoint];
+        if(operation==='peers')return reply({peers:[]});
+        if(operation==='pairings')return reply({pairings:[]});
+        if(operation==='community-status')return reply({roomId:'fixture-room',inside,members:members()});
+        if(operation==='community-join'){
+          if(failJoin){failJoin=false;return {status:503,body:{success:false,error:'커뮤니티 입장 연결 오류'}};}
+          inside=true;return reply({roomId:'fixture-room',inside,members:members()});
+        }
+      }
+    }
     throw Error('No dialogue mutation is allowed in this fixture');
   }
   throw Error('Unexpected native command: '+command);

@@ -2,8 +2,9 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { MACOS_BASE_APP_ENTITLEMENTS, MACOS_BASE_API_SIDECAR_ENTITLEMENTS, MACOS_BASE_CODE, MACOS_BASE_EMPTY_ENTITLEMENTS, MACOS_BASE_REQUIRED_FILES, MACOS_BASE_SCREEN_HELPER, inspectMacOSBaseBundle, planMacOSBaseAppSigning, signMacOSBaseApp, verifyMacOSBaseSignatureInspection, type MacOSBaseSigningCommand } from '../src/macOSBaseAppSigning';
-import { executeMacOSBaseAppPipelineForTest, macOSBaseBuildEnvironment, planMacOSBaseBuild, type MacOSBasePipelineDependencies } from '../src/macOSBaseAppPipeline';
+import { MACOS_BASE_APP_ENTITLEMENTS, MACOS_BASE_API_SIDECAR_ENTITLEMENTS, MACOS_BASE_CODE, MACOS_BASE_EMPTY_ENTITLEMENTS, MACOS_BASE_REQUIRED_FILES, MACOS_BASE_SCREEN_HELPER, inspectMacOSBaseBundle, macOSBaseScreenRuntimeCommunity, planMacOSBaseAppSigning, signMacOSBaseApp, verifyMacOSBaseSignatureInspection, type MacOSBaseSigningCommand } from '../src/macOSBaseAppSigning';
+import { COMMUNITY_CONFIG_INFO_KEY, COMMUNITY_RUNTIME_TRUST_INFO_KEY, COMMUNITY_SHARED_KEYCHAIN_GROUP } from '../scripts/communityBuildConfig';
+import { executeMacOSBaseAppPipelineForTest, macOSBaseBuildEnvironment, macOSPublicScreenPushEndpoint, planMacOSBaseBuild, type MacOSBasePipelineDependencies } from '../src/macOSBaseAppPipeline';
 import type { MacOSRuntimeProductionBuildIdentityResolution } from '../src/macOSRuntimeProductionCanary';
 import { planSidecarBuild } from '../build-sidecar';
 
@@ -156,7 +157,7 @@ test('verified signing creates a digest and remains explicitly unnotarized and u
     const command = plan[index++]!;
     return { exitCode: 0, stdout: command.operation === 'inspect' ? inspection(app, command.code) : '', stderr: '', timedOut: false, outputTruncated: false };
   } });
-  expect(result).toMatchObject({ mode: 'developer-id-base', nestedCodeSigned: 6, screenHelperPreserved: true, enhancedRuntimeEnabled: false, notarized: false, installed: false, ready: false });
+  expect(result).toMatchObject({ mode: 'developer-id-base', nestedCodeSigned: MACOS_BASE_CODE.length - 1, screenHelperPreserved: true, enhancedRuntimeEnabled: false, notarized: false, installed: false, ready: false });
   expect(result.bundleDigest).toMatch(/^[0-9a-f]{64}$/);
 });
 
@@ -178,9 +179,18 @@ test('the base receipt digest covers every file in the preserved Screen helper',
   }
 });
 
+test('the public Screen relay option accepts a plain HTTPS URL and keeps unsafe values out of errors', () => {
+  expect(macOSPublicScreenPushEndpoint(undefined)).toBeNull();
+  expect(macOSPublicScreenPushEndpoint('https://relay.example/functions/v1/screen-push')).toBe('https://relay.example/functions/v1/screen-push');
+  for (const url of ['', 'http://relay.example/push', 'https://relay.example:65536/push', 'https://relay.example/push?token=fixture', 'https://user:fixture@relay.example/push', 'https://localhost/push']) {
+    expect(() => macOSPublicScreenPushEndpoint(url)).toThrow('--screen-push-url requires a plain HTTPS URL for the release relay.');
+  }
+});
+
 test('base pipeline rejects unpublished/private/moving sources before issuing a release receipt', async () => {
-  for (const fault of ['unpublished', 'private', 'changed-before-sign', 'changed-after-sign', 'sign-failed', 'stale-app', 'canary', 'icons-failed', 'screen-failed', 'invalid-version', 'none']) {
+  for (const fault of ['unpublished', 'private', 'changed-before-sign', 'changed-after-sign', 'sign-failed', 'stale-app', 'canary', 'icons-failed', 'screen-failed', 'invalid-version', 'none', 'explicit-relay']) {
     const { root } = fixture(); let sourceChecks = 0; let signCalls = 0; let commands = 0;
+    const screenPushUrl = fault === 'explicit-relay' ? 'https://relay.example/functions/v1/screen-push' : undefined;
     const source = { headSha: 'a'.repeat(40), remoteHeadSha: 'a'.repeat(40), currentBranch: 'main', remote: 'origin', remoteUrl: 'https://github.com/intenet1001-commits/AgentsToZ-public.git', defaultBranch: 'main', unpublishedOverride: false };
     const dependencies: MacOSBasePipelineDependencies = {
       verifySource: () => { sourceChecks++; return { ...source,
@@ -190,13 +200,22 @@ test('base pipeline rejects unpublished/private/moving sources before issuing a 
       resolveIdentity: async () => fault === 'canary' ? { ...identity(), identity: null } : identity(), createTarget: () => root,
       buildSidecars: async () => {}, stageIcons: async () => { if (fault === 'icons-failed') throw Error('icon staging failed'); }, run: async () => { commands++; }, assertFresh: () => { if (fault === 'stale-app') throw Error('stale'); }, now: () => 100,
       readVersion: () => fault === 'invalid-version' ? '../unsafe' : '1516.0.0',
-      stageScreenHelper: async (app, version, resolved) => { expect(commands).toBe(2); expect(app).toBe(join(root, 'release/bundle/macos/AgentsToZ_byCS.app')); expect(version).toBe('1516.0.0'); expect(resolved).toEqual(identity()); if (fault === 'screen-failed') throw Error('Screen staging failed'); },
-      sign: async () => { signCalls++; if (fault === 'sign-failed') throw Error('sign failed'); return { schemaVersion: 1, mode: 'developer-id-base', result: 'signed-awaiting-notarization', appSigned: true, nestedCodeSigned: 6, screenHelperPreserved: true, bundleDigest: 'a'.repeat(64), enhancedRuntimeEnabled: false, notarized: false, installed: false, ready: false }; },
+      stageScreenHelper: async (app, version, resolved, endpoint) => {
+        expect(commands).toBe(2);
+        expect(app).toBe(join(root, 'release/bundle/macos/AgentsToZ_byCS.app'));
+        expect(version).toBe('1516.0.0');
+        expect(resolved).toEqual(identity());
+        expect(endpoint).toBe(screenPushUrl ?? null);
+        if (fault === 'screen-failed') throw Error('Screen staging failed');
+      },
+      sign: async () => { signCalls++; if (fault === 'sign-failed') throw Error('sign failed'); return { schemaVersion: 1, mode: 'developer-id-base', result: 'signed-awaiting-notarization', appSigned: true, nestedCodeSigned: MACOS_BASE_CODE.length - 1, screenHelperPreserved: true, bundleDigest: 'a'.repeat(64), enhancedRuntimeEnabled: false, notarized: false, installed: false, ready: false }; },
     };
-    if (fault === 'none') {
-      const receipt = await executeMacOSBaseAppPipelineForTest(root, dependencies);
+    if (fault === 'none' || fault === 'explicit-relay') {
+      const receipt = await executeMacOSBaseAppPipelineForTest(root, dependencies, { screenPushUrl });
       expect(JSON.parse(readFileSync(join(root, 'developer-id-base.receipt.json'), 'utf8'))).toEqual(receipt);
       expect(receipt.signingIdentity).toEqual(identity().identity!);
+      expect(receipt.screenPushConfigured).toBe(screenPushUrl !== undefined);
+      expect(JSON.stringify(receipt)).not.toContain('relay.example');
       expect(sourceChecks).toBe(3); expect(commands).toBe(2); expect(signCalls).toBe(1);
     } else {
       await expect(executeMacOSBaseAppPipelineForTest(root, dependencies)).rejects.toThrow();
@@ -204,5 +223,70 @@ test('base pipeline rejects unpublished/private/moving sources before issuing a 
       if (['unpublished', 'private', 'canary', 'icons-failed'].includes(fault)) expect(commands).toBe(0);
       if (['changed-before-sign', 'stale-app', 'screen-failed', 'invalid-version'].includes(fault)) expect(signCalls).toBe(0);
     }
+  }
+});
+
+// Phase 1 D4: a preserved runtime community Screen holds its own group then the shared anchor group. The base pipeline reads
+// the mode from the Screen's own Info.plist; anything it cannot read keeps the single-group rule.
+const screenOwnGroup = `${MACOS_BASE_SCREEN_HELPER.teamIdentifier}.${MACOS_BASE_SCREEN_HELPER.identifier}`;
+const runtimeScreen = (output: string) => output.replace(`<array><string>${screenOwnGroup}</string></array>`,
+  `<array><string>${screenOwnGroup}</string><string>${COMMUNITY_SHARED_KEYCHAIN_GROUP}</string></array>`);
+test('a runtime Screen is preserved only in runtime mode, with its own group first and nothing else added', () => {
+  const { app } = fixture();
+  const sealed = inspection(app, MACOS_BASE_SCREEN_HELPER), runtime = runtimeScreen(sealed);
+  expect(runtime).not.toBe(sealed);
+  expect(() => verifyMacOSBaseSignatureInspection(runtime, app, MACOS_BASE_SCREEN_HELPER, identity(), true)).not.toThrow();
+  expect(() => verifyMacOSBaseSignatureInspection(sealed, app, MACOS_BASE_SCREEN_HELPER, identity(), false)).not.toThrow();
+  expect(() => verifyMacOSBaseSignatureInspection(runtime, app, MACOS_BASE_SCREEN_HELPER, identity())).toThrow();
+  expect(() => verifyMacOSBaseSignatureInspection(sealed, app, MACOS_BASE_SCREEN_HELPER, identity(), true)).toThrow();
+  for (const invalid of [
+    runtime.replace(`<string>${screenOwnGroup}</string><string>${COMMUNITY_SHARED_KEYCHAIN_GROUP}</string>`, `<string>${COMMUNITY_SHARED_KEYCHAIN_GROUP}</string><string>${screenOwnGroup}</string>`),
+    runtime.replace(COMMUNITY_SHARED_KEYCHAIN_GROUP, `${MACOS_BASE_SCREEN_HELPER.teamIdentifier}.*`),
+    runtime.replace(`${COMMUNITY_SHARED_KEYCHAIN_GROUP}</string>`, `${COMMUNITY_SHARED_KEYCHAIN_GROUP}</string><string>Q1W2E3R4T5.extra</string>`),
+    runtime.replace(COMMUNITY_SHARED_KEYCHAIN_GROUP, COMMUNITY_SHARED_KEYCHAIN_GROUP.replaceAll('.', 'x')),
+    runtime.replace('</dict></plist>', '<key>com.apple.security.cs.allow-jit</key><true/></dict></plist>'),
+  ]) expect(() => verifyMacOSBaseSignatureInspection(invalid, app, MACOS_BASE_SCREEN_HELPER, identity(), true)).toThrow();
+});
+
+test('the Screen mode is runtime only for a bounded plist with the exact marker and no seal; everything else reads as single-group', () => {
+  const { app, root } = fixture();
+  const infoPath = join(app, MACOS_BASE_SCREEN_HELPER.path, 'Contents/Info.plist'), seen: string[] = [];
+  const reader = (value: unknown) => (path: string) => { seen.push(path); return value; };
+  expect(macOSBaseScreenRuntimeCommunity(app, reader({ [COMMUNITY_RUNTIME_TRUST_INFO_KEY]: 'runtime' }))).toBeTrue();
+  expect(seen).toEqual([infoPath]);
+  for (const value of [{}, { [COMMUNITY_RUNTIME_TRUST_INFO_KEY]: 'Runtime' }, { [COMMUNITY_RUNTIME_TRUST_INFO_KEY]: true },
+    { [COMMUNITY_RUNTIME_TRUST_INFO_KEY]: 'runtime', [COMMUNITY_CONFIG_INFO_KEY]: {} }, { [COMMUNITY_CONFIG_INFO_KEY]: {} }, undefined, null, ['runtime'], 'runtime'])
+    expect(macOSBaseScreenRuntimeCommunity(app, reader(value))).toBeFalse();
+  // The fixture's Info.plist is not a plist at all: the real reader cannot read it and the mode stays single-group.
+  expect(readFileSync(infoPath, 'utf8')).toBe('fixture');
+  expect(macOSBaseScreenRuntimeCommunity(app)).toBeFalse();
+  unlinkSync(infoPath); symlinkSync(join(root, 'empty.plist'), infoPath);
+  expect(macOSBaseScreenRuntimeCommunity(app, reader({ [COMMUNITY_RUNTIME_TRUST_INFO_KEY]: 'runtime' }))).toBeFalse();
+  unlinkSync(infoPath);
+  expect(macOSBaseScreenRuntimeCommunity(app, reader({ [COMMUNITY_RUNTIME_TRUST_INFO_KEY]: 'runtime' }))).toBeFalse();
+});
+
+test.if(process.platform === 'darwin')('signing preserves a runtime Screen read from its real Info.plist, and only that one', async () => {
+  const sign = async (app: string, entitlements: ReturnType<typeof fixture>['entitlements'], screen: (output: string) => string) => {
+    const plan = planMacOSBaseAppSigning(identity(), app, entitlements); let index = 0;
+    return signMacOSBaseApp(identity(), app, entitlements, { runCodesign: async () => {
+      const command = plan[index++]!;
+      const output = command.operation === 'inspect' ? inspection(app, command.code) : '';
+      return { exitCode: 0, stdout: command.code.path === MACOS_BASE_SCREEN_HELPER.path ? screen(output) : output, stderr: '', timedOut: false, outputTruncated: false };
+    } });
+  };
+  const plist = (entries: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${MACOS_BASE_SCREEN_HELPER.identifier}</string>${entries}</dict></plist>\n`;
+  const marked = fixture();
+  writeFileSync(join(marked.app, MACOS_BASE_SCREEN_HELPER.path, 'Contents/Info.plist'), plist(`<key>${COMMUNITY_RUNTIME_TRUST_INFO_KEY}</key><string>runtime</string>`));
+  expect(macOSBaseScreenRuntimeCommunity(marked.app)).toBeTrue();
+  expect(await sign(marked.app, marked.entitlements, runtimeScreen)).toMatchObject({ screenHelperPreserved: true, notarized: false, installed: false });
+  await expect(sign(marked.app, marked.entitlements, output => output)).rejects.toThrow();
+  // A Screen without the marker (or with a seal beside it) may not carry the shared group, whatever codesign shows.
+  for (const entries of ['', `<key>${COMMUNITY_RUNTIME_TRUST_INFO_KEY}</key><string>runtime</string><key>${COMMUNITY_CONFIG_INFO_KEY}</key><dict/>`]) {
+    const plain = fixture();
+    writeFileSync(join(plain.app, MACOS_BASE_SCREEN_HELPER.path, 'Contents/Info.plist'), plist(entries));
+    expect(macOSBaseScreenRuntimeCommunity(plain.app)).toBeFalse();
+    await expect(sign(plain.app, plain.entitlements, runtimeScreen)).rejects.toThrow();
+    expect(await sign(plain.app, plain.entitlements, output => output)).toMatchObject({ screenHelperPreserved: true });
   }
 });

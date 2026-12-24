@@ -219,7 +219,7 @@ describe("project-memory local HTTP API", () => {
       folderPath:project,query:"remote head stale parent",limit:3,includeEffortAdvice:true,
     });
     expect(recallWithAdvice.response.status).toBe(200);
-    expect(recallWithAdvice.body.effortAdvice).toEqual({cliMode:'auto',desktopMode:'recommend',desktopControl:'advice-only',scope:'this-execution-host'});
+    expect(recallWithAdvice.body.effortAdvice).toEqual({cliMode:'auto',desktopMode:'auto',desktopControl:'computer-use',computerUseEffort:'on',scope:'this-execution-host'});
     expect(recallWithAdvice.body.hits).toEqual(recalled.body.hits);
     const recallWithRelations = await post(baseUrl,'/api/project-memory/recall',{
       folderPath:project,query:'remote head stale parent',limit:3,includeRelations:true,

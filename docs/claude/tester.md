@@ -3,6 +3,107 @@
 > CLAUDE.md에서 옮긴 상세 노트다(2026-10-24, 원문 그대로 · 제목 수준만 한 단계 올림). 이 영역의 코드를 고치기 전에 읽는다.
 > 새 결정·함정은 이 파일에 적고, CLAUDE.md에는 색인 한 줄(필요하면 절대 규칙 한 줄)만 더한다. 「위/아래 절」이라는 말은 옮기기 전 CLAUDE.md 안의 위치를 가리킬 수 있다 — 색인에서 찾을 것.
 
+## 화면 검사 서버 종료
+
+`scripts/check-maintainer-web.ts`의 브라우저 검사는 고정 소스를 사용하므로 `vite.config.ts`의
+`maintainer-test` 모드에서 파일 감시를 끈다. Vite가 인라인 옵션의 `watch: null`을 구성과 병합할 때
+건너뛰므로 러너는 서버를 열기 전에 최종 구성에서 감시가 꺼졌는지 확인한다. macOS에서 감시가 켜지면
+모든 화면 검사가 통과해도 종료 시 FSEvents 정리를 기다리다가 검사 시간이 초과될 수 있다.
+일반 개발 모드의 감시는 개발 서버 설정을 그대로 따른다.
+
+## 휴대폰 화면 검사의 시간 예산 — 나란히 돌린다 (2026-12-06)
+
+`web-mobile` 묶음(매니페스트 한도 1500초)이 main에서 시간 안에 끝나지 않았다. J5-0 실측(f02837a40)에서 하위 실행
+`remote-phone-recovery`가 자기 한도 900초에 걸려 188회 중 149회(전부 통과)에서 끊겼고, 묶음은 1645초였다. 실패가 아니라 시간
+문제다 — M3(12-05)가 `tests/remote-phone-layout.e2e.mjs`에 검토 사례 17곳(+570줄)을 더했고, 그중 진행 띠(`tp-`) 사례만
+따로 돌려도 50회·227초였다.
+
+- **고친 방법**: `scripts/check-maintainer-web.ts`의 `runSideBySide`가 휴대폰 매트릭스(`remote-phone-layout`)와 엔진별 복구
+  여정(`remote-phone-recovery-webkit`·`-chromium`)을 **동시에** 돌린다. 셋은 브라우저·요청 가로채기(Playwright route라 고정
+  포트가 없다)·증거 폴더·시간 한도를 하나도 나누지 않는다. 결과는 여전히 실행마다 한 줄이고, 함께 도는 실행의 출력은 줄마다
+  `[id]`가 붙는다. 나머지 하위 실행은 예전처럼 하나씩 돈다.
+- **약하게 만든 것은 없다**: 사례·단언·한도(각 900초)가 그대로이고, 모든 사례가 WebKit과 Chromium 둘 다에서 돈다. 예전
+  `remote-phone-recovery` 한 줄이 엔진별 두 줄로 나뉘었을 뿐이다.
+- **실측(j51, 같은 커밋 + 이 변경, 2026-12-06)**: 묶음 **1063초**. 매트릭스 254초, 복구 WebKit 567초(94회)·Chromium
+  478초(94회), 전부 통과, 키체인 창 0회. 하위 실행 시간의 합은 1777초다 — 나란히 도는 셋의 벽시계는 가장 느린 WebKit 복구
+  하나만큼 든다.
+- **사례를 더할 때**: 결과 JSON의 엔진별 `durationSeconds`를 본다. 한 엔진이 900초에 가까워지면 한도를 올리기 전에 사례를
+  기존 여정에 접어 넣고, 묶음 합계가 1500초 안인지도 본다. 검사 목록은 96칸으로 꽉 차 있어 새 검사 ID를 더할 수 없다.
+- `tests/workroom-turn-progress.e2e.mjs`(`tp-`)·`workroom-phone-answer.e2e.mjs`(`pa-`)·`workroom-last-reply.e2e.mjs`(`lr-`)는
+  개발자가 한 무리만 빨리 돌리는 포장이다. 그 사례들은 복구 실행(`PHONE_LAYOUT_REVIEW=''`는 전부) 안에서 이미 돈다 — 검사
+  목록에 따로 넣지 않는다.
+
+### WebKit 새로고침은 `reloadPage`로 (2026-12-06)
+
+WebKit은 새로고침 순간 옛 문서가 기다리던 fixture RPC를 페이지 오류
+(`/fixture-offline.supabase.co/rest/v1/rpc/portmgr_remote_control_controller_… due to access control checks.`)로 보고한다.
+릴레이가 약 1초마다 읽어서 어느 새로고침이든 걸릴 수 있다 — `rooms-original-question-after-reload`가 고치기 전 WebKit 12회 중
+1회, j51 묶음에서 1회 이것 하나로 실패했다. 고친 뒤 WebKit 30회·Chromium 3회 모두 통과했고, 같은 도우미를 쓰는
+`records-checking`·`workroom-vault-recovery`도 두 엔진에서 각 3회 통과했다. `tests/remote-copy-states.e2e.mjs`의 새로고침은 `reloadPage(page, errors, options)`로만
+한다. 새로고침 전 오류는 그대로 실패이고, 새로고침 사이에는 **WebKit에서 정확히 그 문구만** 빼 두며, 다른 오류는 여전히
+실패다. 새 시나리오에서 `page.reload()`를 직접 부르지 말 것.
+
+### 2026-12-06 App 통합의 검사 접어 넣기 — 새 ID 없이 (2026-12-07)
+
+검사 목록이 96칸으로 꽉 차 있어 통합 패키지(세션 팔레트·자동화·워크트리 정리 검토·기기 백업·커뮤니티 진단·휴대폰 직접 안내)의 테스트를
+**기존 검사에 접어 넣었다**: `dock-notices-sessions-contracts`(통합 배선·팔레트 세션·호버 카드·이음매·열기 요청), `phone-workroom-history-contracts`
+(시간순 모델), `community-threads`(자동화 모델), `platform-recovery-contracts`(워크트리 정리 검토), `platform-cli-contracts`(기기 백업 여섯 개),
+`essential-contracts`(커뮤니티 휴대폰 진단), `ops-requests`(휴대폰 직접 안내). 화면 검사 둘(`tests/automations-panel.e2e.mjs`,
+`tests/worktree-cleanup-review.e2e.mjs`)은 quick의 `workroom-effort-screen`이 돌리는 `tests/desktop-effort-phase-ui.mjs`에 붙이고(한도 300초),
+`scripts/check-maintainer-web.ts`의 `computer-use` 묶음에도 넣었다. `remote-copy-states`의 `workroom-community-only` 시나리오도 `web-mobile`에 넣었다.
+- 경로 칸이 32로 찬 검사(`dock-notices-sessions-contracts`)에는 경로를 더하지 않고, 같은 파일을 보는 `web-workroom`에 넣었다. 팔레트 파일 넷은
+  `src/*ommandPalette*` 하나로 묶었다(`fnmatchcase`라 대소문자를 가린다 — `CommandPalette`·`commandPalette`·`useCommandPalette` 모두 맞는다).
+- **함정 — 우산 러너는 `port:0`인데 Vite는 0을 5173으로 바꾼다**(`vite.config.ts` 주석). 두 e2e가 `5173`을 거절하고 있어 우산에 넣으면
+  「Owned fixture origin required」로 실패했다. 지금은 형제 스크립트처럼 `3001`과 사람의 고정 개발 서버 `9000`만 거절한다 — 5173에서 뜬 서버는
+  우산이 직접 연 것이다(5173이 이미 쓰이면 Vite가 다음 포트로 간다).
+- **전수 클릭 기준선을 통합 브랜치에서 다시 썼다(2026-12-07).** 옛 기준선으로 돌리면 새 대상 15개(보고만)와 **사라짐 3개(실패, exit 1)**였다.
+  사라짐 셋을 하나씩 확인한 뒤에 `click-sweep --update`를 했다 — 셋 다 기능이 없어진 것이 아니다:
+  ① `dialog(찾기)/#_r_o_-list>#command-palette-row` → `#_r_p_-list` — 팔레트 목록 id가 React `useId`라 트리에 훅 하나가 늘면 글자가 밀린다.
+  ② `session-directory/session-directory-device>button:다시 확인` → `#session-directory-view-panel/…` — 「기기별 | 시간순」 탭 패널이 감쌌다.
+  ③ `workspace-tools-collaboration>#pinned-commands-manage` — 버튼은 그대로 있다. 「자동화」가 한 줄을 더해 규격 명령 줄이 내려갔고, 검사 중
+  포인터가 규격 명령 위에 머물러 뜬 미리보기 팝오버(`prompt-preview`)가 줄바꿈된 「명령 관리」의 가운데를 덮는다(Chromium 1440×900 탐침으로
+  확인 — `elementFromPoint`가 팝오버 문단). 엔진은 가려진 것을 대상으로 세지 않으므로 **이 버튼은 지금 전수 클릭이 누르지 않는다** — 커버리지
+  손실이다. 사람은 포인터를 옮기면 팝오버가 닫혀 누를 수 있다. 되찾으려면 엔진이 대상 열거 전에 포인터를 치우거나, 미리보기가 줄바꿈된 형제를
+  덮지 않게 해야 한다(따로 할 일).
+  main이 이 브랜치보다 앞서 화면을 바꾸면 합친 뒤 main에서 한 번 더 `--update`한다.
+- **RC(`claude/integration-20261206`)에서 Windows OPS 수신 브랜치까지 합친 뒤(2026-12-07)** 그 브랜치의 새 테스트 셋도 새 ID 없이 접었다:
+  `ops-requests`에 `windows-ops-receiver`·`main-link-restart-notice`, `community-threads`에 `hall-report-supersede`(같은 검사의
+  `hall-report.test.ts` 옆). 패키지들이 고쳤지만 어느 검사에도 없던 테스트도 함께 넣었다 — `remote-portal-home`·`remote-control-internet-hosting`
+  (`ops-requests`), `orca-worktree-removal-safety`·`worktree-api-isolation`(`platform-recovery-contracts` — 패키지 C 노트는 「이미 들어 있다」고
+  했지만 실제로는 없었다), `codex-auto-remember-api-wiring`(`essential-contracts`), `windows-authenticode-build`(`macos-distribution-contracts`,
+  이름과 달리 배포 빌드 계약 묶음이다).
+  - `ops-requests`의 경로 칸이 32로 차 있어 같은 파일만 맞는 글롭 둘로 줄였다: `src/opsRequest*`+`src/OpsRequest*` → `src/[Oo]psRequest*`,
+    `src/agentstozRooms*`+`src/agentstozRoomRouter.ts` → `src/agentstozRoom*`(맞는 파일 집합이 바뀌지 않는 것을 `git ls-files`로 확인).
+    빈 두 칸에 `src/[Ww]indowsOps*`·`src/*ainLinkRestart*`(`mainLinkRestartNotice.ts`·`useMainLinkRestart.ts` 둘 다)를 넣었다.
+  - **함정 — 경로 앞의 `./`는 영원히 맞지 않는다.** 러너는 `fnmatchcase(바뀐 경로, 패턴)`이고 바뀐 경로는 `tests/…`로 온다. `community-threads`의
+    `./tests/hall-report.test.ts`가 그래서 한 번도 그 검사를 고르지 못했다 — `tests/hall-report*.test.ts`로 고쳤다. argv의 `./tests/…`는 문제없다.
+  - 전수 클릭: 합친 RC로 기존 기준선과 비교하면 518개 대상·470회 클릭, 새 오류·반응 상실·사라짐 0, 새 대상도 0이었다(Windows 브랜치는
+    데스크톱 웹 화면에 보이는 것을 더하지 않는다 — 수신 안내는 Windows 설치본, 도크 배너는 Mac 앱에서만 뜬다). `--update`로 다시 쓴 기준선은
+    대상 키 518개가 같고 강한 반응도 같으며, 바뀐 것은 배경 요청 목록과 약한 `network` 반응뿐(실행마다 오가는 값)이다.
+- **휴대폰 A·B 브랜치를 합친 뒤(2026-12-07)** origin/main 대비 RC가 더한 테스트를 전부 대조해 어느 검사에도 없던 것을 새 ID 없이 접었다:
+  `phone-workroom-history-contracts`에 `remote-history-groups`·`remote-last-session-return`과 A가 고친 `remote-agents-activity`·
+  `remote-fleet-activity`(전부터 어느 검사에도 없었다), `community-threads`에 M6 여정 하네스의 순수 부분 `perf-journey-steps`·`-desktop`·`-phone`
+  (그 옆의 콜드 패스 성능 계약과 함께). 여정 ④ 탭 화면 `tests/remote-workroom-push-tap.e2e.mjs`는 `web-mobile` 묶음이 이미 만드는 릴레이 포털로
+  **Chromium에서** 돈다(약 30초). WebKit 쪽은 로그인 키체인의 WebCrypto 마스터 키가 필요해 여전히 손으로 돌린다(`limits`).
+  - 경로 칸: `community-threads`는 `src/communitySeatP*`·`src/[Mm]obileWorkspace*`, `web-mobile`은 `tests/remote-fleet-*.e2e.mjs`·
+    `src/RemoteFleet*.tsx`·`src/RemoteAgent*`·`tests/remote-workroom-[ip]*.e2e.mjs`로 합쳤다(맞는 파일 집합이 같은 것을 `git ls-files`로 확인).
+    `tests/remote-workroom-restart.e2e.mjs`는 M5-11 테스트가 글자 그대로 고정하므로 글롭에 넣지 않았다. 새 칸에는 `tests/fixtures/remote-phone/*`
+    (휴대폰 가짜들 — e2e와 `perf-journey-phone`이 가져온다), `scripts/perf/journeys/*`·`tests/perf-journey-*` 등을 넣었다.
+  - `tests/workroom-history-turns-remote.test.ts`의 「RC 2026-12-07 tester coverage」가 이 배치를 fnmatchcase와 같은 규칙으로 지킨다.
+
+## 실패 요약 — AI에게는 실패한 검사와 이유만, 전체 출력은 보고서에 (2026-12-19, 러너 1.11.0)
+
+실제 실패 8건을 보니 MCP가 주던 출력 앞 2,000자에 원인이 있던 것은 3건, 인계문의 뒤 3,000자에 있던 것은 5건이었다.
+- **만드는 곳은 러너 하나다**: `failure_digest(output, limit=2000)`가 실패한 이름·이유·diff·프로젝트 파일 위치를 먼저 담고, 남은 분량을
+  그 주변 줄로 채운다. 보고서의 `failure` 칸에 들어가고 터미널·인계문·MCP·분할 실행이 같은 값을 쓴다. 원래 출력 `output`은 그대로 남는다.
+- **판정은 바꾸지 않는다.** 통과·실패는 종료 코드뿐이고, 요약은 비밀 지우기 뒤에 만든다. 알아볼 실패 줄이 없으면 출력의 끝을 준다.
+- **에이전트용 보기**: MCP `get_tester` 답은 `src/testerAgentView.ts`를 거친다 — 통과한 검사는 개수만, 실행되지 않은 검사는 원인별 한 줄,
+  `latest`와 `latestRun`이 같은 실행이면 한 번만 싣는다. 데스크톱 화면과 휴대폰이 읽는 답은 그대로다.
+- ⚠️ **형식별 정규식을 더해 점수를 올리지 말 것.** 처음 구현은 자기가 본 사례에서 28/28이었지만 새로 만든 묶음에서는 11/16이었다.
+  올린 것은 규칙이 아니라 남은 분량을 실패 주변으로 채운 것이었다. 고치면 **구현을 보지 않은 작성자가 만든 새 묶음**으로 다시 잰다.
+- 같은 검사가 세 번 고쳐도 실패하면 멈추고 사람에게 알린다 — 러너의 `TESTER_INSTRUCTIONS`가 모든 AI에 같은 문장을 준다.
+- 검증: `tests/maintainer/test_maintainer.py`의 `failure_digest`·`handoff` 검사, `tests/tester-agent-host.test.ts`의 에이전트용 보기 검사.
+
 ## 버전 붙은 기능의 일괄 갱신
 
 장기기억 에이전트(`CURRENT_MEMORY_AGENT_VERSION`)와 저장소 워크플로
@@ -202,6 +303,63 @@
 이 저장소의 desktop id/기준선은 웹 크기 fixture를 뜻하며 파일을 재생성하지 않고 target=web과 정확한 라벨을 붙였다.
 공식 이전 엔진만 해시로 인식해 갱신하고 프로젝트 설정·기준선·결과·커스텀 엔진은 보존하는 업그레이드 회귀가 있다.
 검증은 임시 fixture 하네스·브라우저이며 실제 데스크톱 앱 입력/캡처/TCC 검증은 별도다.
+
+### 에이전트 중립 eval — 결정적 채점이 먼저, 모델 판정은 교체 가능한 judge (2026-12-11)
+
+Claude만이 아니라 Codex·agy로도 일하므로 eval은 **어느 AI에서든 같은 명령·같은 판정**이어야 한다. 결론: eval마다 Teams로 Claude 팀원을 띄우지 않는다
+(워크트리·TUI·승인 화면이 붙어 채점에는 무겁고 비결정적이다 — Teams는 「에이전트가 실제 작업을 끝내는가」 같은 행동 eval에만 남긴다). 대신
+`bun scripts/agentstoz-eval.ts`(= `bun run eval`)가 프로젝트의 `.agentstoz/evals/<suite>.json`을 돌린다.
+- **suite**(프로젝트 Git 소유, 모르는 키 거절 — `src/evalSuite.ts`): `subject.argv`(셸 없이, 사례 입력을 stdin JSON으로), 사례 ≤96, 사례당 채점기 ≤8 —
+  `exit-code`·`equals`·`contains`·`not-contains`·`regex`·`json-field`(결정적)와 `judge`(루브릭 ≤2000자). `judge` 설정: `prefer`(기본 codex→claude),
+  `repeat`(기본 3, 만장일치), `maxCalls`(기본 48), `callTimeoutSeconds`, `maxCostUsdPerCall`(Claude `--max-budget-usd`), `allowSameProvider`, `allowAgy`, `model`.
+- **판정**: 결정적 채점기가 먼저고, 하나라도 실패하면 그 사례에는 judge를 부르지 않는다(아는 실패에 비용을 쓰지 않는다). judge 결과는 `evidence: model-judge`로 따로 표시한다.
+  표가 갈리면 `judge-inconsistent`, 결과를 모르면(시간 초과·읽을 수 없는 답) `judge-result-unknown` — 둘 다 **blocked이고 통과가 아니다.** 모르는 회차는 다시 보내지 않는다
+  (그 표본은 거기서 끝난다). judge가 없거나 `--judge none`이면 judge 사례만 blocked, 나머지는 그대로 채점. 종료 코드 0 통과·1 실패·2 blocked·78 suite 없음.
+- **작성자 ≠ 채점자**: 호출한 AI가 `--author claude|codex|agy`로 자기를 밝히면 그 제공자는 judge에서 빠진다(Anthropic eval 가이드: 만든 모델과 다른 모델로 채점).
+  남는 judge가 없으면 `judge-same-as-author`로 blocked, suite가 `allowSameProvider:true`일 때만 허용.
+- **judge 호출**(`src/evalJudge.ts`): 도구 없는 한 턴, 프로젝트 밖의 빈 시스템 임시 폴더에서(채점자는 프롬프트에 실린 것만 본다). Claude는 cs-duty와 같은 `--safe-mode --tools '' --strict-mcp-config`
+  계열 + `--json-schema`, Codex는 `exec --sandbox read-only --ephemeral --output-schema -o`, agy는 `--print --sandbox --mode plan --json-schema`(**도구를 끄는 플래그가 없어
+  suite가 `allowAgy:true`일 때만**). `--help`에 안전 플래그가 하나라도 없으면 그 CLI는 쓰지 않는다. 각 CLI의 **자기 로그인**만 쓰고 토큰을 읽거나 환경 변수로 넘기지 않는다
+  (`--bare`·API 키 경로 없음, 환경은 허용 목록). 채점 대상 출력은 신뢰하지 않는 데이터로 감싼다. 사람의 사용량을 쓰므로 quick 프로필·자동 실행에는 넣지 않는다.
+- **실측(2026-12-11, 이 Mac)**: author claude → judge codex, author codex → judge claude 각각 1회로 통과($0.027), 14일 밖을 약속하는 답은 codex judge가 `incorrect`로 실패시켰다.
+  agy judge는 실기로 돌리지 않았다(미확인). 러너(`scripts/agentstoz-maintainer.py`)는 고치지 않았다 — 「러너는 AI를 부르지 않는다」 그대로이고 `VERSION`도 그대로다.
+- **공식 문서 팔로업**: 아래 「공식 문서 팔로업」 절 — `bun run eval doctor`, 실행 전 알림, 보고서의 `judgeCli`·`followUp`.
+- **다음 단계(미구현)**: 러너의 `evals` 예약 프로필 + `start_tester profileId:"evals"`로 테스터 화면·MCP에서 같은 보고서를 읽게 하기(러너 버전 상승 필요),
+  fresh-set 평가기와 judge 공유. 검증: `tests/eval-judge.test.ts`(argv 골든·금지 플래그·출력 파싱·작성자 제외·만장일치·실제 프로세스 시간 초과 1회).
+
+### 공식 문서 팔로업 — 모델·프롬프팅·eval·judge CLI를 한 레지스트리로 (2026-12-11)
+
+eval과 「프롬프트 자동 교정」은 둘 다 **공급사 공식 문서를 기준으로** 짠 코드라서, 문서가 바뀌면 코드가 조용히 낡는다. 따로따로 감시하면
+감시 방법끼리 어긋나므로 **레지스트리 하나에 세 곳의 독자**를 둔다.
+- **레지스트리** `src/officialGuidanceDocs.ts`: 페이지마다 사람용 `url`과 실제로 받는 `watchUrl`(공급사의 `.md` 판), 허용 호스트, 용도(`prompting`·`eval`·`judge-cli`),
+  `reviewedAt`, **검토한 사본의 지문 `reviewedSha256`**, 그 문서를 기준으로 쓴 코드(`consumers`)를 적는다. 지문은 줄바꿈·BOM·끝 공백·빈 줄만 정규화한 본문의 sha256이다.
+  실측 2026-12-11: 여섯 `.md` 판은 두 번 받아도 바이트가 같았다. Google HTML 판은 매번 달라서 `.md`만 쓴다.
+- **받는 길은 하나** `src/officialGuidanceFetch.ts`: 제품 user agent로 하는 GET 한 번이다. 리디렉트는 그 페이지의 호스트 안에서만 따르고, 4MB·10초 한도를 둔다.
+  돌려주는 것은 **지문뿐이다** — 본문은 그 자리에서 버리므로 지침·보고서·카드로 흘러가지 않는다(프롬프트 주입 방지).
+- **독자 ① 앱 감시기** `src/modelDocsWatch.ts`: 「프롬프트 자동 교정」을 켠 기기에서만, 모델 페이지와 같은 하루 한 번 주기로 **`prompting` 용도만** 읽는다.
+  eval 문서는 그 동의 범위 밖이라 여기서 받지 않는다. 지문이 `reviewedSha256`과 다르면 카드에 「바뀐 프롬프팅 가이드」로 링크와 함께 보이고, 「확인했어요」는 그 지문만 확인한 것으로 남긴다.
+  같은 페이지가 다시 바뀌면 또 보인다. 기준이 레지스트리 지문이라 **조용한 기준선이 없다.** `model-docs-watch.json`의 `guidance`는 version 1 안에 더한 칸이라,
+  옛 파일은 「아직 확인 안 함」으로 읽힌다. 실패한 읽기는 마지막 지문을 지우지 않는다.
+- **독자 ② `bun run eval doctor`** (`scripts/agentstoz-eval.ts`, 판정 규칙은 `src/evalFollowUp.ts`): 다음을 확인한다.
+  - 설치된 judge CLI의 `--version`이 `EVAL_JUDGE_REVIEWED_VERSIONS`보다 새것인지, `--help`에 안전 플래그가 빠지지 않았는지.
+  - `eval`·`judge-cli` 문서 지문이 검토본과 다른지.
+  - 검토한 지 90일이 넘었는지.
+  - suite가 고정한 `judge.model`이 검토된 모델 목록 밖인지, 앱이 본 새 모델이 있는지 — `model-docs-watch.json`을 읽기 전용으로 본다.
+  - 종료 코드: 0 최신, 1 검토 필요, 2 확인 못 함(오프라인 등). **확인 못 함은 「최신」이 아니다.**
+  - `--canary`는 judge마다 확실히 맞는 답 하나, 확실히 틀린 답 하나로 두 번 부른다(사람 사용량을 쓴다, 판정당 $0.05 한도). 읽지 못한 답은 다시 보내지 않고 undecided로 둔다.
+- **독자 ③ `bun run eval run`의 실행 전 알림**: 같은 판정을 stderr 한 줄씩 먼저 보여 준다. 문서 지문은 **일주일에 한 번만** 다시 읽고,
+  `.agentstoz/maintainer/evals/official-docs.json`(지문만 담김)에 둔다. 읽기에 실패하면 다음 실행에서 다시 읽는다. `--no-docs-check`를 주면 네트워크를 건너뛴다.
+  알림은 **판정을 바꾸지 않는다.** 보고서에는 `judgeCli`(채점한 CLI 버전)와 `followUp`을 함께 남겨, 나중에 「검토 안 된 judge가 낸 판정」을 가려낼 수 있게 한다.
+- **독자 ④ 유지보수 점검** `bun scripts/check-model-docs.ts`: 새 모델 id와 **모든** 가이드 문서의 지문을 함께 본다.
+  바뀐 문서는 「EDITED — 무엇을 기준으로 다시 읽을지 + 새 지문」으로 출력된다. 사람이 그 문서를 `consumers` 코드와 대조해 필요한 만큼 고친 뒤 `reviewedSha256`·`reviewedAt`을 옮긴다.
+  judge CLI 문서라면 `EVAL_JUDGE_REVIEWED_VERSIONS`·`EVAL_JUDGE_REVIEWED_AT`도 함께 옮긴다. **지문만 바꾸고 내용을 안 읽는 것은 검토가 아니다.**
+- **실측(2026-12-11, 이 Mac)**:
+  - `doctor`는 최신으로 나왔다(claude 2.1.341·codex 0.170.0·agy 1.5.27).
+  - `doctor --canary`에서 claude·codex judge가 둘 다 맞게 채점했다.
+  - `check-model-docs`에서 여섯 가이드 모두 검토본과 같았다.
+  - agy는 공식 print 모드 문서를 찾지 못해 `--help` 확인만 한다.
+- 검증: `tests/official-guidance-follow-up.test.ts`(레지스트리 불변식·받기 오류·지문 정규화·판정 규칙·`run --no-docs-check`/`doctor --offline` 실제 실행),
+  `tests/prompt-clarity.test.tsx`(감시기의 가이드 변경·확인·재변경·실패 유지·카드).
 
 ### 프로젝트 테스터는 자연어로 시작된다 (`/api/project-tester/ensure`)
 

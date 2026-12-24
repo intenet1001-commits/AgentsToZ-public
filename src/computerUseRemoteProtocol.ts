@@ -129,11 +129,13 @@ export function computerUseRemoteSentAtCheck(sentAt:number,now:number):'ok'|'sta
  * there is no REMOTE_POINTER_DISABLED — remote right/double click, scroll and drag follow the same rules as local input.
  */
 export type ComputerUseRemoteOutcome='not-run'|'unknown'|'state-unknown'|'read';
+const REMOTE_NO_ANSWER_HINT='Mac이 잠겨 있다면 macOS 인증을 마친 뒤 상태를 다시 확인하세요. Mac의 전원, AgentsToZ 실행 상태와 공유 총괄 폴더 연결도 확인하세요.';
 const ERRORS={
   REMOTE_DEVICE_UNKNOWN:{outcome:'not-run',message:'그 기기를 커뮤니티에서 찾지 못했습니다. devices로 다시 고르세요.'},
   REMOTE_SELF:{outcome:'not-run',message:'이 Mac은 device 없이 쓰세요.'},
   REMOTE_PROFILE_REQUIRED:{outcome:'not-run',message:'이 Mac의 공유 총괄 폴더 연결이 필요합니다(아젠투지 설정).'},
   REMOTE_NOT_IN_COMMUNITY:{outcome:'not-run',message:'두 Mac이 같은 커뮤니티에 있지 않습니다.'},
+  REMOTE_PEER_NOT_ENROLLED:{outcome:'not-run',message:'그 Mac은 아직 커뮤니티 원격 기능(컴퓨터 유즈)에 등록되지 않았습니다. 그 Mac의 AgentsToZ Viewer 「커뮤니티 기기 등록·승인」에서 등록을 요청하고 관리 기기에서 승인하세요. 이 Mac에서 더 할 일은 없습니다.'},
   REMOTE_HOST_OUTDATED:{outcome:'not-run',message:'그 기기의 AgentsToZ를 업데이트하세요(Windows라면 아직 지원하지 않습니다).'},
   REMOTE_UNSUPPORTED:{outcome:'not-run',message:'그 기기에서는 컴퓨터 유즈를 받을 수 없습니다(macOS 설치 앱 + Control 필요).'},
   REMOTE_SENDER_UNSUPPORTED:{outcome:'not-run',message:'Mac에서 보낸 요청만 받습니다.'},
@@ -143,7 +145,7 @@ const ERRORS={
   REMOTE_APP_SCOPE_ACTIVE:{outcome:'not-run',message:'그 Mac은 지금 한 앱만 허용돼 있어 다른 Mac의 AI는 쓸 수 없습니다.'},
   REMOTE_PEER_NOT_READY:{outcome:'not-run',message:'그 Mac이 지금 승인할 수 없는 상태입니다(잠김·보안 입력·권한 꺼짐일 수 있음). 원격 AI는 풀 수 없습니다.'},
   REMOTE_RECOVERY_REQUIRED:{outcome:'not-run',message:'그 Mac의 컴퓨터 유즈 패널에서 사람이 검토해야 다시 씁니다(그 Mac 앞·원격 데스크톱·Viewer). 그동안 그 Mac의 AI도 멈춥니다. 같은 동작을 다시 보내지 마세요.'},
-  REMOTE_NO_ANSWER:{outcome:'read',message:'그 Mac이 답하지 않습니다. 켜져 있는지, AgentsToZ가 실행 중인지, 공유 총괄 폴더 연결이 살아 있는지 확인하세요.'},
+  REMOTE_NO_ANSWER:{outcome:'read',message:`그 Mac이 답하지 않습니다. ${REMOTE_NO_ANSWER_HINT}`},
   REMOTE_BAD_ANSWER:{outcome:'read',message:'그 Mac의 답을 확인하지 못했습니다. 상태를 다시 읽으세요.'},
   REMOTE_UNKNOWN_OUTCOME:{outcome:'unknown',message:'결과를 모릅니다. 자동으로 다시 보내지 않았습니다. 같은 device·requestId로 receipt를 보세요. 새 requestId로 다시 보내지 마세요.'},
   REMOTE_STATE_UNKNOWN:{outcome:'state-unknown',message:'그 Mac에서 이 요청이 처리됐는지 모릅니다(허용이 열렸거나 멈췄을 수 있습니다). 자동으로 다시 보내지 않았습니다. status로 그 Mac의 상태를 읽은 뒤 정하세요.'},
@@ -189,7 +191,7 @@ export function computerUseRemoteErrorMessage(code:ComputerUseRemoteErrorCode,de
   if(code==='REMOTE_BLOCKED_BY_UNKNOWN'&&requestId)
     return `앞선 동작(requestId ${requestId})의 결과를 모르는 동안 그 Mac에 새 입력을 보내지 않습니다. 같은 device·requestId로 receipt를 보세요.`;
   if(code==='REMOTE_NO_ANSWER'&&Number.isSafeInteger(detail.lastSeenMinutes)&&(detail.lastSeenMinutes as number)>=0)
-    return `그 Mac이 답하지 않습니다(마지막 신호 ${detail.lastSeenMinutes}분 전). 켜져 있는지, AgentsToZ가 실행 중인지, 공유 총괄 폴더 연결이 살아 있는지 확인하세요.`;
+    return `그 Mac이 답하지 않습니다(마지막 신호 ${detail.lastSeenMinutes}분 전). ${REMOTE_NO_ANSWER_HINT}`;
   if(code==='REMOTE_ID_BOUND_ELSEWHERE'&&typeof detail.boundTo==='string'){
     const where=computerUseRemoteCleanText(detail.boundTo,40);
     if(where)return `이 requestId(grant)는 ${where}에 묶여 있습니다. 그 device에서 확인하세요.`;

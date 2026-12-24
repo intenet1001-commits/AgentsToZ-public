@@ -45,7 +45,26 @@
 // v31: 제공자 훅의 별도 opt-in 암호화 복구 조각과 공통 사용자/운영 회상 안내.
 // v32: Hermes의 첫 사용자 입력만으로 주기 제한을 소모하지 않고 완료·영속화된 첫 응답을 보존한다.
 // v33: 프로젝트 생성·등록·지침 갱신에 외부 CLI/앱의 공통 @ 호출과 # 기억 참고 스킬을 설치한다.
-export const CURRENT_PROJECT_MEMORY_VERSION = 33;
+// v34: (다른 브랜치가 사용 중 — 이 저장소의 main에는 없음, 충돌 방지로 건너뜀)
+// v35: 컴퓨터 유즈로 다른 데스크톱 앱 대화를 조작할 때 단계마다 agentstoz_use_desktop_effort boundary를 부른다(스위치 기본 켜짐). 자기 앱은 바꾸지 않는다.
+// v36: 데스크톱 앱 안의 AI도 자기 앱 bundleId로 boundary를 보낸다 — AgentsToZ가 다른 AI의 에포트 도우미 워크룸에 맡기고, 그 AI는 기다리지도 자기 앱을 조작하지도 않는다.
+// v37: personal-profile guidance and scoped, confirmed conversational review.
+// v38: 「English translation:」 줄을 미국 원어민 영어로 쓰고, 영어로 온 요청도 원어민 영어로 다듬는다.
+// v39: 데스크톱 대화의 화면 확인 결과를 모델·변경 전후 에포트와 함께 다음 단계 문맥에서 사용한다.
+// v40: 데스크톱과 워크룸의 대화별 모델·에포트 조합과 다음 턴의 런타임 증거를 구분해 보고한다.
+// v41: shared desktop effort modes, with Auto ON by default and confirmed changes reported in conversation.
+// v42: active Codex turn evidence and task-authorized model routing guidance.
+// v43: use native Hermes completed-turn evidence for opted-in local automatic memory.
+// v44: bind native Hermes context usage to the exact completed Workroom turn.
+// v45: capture the opted-in Antigravity recovery fragment after a successful idle Stop.
+// v46: bind opted-in automatic compression to the original external Hermes CLI.
+// v47: bind opted-in automatic compaction to the original Antigravity CLI.
+// v48: worktree lifecycle — count before creating (recommended 5, stop at 10), finish and merge, report open ones.
+// v49: desktop effort refusals carry personLine — relay that sentence once, verbatim, and never resend the phase.
+// v50: use hours and elapsed-time estimates when agents are asked to plan work.
+// v51: the always-read effort advice is a short policy; its control procedure moved to the project-memory skill, read
+//      on demand. Nothing was dropped (tests/model-effort-advice-policy.test.ts).
+export const CURRENT_PROJECT_MEMORY_VERSION = 51;
 
 // 앱이 설치한 파일에 박히는 마커. 앱을 아는 프로젝트에서만 쓴다.
 export const memoryAgentVersionMarker = (version = CURRENT_PROJECT_MEMORY_VERSION) =>

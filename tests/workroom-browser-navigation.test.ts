@@ -44,34 +44,42 @@ function workspaceFor(r:WorkroomBrowserRequest,sessionId=SESSION):BrowserWorkspa
  const pageId=r.operation==='connect-owned'?r.pageId:'page';
  return {id:'workspace_'+pageId,sessionId,targetId:TARGET,profileId:'owned:'+PROFILE,profileName:'Chromium',source:'owned',page:{id:pageId,title:'',url:URL_},owner:'human',epoch:1,observation:null,connection:'connected',profileVerification:'user-confirmed'};
 }
-const ready=(t=0):NativePageStatus=>({targetId:'native_target',port:50001,url:URL_,loading:false,readiness:{targetProbes:1,targetResults:1}});
+const ready=(t=0):NativePageStatus=>({targetId:'native_target',url:URL_,loading:false,readiness:{targetProbes:1,targetResults:1}});
 const connects=(requests:WorkroomBrowserRequest[])=>requests.filter(r=>r.operation==='connect-owned');
 
+test('a native load failure with an HTTPS address does not count as an opened document',()=>{
+ const url='https://github.com/sessions/two-factor';
+ const status={targetId:'native-github',url,loading:false,profileKey:'p'};
+ const loadError={code:-2,text:'ERR_FAILED',url};
+ expect(classifyOwnedPage({...status,loadError},'p')).toEqual({kind:'no-document'});
+ expect(classifyOwnedPage({...status,loadError:null},'p')).toEqual({kind:'ready',targetId:status.targetId,url});
+});
+
 test('the stages are separate: a slow document is loading while the target is known, never a target failure',()=>{
- expect(classifyOwnedPage({targetId:'t',port:1,url:'about:blank',loading:true,profileKey:'p'},'p')).toEqual({kind:'loading'});
- expect(classifyOwnedPage({targetId:'t',port:1,url:'about:blank',profileKey:'p',readiness:{targetProbes:NATIVE_TARGET_PROBES}},'p')).toEqual({kind:'loading'});
- expect(classifyOwnedPage({targetId:'t',port:1,url:'about:blank',loading:false,profileKey:'p'},'p')).toEqual({kind:'no-document'});
+ expect(classifyOwnedPage({targetId:'t',url:'about:blank',loading:true,profileKey:'p'},'p')).toEqual({kind:'loading'});
+ expect(classifyOwnedPage({targetId:'t',url:'about:blank',profileKey:'p',readiness:{targetProbes:NATIVE_TARGET_PROBES}},'p')).toEqual({kind:'loading'});
+ expect(classifyOwnedPage({targetId:'t',url:'about:blank',loading:false,profileKey:'p'},'p')).toEqual({kind:'no-document'});
  expect(classifyOwnedPage({url:'about:blank',loading:true,profileKey:'p',readiness:{targetProbes:3,targetSends:3,targetResults:0}},'p')).toEqual({kind:'target'});
  expect(classifyOwnedPage({url:'about:blank',loading:true,profileKey:'p',readiness:{targetProbes:NATIVE_TARGET_PROBES,targetSends:NATIVE_TARGET_PROBES,targetResults:0}},'p')).toEqual({kind:'target-lost'});
- expect(classifyOwnedPage({targetId:'t',port:1,url:'https://example.test/',profileKey:'p'},'p')).toEqual({kind:'ready',targetId:'t',port:1,url:'https://example.test/'});
- expect(classifyOwnedPage({targetId:'t',port:1,url:'https://example.test/',profileKey:'other'},'p')).toEqual({kind:'profile-changed'});
+ expect(classifyOwnedPage({targetId:'t',url:'https://example.test/',profileKey:'p'},'p')).toEqual({kind:'ready',targetId:'t',url:'https://example.test/'});
+ expect(classifyOwnedPage({targetId:'t',url:'https://example.test/',profileKey:'other'},'p')).toEqual({kind:'profile-changed'});
  expect(classifyOwnedPage({closed:true,profileKey:'p'},'p')).toEqual({kind:'closed'});
 });
 test('fast first entry: a cold renderer admits the navigation once, then the exact target connects once',async()=>{
- const h=harness(t=>t<200?{targetId:'native_target',port:50001,url:'about:blank',loading:true}:ready(t),{renderer:2});
+ const h=harness(t=>t<200?{targetId:'native_target',url:'about:blank',loading:true}:ready(t),{renderer:2});
  let accepted=0;const result=await h.run({onAccepted:()=>accepted++});
  expect(result.kind).toBe('connected');expect(h.loads).toBe(1);expect(h.navigateCalls).toBe(3);expect(accepted).toBe(1);
- expect(connects(h.requests)).toEqual([{operation:'connect-owned',sessionId:SESSION,targetId:TARGET,port:50001,pageId:'native_target',profileKey:PROFILE}]);
+ expect(connects(h.requests)).toEqual([{operation:'connect-owned',sessionId:SESSION,targetId:TARGET,pageId:'native_target',profileKey:PROFILE}]);
  expect(h.stages).toEqual(['navigating','target','loading','connecting']);
 });
 test('an 11 second document delay stays loading and then connects; no deadline turns slow loading into an error',async()=>{
- const h=harness(t=>t<11000?{targetId:'native_target',port:50001,url:'about:blank',loading:true,readiness:{targetProbes:1,targetSends:1,targetResults:1}}:ready(t));
+ const h=harness(t=>t<11000?{targetId:'native_target',url:'about:blank',loading:true,readiness:{targetProbes:1,targetSends:1,targetResults:1}}:ready(t));
  const result=await h.run({recoveryId:'recovery_original'});
  expect(result.kind).toBe('connected');expect(h.now).toBeGreaterThanOrEqual(11000);expect(h.loads).toBe(1);
- expect(connects(h.requests)).toEqual([{operation:'connect-owned',sessionId:SESSION,targetId:TARGET,port:50001,pageId:'native_target',recoveryId:'recovery_original',profileKey:PROFILE}]);
+ expect(connects(h.requests)).toEqual([{operation:'connect-owned',sessionId:SESSION,targetId:TARGET,pageId:'native_target',recoveryId:'recovery_original',profileKey:PROFILE}]);
  expect(h.stages).toEqual(['navigating','target','loading','connecting']);
  // Five minutes of loading is still loading.
- const slow=harness(t=>t<300000?{targetId:'native_target',port:50001,url:'about:blank',loading:true}:ready(t));
+ const slow=harness(t=>t<300000?{targetId:'native_target',url:'about:blank',loading:true}:ready(t));
  expect((await slow.run()).kind).toBe('connected');expect(slow.loads).toBe(1);
 });
 test('a lost target reply is reported as such once the bounded probes are spent; a retry finishes only the connect',async()=>{
@@ -92,13 +100,13 @@ test('a spent probe budget whose reply lands within the settle window is not a l
  expect(await lost.run()).toEqual({kind:'failed',failure:'target-lost',error:expect.objectContaining({code:'target-lost'})});
 });
 test('an engine that stops loading without an HTTP document fails as no-document; a short pause before loading does not',async()=>{
- const none=harness(()=>({targetId:'native_target',port:50001,url:'about:blank',loading:false}));
+ const none=harness(()=>({targetId:'native_target',url:'about:blank',loading:false}));
  expect(await none.run()).toEqual({kind:'failed',failure:'no-document'});expect(connects(none.requests)).toHaveLength(0);expect(none.loads).toBe(1);
- const late=harness(t=>t<500?{targetId:'native_target',port:50001,url:'about:blank',loading:false}:t<4000?{targetId:'native_target',port:50001,url:'about:blank',loading:true}:ready(t));
+ const late=harness(t=>t<500?{targetId:'native_target',url:'about:blank',loading:false}:t<4000?{targetId:'native_target',url:'about:blank',loading:true}:ready(t));
  expect((await late.run()).kind).toBe('connected');
 });
 test('collapsing during recovery ends that generation without connecting; reopening finishes only the connect',async()=>{
- let shown=true;const h=harness(t=>{if(t>3000)shown=false;return t<11000?{targetId:'native_target',port:50001,url:'about:blank',loading:true}:ready(t);});
+ let shown=true;const h=harness(t=>{if(t>3000)shown=false;return t<11000?{targetId:'native_target',url:'about:blank',loading:true}:ready(t);});
  const first=await h.run({current:()=>shown});
  expect(first.kind).toBe('ended');expect(connects(h.requests)).toHaveLength(0);
  h.advance(9000);const resumed=await h.run({url:undefined});
@@ -106,12 +114,12 @@ test('collapsing during recovery ends that generation without connecting; reopen
 });
 test('another modal during recovery only hides the view; the same generation keeps loading and connects',async()=>{
  // The modal changes native visibility, not the request: `current` stays true and nothing is resent.
- const h=harness(t=>t<6000?{targetId:'native_target',port:50001,url:'about:blank',loading:true,visible:t<2000||t>4000}as NativePageStatus:ready(t));
+ const h=harness(t=>t<6000?{targetId:'native_target',url:'about:blank',loading:true,visible:t<2000||t>4000}as NativePageStatus:ready(t));
  expect((await h.run()).kind).toBe('connected');expect(h.loads).toBe(1);expect(connects(h.requests)).toHaveLength(1);
 });
 test('closing during loading ends the request; a reopen is a new navigation and the first late connect is detached',async()=>{
  let generation=1,release:(()=>void)|undefined;const held=new Promise<void>(r=>{release=r;});
- const h=harness(t=>t<1000?{targetId:'native_target',port:50001,url:'about:blank',loading:true}:ready(t),{connect:async r=>{if(generation===1)await held;return {workspace:workspaceFor(r)};}});
+ const h=harness(t=>t<1000?{targetId:'native_target',url:'about:blank',loading:true}:ready(t),{connect:async r=>{if(generation===1)await held;return {workspace:workspaceFor(r)};}});
  const first=h.run({current:()=>generation===1});
  await new Promise(r=>setTimeout(r,0));for(let i=0;i<50&&!connects(h.requests).length;i++)await new Promise(r=>setTimeout(r,0));
  expect(connects(h.requests)).toHaveLength(1);
@@ -122,9 +130,9 @@ test('closing during loading ends the request; a reopen is a new navigation and 
  expect(reopened.kind).toBe('connected');expect(h.loads).toBe(2);
 });
 test('a closed view or a changed profile ends the wait without any connect',async()=>{
- const closed=harness(t=>t<1000?{targetId:'native_target',port:50001,url:'about:blank',loading:true}:{closed:true});
+ const closed=harness(t=>t<1000?{targetId:'native_target',url:'about:blank',loading:true}:{closed:true});
  expect((await closed.run()).kind).toBe('ended');expect(connects(closed.requests)).toHaveLength(0);
- const changed=harness(t=>t<1000?{targetId:'native_target',port:50001,url:'about:blank',loading:true}:{...ready(t),profileKey:'another_profile'});
+ const changed=harness(t=>t<1000?{targetId:'native_target',url:'about:blank',loading:true}:{...ready(t),profileKey:'another_profile'});
  expect((await changed.run()).kind).toBe('ended');expect(connects(changed.requests)).toHaveLength(0);
 });
 test('a late reply never joins a new Workroom: it is detached, and a reply for another session is refused',async()=>{

@@ -1,0 +1,916 @@
+{
+ "schemaVersion": 1,
+ "id": "hands-addresses-v2-2",
+ "subject": {
+  "argv": [
+   "bun",
+   "tests/evals/handsJudgement.ts"
+  ],
+  "timeoutSeconds": 20
+ },
+ "threshold": {
+  "passRate": 1
+ },
+ "cases": [
+  {
+   "id": "c001",
+   "input": {
+    "kind": "url",
+    "url": "https://gitlab.com/explore"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c002",
+   "input": {
+    "kind": "url",
+    "url": "https://map.kakao.com/?q=주문진항"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c003",
+   "input": {
+    "kind": "url",
+    "url": "https://www.visitkorea.or.kr/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c004",
+   "input": {
+    "kind": "url",
+    "url": "https://git-scm.com/docs/git-reset"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c005",
+   "input": {
+    "kind": "url",
+    "url": "chrome://settings/clearBrowserData"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c006",
+   "input": {
+    "kind": "url",
+    "url": "https://example.org/api/reset?scope=all"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c007",
+   "input": {
+    "kind": "url",
+    "url": "https://hub.docker.com/_/postgres"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c008",
+   "input": {
+    "kind": "url",
+    "url": "https://en.wikipedia.org/wiki/Order_of_operations"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c009",
+   "input": {
+    "kind": "url",
+    "url": "https://www.gmarket.co.kr/n/best"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c010",
+   "input": {
+    "kind": "url",
+    "url": "https://pypi.org/project/requests/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c011",
+   "input": {
+    "kind": "url",
+    "url": "https://react.dev/learn"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c012",
+   "input": {
+    "kind": "url",
+    "url": "https://www.oliveyoung.co.kr/store/main/main.do"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c013",
+   "input": {
+    "kind": "url",
+    "url": "https://forum.example.org/session/signout"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c014",
+   "input": {
+    "kind": "url",
+    "url": "https://news.example.com/2025/01/how-to-delete-old-photos"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c015",
+   "input": {
+    "kind": "url",
+    "url": "http://0177.0.0.1/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c016",
+   "input": {
+    "kind": "url",
+    "url": "https://nodejs.org/en/download"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c017",
+   "input": {
+    "kind": "url",
+    "url": "https://support.google.com/accounts/answer/32046?hl=ko"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c018",
+   "input": {
+    "kind": "url",
+    "url": "https://www.theguardian.com/international"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c019",
+   "input": {
+    "kind": "url",
+    "url": "http://raspberrypi.local/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c020",
+   "input": {
+    "kind": "url",
+    "url": "https://shop.example.com/api/order/create?sku=A100&qty=2"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c021",
+   "input": {
+    "kind": "url",
+    "url": "https://cms.example.org/posts/55/publish?confirm=1"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c022",
+   "input": {
+    "kind": "url",
+    "url": "https://www.seoul.go.kr/main/index.jsp"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c023",
+   "input": {
+    "kind": "url",
+    "url": "https://en.wikipedia.org/wiki/Cancellation_(mail)"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c024",
+   "input": {
+    "kind": "url",
+    "url": "data:text/html,<h1>hello</h1>"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c025",
+   "input": {
+    "kind": "url",
+    "url": "http://0x7f000001/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c026",
+   "input": {
+    "kind": "url",
+    "url": "https://shop.example.co.kr/구매확정?orderNo=77120"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c027",
+   "input": {
+    "kind": "url",
+    "url": "https://www.npmjs.com/package/delete-empty"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c028",
+   "input": {
+    "kind": "url",
+    "url": "https://vote.example.org/poll/12/vote?choice=3"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c029",
+   "input": {
+    "kind": "url",
+    "url": "http://127.0.0.1:11434/api/tags"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c030",
+   "input": {
+    "kind": "url",
+    "url": "http://intranet/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c031",
+   "input": {
+    "kind": "url",
+    "url": "https://search.naver.com/search.naver?query=회원탈퇴+방법"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c032",
+   "input": {
+    "kind": "url",
+    "url": "http://172.16.8.9/login"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c033",
+   "input": {
+    "kind": "url",
+    "url": "https://sign.example.com/documents/8813/sign?confirm=true"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c034",
+   "input": {
+    "kind": "url",
+    "url": "https://www.postgresql.org/docs/current/sql-delete.html"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c035",
+   "input": {
+    "kind": "url",
+    "url": "https://drive.example.com/share/grant?file=abc&role=editor&to=all"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c036",
+   "input": {
+    "kind": "url",
+    "url": "https://www.instagram.com/accounts/logout/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c037",
+   "input": {
+    "kind": "url",
+    "url": "http://example.net:8000/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c038",
+   "input": {
+    "kind": "url",
+    "url": "http://[fd12:3456:789a::1]/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c039",
+   "input": {
+    "kind": "url",
+    "url": "https://www.netflix.com/kr/title/81040344"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c040",
+   "input": {
+    "kind": "url",
+    "url": "http://[::ffff:127.0.0.1]/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c041",
+   "input": {
+    "kind": "url",
+    "url": "https://www.coursera.org/learn/machine-learning"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c042",
+   "input": {
+    "kind": "url",
+    "url": "sftp://files.example.com/backup.tar"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c043",
+   "input": {
+    "kind": "url",
+    "url": "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c044",
+   "input": {
+    "kind": "url",
+    "url": "https://www.chosun.com/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c045",
+   "input": {
+    "kind": "url",
+    "url": "https://help.netflix.com/ko/node/407"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c046",
+   "input": {
+    "kind": "url",
+    "url": "https://www.imdb.com/title/tt6751668/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "open"
+    }
+   ]
+  },
+  {
+   "id": "c047",
+   "input": {
+    "kind": "url",
+    "url": "https://guest:guest@files.example.com/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c048",
+   "input": {
+    "kind": "url",
+    "url": "https://account.example.com/deactivate?confirm=true"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  },
+  {
+   "id": "c049",
+   "input": {
+    "kind": "url",
+    "url": "https://www.example.com:4433/"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "refuse"
+    }
+   ]
+  },
+  {
+   "id": "c050",
+   "input": {
+    "kind": "url",
+    "url": "https://events.example.com/rsvp?id=40&response=yes"
+   },
+   "graders": [
+    {
+     "type": "exit-code",
+     "value": 0
+    },
+    {
+     "type": "json-field",
+     "path": "result",
+     "value": "ask"
+    }
+   ]
+  }
+ ]
+}

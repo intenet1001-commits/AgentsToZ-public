@@ -40,6 +40,15 @@ export function reconcileRegisteredWorkroomTargets(
   return reconciled;
 }
 
+/**
+ * This Mac's OPS project first in its own 업무 스레드 list (2026-12-21): every task its OPS runs — another device's, the 전체방
+ * report, the phone's — reports in a thread there, so the hub opens on it. Every other row keeps its order.
+ */
+export function opsProjectFirst<T extends {targetId: string}>(rows: readonly T[], opsTargetId?: string): T[] {
+  const index = opsTargetId ? rows.findIndex(row => row.targetId === opsTargetId) : -1;
+  return index <= 0 ? [...rows] : [rows[index]!, ...rows.slice(0, index), ...rows.slice(index + 1)];
+}
+
 const key = (value: string) => value.normalize('NFKC').toLocaleLowerCase().trim();
 
 /** `@` routes the message to that project's Workroom; `#` only references it (several allowed). */

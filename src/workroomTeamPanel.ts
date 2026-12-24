@@ -17,7 +17,7 @@ const SESSION_ID = TEAM_SESSION_ID;
 /** `git: false` reads the ledger and live sessions only, so the strip can look every few seconds without spawning Git. */
 export interface TeamPanelRequest { sessionId: string; git: boolean }
 export interface TeamPanelMember {
-  id: string; name: string; agent: AiTerminalAgent; model?: string; provider?: string; effort?: WorkroomEffortLevel; role?: 'reviewer'; attached?: true; task: string; branch: string;
+  id: string; name: string; agent: AiTerminalAgent; model?: string; provider?: string; effort?: WorkroomEffortLevel; role?: 'reviewer' | 'partner'; attached?: true; task: string; branch: string;
   /**
    * The surface this member was asked for and the one actually reached, so every member is visible in 팀 현황 — not only
    * the Workroom ones. `launch` is the same choice as one neutral line ('cmux · tmux'), so the strip needs no new copy.
@@ -26,6 +26,9 @@ export interface TeamPanelMember {
    */
   surface?: TeamLaunchSurface; effectiveSurface?: TeamLaunchSurface; launchOptions?: TeamLaunchOptions; launch?: string;
   owned?: boolean; delivery?: TeamDelivery; manual?: {confirmed: 'started' | 'delivered'; at: string}; note?: string;
+  awaitingLocalInput?:true;
+  /** A desktop app member: whether this Mac hands its conversation to the desktop effort helper (src/teamDesktopEffort.ts). */
+  desktopEffort?: 'auto' | 'app-direct';
   state: TeamMemberState; sessionId: string | null; session: 'running' | 'exited' | 'missing' | null; lastOutputAt: number | null;
   /** `provenance: 'manual'` is a person's transcription, never presented as the member AI's own verified report. */
   report?: {status: 'done' | 'blocked'; summary: string; at: string; provenance: 'member' | 'manual'}; error?: string; git: TeamMemberGit | null;
@@ -66,14 +69,17 @@ export function teamPanelView(view: TeamView, sessionId: string): TeamPanelTeam 
     members: view.members.map(member => {
       const external = member.execution?.kind === 'external' ? member.execution : null;
       return {id: member.id, name: member.name, agent: member.agent, ...(member.model ? {model: member.model} : {}),
-        ...(member.provider ? {provider: member.provider} : {}), ...(member.effort ? {effort: member.effort} : {}), ...(member.role === 'reviewer' ? {role: 'reviewer' as const} : {}), ...(member.attached ? {attached: true as const} : {}), task: member.task, branch: member.branch,
+        ...(member.provider ? {provider: member.provider} : {}), ...(member.effort ? {effort: member.effort} : {}), ...(member.role ? {role: member.role} : {}), ...(member.attached ? {attached: true as const} : {}), task: member.task, branch: member.branch,
         // The chosen surface travels; the handle never does.
         ...(member.surface ? {surface: member.surface, launch: teamLaunchSummary({surface: member.surface, ...(member.launchOptions ? {options: member.launchOptions} : {})})} : {}),
         ...(member.launchOptions ? {launchOptions: member.launchOptions} : {}),
         ...(external?.effectiveSurface ? {effectiveSurface: external.effectiveSurface} : {}),
         ...(external ? {owned: external.owned} : {}), ...(member.delivery ? {delivery: member.delivery} : {}),
+        ...(member.awaitingLocalInput&&(member.state==='starting'||member.state==='working')?{awaitingLocalInput:true as const}:{}),
+        // Only the state; the conversation name stays in the leader's ledger.
+        ...(member.surface==='app'&&member.desktopEffort?{desktopEffort:member.desktopEffort.state}:{}),
         ...(member.manual ? {manual: member.manual} : {}), ...(member.note ? {note: member.note} : {}),
-        state: member.state, sessionId: member.sessionId, session: member.session, lastOutputAt: member.lastOutputAt,
+        state: member.state, sessionId: member.sessionId, session: member.session === 'unknown' ? null : member.session, lastOutputAt: member.lastOutputAt,
         ...(member.report ? {report: {...member.report, provenance: teamReportProvenance(member.report)}} : {}), ...(member.error ? {error: member.error} : {}), git: member.git};
     })};
 }
@@ -83,7 +89,7 @@ export function teamPanelView(view: TeamView, sessionId: string): TeamPanelTeam 
  * is neither working nor done — 「끝남 · 보고 없음」. `unknown` is a member from an earlier run of the app.
  */
 export type TeamMemberDisplay = Exclude<TeamMemberState, 'exited'> | 'ended';
-export function teamMemberDisplay(member: Pick<TeamPanelMember, 'state' | 'session'>): TeamMemberDisplay {
+export function teamMemberDisplay(member: {state: TeamPanelMember['state']; session: TeamPanelMember['session'] | 'unknown'}): TeamMemberDisplay {
   if (member.state === 'exited') return 'ended';
   if (member.state !== 'starting' && member.state !== 'working') return member.state;
   return member.session === 'exited' || member.session === 'missing' ? 'ended' : member.state;
@@ -127,10 +133,13 @@ function memberFrom(raw: unknown): TeamPanelMember | null {
   if (m.delivery !== undefined && !DELIVERIES.has(m.delivery as string)) return null;
   if (m.owned !== undefined && typeof m.owned !== 'boolean') return null;
   return {id, name, agent: m.agent as AiTerminalAgent, ...(text(m.model, 80) ? {model: m.model as string} : {}), ...(text(m.provider, 80) ? {provider: m.provider as string} : {}),
-    ...(m.effort === 'low' || m.effort === 'medium' || m.effort === 'high' || m.effort === 'xhigh' || m.effort === 'max' || m.effort === 'ultra' ? {effort: m.effort} : {}), ...(m.role === 'reviewer' ? {role: 'reviewer' as const} : {}), ...(m.attached === true ? {attached: true as const} : {}), task, branch, state: m.state as TeamMemberState,
+    ...(m.effort === 'low' || m.effort === 'medium' || m.effort === 'high' || m.effort === 'xhigh' || m.effort === 'max' || m.effort === 'ultra' ? {effort: m.effort} : {}), ...(m.role === 'reviewer' || m.role === 'partner' ? {role: m.role as 'reviewer' | 'partner'} : {}), ...(m.attached === true ? {attached: true as const} : {}), task, branch, state: m.state as TeamMemberState,
     ...(surface ? {surface, launch: teamLaunchSummary({surface, ...(launchOptions ? {options: launchOptions} : {})})} : {}),
     ...(launchOptions ? {launchOptions} : {}), ...(effectiveSurface ? {effectiveSurface} : {}),
     ...(typeof m.owned === 'boolean' ? {owned: m.owned} : {}), ...(m.delivery !== undefined ? {delivery: m.delivery as TeamDelivery} : {}),
+    ...(m.awaitingLocalInput===true&&(m.state==='starting'||m.state==='working')?{awaitingLocalInput:true as const}:{}),
+    ...(m.surface==='app'&&m.desktopEffort&&typeof m.desktopEffort==='object'&&((m.desktopEffort as {state?:unknown}).state==='auto'||(m.desktopEffort as {state?:unknown}).state==='app-direct')
+      ?{desktopEffort:(m.desktopEffort as {state:'auto'|'app-direct'}).state}:{}),
     ...(manual && (manual.confirmed === 'started' || manual.confirmed === 'delivered') && text(manual.at, 40)
       ? {manual: {confirmed: manual.confirmed, at: manual.at as string}} : {}),
     ...(text(m.note, 300) ? {note: m.note as string} : {}),

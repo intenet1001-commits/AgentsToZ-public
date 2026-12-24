@@ -158,7 +158,7 @@ describe('mobile gateway: history permission boundary', () => {
     for (const historyScopes of [undefined, []]) {
       const { g, calls } = gateway({ historyScopes, workspaceScopes: ['records.read', 'memory.save', 'voice.use', 'account.select'] });
       // A well-formed body for each action (the restart offer of w14 included), so the refusal is the grant's, not the format's.
-      const body = (action: string) => action === 'history.list' || action === 'history.restart' ? {} : action === 'history.resume.status' ? { resumeRequestId: randomUUID() }
+      const body = (action: string) => action === 'history.list' || action === 'history.restart' || action === 'history.turns.v1' ? {} : action === 'history.resume.status' ? { resumeRequestId: randomUUID() }
         : action === 'history.restart.dismiss' ? { offerId: randomUUID(), expectedRevision: 1, dismissRequestId: randomUUID() }
         : { conversationId: randomUUID(), expectedRevision: 1, ...(action === 'history.resume.execute' ? { reviewId: randomUUID(), resumeRequestId: randomUUID(), cols: 100, rows: 30 } : {}) };
       for (const action of REMOTE_HISTORY_ACTIONS.filter(action => action !== 'history.restart')) await expect(g(request(action, body(action)) as any, [], 'internet:x')).rejects.toThrow('대화 기록');

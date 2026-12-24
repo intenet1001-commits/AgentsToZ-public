@@ -39,6 +39,21 @@ extension ScreenControlChecks {
                   "private VPN is an explicit mode, not automatic discovery or WSS")
     }
 
+    func testARouteTheMacLacksConnectsAutomatically() async throws {
+        try check(ScreenConnectionRoute.privateNetwork.resolved(hasPrivateNetwork: false, hasRelay: true) == .automatic,
+                  "a Mac without a private-network path is tried nearby first, not refused")
+        try check(ScreenConnectionRoute.internet.resolved(hasPrivateNetwork: true, hasRelay: false) == .automatic,
+                  "a Mac without its own relay is tried nearby first, not refused")
+        try check(ScreenConnectionRoute.privateNetwork.resolved(hasPrivateNetwork: true, hasRelay: false) == .privateNetwork
+                  && ScreenConnectionRoute.internet.resolved(hasPrivateNetwork: false, hasRelay: true) == .internet,
+                  "a path the Mac has is used exactly as chosen")
+        for route in [ScreenConnectionRoute.automatic, .nearby] {
+            for (privateNetwork, relay) in [(false, false), (true, true)] {
+                try check(route.resolved(hasPrivateNetwork: privateNetwork, hasRelay: relay) == route, "\(route) never changes")
+            }
+        }
+    }
+
     func testDesktopControlsAreStrictAndVersioned() async throws {
         for (action, code) in [(ScreenSpaceAction.previous, UInt16(0x7B)), (.next, 0x7C), (.missionControl, 0x7E)] {
             try check(action.shortcut.code == code && action.shortcut.modifiers == [.control, .function],
@@ -62,11 +77,16 @@ extension ScreenControlChecks {
             try await expectError(ScreenControlWireError.malformed) { _ = try ControlMessage(decoding: message.encoded + Data([0]), version: 3) }
             try await expectError(ScreenControlWireError.malformed) { _ = try ControlMessage(decoding: message.encoded.dropLast(), version: 3) }
         }
-        for bad in [Data([12, 0, 0, 0, 0, 1]), Data([12, 0, 0, 0, 1, 0]),
-                    Data([13, 0, 0, 0, 0, 2, 7, 1]), Data([13, 0, 0, 0, 1, 2, 7, 0]),
-                    Data([13, 0, 0, 0, 0, 3, 7, 0]), Data([13, 0, 0, 0, 0, 2, 8, 0]),
-                    Data([14, 0]), Data([15, 1, 0]), Data([15, 4, 1]), Data([17, 0]), Data([18, 4]), Data([19, 5])] {
-            try await expectError(ScreenControlWireError.malformed) { _ = try ControlMessage(decoding: bad, version: 3) }
+        let malformedFrames: [[UInt8]] = [
+            [12, 0, 0, 0, 0, 1], [12, 0, 0, 0, 1, 0],
+            [13, 0, 0, 0, 0, 2, 7, 1], [13, 0, 0, 0, 1, 2, 7, 0],
+            [13, 0, 0, 0, 0, 3, 7, 0], [13, 0, 0, 0, 0, 2, 8, 0],
+            [14, 0], [15, 1, 0], [15, 4, 1], [17, 0], [18, 4], [19, 5],
+        ]
+        for bytes in malformedFrames {
+            try await expectError(ScreenControlWireError.malformed) {
+                _ = try ControlMessage(decoding: Data(bytes), version: 3)
+            }
         }
         let pair = try await ConnectedPair.open()
         defer { pair.phone.close(); pair.mac.close(); pair.listener.stop() }
@@ -113,6 +133,35 @@ extension ScreenControlChecks {
         }, inject: { _ in })
         try check(try secure.receive(payload, version: 4, at: now)?.1 == .blocked && attempts.all.count == 1,
                   "secure input blocks the entire request")
+        // The lock screen holds Secure Event Input itself: while the Mac says it is locked, that alone lets the
+        // password and Return through (D-3). Unlocked, or held at the Mac, it still blocks.
+        let lockAttempts = Collector<String>()
+        let lockScreen = InputReceiver(physicalInput: { .init(available: true, secureInput: true) }, compound: { text, _ in
+            lockAttempts.add(text); return .posted
+        }, lockScreen: { true }, inject: { _ in })
+        try check(try lockScreen.receive(InputCodec.encode(.textAndReturn(id: 1, text: "pw")), version: 4, at: now)?.1 == .posted
+                  && lockAttempts.all == ["pw"], "a locked Mac's lock screen takes the password")
+        let lockKeys = Collector<InputEvent>()
+        let lockScreenKeys = InputReceiver(physicalInput: { .init(available: true, secureInput: true) }, lockScreen: { true },
+                                           inject: { lockKeys.add($0) })
+        try lockScreenKeys.receive(InputCodec.encode(.key(code: 0x35, isDown: true, modifiers: [])), at: now)
+        try check(lockKeys.all.count == 1, "ordinary keys reach the lock screen too")
+        let unlockedSecure = InputReceiver(physicalInput: { .init(available: true, secureInput: true) }, compound: { text, _ in
+            lockAttempts.add(text); return .posted
+        }, lockScreen: { false }, inject: { _ in })
+        try check(try unlockedSecure.receive(InputCodec.encode(.textAndReturn(id: 1, text: "x")), version: 4, at: now)?.1 == .blocked,
+                  "another app's secure field on an unlocked Mac still blocks")
+        let heldLocked = InputReceiver(physicalInput: { .init(available: true, secureInput: true, heldAtMac: true) }, compound: { text, _ in
+            lockAttempts.add(text); return .posted
+        }, lockScreen: { true }, inject: { _ in })
+        try check(try heldLocked.receive(InputCodec.encode(.textAndReturn(id: 1, text: "x")), version: 4, at: now)?.1 == .blocked
+                  && lockAttempts.all == ["pw"], "input held at the Mac stays held on the lock screen")
+        var lockedState = ScreenMacState()
+        lockedState.hear(.macLocked); lockedState.hear(.inputAvailability(.secureInput)); lockedState.hear(.remoteInputPaused)
+        try check(lockedState.canTypeOnLockScreen && !lockedState.canSendInput, "the phone may type on a locked Mac's lock screen")
+        var unlockedState = lockedState
+        unlockedState.hear(.macUnlocked)
+        try check(!unlockedState.canTypeOnLockScreen, "not once the Mac says it is unlocked")
         let saturated = InputReceiver(physicalInput: { .init(available: true) }, compound: { _, _ in .posted }, inject: { _ in })
         for _ in 0..<480 { try saturated.receive(InputCodec.encode(.pointerMove(x: 0.5, y: 0.5)), at: now) }
         try check(try saturated.receive(payload, version: 4, at: now)?.1 == .blocked, "rate limit blocks text and Return together")

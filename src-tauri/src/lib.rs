@@ -15,16 +15,72 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 #[cfg(target_os = "macos")]
 mod macos_runtime_client_bridge;
 mod computer_use_bridge;
+#[cfg(any(target_os = "macos", test))]
+mod phone_invite;
+mod computer_use_frame;
+#[cfg(target_os = "windows")]
+mod windows_signed_sidecar;
+#[cfg(target_os = "windows")]
+mod windows_main_pipe;
+#[cfg(target_os = "windows")]
+mod windows_workroom_recovery;
+#[cfg(target_os = "windows")]
+mod windows_workroom_broker;
+#[cfg(target_os = "windows")]
+mod windows_workroom_task;
+#[cfg(target_os = "windows")]
+mod windows_authority_client;
+#[cfg(target_os = "windows")]
+mod windows_sidecar_process;
+#[cfg(target_os = "windows")]
+use windows_sidecar_process::WindowsSidecarProcess as LocalApiChild;
+#[cfg(not(target_os = "windows"))]
+type LocalApiChild = Child;
 mod workroom_popout;
 mod workroom_browser;
-#[cfg(all(target_os="macos",feature="embedded-browser"))]
-thread_local! { static BROWSER_ENGINE: std::cell::RefCell<Option<agentstoz_workroom_browser::Engine>> = const { std::cell::RefCell::new(None) }; }
+mod helpdesk_tool_setup;
+use helpdesk_tool_setup::{helpdesk_tool_setup_operation_allowed, HELPDESK_TOOL_SETUP_PATH, HELPDESK_TOOL_SETUP_WINDOW};
+mod browser_keychain;
+mod browser_site_login;
+#[cfg_attr(not(all(target_os="macos",feature="embedded-browser")),allow(dead_code))]
+mod browser_protect_error;
+mod workroom_sign_in;
+mod account_vault_grant;
+mod account_vault_mail;
+mod account_vault_use;
 mod workroom_drop;
 mod voice_popout;
+mod rooms_window;
+mod community_seat_write;
+mod device_key_backup;
+mod device_return_check;
+mod external_ai_owner;
+mod screen_workroom_scope;
+mod cross_device_approver;
+mod bots_window;
+mod threads_window;
+mod browser_window;
+mod browser_open_request;
 mod work_mode;
 mod screen_helper;
+#[cfg(target_os = "windows")]
+mod screen_viewer_windows;
+mod windows_screen_host;
 mod main_window;
+mod attention_badge;
+mod sidecar_revive;
+#[cfg(target_os = "macos")]
+mod aside_browser;
+#[cfg(target_os = "macos")]
+mod ego_lite_browser;
+mod mac_git;
+#[cfg(target_os = "macos")]
+mod macos_browser_open;
+mod mac_notify;
+mod tailscale_connection;
+mod orca_cli_env;
 mod portal_device_identity;
+mod portal_bookmark;
 #[cfg(windows)]
 pub mod windows_job;
 #[cfg(windows)]
@@ -165,8 +221,10 @@ static NEXT_PORTAL_FILE_WRITE_GENERATION: AtomicU64 = AtomicU64::new(1);
 struct AppState {
     processes: Arc<Mutex<HashMap<String, ManagedProcess>>>,
     launching: Mutex<HashSet<String>>,
-    api_sidecar: Mutex<Option<Child>>,
+    api_sidecar: Mutex<Option<LocalApiChild>>,
     api_supervisor_stop: Arc<AtomicBool>,
+    /// Spawn timing after quick deaths and the state the main window shows (`sidecar_revive`).
+    api_revive: Mutex<sidecar_revive::ReviveTracker>,
     what_i_said_capability: Mutex<Option<String>>,
     remote_control_capability: Mutex<Option<String>>,
     onboarding_capability: Mutex<Option<String>>,
@@ -533,6 +591,45 @@ async fn control_memory_conflict_request(body: serde_json::Value, state: State<'
     )).await.map_err(|e| format!("운영 기억 비교 요청을 완료하지 못했습니다: {}", e))?
 }
 
+/// 「기기 백업·이식」 (src/DeviceBackupPanel.tsx, src/DeviceTransplantSection.tsx): the main window only, each route's own
+/// limits, and three outcomes — an answer `{status, body}`, 「보내지 못했습니다」 (nothing reached the route) or 「결과를 확인하지
+/// 못했습니다」 (it may have run). Both commands go through `remote_control_management_request_staged`.
+async fn device_management_request(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    path: &'static str,
+    body: serde_json::Value,
+    max_request_bytes: usize,
+    failure_message: fn(ManagementRequestFailure) -> String,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err(failure_message(ManagementRequestFailure::NotSent(
+            "앱의 메인 창에서만 실행할 수 있습니다.".to_string(),
+        )));
+    }
+    let capability = state.remote_control_capability.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        .ok_or_else(|| failure_message(ManagementRequestFailure::NotSent(
+            "보안 연결을 준비하지 못했습니다.".to_string(),
+        )))?;
+    tauri::async_runtime::spawn_blocking(move || remote_control_management_request_staged(
+        &capability, path, "POST", body, max_request_bytes, DEVICE_BACKUP_READ_TIMEOUT,
+    ).map_err(failure_message))
+    .await
+    .map_err(|e| failure_message(ManagementRequestFailure::Unknown(e.to_string())))?
+}
+
+#[tauri::command]
+async fn device_backup_request(window: tauri::WebviewWindow, body: serde_json::Value, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    device_management_request(window, state, DEVICE_BACKUP_PATH, body, DEVICE_BACKUP_REQUEST_MAX_BYTES, device_backup_failure_message).await
+}
+
+/// 기기 이식 (src/deviceTransplantRoutes.ts): an imported backup file travels in the request as a JSON string, so the request
+/// limit is the transplant route's own; the read timeout is the backup route's (a preview reads every project's folder).
+#[tauri::command]
+async fn device_transplant_request(window: tauri::WebviewWindow, body: serde_json::Value, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    device_management_request(window, state, DEVICE_TRANSPLANT_PATH, body, DEVICE_TRANSPLANT_BODY_MAX_BYTES, device_transplant_failure_message).await
+}
+
 /// Drives another community Mac's Workroom. A terminal request carries up to 4KB of input (24KB for a
 /// first prompt) and its answer is a round trip through the other Mac, so it gets its own size and
 /// read limits instead of widening the management route's.
@@ -574,9 +671,266 @@ async fn onboarding_management_request(
     }).await.map_err(|_| "설치 도우미 연결에 실패했습니다.".to_string())?
 }
 
+#[tauri::command]
+async fn tailscale_connection_status(window: tauri::WebviewWindow) -> tailscale_connection::ConnectionStatus {
+    if window.label() != "main" {
+        return tailscale_connection::ConnectionStatus::unavailable();
+    }
+    tauri::async_runtime::spawn_blocking(tailscale_connection::read)
+        .await.unwrap_or_else(|_| tailscale_connection::ConnectionStatus::unavailable())
+}
+
+#[cfg(test)]
+#[test]
+fn helpdesk_tool_setup_window_has_an_exclusive_secret_input_route() {
+    assert!(agent_runtime_surface_allows("main", HELPDESK_TOOL_SETUP_PATH, "POST"));
+    assert!(agent_runtime_surface_allows(HELPDESK_TOOL_SETUP_WINDOW, HELPDESK_TOOL_SETUP_PATH, "POST"));
+    assert!(!agent_runtime_surface_allows("voice-dock", HELPDESK_TOOL_SETUP_PATH, "POST"));
+    assert!(!agent_runtime_surface_allows(HELPDESK_TOOL_SETUP_WINDOW, "/api/agent-runtime/voice-settings", "POST"));
+    assert!(!helpdesk_tool_setup_operation_allowed("main", Some("save")));
+    assert!(helpdesk_tool_setup_operation_allowed("main", Some("mail-connected")));
+    assert!(!helpdesk_tool_setup_operation_allowed(HELPDESK_TOOL_SETUP_WINDOW, Some("mail-connected")));
+    assert!(!helpdesk_tool_setup_operation_allowed("voice-dock", Some("mail-status")));
+    assert!(helpdesk_tool_setup_operation_allowed(HELPDESK_TOOL_SETUP_WINDOW, Some("save")));
+    assert!(!helpdesk_tool_setup_operation_allowed(HELPDESK_TOOL_SETUP_WINDOW, Some("start")));
+    assert!(!helpdesk_tool_setup_operation_allowed("agentstoz-browser", Some("save")));
+    for operation in ["github-claim", "github-opened", "github-unconfirmed"] {
+        assert!(helpdesk_tool_setup_operation_allowed("main", Some(operation)));
+        assert!(!helpdesk_tool_setup_operation_allowed(HELPDESK_TOOL_SETUP_WINDOW, Some(operation)));
+        assert!(!helpdesk_tool_setup_operation_allowed(browser_window::LABEL, Some(operation)));
+    }
+}
+
+const AUTOMATIC_ERROR_REPORT_PATH: &str = "/api/agent-runtime/automatic-error-report";
+const AGENT_INSTRUCTIONS_PATH: &str = "/api/agent-runtime/agent-instructions";
+
+/// The generic proxy carries only view and off to the external AI route (any other operation needs a signed command):
+/// `{}` (every service's view) or one named service's view or off. The sidecar refuses a view or off without a service,
+/// so neither is passed here (tests/fixtures/external-ai-plain-bodies.json is shared with the sidecar's test).
+fn external_ai_plain_body_allowed(label: &str, body: Option<&serde_json::Value>) -> bool {
+    let Some(object) = body.and_then(serde_json::Value::as_object) else { return false; };
+    if object.is_empty() { return external_ai_owner::external_ai_operation_allowed(label, false, Some("view")); }
+    let operation = object.get("operation").and_then(serde_json::Value::as_str);
+    let service = object.get("service").and_then(serde_json::Value::as_str);
+    matches!(operation, Some("view" | "off")) && service.is_some_and(external_ai_owner::is_service)
+        && external_ai_owner::external_ai_operation_allowed(label, false, operation)
+}
+
+#[cfg(test)]
+#[test]
+fn the_owner_route_is_unreachable_from_every_window() {
+    for label in ["main", "workroom-1", browser_window::LABEL, voice_popout::LABEL, HELPDESK_TOOL_SETUP_WINDOW, "remote", ""] {
+        for method in ["POST", "GET"] {
+            assert!(!agent_runtime_surface_allows(label, external_ai_owner::EXTERNAL_AI_OWNER_PATH, method), "{label} {method}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn external_ai_routes_are_exact_posts() {
+    for path in [external_ai_owner::EXTERNAL_AI_PATH, external_ai_owner::EXTERNAL_AI_OWNER_PATH] {
+        assert!(is_allowed_agent_runtime_route("POST", path));
+        assert!(!is_allowed_agent_runtime_route("GET", path));
+    }
+    for near in ["/api/agent-runtime/external-ai/", "/api/agent-runtime/external-ai?x=1", "/api/agent-runtime/external-ai/owner/",
+        "/api/agent-runtime/external-ai/keys", "/api/agent-runtime/external-ai/owner?x=1"] {
+        assert!(!is_allowed_agent_runtime_route("POST", near), "{near}");
+    }
+    assert_eq!(agent_runtime_request_max_bytes(external_ai_owner::EXTERNAL_AI_OWNER_PATH), 8000);
+    assert_eq!(agent_runtime_request_max_bytes(external_ai_owner::EXTERNAL_AI_PATH), 4096);
+    assert!(agent_runtime_surface_allows("main", external_ai_owner::EXTERNAL_AI_PATH, "POST"));
+    assert!(agent_runtime_surface_allows("workroom-3", external_ai_owner::EXTERNAL_AI_PATH, "POST"));
+    assert!(!agent_runtime_surface_allows("main", external_ai_owner::EXTERNAL_AI_PATH, "GET"));
+    for label in [browser_window::LABEL, voice_popout::LABEL, HELPDESK_TOOL_SETUP_WINDOW, "remote"] {
+        assert!(!agent_runtime_surface_allows(label, external_ai_owner::EXTERNAL_AI_PATH, "POST"), "{label}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn external_ai_body_rules() {
+    let body = |v: serde_json::Value| v;
+    for operation in ["view", "off"] {
+        assert!(external_ai_plain_body_allowed("main", Some(&body(serde_json::json!({"operation": operation, "service": "tavily"})))));
+        assert!(external_ai_plain_body_allowed("workroom-2", Some(&body(serde_json::json!({"operation": operation, "service": "jev"})))));
+        // The sidecar refuses a view or off without a service: never pass one (2026-12-08 review).
+        assert!(!external_ai_plain_body_allowed("workroom-2", Some(&body(serde_json::json!({"operation": operation})))), "{operation}");
+    }
+    // `{}` is the documented every-service view, from the main window and Workroom pop-outs only.
+    assert!(external_ai_plain_body_allowed("main", Some(&serde_json::json!({}))));
+    assert!(external_ai_plain_body_allowed("workroom-2", Some(&serde_json::json!({}))));
+    assert!(!external_ai_plain_body_allowed(voice_popout::LABEL, Some(&serde_json::json!({}))));
+    assert!(!external_ai_plain_body_allowed(browser_window::LABEL, Some(&serde_json::json!({}))));
+    // The same list the sidecar's test checks (tests/external-ai-management.test.ts).
+    let shared: serde_json::Value = serde_json::from_str(include_str!("../../tests/fixtures/external-ai-plain-bodies.json")).unwrap();
+    for allowed in shared["allowed"].as_array().unwrap() {
+        for label in ["main", "workroom-4"] { assert!(external_ai_plain_body_allowed(label, Some(allowed)), "{label} {allowed}"); }
+    }
+    for refused in shared["refused"].as_array().unwrap() {
+        assert!(!external_ai_plain_body_allowed("main", Some(refused)), "{refused}");
+    }
+    for operation in ["on", "arm", "add-key", "remove-key", "reorder", "set-key", "acknowledge", "check", "cleanup", "last-sent", "OFF", ""] {
+        assert!(!external_ai_plain_body_allowed("main", Some(&body(serde_json::json!({"operation": operation})))), "{operation}");
+    }
+    assert!(!external_ai_plain_body_allowed("main", None));
+    assert!(!external_ai_plain_body_allowed("main", Some(&serde_json::json!(["view"]))));
+    assert!(!external_ai_plain_body_allowed("main", Some(&serde_json::json!({"operation": 1}))));
+    assert!(!external_ai_plain_body_allowed(voice_popout::LABEL, Some(&serde_json::json!({"operation": "view"}))));
+}
+
+fn automatic_error_report_operation_allowed(label: &str, focused: bool, operation: Option<&str>) -> bool {
+    match operation {
+        Some("report") => true,
+        Some("status" | "activity-status") => label == "main",
+        Some("consent" | "activity-consent") => label == "main" && focused,
+        _ => false,
+    }
+}
+
 fn agent_runtime_surface_allows(label: &str, path: &str, method: &str) -> bool {
+    // 외부 AI 서비스 스위치: the owner route is reachable only through the signed commands (external_ai_owner.rs), never
+    // through this generic proxy from any window; view/off go to the main window and Workroom pop-outs.
+    if path == external_ai_owner::EXTERNAL_AI_OWNER_PATH { return false; }
+    if path == external_ai_owner::EXTERNAL_AI_PATH {
+        return method == "POST" && (label == "main" || workroom_popout::is_workroom_popout_label(label));
+    }
+    if path == AUTOMATIC_ERROR_REPORT_PATH {
+        return method == "POST" && (matches!(label, "main" | browser_window::LABEL)
+            || workroom_popout::is_workroom_popout_label(label));
+    }
+    if label == HELPDESK_TOOL_SETUP_WINDOW || path == HELPDESK_TOOL_SETUP_PATH {
+        return path == HELPDESK_TOOL_SETUP_PATH && method == "POST"
+            && matches!(label, "main" | HELPDESK_TOOL_SETUP_WINDOW);
+    }
+    if path == AGENT_INSTRUCTIONS_PATH { return label == "main" && method == "POST"; }
+    if path == PROGRAM_PROFILE_PATH { return matches!(label, "main" | browser_window::LABEL) && method == "POST"; }
+    if path == "/api/agent-runtime/account-vault" { return label == "main" && method == "POST"; }
+    if path == "/api/agent-runtime/mail-accounts" { return matches!(label, "main" | crate::browser_window::LABEL) && method == "POST"; }
+    if path == PHONE_PILOT_PATH { return cfg!(target_os = "macos") && label == voice_popout::LABEL && method == "POST"; }
     if path == "/api/agent-runtime/remote-teams" { return label == "main" && method == "POST"; }
+    if label == browser_window::LABEL { return browser_window::allows_runtime(path, method); }
     voice_popout::allows_runtime(label, path, method)
+}
+
+#[cfg(test)]
+#[test]
+fn automatic_error_report_consent_is_main_and_focused_only() {
+    let path = AUTOMATIC_ERROR_REPORT_PATH;
+    assert!(is_allowed_agent_runtime_route("POST", path));
+    assert!(!is_allowed_agent_runtime_route("GET", path));
+    assert!(!is_allowed_agent_runtime_route("POST", &format!("{path}?operation=consent")));
+    assert!(agent_runtime_surface_allows("main", path, "POST"));
+    assert!(agent_runtime_surface_allows(browser_window::LABEL, path, "POST"));
+    assert!(!agent_runtime_surface_allows("remote", path, "POST"));
+    assert!(automatic_error_report_operation_allowed("main", true, Some("consent")));
+    assert!(!automatic_error_report_operation_allowed("main", false, Some("consent")));
+    assert!(!automatic_error_report_operation_allowed(browser_window::LABEL, true, Some("consent")));
+    assert!(automatic_error_report_operation_allowed("main", true, Some("activity-consent")));
+    assert!(!automatic_error_report_operation_allowed("main", false, Some("activity-consent")));
+    assert!(!automatic_error_report_operation_allowed(browser_window::LABEL, true, Some("activity-consent")));
+    assert!(!automatic_error_report_operation_allowed(browser_window::LABEL, true, Some("activity-status")));
+    assert!(automatic_error_report_operation_allowed(browser_window::LABEL, false, Some("report")));
+}
+
+#[cfg(test)]
+#[test]
+fn account_vault_card_route_is_main_window_only() {
+    let path = "/api/agent-runtime/account-vault";
+    assert!(agent_runtime_surface_allows("main", path, "POST"));
+    assert!(is_allowed_agent_runtime_route("POST", path));
+    assert!(!agent_runtime_surface_allows("main", path, "GET"));
+    assert!(!is_allowed_agent_runtime_route("GET", path));
+    for label in ["workroom-1", "agentstoz-browser", "voice-dock", "remote"] {
+        assert!(!agent_runtime_surface_allows(label, path, "POST"));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn agent_instructions_route_is_post_only_from_helpdesk_main_window() {
+    let path = AGENT_INSTRUCTIONS_PATH;
+    assert!(is_allowed_agent_runtime_route("POST", path));
+    assert!(agent_runtime_surface_allows("main", path, "POST"));
+    assert_eq!(agent_runtime_request_max_bytes(path), 2000);
+    for label in ["workroom-1", browser_window::LABEL, voice_popout::LABEL, HELPDESK_TOOL_SETUP_WINDOW, "remote"] {
+        assert!(!agent_runtime_surface_allows(label, path, "POST"));
+    }
+    assert!(!agent_runtime_surface_allows("main", path, "GET"));
+    assert!(!is_allowed_agent_runtime_route("GET", path));
+    for invalid in [format!("{path}?"), format!("{path}?operation=apply"), format!("{path}/")] {
+        assert!(!is_allowed_agent_runtime_route("POST", &invalid));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn model_auto_switch_route_is_post_only_from_app_windows() {
+    let path="/api/agent-runtime/model-auto";
+    assert!(is_allowed_agent_runtime_route("POST",path));
+    assert!(!is_allowed_agent_runtime_route("GET",path));
+    assert!(!is_allowed_agent_runtime_route("POST",&format!("{path}?mode=on")));
+    assert!(agent_runtime_surface_allows("main",path,"POST"));
+    assert!(!agent_runtime_surface_allows(voice_popout::LABEL,path,"POST"));
+}
+
+#[cfg(test)]
+#[test]
+fn mail_account_metadata_route_allows_only_local_app_windows() {
+    let path="/api/agent-runtime/mail-accounts";
+    assert!(is_allowed_agent_runtime_route("POST",path));
+    assert!(agent_runtime_surface_allows("main",path,"POST"));
+    assert!(agent_runtime_surface_allows(crate::browser_window::LABEL,path,"POST"));
+    assert!(!agent_runtime_surface_allows("untrusted",path,"POST"));
+    assert!(!agent_runtime_surface_allows("main",path,"GET"));
+    assert!(!agent_runtime_surface_allows(crate::browser_window::LABEL,"/api/agent-runtime/account-vault","POST"));
+}
+
+fn agent_runtime_fresh_set_window_allows(
+    label: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+) -> bool {
+    label == "main" || path != "/api/agent-runtime/tester"
+        || !matches!(
+            body.and_then(|value| value.get("operation")).and_then(serde_json::Value::as_str),
+            Some("fresh-set-start" | "fresh-set-cancel")
+        )
+}
+
+#[cfg(test)]
+#[test]
+fn fresh_set_actions_require_the_main_window() {
+    let path = "/api/agent-runtime/tester";
+    assert!(agent_runtime_surface_allows("workroom-1", path, "POST"));
+    for operation in ["fresh-set-start", "fresh-set-cancel"] {
+        let request = serde_json::json!({"operation": operation});
+        assert!(agent_runtime_fresh_set_window_allows("main", path, Some(&request)));
+        assert!(!agent_runtime_fresh_set_window_allows("workroom-1", path, Some(&request)));
+        assert!(!agent_runtime_fresh_set_window_allows(browser_window::LABEL, path, Some(&request)));
+    }
+    let read = serde_json::json!({"operation": "sets"});
+    assert!(agent_runtime_fresh_set_window_allows("workroom-1", path, Some(&read)));
+}
+
+#[cfg(test)]
+#[test]
+fn program_profile_management_requires_native_main_window_post() {
+    assert!(is_allowed_agent_runtime_route("POST", PROGRAM_PROFILE_PATH));
+    assert!(!is_allowed_agent_runtime_route("GET", PROGRAM_PROFILE_PATH));
+    assert!(!is_allowed_agent_runtime_route("POST", &format!("{PROGRAM_PROFILE_PATH}?show=1")));
+    assert!(agent_runtime_surface_allows("main", PROGRAM_PROFILE_PATH, "POST"));
+    for label in [voice_popout::LABEL, "workroom-1", "remote"] {
+        assert!(!agent_runtime_surface_allows(label, PROGRAM_PROFILE_PATH, "POST"));
+    }
+    assert!(program_profile_window_allows(browser_window::LABEL, PROGRAM_PROFILE_PATH, Some(&serde_json::json!({"operation":"scope"}))));
+    assert!(!program_profile_window_allows(browser_window::LABEL, PROGRAM_PROFILE_PATH, Some(&serde_json::json!({"operation":"list"}))));
+    assert_eq!(agent_runtime_request_max_bytes(PROGRAM_PROFILE_PATH), 32 * 1024);
+}
+
+fn program_profile_window_allows(label:&str,path:&str,body:Option<&serde_json::Value>)->bool {
+    path!=PROGRAM_PROFILE_PATH||label=="main"||(label==browser_window::LABEL
+        &&body.and_then(|value|value.get("operation")).and_then(serde_json::Value::as_str)==Some("scope"))
 }
 
 #[tauri::command]
@@ -587,8 +941,27 @@ async fn agent_runtime_request(
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    if !agent_runtime_surface_allows(window.label(),&path,&method) {
+    if !agent_runtime_surface_allows(window.label(),&path,&method)
+        || !program_profile_window_allows(window.label(),&path,body.as_ref())
+        || !agent_runtime_fresh_set_window_allows(window.label(), &path, body.as_ref())
+        || window.label()==browser_window::LABEL&&!browser_window::allows_runtime_body(&path,body.as_ref()) {
         return Err("이 창에서는 해당 런타임 요청을 사용할 수 없습니다.".to_string());
+    }
+    if path == HELPDESK_TOOL_SETUP_PATH {
+        let operation = body.as_ref().and_then(|value| value.get("operation")).and_then(serde_json::Value::as_str);
+        if !helpdesk_tool_setup_operation_allowed(window.label(), operation) {
+            return Err("이 창에서 해당 입력 요청을 사용할 수 없습니다.".into());
+        }
+    }
+    if path == external_ai_owner::EXTERNAL_AI_PATH && !external_ai_plain_body_allowed(window.label(), body.as_ref()) {
+        return Err("외부 AI 서비스는 이 창에서 보기와 끄기만 할 수 있습니다.".into());
+    }
+    if path == AUTOMATIC_ERROR_REPORT_PATH {
+        let operation = body.as_ref().and_then(|value| value.get("operation")).and_then(serde_json::Value::as_str);
+        let focused = matches!(operation, Some("consent" | "activity-consent")) && window.is_focused().unwrap_or(false);
+        if !automatic_error_report_operation_allowed(window.label(), focused, operation) {
+            return Err("자동 오류 보고 설정은 기본 앱 창에서 확인해 주세요.".into());
+        }
     }
     let capability = state.agent_runtime_capability
         .lock()
@@ -597,8 +970,14 @@ async fn agent_runtime_request(
         .ok_or_else(|| "에이전트 런타임 보안 연결을 준비하지 못했습니다.".to_string())?;
     // TcpStream intentionally has strict read/write deadlines, but it is still
     // blocking I/O. Keep a slow/half-open sidecar off Tauri's main thread.
+    let browser_window = window.label() == browser_window::LABEL;
     tauri::async_runtime::spawn_blocking(move || {
-        authenticated_agent_runtime_request(&capability, &path, &method, body)
+        let operation = if browser_window {
+            body.as_ref().and_then(|body| body.get("operation")).and_then(serde_json::Value::as_str).map(str::to_owned)
+        } else {None};
+        let mut result = authenticated_agent_runtime_request(&capability, &path, &method, body)?;
+        if browser_window {browser_window::scope_runtime_result(&path, operation.as_deref(), &mut result)?;}
+        Ok(result)
     })
     .await
     .map_err(|error| format!("에이전트 런타임 요청 작업을 완료하지 못했습니다: {}", error))?
@@ -730,6 +1109,7 @@ struct LocalApiContract {
     remote_control_health_proof: LocalApiHealthProofContract,
     agent_runtime_health_proof: LocalApiHealthProofContract,
     onboarding_health_proof: LocalApiHealthProofContract,
+    viewer_workroom_health_proof: LocalApiHealthProofContract,
 }
 
 #[derive(Debug, Deserialize)]
@@ -761,7 +1141,12 @@ fn local_api_contract() -> Option<LocalApiContract> {
     let remote_control_proof = &contract.remote_control_health_proof;
     let agent_runtime_proof = &contract.agent_runtime_health_proof;
     let onboarding_proof = &contract.onboarding_health_proof;
-    if !valid_proof(onboarding_proof)
+    let viewer_workroom_proof = &contract.viewer_workroom_health_proof;
+    if !valid_proof(viewer_workroom_proof)
+        || viewer_workroom_proof.query_parameter != sidecar_proof.query_parameter
+        || [sidecar_proof, remote_control_proof, agent_runtime_proof, onboarding_proof].iter().any(|proof|
+            proof.domain == viewer_workroom_proof.domain || proof.response_field == viewer_workroom_proof.response_field)
+        || !valid_proof(onboarding_proof)
         || onboarding_proof.query_parameter != sidecar_proof.query_parameter
         || [sidecar_proof, remote_control_proof, agent_runtime_proof].iter().any(|p| p.domain == onboarding_proof.domain || p.response_field == onboarding_proof.response_field)
         || !valid_proof(sidecar_proof)
@@ -932,6 +1317,8 @@ enum LocalApiProofAuthority {
     RemoteControl,
     AgentRuntime,
     Onboarding,
+    #[cfg(target_os = "macos")]
+    ViewerWorkroom,
 }
 
 fn classify_local_api_health_with_proof(
@@ -968,6 +1355,8 @@ fn classify_local_api_health_with_proof(
         LocalApiProofAuthority::RemoteControl => &contract.remote_control_health_proof,
         LocalApiProofAuthority::AgentRuntime => &contract.agent_runtime_health_proof,
         LocalApiProofAuthority::Onboarding => &contract.onboarding_health_proof,
+        #[cfg(target_os = "macos")]
+        LocalApiProofAuthority::ViewerWorkroom => &contract.viewer_workroom_health_proof,
     };
     let Some(proof) = health
         .get(&proof_contract.response_field)
@@ -1081,6 +1470,23 @@ const REMOTE_CONTROL_MANAGEMENT_RESPONSE_MAX_BYTES: usize = 1024 * 1024;
 const REMOTE_CONTROL_MANAGEMENT_REQUEST_MAX_BYTES: usize = 4 * 1024;
 const AGENT_DIALOGUE_CONTROL_PATH: &str = "/api/agent-dialogue/control";
 const CONTROL_MEMORY_CONFLICT_PATH: &str = "/api/control-profile/memory-conflict";
+/// 기기 백업 (docs/claude/project-lifecycle.md): a preview scans every registered project and a plan carries up to 256
+/// exclusions, so the route has limits of its own (request 64 KiB, read 300 s, response 16 MiB) and only its own command,
+/// `device_backup_request` — the generic management command refuses it.
+const DEVICE_BACKUP_PATH: &str = "/api/device-backup";
+const DEVICE_BACKUP_REQUEST_MAX_BYTES: usize = 64 * 1024;
+const DEVICE_BACKUP_READ_TIMEOUT: Duration = Duration::from_secs(300);
+const DEVICE_BACKUP_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// 기기 이식 (src/deviceTransplantRoutes.ts) has the same rule through `device_transplant_request`. An imported or exported
+/// backup file travels as a JSON string and escaping can double it, so its request and response limit is the sidecar's own
+/// body limit for that route (2 × (256 × 64 KiB + 256 KiB) + 64 KiB).
+const DEVICE_TRANSPLANT_PATH: &str = "/api/device-transplant";
+const DEVICE_TRANSPLANT_BODY_MAX_BYTES: usize = 2 * (256 * 64 * 1024 + 256 * 1024) + 64 * 1024;
+/// Revision 6 auto-join (docs/design/community-desktop-trust-2026-11-03.md): reachable only through the enrollment bridge's
+/// `agentstoz_community_join_ticket`, never through the webview's generic management command.
+const COMMUNITY_JOIN_TICKET_PATH: &str = "/api/community/join-ticket";
+const COMMUNITY_LOCAL_CONSENT_PATH: &str = "/api/community/local-consent";
+static COMMUNITY_JOIN_CAPABILITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// Matches the sidecar's 64KB body limit for the control route.
 const AGENT_DIALOGUE_CONTROL_REQUEST_MAX_BYTES: usize = 64 * 1024;
 /// The sidecar gives up after 20s (AGENT_DIALOGUE_CONTROL_TIMEOUT_MS) and answers; this leaves room for that answer.
@@ -1102,14 +1508,23 @@ const AGENT_RUNTIME_CORRECTION_OUTCOMES_PATH: &str = "/api/agent-runtime/correct
 const AGENT_RUNTIME_CORRECTION_OUTCOMES_REQUEST_MAX_BYTES: usize = 8 * 1024;
 
 const AGENT_RUNTIME_BROWSER_CONTEXT_PATH: &str = "/api/agent-runtime/browser-context";
+const HERMES_SIGN_IN_PATH: &str = "/api/agent-runtime/hermes-sign-in";
+const EXTERNAL_PROVIDER_APPS_PATH: &str = "/api/agent-runtime/external-provider-apps";
 const COMPUTER_USE_PATH: &str = "/api/agent-runtime/computer-use";
+const PHONE_PILOT_PATH: &str = "/api/agent-runtime/delegated-phone";
 const WORKROOM_BROWSER_PATH: &str = "/api/agent-runtime/workroom-browser";
 const AGENT_RUNTIME_PROJECT_STATE_PATH: &str = "/api/agent-runtime/project-state";
 const AGENT_RUNTIME_PROJECT_STATE_REQUEST_MAX_BYTES: usize = 4 * 1024;
 const AGENT_RUNTIME_PROJECT_STATE_RESPONSE_MAX_BYTES: usize = 32 * 1024;
+/// 「자동화 · 이 Mac」 (src/desktopAutomations.ts): the desktop's whole automation list. Main window and workroom pop-outs only.
+const AGENT_RUNTIME_AUTOMATIONS_PATH: &str = "/api/agent-runtime/automations";
+const PROGRAM_PROFILE_PATH: &str = "/api/agent-runtime/program-profiles";
+const AGENT_RUNTIME_AUTOMATIONS_REQUEST_MAX_BYTES: usize = 1024;
+const AGENT_RUNTIME_AUTOMATIONS_RESPONSE_MAX_BYTES: usize = 256 * 1024;
 
 fn agent_runtime_response_max_bytes(path: &str) -> usize {
     if path == "/api/agent-runtime/workroom-schedules" { return 512 * 1024; }
+    if path == AGENT_RUNTIME_AUTOMATIONS_PATH { return AGENT_RUNTIME_AUTOMATIONS_RESPONSE_MAX_BYTES; }
     if path == "/api/agent-runtime/desktop-effort" { return 64 * 1024; }
     if path == COMPUTER_USE_PATH || path == WORKROOM_BROWSER_PATH { return 512 * 1024; }
     if path == AGENT_RUNTIME_BROWSER_CONTEXT_PATH { 1024 * 1024 }
@@ -1118,11 +1533,19 @@ fn agent_runtime_response_max_bytes(path: &str) -> usize {
 }
 
 fn agent_runtime_request_max_bytes(path: &str) -> usize {
+    if matches!(path, HERMES_SIGN_IN_PATH | EXTERNAL_PROVIDER_APPS_PATH) { return 1024; }
+    if path == PROGRAM_PROFILE_PATH { return 32 * 1024; }
+    if path == AGENT_INSTRUCTIONS_PATH { return 2000; }
+    if path == external_ai_owner::EXTERNAL_AI_OWNER_PATH { return 8000; }
+    if path == external_ai_owner::EXTERNAL_AI_PATH { return 4096; }
+    if path == PHONE_PILOT_PATH { return 900_000; }
     if path == "/api/agent-runtime/memory-save-recovery" { return 2048; }
     if path == "/api/agent-runtime/workroom-schedules" { return 16000; }
+    if path == AGENT_RUNTIME_AUTOMATIONS_PATH { return AGENT_RUNTIME_AUTOMATIONS_REQUEST_MAX_BYTES; }
     if path == "/api/agent-runtime/desktop-effort" { return 8000; }
     if path == COMPUTER_USE_PATH { return 16000; }
-    if path == WORKROOM_BROWSER_PATH { return 4096; }
+    // The panel's `hub-profiles-save` carries the whole profile and Space list (src/workroomBrowserApi.ts, same cap).
+    if path == WORKROOM_BROWSER_PATH { return 48 * 1024; }
     if path == AGENT_RUNTIME_BROWSER_CONTEXT_PATH { 4096 }
     else if path == AGENT_RUNTIME_PROJECT_STATE_PATH { AGENT_RUNTIME_PROJECT_STATE_REQUEST_MAX_BYTES }
     else if path == AGENT_RUNTIME_IMAGE_PATH { AGENT_RUNTIME_IMAGE_REQUEST_MAX_BYTES }
@@ -1137,8 +1560,20 @@ struct LocalApiJsonResponse {
     raw: String,
 }
 
-fn read_local_api_json_response(
-    stream: &mut TcpStream,
+/// The start of a «could not connect to the local API» error, and what a read timeout says. The Dock badge thread
+/// sorts failures by these (`attention_badge::classify_request_error`), so both sides use these constants.
+const LOCAL_API_CONNECT_FAILURE: &str = "AgentsToZ 로컬 API 연결 실패";
+const LOCAL_API_TIMEOUT: &str = "AgentsToZ 로컬 API가 제때 답하지 않았습니다. 잠시 뒤 다시 확인하세요.";
+
+/// A read timeout is EAGAIN on macOS («Resource temporarily unavailable (os error 35)»): say what it means instead.
+fn local_api_read_error(error: std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => LOCAL_API_TIMEOUT.to_string(),
+        _ => error.to_string(),
+    }
+}
+fn read_local_api_json_response<R: Read>(
+    stream: &mut R,
     max_body_bytes: usize,
 ) -> Result<LocalApiJsonResponse, String> {
     const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -1151,7 +1586,7 @@ fn read_local_api_json_response(
         if response.len() >= MAX_HEADER_BYTES {
             return Err("AgentsToZ 로컬 API 응답 헤더가 너무 큽니다.".to_string());
         }
-        let read = stream.read(&mut scratch).map_err(|error| error.to_string())?;
+        let read = stream.read(&mut scratch).map_err(local_api_read_error)?;
         if read == 0 {
             return Err("AgentsToZ 로컬 API 응답이 중간에 종료됐습니다.".to_string());
         }
@@ -1189,7 +1624,7 @@ fn read_local_api_json_response(
     let expected = body_start.checked_add(content_length)
         .ok_or_else(|| "AgentsToZ 로컬 API 응답 크기가 올바르지 않습니다.".to_string())?;
     while response.len() < expected {
-        let read = stream.read(&mut scratch).map_err(|error| error.to_string())?;
+        let read = stream.read(&mut scratch).map_err(local_api_read_error)?;
         if read == 0 {
             return Err("AgentsToZ 로컬 API JSON이 중간에 종료됐습니다.".to_string());
         }
@@ -1294,9 +1729,16 @@ fn is_allowed_remote_control_management_route(method: &str, path: &str) -> bool 
     matches!((method, path),
         ("POST", "/api/agent-dialogue/manage")
         | ("POST", CONTROL_MEMORY_CONFLICT_PATH)
+        | ("POST", "/api/control-profile/dot-local")
+        | ("POST", DEVICE_BACKUP_PATH)
+        | ("POST", DEVICE_TRANSPLANT_PATH)
+        | ("POST", device_key_backup::DEVICE_KEY_BACKUP_PATH)
+        | ("POST", COMMUNITY_JOIN_TICKET_PATH)
+        | ("POST", COMMUNITY_LOCAL_CONSENT_PATH)
         | ("POST", "/api/agent-dialogue/control")
         |
         ("POST", "/api/remote-control/status")
+        | ("POST", "/api/remote-control/external-ops-mcp")
         | ("POST", "/api/remote-control/codex-new/review")
         | ("POST", "/api/remote-control/codex-new/resolve")
         | ("POST", "/api/remote-control/interfaces")
@@ -1309,8 +1751,22 @@ fn is_allowed_remote_control_management_route(method: &str, path: &str) -> bool 
         | ("POST", "/api/remote-control/internet/pairing/issue")
         | ("POST", "/api/remote-control/internet/sessions/approve")
         | ("POST", "/api/remote-control/internet/sessions/scopes")
+        | ("POST", "/api/remote-control/internet/workroom-peer-approval")
         | ("POST", "/api/remote-control/internet/sessions/revoke")
         | ("POST", "/api/remote-control/internet/disable")
+        // 화면 등록으로 여는 워크룸: the Mac dialog's read (C6), 「끊기」 and scope save (C7), and the app's mirror of the SAS
+        // approval default a new device starts with (owner decisions 2 and 3). No route changes the oracle's state; widening a
+        // scope needs the Touch ID proof only screen_workroom_scope_write makes.
+        | ("POST", "/api/remote-control/screen-workroom/status")
+        | ("POST", "/api/remote-control/screen-workroom/disconnect")
+        | ("POST", "/api/remote-control/screen-workroom/scope")
+        | ("POST", "/api/remote-control/screen-workroom/default-scope")
+        // 결재할 휴대폰 (2026-12-11): read and remove are ordinary; adding needs the Touch ID proof only
+        // cross_device_approver_add makes (the sidecar refuses an add without it).
+        | ("POST", "/api/remote-control/cross-device-approvers")
+        | ("POST", "/api/remote-control/cross-device-approvers/add")
+        // 다른 Mac의 AI가 이 iPhone 조작 (2026-12-17): the person's switch, indicator and 「멈추기」 — the app's only way in.
+        | ("POST", "/api/remote-control/ios-automation-remote")
     )
 }
 
@@ -1337,7 +1793,7 @@ fn authenticated_remote_control_management_request(
     payload: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     // Only the control route has its own limits; every other management path keeps 4KB / 10s.
-    if path == AGENT_DIALOGUE_CONTROL_PATH || path == CONTROL_MEMORY_CONFLICT_PATH {
+    if matches!(path, AGENT_DIALOGUE_CONTROL_PATH | CONTROL_MEMORY_CONFLICT_PATH | DEVICE_BACKUP_PATH | DEVICE_TRANSPLANT_PATH | COMMUNITY_JOIN_TICKET_PATH | COMMUNITY_LOCAL_CONSENT_PATH | device_key_backup::DEVICE_KEY_BACKUP_PATH) {
         return Err("허용되지 않은 원격 제어 관리 요청입니다.".to_string());
     }
     authenticated_remote_control_management_request_with_limits(
@@ -1358,33 +1814,89 @@ fn authenticated_remote_control_management_request_with_limits(
     max_request_bytes: usize,
     read_timeout: Duration,
 ) -> Result<serde_json::Value, String> {
-    if !is_allowed_remote_control_management_route(method, path) || !payload.is_object() {
-        return Err("허용되지 않은 원격 제어 관리 요청입니다.".to_string());
+    remote_control_management_request_staged(capability, path, method, payload, max_request_bytes, read_timeout)
+        .map_err(ManagementRequestFailure::into_message)
+}
+
+/// Where a failed management request stopped. `NotSent`: before the route's request line went out, so its handler never
+/// ran. `Unknown`: after it — the handler may have run, so the caller must not send it again blindly.
+#[derive(Debug, PartialEq)]
+enum ManagementRequestFailure {
+    NotSent(String),
+    Unknown(String),
+}
+
+impl ManagementRequestFailure {
+    fn into_message(self) -> String {
+        match self { Self::NotSent(message) | Self::Unknown(message) => message }
     }
-    let body = serde_json::to_vec(&payload).map_err(|error| error.to_string())?;
+}
+
+/// The response budget of each management route.
+fn remote_control_management_response_max_bytes(path: &str) -> usize {
+    match path {
+        CONTROL_MEMORY_CONFLICT_PATH => 12_100_000,
+        DEVICE_BACKUP_PATH => DEVICE_BACKUP_RESPONSE_MAX_BYTES,
+        // `export` answers with the backup file as a JSON string.
+        DEVICE_TRANSPLANT_PATH => DEVICE_TRANSPLANT_BODY_MAX_BYTES,
+        // `export` answers with the 인증키 백업 파일 as a JSON string (src-tauri/src/device_key_backup.rs).
+        device_key_backup::DEVICE_KEY_BACKUP_PATH => device_key_backup::DEVICE_KEY_BACKUP_RESPONSE_MAX_BYTES,
+        _ => REMOTE_CONTROL_MANAGEMENT_RESPONSE_MAX_BYTES,
+    }
+}
+
+fn remote_control_management_request_staged(
+    capability: &str,
+    path: &str,
+    method: &str,
+    payload: serde_json::Value,
+    max_request_bytes: usize,
+    read_timeout: Duration,
+) -> Result<serde_json::Value, ManagementRequestFailure> {
+    use ManagementRequestFailure::NotSent;
+    if !is_allowed_remote_control_management_route(method, path) || !payload.is_object() {
+        return Err(NotSent("허용되지 않은 원격 제어 관리 요청입니다.".to_string()));
+    }
+    exchange_remote_control_management(capability, path, method, payload, max_request_bytes,
+        remote_control_management_response_max_bytes(path), read_timeout)
+}
+
+// The signed Screen peer may revalidate an already bound transaction with the child. No WebView or
+// generic management proxy accepts this route. Always challenge the same TCP peer before sending.
+#[cfg(target_os = "macos")]
+fn phone_invite_context_current(capability: &str, payload: serde_json::Value) -> bool {
+    exchange_remote_control_management(capability, phone_invite::CURRENT_PATH, "POST", payload,
+        1024, 128, Duration::from_secs(2)).ok().as_ref().is_some_and(phone_invite::current_reply)
+}
+
+fn exchange_remote_control_management(capability: &str, path: &str, method: &str, payload: serde_json::Value,
+    max_request_bytes: usize, max_response_bytes: usize, read_timeout: Duration
+) -> Result<serde_json::Value, ManagementRequestFailure> {
+    use ManagementRequestFailure::NotSent;
+    let body = serde_json::to_vec(&payload).map_err(|error| NotSent(error.to_string()))?;
     if body.len() > max_request_bytes {
-        return Err("원격 제어 관리 요청이 너무 큽니다.".to_string());
+        return Err(NotSent("원격 제어 관리 요청이 너무 큽니다.".to_string()));
     }
     let addr: SocketAddr = LOCAL_API_ADDR.parse()
-        .map_err(|error| format!("로컬 API 주소 오류: {}", error))?;
+        .map_err(|error| NotSent(format!("로컬 API 주소 오류: {}", error)))?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
-        .map_err(|error| format!("AgentsToZ 로컬 API 연결 실패: {}", error))?;
-    stream.set_read_timeout(Some(read_timeout)).map_err(|error| error.to_string())?;
-    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|error| error.to_string())?;
+        .map_err(|error| NotSent(format!("AgentsToZ 로컬 API 연결 실패: {}", error)))?;
+    stream.set_read_timeout(Some(read_timeout)).map_err(|error| NotSent(error.to_string()))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|error| NotSent(error.to_string()))?;
 
     // Prove the exact TCP peer with the remote-control capability before that
     // capability is sent. The What I said proof/header are intentionally not
     // accepted for this independent authority domain.
     let nonce = new_local_api_health_nonce()
-        .ok_or_else(|| "원격 제어 보안 nonce를 만들지 못했습니다.".to_string())?;
+        .ok_or_else(|| NotSent("원격 제어 보안 nonce를 만들지 못했습니다.".to_string()))?;
     let health_request = local_api_health_request_with_connection(&nonce, "keep-alive")
-        .ok_or_else(|| "원격 제어 보안 확인 요청을 만들지 못했습니다.".to_string())?;
-    stream.write_all(health_request.as_bytes()).map_err(|error| error.to_string())?;
-    let health = read_local_api_json_response(&mut stream, 1024 * 1024)?;
+        .ok_or_else(|| NotSent("원격 제어 보안 확인 요청을 만들지 못했습니다.".to_string()))?;
+    stream.write_all(health_request.as_bytes()).map_err(|error| NotSent(error.to_string()))?;
+    let health = read_local_api_json_response(&mut stream, 1024 * 1024).map_err(NotSent)?;
     if classify_remote_control_api_health(Some(&health.raw), capability, &nonce)
         != LocalApiHealth::Compatible
     {
-        return Err(local_api_proof_failure_message("원격 제어"));
+        return Err(NotSent(local_api_proof_failure_message("원격 제어")));
     }
 
     let request = remote_control_management_http_request(
@@ -1393,16 +1905,264 @@ fn authenticated_remote_control_management_request_with_limits(
         capability,
         body.len(),
     );
-    stream.write_all(request.as_bytes()).map_err(|error| error.to_string())?;
-    stream.write_all(&body).map_err(|error| error.to_string())?;
-    let response = read_local_api_json_response(
-        &mut stream,
-        if path == CONTROL_MEMORY_CONFLICT_PATH { 12_100_000 } else { REMOTE_CONTROL_MANAGEMENT_RESPONSE_MAX_BYTES },
-    )?;
+    management_route_exchange(&mut stream, request.as_bytes(), &body, max_response_bytes)
+}
+
+const SIDECAR_SECRETS_FD_ENV: &str = "PORTMGR_SIDECAR_SECRETS_FD";
+
+/// One-shot handoff of `name=<64 hex>` lines to the sidecar (read by src/sidecarInheritedSecrets.ts). The payload is
+/// written and the writer closed before the spawn, so the child reads to EOF without waiting on the app. Only the
+/// descriptor number is in the environment, and close-on-exec is cleared for this one exec, so no other child of the
+/// app inherits it.
+#[cfg(unix)]
+struct SidecarSecretsHandoff { child: std::os::unix::net::UnixStream }
+
+#[cfg(unix)]
+impl SidecarSecretsHandoff {
+    fn new(entries: &[(&str, &str)]) -> std::io::Result<Self> {
+        let (mut parent, child) = std::os::unix::net::UnixStream::pair()?;
+        let mut payload = String::new();
+        for (name, value) in entries {
+            let valid_name = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-');
+            let valid_value = value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+            if !valid_name || !valid_value {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid sidecar secret"));
+            }
+            payload.push_str(name);
+            payload.push('=');
+            payload.push_str(value);
+            payload.push('\n');
+        }
+        parent.write_all(payload.as_bytes())?;
+        drop(parent);
+        Ok(Self { child })
+    }
+
+    fn configure(&self, command: &mut Command) {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        let descriptor = self.child.as_raw_fd();
+        command.env(SIDECAR_SECRETS_FD_ENV, descriptor.to_string());
+        unsafe { command.pre_exec(move || {
+            let flags = libc::fcntl(descriptor, libc::F_GETFD);
+            if flags < 0 || libc::fcntl(descriptor, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 { return Err(std::io::Error::last_os_error()); }
+            Ok(())
+        }); }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn sidecar_secrets_reach_only_the_configured_child_and_never_its_environment() {
+    let remote = "b".repeat(64);
+    let viewer = "c".repeat(64);
+    let handoff = SidecarSecretsHandoff::new(&[("remote-control", &remote), ("viewer-workroom", &viewer)]).unwrap();
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "cat <&\"$PORTMGR_SIDECAR_SECRETS_FD\"; env"]);
+    handoff.configure(&mut command);
+    let output = command.output().unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut parts = text.splitn(3, '\n');
+    assert_eq!(parts.next(), Some(format!("remote-control={remote}").as_str()));
+    assert_eq!(parts.next(), Some(format!("viewer-workroom={viewer}").as_str()));
+    let environment = parts.next().unwrap_or_default();
+    assert!(environment.contains("PORTMGR_SIDECAR_SECRETS_FD="));
+    assert!(!environment.contains(&remote) && !environment.contains(&viewer));
+    assert!(command.get_envs().all(|(_, value)| value.map_or(true, |value| !value.to_string_lossy().contains(&remote))));
+
+    // Close-on-exec stays set in the app: a child that was not configured cannot read the descriptor.
+    use std::os::fd::AsRawFd;
+    let descriptor = handoff.child.as_raw_fd();
+    let other = Command::new("/bin/sh").args(["-c", &format!("cat <&{descriptor}")]).output().unwrap();
+    assert!(!other.status.success() || other.stdout.is_empty());
+
+    for bad in [("remote-control", "B".repeat(64)), ("remote-control", "b".repeat(63)), ("Remote", "b".repeat(64)), ("a=b", "b".repeat(64))] {
+        assert!(SidecarSecretsHandoff::new(&[(bad.0, &bad.1)]).is_err());
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn viewer_workroom_capability() -> Option<&'static str> {
+    static CAPABILITY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CAPABILITY.get_or_init(|| new_local_api_health_nonce().map(|bytes| encode_lower_hex(&bytes))).as_deref()
+}
+
+/// This path is called only by the signed Viewer socket, never by a WebView command.
+#[cfg(target_os = "macos")]
+fn viewer_workroom_request(body: &[u8]) -> Option<serde_json::Value> {
+    if body.len() > 512 { return None; }
+    let capability = viewer_workroom_capability()?;
+    let mut stream = TcpStream::connect_timeout(&LOCAL_API_ADDR.parse().ok()?, Duration::from_secs(2)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    stream.set_write_timeout(Some(Duration::from_secs(3))).ok()?;
+    let nonce = new_local_api_health_nonce()?;
+    let health_request = local_api_health_request_with_connection(&nonce, "keep-alive")?;
+    stream.write_all(health_request.as_bytes()).ok()?;
+    let health = read_local_api_json_response(&mut stream, 1024 * 1024).ok()?;
+    if classify_local_api_health_with_proof(Some(&health.raw), capability, &nonce, LocalApiProofAuthority::ViewerWorkroom)
+        != LocalApiHealth::Compatible
+    {
+        return None;
+    }
+
+    stream.set_read_timeout(Some(Duration::from_secs(12))).ok()?;
+    let request = format!(
+        "POST /api/viewer/workroom-peer-approval HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nX-AgentsToZ-Viewer-Workroom-Capability: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        LOCAL_API_ADDR, capability, body.len(),
+    );
+    let result = management_route_exchange(&mut stream, request.as_bytes(), body, 16 * 1024).ok()?;
+    if result.get("status").and_then(serde_json::Value::as_u64) != Some(200) { return None; }
+    result.get("body").cloned()
+}
+
+/// The route stage on a connection whose peer is already proven: header, body, answer. A failed header write is `NotSent`
+/// — without its whole header the sidecar never reaches the route's handler. Everything after it is `Unknown`: the body
+/// may have arrived and the handler may have run, so the screen must read the status instead of sending it again.
+fn management_route_exchange<S: Read + Write>(
+    stream: &mut S,
+    request: &[u8],
+    body: &[u8],
+    max_response_bytes: usize,
+) -> Result<serde_json::Value, ManagementRequestFailure> {
+    use ManagementRequestFailure::{NotSent, Unknown};
+    stream.write_all(request).map_err(|error| NotSent(error.to_string()))?;
+    stream.write_all(body).map_err(|error| Unknown(error.to_string()))?;
+    let response = read_local_api_json_response(stream, max_response_bytes).map_err(Unknown)?;
     Ok(serde_json::json!({
         "status": response.status,
         "body": response.body,
     }))
+}
+
+/// The three outcomes the backup screen tells apart: an answer (Ok), not sent (safe to press again) and unknown — a run
+/// may have started, so the screen must read its status instead of sending it again.
+fn device_backup_failure_message(failure: ManagementRequestFailure) -> String {
+    match failure {
+        ManagementRequestFailure::NotSent(message) => format!("기기 백업 요청을 보내지 못했습니다 — {}", message),
+        ManagementRequestFailure::Unknown(message) => format!(
+            "기기 백업 요청의 결과를 확인하지 못했습니다 — 다시 보내지 말고 「다시 확인」으로 상태를 확인하세요. ({})",
+            message,
+        ),
+    }
+}
+
+/// The same three outcomes on the 「이식」 tab, which reads its state again with 「기록 다시 읽기」 (a plan is spent by its run, so
+/// an unknown run is never started twice from the same confirmation).
+fn device_transplant_failure_message(failure: ManagementRequestFailure) -> String {
+    match failure {
+        ManagementRequestFailure::NotSent(message) => format!("기기 이식 요청을 보내지 못했습니다 — {}", message),
+        ManagementRequestFailure::Unknown(message) => format!(
+            "기기 이식 요청의 결과를 확인하지 못했습니다 — 다시 보내지 말고 「기록 다시 읽기」로 상태를 확인하세요. ({})",
+            message,
+        ),
+    }
+}
+
+fn is_lower_uuid(value: &str) -> bool {
+    value.len() == 36 && value.char_indices().all(|(index, c)| if matches!(index, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_digit() || ('a'..='f').contains(&c) })
+}
+
+/// The bridge's request, checked again here: exactly a profile, a device and a plan digest. Anything else is refused before
+/// the capability is used.
+fn community_join_ticket_payload(request: &[u8]) -> Option<serde_json::Value> {
+    if request.len() < 2 || request.len() > 1024 { return None; }
+    let value: serde_json::Value = serde_json::from_slice(request).ok()?;
+    let object = value.as_object()?;
+    let field = |name: &str| object.get(name).and_then(serde_json::Value::as_str);
+    let (profile, device, digest) = (field("profileId")?, field("deviceId")?, field("digest")?);
+    if object.len() != 3 || !is_lower_uuid(profile) || !is_lower_uuid(device)
+        || digest.len() != 64 || !digest.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)) { return None; }
+    Some(serde_json::json!({"profileId": profile, "deviceId": device, "digest": digest}))
+}
+
+/// Only `{success:true,ticketId}` or a known `{success:false,code}` leaves; the sidecar's other words never do.
+fn community_join_ticket_reply(response: Result<serde_json::Value, String>) -> serde_json::Value {
+    let Ok(response) = response else { return serde_json::json!({"success": false, "code": "main-unavailable"}); };
+    let body = &response["body"];
+    if body["success"] == serde_json::json!(true) {
+        if let Some(ticket) = body["ticketId"].as_str().filter(|value| is_lower_uuid(value)) {
+            return serde_json::json!({"success": true, "ticketId": ticket});
+        }
+    }
+    let code = body["code"].as_str().filter(|code| matches!(*code,
+        "invalid-request" | "not-configured" | "backend-missing" | "rate-limited" | "forbidden" | "backend-unavailable"));
+    serde_json::json!({"success": false, "code": code.unwrap_or("backend-unavailable")})
+}
+
+fn community_join_ticket(request: &[u8]) -> serde_json::Value {
+    let Some(payload) = community_join_ticket_payload(request) else { return serde_json::json!({"success": false, "code": "invalid-request"}); };
+    let Some(capability) = COMMUNITY_JOIN_CAPABILITY.get() else { return serde_json::json!({"success": false, "code": "main-unavailable"}); };
+    community_join_ticket_reply(authenticated_remote_control_management_request_with_limits(
+        capability, COMMUNITY_JOIN_TICKET_PATH, "POST", payload, 1024, Duration::from_secs(10)))
+}
+
+/// Called by the enrollment bridge (`CommunityEnrollmentBridge.m`) after it verified the signed Viewer peer. The answer is
+/// written into the caller's buffer, so no allocation crosses the boundary.
+#[no_mangle]
+pub extern "C" fn agentstoz_community_join_ticket(request: *const u8, length: usize, response: *mut u8, capacity: usize, written: *mut usize) -> i32 {
+    if request.is_null() || response.is_null() || written.is_null() || length == 0 || length > 1024 { return -2; }
+    let bytes = unsafe { std::slice::from_raw_parts(request, length) };
+    let reply = serde_json::to_vec(&community_join_ticket(bytes)).unwrap_or_default();
+    if reply.len() < 2 || reply.len() > capacity { return -4; }
+    unsafe { std::ptr::copy_nonoverlapping(reply.as_ptr(), response, reply.len()); *written = reply.len(); }
+    0
+}
+
+fn community_local_consent_payload(request: &[u8]) -> Option<serde_json::Value> {
+    if request.len() < 2 || request.len() > 16_384 { return None; }
+    let value: serde_json::Value = serde_json::from_slice(request).ok()?;
+    let o = value.as_object()?;
+    let operation = o.get("operation")?.as_str()?;
+    let envelope = |field: &str, max: usize| {
+        let o = o.get(field)?.as_object()?;
+        let payload = o.get("payload")?.as_str()?;
+        let signature = o.get("signature")?.as_str()?;
+        let base64 = |value: &str| value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        (o.len() == 2 && !payload.is_empty() && payload.len() <= max && base64(payload)
+            && signature.len() == 86 && base64(signature)).then_some(())
+    };
+    envelope("authorization", 12_000)?;
+    match (operation, o.len()) {
+        ("begin", 2) => {},
+        ("apply", 3) => envelope("receipt", 1366)?,
+        _ => return None,
+    }
+    Some(value)
+}
+
+fn community_local_consent(request: &[u8]) -> serde_json::Value {
+    let unavailable = || serde_json::json!({"success":false,"code":"consent-unavailable"});
+    let Some(payload) = community_local_consent_payload(request) else { return unavailable(); };
+    let Some(capability) = COMMUNITY_JOIN_CAPABILITY.get() else { return unavailable(); };
+    let operation = payload["operation"].as_str().unwrap_or_default().to_owned();
+    let Ok(result) = authenticated_remote_control_management_request_with_limits(
+        capability, COMMUNITY_LOCAL_CONSENT_PATH, "POST", payload, 16_384, Duration::from_secs(11)) else { return unavailable(); };
+    let body = &result["body"];
+    if result["status"] != 200 || body["success"] != true { return unavailable(); }
+    if operation == "begin" {
+        return match body["consentId"].as_str().filter(|id| is_lower_uuid(id)) {
+            Some(id) => serde_json::json!({"success":true,"consentId":id}),
+            None => unavailable(),
+        };
+    }
+    let Some(results) = body["results"].as_object() else { return unavailable(); };
+    if results.is_empty() || results.len() > 5 || results.iter().any(|(item, result)| {
+        !matches!(item.as_str(), "agent.instructions" | "agent.mcp.agy" | "agent.mcp.claude" | "agent.mcp.codex" | "agent.mcp.hermes")
+            || !matches!(result.as_str(), Some("pending" | "applied" | "conflict" | "unavailable" | "unconfirmed"))
+    }) { return unavailable(); }
+    serde_json::json!({"success":true,"results":results})
+}
+
+/// The signed Viewer enters through the enrollment socket. Neither a WebView nor an agent can invoke this.
+#[no_mangle]
+pub extern "C" fn agentstoz_community_local_consent(request: *const u8, length: usize, response: *mut u8, capacity: usize, written: *mut usize) -> i32 {
+    if request.is_null() || response.is_null() || written.is_null() || length == 0 || length > 16_384 { return -2; }
+    let bytes = unsafe { std::slice::from_raw_parts(request, length) };
+    let reply = serde_json::to_vec(&community_local_consent(bytes)).unwrap_or_default();
+    if reply.len() < 2 || reply.len() > capacity { return -4; }
+    unsafe { std::ptr::copy_nonoverlapping(reply.as_ptr(), response, reply.len()); *written = reply.len(); }
+    0
 }
 
 fn onboarding_management_path(tool: &str) -> Result<&'static str, String> {
@@ -1472,19 +2232,33 @@ fn is_agent_runtime_task_id(value: &str) -> bool {
 }
 
 fn is_allowed_agent_runtime_route(method: &str, path: &str) -> bool {
+    if path == AGENT_INSTRUCTIONS_PATH { return method == "POST"; }
+    if path == external_ai_owner::EXTERNAL_AI_PATH || path == external_ai_owner::EXTERNAL_AI_OWNER_PATH { return method == "POST"; }
+    if path == AUTOMATIC_ERROR_REPORT_PATH { return method == "POST"; }
+    if path == "/api/agent-runtime/account-vault" { return method == "POST"; }
+    if path == "/api/agent-runtime/mail-accounts" { return method == "POST"; }
+    if path == PHONE_PILOT_PATH { return method == "POST"; }
     if path == "/api/agent-runtime/remote-teams" { return method == "POST"; }
     if path == "/api/agent-runtime/memory-save-recovery" { return method == "POST"; }
     if path == "/api/agent-runtime/desktop-effort" { return method == "POST"; }
+    // 「모델 자동」 (default OFF): src/workroomModelAutoSetting.ts.
+    if path == "/api/agent-runtime/model-auto" { return method == "POST"; }
     if path == "/api/agent-runtime/workroom-schedules" { return method == "POST"; }
+    if path == AGENT_RUNTIME_AUTOMATIONS_PATH { return method == "POST"; }
+    if path == PROGRAM_PROFILE_PATH { return method == "POST"; }
     if path == "/api/agent-runtime/weekly-usage" { return method == "POST"; }
     if path == "/api/agent-runtime/context-sessions" { return method == "POST"; }
     if path == COMPUTER_USE_PATH || path == WORKROOM_BROWSER_PATH { return method == "POST"; }
     if path == AGENT_RUNTIME_BROWSER_CONTEXT_PATH { return method == "POST"; }
     if path == AGENT_RUNTIME_PROJECT_STATE_PATH { return method == "POST"; }
-    if path == "/api/agent-runtime/voice-settings" { return method == "POST"; }
+    if path == "/api/agent-runtime/voice-settings" || path == HELPDESK_TOOL_SETUP_PATH { return method == "POST"; }
+    if path == "/api/agent-runtime/beeper" { return method == "POST"; }
     if path == "/api/agent-runtime/tester" { return method == "POST"; }
     if path == AGENT_RUNTIME_APP_DISPATCH_PATH { return method == "POST"; }
+    if path == "/api/agent-runtime/workroom-start-from" { return method == "POST"; }
     if path == AGENT_RUNTIME_CORRECTION_OUTCOMES_PATH { return method == "POST"; }
+    if path == "/api/agent-runtime/user-mcp" { return method == "POST"; }
+    if matches!(path, HERMES_SIGN_IN_PATH | EXTERNAL_PROVIDER_APPS_PATH | "/api/agent-runtime/hermes-variants") { return method == "POST"; }
     if matches!(path, "/api/agent-runtime/platform-cli" | "/api/agent-runtime/voice" | "/api/agent-runtime/terminals" | "/api/agent-runtime/terminals/access" | "/api/agent-runtime/terminals/accounts" | "/api/agent-runtime/terminals/history" | "/api/agent-runtime/terminals/memory" | "/api/agent-runtime/terminals/images" | "/api/agent-runtime/quick-labels" | "/api/agent-runtime/workroom-teams" | "/api/agent-runtime/helpdesk" | "/api/agent-runtime/helpdesk-assist" | "/api/agent-runtime/cs-duty") { return method == "POST"; }
     if matches!(path,
         "/api/agent-runtime/capabilities" | "/api/agent-runtime/readiness" |
@@ -1567,11 +2341,23 @@ fn is_allowed_agent_runtime_route(method: &str, path: &str) -> bool {
         && after.parse::<u64>().is_ok_and(|value| value <= 9_007_199_254_740_991)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn agent_runtime_http_request(
     method: &str,
     path: &str,
     capability: &str,
     body_len: usize,
+) -> String {
+    agent_runtime_http_request_with_connection(method, path, capability, body_len, "close")
+}
+
+/// `keep-alive` only for a step that another request follows on the same, already proven peer.
+fn agent_runtime_http_request_with_connection(
+    method: &str,
+    path: &str,
+    capability: &str,
+    body_len: usize,
+    connection: &str,
 ) -> String {
     let content_type = if method == "POST" {
         "Content-Type: application/json\r\n"
@@ -1579,23 +2365,52 @@ fn agent_runtime_http_request(
         ""
     };
     format!(
-        "{} {} HTTP/1.1\r\nHost: {}\r\nOrigin: http://tauri.localhost\r\nAccept: application/json\r\n{}X-AgentsToZ-Agent-Runtime-Capability: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "{} {} HTTP/1.1\r\nHost: {}\r\nOrigin: http://tauri.localhost\r\nAccept: application/json\r\n{}X-AgentsToZ-Agent-Runtime-Capability: {}\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n",
         method,
         path,
         LOCAL_API_ADDR,
         content_type,
         capability,
         body_len,
+        connection,
     )
 }
 
+/// A Workroom start that opens Hermes with a first request (`start` with `prompt`, or a whole-request `submission` whose
+/// `launch` names Hermes): the sidecar answers once that request is typed or given up (src/hermesFirstRequestWait.ts).
+fn hermes_start_with_first_request(body: Option<&serde_json::Value>) -> bool {
+    let Some(body) = body else { return false };
+    match body.get("operation").and_then(|v| v.as_str()) {
+        Some("start") => body.get("agent").and_then(|v| v.as_str()) == Some("hermes") && body.get("prompt").is_some(),
+        Some("submission") => body.get("submission").and_then(|v| v.get("launch")).and_then(|v| v.get("agent")).and_then(|v| v.as_str()) == Some("hermes"),
+        _ => false,
+    }
+}
+
 fn agent_runtime_response_timeout(method: &str, path: &str, body: Option<&serde_json::Value>) -> Duration {
-    if method == "POST" && path == WORKROOM_BROWSER_PATH { return Duration::from_secs(if body.and_then(|v| v.get("operation")).and_then(|v| v.as_str()) == Some("connect") { 150 } else { 35 }); }
+    if method == "POST" && path == AGENT_INSTRUCTIONS_PATH
+        && body.and_then(|v| v.get("operation")).and_then(|v| v.as_str()) == Some("apply")
+        && body.and_then(|v| v.get("mcpAgent")).is_some() {
+        return Duration::from_secs(30);
+    }
+    if method == "POST" && path == PHONE_PILOT_PATH && matches!(body.and_then(|v| v.get("action")).and_then(|v| v.as_str()), Some("clone.prepare" | "clone.check")) {
+        return Duration::from_secs(55);
+    }
+    // r9: `choose-file` holds the native file chooser the person answers (closed by the sidecar after 80 s).
+    if method == "POST" && path == WORKROOM_BROWSER_PATH { return Duration::from_secs(match body.and_then(|v| v.get("operation")).and_then(|v| v.as_str()) { Some("connect") => 150, Some("choose-file") => 85, _ => 35 }); }
     if method == "POST" && path == AGENT_RUNTIME_BROWSER_CONTEXT_PATH { return Duration::from_secs(20); }
     if method == "POST" && path == AGENT_RUNTIME_PROJECT_STATE_PATH { return Duration::from_secs(15); }
     if method == "POST" && path == "/api/agent-runtime/voice" { return Duration::from_secs(40); }
     // One assisted step may run several Ego Lite calls (45 s cap each), a tool-free Claude choice or a real CLI check.
     if method == "POST" && path == "/api/agent-runtime/helpdesk-assist" { return Duration::from_secs(150); }
+    // 「동기화 시작」 looks through the account's projects, read-only: the sidecar stops after 45 s (src/onboardingCloudEffects.ts).
+    if method == "POST" && path == "/api/agent-runtime/helpdesk"
+        && body.and_then(|v| v.get("operation")).and_then(|v| v.as_str()) == Some("cloud-discover") { return Duration::from_secs(55); }
+    // 「시작 위치」: a branch worktree is quick, but `gh pr checkout` fetches the PR (the sidecar allows it 120 s).
+    if method == "POST" && path == "/api/agent-runtime/workroom-start-from" { return Duration::from_secs(150); }
+    // 「omher 앱 ▾ → Claude Code/Codex」 may make the terminal in omher first (src/omherNewTerminal.ts): helper cut at 25 s,
+    // then omher's list for 8 s more. Only a request naming an agent waits that long.
+    if method == "POST" && path == EXTERNAL_PROVIDER_APPS_PATH && body.and_then(|v| v.get("agent")).is_some() { return Duration::from_secs(60); }
     // Both walk the same KakaoTalk probes, so the default 20s window is not enough for either.
     // Diagnose deliberately keeps going after a failed check, which makes it the slower of the two.
     if method == "POST" && path == "/api/agent-runtime/voice-settings" { return Duration::from_secs(30); }
@@ -1607,10 +2422,28 @@ fn agent_runtime_response_timeout(method: &str, path: &str, body: Option<&serde_
     if method == "POST" && path == AGENT_RUNTIME_IMAGE_PATH {
         return Duration::from_secs(if body.and_then(|v| v.get("operation")).and_then(|v| v.as_str()) == Some("capture") { 310 } else { 30 });
     }
+    // 「AI가 답을 기다릴 때」 (src/mac_notify.rs): the app's take of the questions to show, held by the sidecar for at most 25 s.
+    if method == "POST" && path == mac_notify::WEEKLY_USAGE_PATH
+        && body.and_then(|v| v.get("operation")).and_then(|v| v.as_str()) == Some(mac_notify::NOTICES_OPERATION) {
+        return mac_notify::RESPONSE_TIMEOUT;
+    }
     // Workroom activity is a long-poll the sidecar holds for at most 25 s; the default 20 s would cut every wait.
     if method == "POST" && path == "/api/agent-runtime/terminals"
         && body.and_then(|v| v.get("operation")).and_then(|v| v.as_str()) == Some("activity") {
         return Duration::from_secs(30);
+    }
+    // A new Hermes Workroom's first request is typed once its composer is drawn (src/hermesFirstRequestWait.ts): up to 30 s for
+    // a first screen plus 12 s from it. The start answers only after that, so 20 s would cut a slow-starting Hermes's answer.
+    if method == "POST" && path == "/api/agent-runtime/terminals" && hermes_start_with_first_request(body) {
+        return Duration::from_secs(60);
+    }
+    // Workroom git actions (mission 9, src/workroomGitReviewHost.ts): commit runs the person's hooks (sidecar limit 45 s) and
+    // push/pull reach the network (60 s). The host answers within 70 s (WORKROOM_GIT_ANSWER_MS: reads, lease and git
+    // together; a run still going answers «running» and keeps its lease), so 75 s here never cuts a real answer.
+    if method == "POST" && path == "/api/agent-runtime/terminals"
+        && body.and_then(|v| v.get("operation")).and_then(|v| v.as_str()) == Some("gitReview")
+        && matches!(body.and_then(|v| v.get("action")).and_then(|v| v.as_str()), Some("commit" | "push" | "pull")) {
+        return Duration::from_secs(75);
     }
     if method != "POST" || path != "/api/agent-runtime/terminals/memory" {
         return Duration::from_secs(20);
@@ -1645,15 +2478,26 @@ fn authenticated_agent_runtime_request(
     if body.len() > agent_runtime_request_max_bytes(path) {
         return Err("에이전트 런타임 요청이 너무 큽니다.".to_string());
     }
+    let mut stream = authenticated_agent_runtime_stream(capability)?;
+    // Keep the health proof at 20 seconds. Only an exact explicit provider
+    // canary receives the longer response window after authenticating the peer.
+    stream.set_read_timeout(Some(read_timeout)).map_err(|error| error.to_string())?;
+    let response = agent_runtime_send(&mut stream, capability, path, method, &body, "close", agent_runtime_response_max_bytes(path))?;
+    Ok(serde_json::json!({
+        "status": response.status,
+        "body": response.body,
+    }))
+}
+
+/// Connects to the local API and checks its runtime health proof. Every later request on the returned stream goes to that
+/// one proven TCP peer. This authority is independent from both What I said and QR remote-control capabilities.
+fn authenticated_agent_runtime_stream(capability: &str) -> Result<TcpStream, String> {
     let addr: SocketAddr = LOCAL_API_ADDR.parse()
         .map_err(|error| format!("로컬 API 주소 오류: {}", error))?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
-        .map_err(|error| format!("AgentsToZ 로컬 API 연결 실패: {}", error))?;
+        .map_err(|error| format!("{}: {}", LOCAL_API_CONNECT_FAILURE, error))?;
     stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(|error| error.to_string())?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|error| error.to_string())?;
-
-    // Bind proof and use to one TCP peer. This authority is independent from
-    // both What I said and QR remote-control capabilities.
     let nonce = new_local_api_health_nonce()
         .ok_or_else(|| "에이전트 런타임 보안 nonce를 만들지 못했습니다.".to_string())?;
     let health_request = local_api_health_request_with_connection(&nonce, "keep-alive")
@@ -1668,20 +2512,25 @@ fn authenticated_agent_runtime_request(
             cfg!(target_os = "windows"),
         ));
     }
+    Ok(stream)
+}
 
-    // Keep the health proof at 20 seconds. Only an exact explicit provider
-    // canary receives the longer response window after authenticating the peer.
-    stream.set_read_timeout(Some(read_timeout)).map_err(|error| error.to_string())?;
-    let request = agent_runtime_http_request(method, path, capability, body.len());
+/// One request on an already proven stream (`connection` is `close` for the last one).
+fn agent_runtime_send<S: Read + Write>(
+    stream: &mut S,
+    capability: &str,
+    path: &str,
+    method: &str,
+    body: &[u8],
+    connection: &str,
+    max_response_bytes: usize,
+) -> Result<LocalApiJsonResponse, String> {
+    let request = agent_runtime_http_request_with_connection(method, path, capability, body.len(), connection);
     stream.write_all(request.as_bytes()).map_err(|error| error.to_string())?;
     if !body.is_empty() {
-        stream.write_all(&body).map_err(|error| error.to_string())?;
+        stream.write_all(body).map_err(|error| error.to_string())?;
     }
-    let response = read_local_api_json_response(&mut stream, agent_runtime_response_max_bytes(path))?;
-    Ok(serde_json::json!({
-        "status": response.status,
-        "body": response.body,
-    }))
+    read_local_api_json_response(stream, max_response_bytes)
 }
 
 fn local_api_port_open() -> bool {
@@ -1744,7 +2593,7 @@ fn bundled_api_sidecar_path(app_handle: &tauri::AppHandle) -> Result<std::path::
         .ok_or_else(|| format!("번들된 로컬 API를 찾을 수 없습니다: {}", filename))
 }
 
-fn spawn_bundled_api_sidecar(app_handle: &tauri::AppHandle) -> Result<Child, String> {
+fn spawn_bundled_api_sidecar(app_handle: &tauri::AppHandle) -> Result<LocalApiChild, String> {
     let executable = bundled_api_sidecar_path(app_handle)?;
     let app_data_dir = ensure_app_data_dir(app_handle)?;
     let logs_dir = app_data_dir.join("logs");
@@ -1782,22 +2631,43 @@ fn spawn_bundled_api_sidecar(app_handle: &tauri::AppHandle) -> Result<Child, Str
         .ok_or_else(|| "설치 도우미 보안 연결이 준비되지 않았습니다.".to_string())?;
     let mut command = Command::new(&executable);
     command
-        .env("PORTMGR_ONBOARDING_CAPABILITY", onboarding_capability)
         .env("API_PORT", "3001")
         .env("APP_DATA_DIR", &app_data_dir)
         .env("PORTMGR_BUNDLED_SIDECAR", "1")
-        .env("PORTMGR_WHAT_I_SAID_CAPABILITY", what_i_said_capability)
-        .env("PORTMGR_REMOTE_CONTROL_CAPABILITY", remote_control_capability)
-        .env("PORTMGR_AGENT_RUNTIME_CAPABILITY", agent_runtime_capability)
-        .env("PORTMGR_PARENT_PID", std::process::id().to_string())
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr));
+        .env("PORTMGR_APP_BUILD", app_handle.package_info().version.major.to_string())
+        .env("PORTMGR_PARENT_PID", std::process::id().to_string());
+    // Every capability and the owner key go through one inherited descriptor, never the environment: a child's
+    // initial environment stays readable by any same-user process (`ps -E`) even after the sidecar deletes it.
+    let seat_owner_key = community_seat_write::owner_key_hex();
+    let secrets = [
+        ("what-i-said", "PORTMGR_WHAT_I_SAID_CAPABILITY", what_i_said_capability.as_str()),
+        ("remote-control", "PORTMGR_REMOTE_CONTROL_CAPABILITY", remote_control_capability.as_str()),
+        ("onboarding", "PORTMGR_ONBOARDING_CAPABILITY", onboarding_capability.as_str()),
+        ("agent-runtime", "PORTMGR_AGENT_RUNTIME_CAPABILITY", agent_runtime_capability.as_str()),
+        ("seat-owner", "PORTMGR_SEAT_OWNER_KEY", seat_owner_key.as_str()),
+    ];
+    for (_, variable, _) in secrets { command.env_remove(variable); }
+    command.env_remove("PORTMGR_VIEWER_WORKROOM_CAPABILITY").env_remove(SIDECAR_SECRETS_FD_ENV);
+    #[cfg(unix)]
+    let sidecar_secrets = {
+        let mut entries: Vec<(&str, &str)> = secrets.iter().map(|(name, _, value)| (*name, *value)).collect();
+        #[cfg(target_os = "macos")]
+        if let Some(capability) = viewer_workroom_capability() { entries.push(("viewer-workroom", capability)); }
+        let handoff = SidecarSecretsHandoff::new(&entries).map_err(|e| format!("로컬 API 보안 연결을 넘기지 못했습니다: {e}"))?;
+        handoff.configure(&mut command);
+        handoff
+    };
+    // Windows has no descriptor handoff yet.
+    #[cfg(windows)]
+    for (_, variable, value) in secrets { command.env(variable, value); }
 
     #[cfg(not(target_os = "windows"))]
     {
         use std::os::unix::process::CommandExt;
         command
             .env("PATH", build_path_env())
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::from(stderr))
             // Ordinary request-scoped Git and memory children inherit this
             // group. Agent Runtime deliberately creates its own guarded group
             // and is drained through the sidecar's parent-pipe shutdown.
@@ -1806,15 +2676,77 @@ fn spawn_bundled_api_sidecar(app_handle: &tauri::AppHandle) -> Result<Child, Str
 
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        command.env("PORTMGR_WINDOWS_OWNER_PIPE", "1");
     }
 
     #[cfg(target_os = "macos")]
     let computer_use_link = computer_use_bridge::ChildLink::new().ok();
     #[cfg(target_os = "macos")]
-    if let Some(link) = &computer_use_link { link.configure(&mut command); }
+    let community_reserve_link = if computer_use_link.is_some() {
+        computer_use_bridge::ChildLink::new().ok()
+    } else { None };
+    #[cfg(target_os = "macos")]
+    {
+        command.env_remove("PORTMGR_COMPUTER_USE_FD");
+        command.env_remove("PORTMGR_COMMUNITY_IDENTITY_FD");
+        if let Some(link) = &computer_use_link { link.configure(&mut command, "PORTMGR_COMPUTER_USE_FD"); }
+        if let Some(link) = &community_reserve_link { link.configure(&mut command, "PORTMGR_COMMUNITY_IDENTITY_FD"); }
+    }
 
+    // Embedded-browser DevTools reach CEF only through this inherited pair (no port). Like the computer-use link,
+    // only the endpoint number is in the environment and close-on-exec is cleared for this one exec in the child.
+    #[cfg(all(target_os = "macos", feature = "embedded-browser"))]
+    let workroom_browser_link = std::os::unix::net::UnixStream::pair().ok();
+    #[cfg(all(target_os = "macos", feature = "embedded-browser"))]
+    if let Some((_, child_end)) = &workroom_browser_link {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        let descriptor = child_end.as_raw_fd();
+        command.env("PORTMGR_WORKROOM_BROWSER_FD", descriptor.to_string());
+        unsafe { command.pre_exec(move || {
+            let flags = libc::fcntl(descriptor, libc::F_GETFD);
+            if flags < 0 || libc::fcntl(descriptor, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 { return Err(std::io::Error::last_os_error()); }
+            Ok(())
+        }); }
+    }
+
+    #[cfg(target_os = "windows")]
+    let sidecar_identity = windows_signed_sidecar::LockedBundledSidecar::protect_if_signed(&executable)
+        .map_err(|e| format!("서명된 번들의 Windows 사이드카를 확인하지 못했습니다: {e}"))?;
+    #[cfg(target_os = "windows")]
+    let main_publisher = sidecar_identity.as_ref()
+        .map(|identity| identity.verify_current_main())
+        .transpose()
+        .map_err(|e| format!("실행 중인 Windows 본 앱의 서명을 확인하지 못했습니다: {e}"))?;
+    #[cfg(target_os = "windows")]
+    let main_pipe = if let Some(publisher) = main_publisher {
+        match windows_main_pipe::WindowsMainPipe::new() {
+            Ok(pipe) => Some(pipe.with_authority(publisher)),
+            Err(error) => {
+                eprintln!("[WindowsMainPipe] local listener unavailable: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(target_os = "windows")]
+    let workroom_pipe = main_publisher.and_then(|_| windows_main_pipe::WindowsMainPipe::new().ok());
+    #[cfg(target_os = "windows")]
+    {
+        command.env_remove("PORTMGR_WINDOWS_WORKROOM_PIPE");
+        if let Some(pipe) = &workroom_pipe {
+            command.env("PORTMGR_WINDOWS_WORKROOM_PIPE", pipe.name());
+        }
+        command.env_remove("PORTMGR_WINDOWS_MAIN_PIPE");
+        if let Some(pipe) = &main_pipe {
+            command.env("PORTMGR_WINDOWS_MAIN_PIPE", pipe.name());
+        }
+    }
+    #[cfg(target_os = "windows")]
+    let child = LocalApiChild::spawn(&command, &stdout, &stderr, sidecar_identity.as_ref())
+        .map_err(|e| format!("번들된 Windows 로컬 API 실행 실패 ({}): {e}", executable.display()))?;
+    #[cfg(not(target_os = "windows"))]
     let mut child = command.spawn().map_err(|e| {
         format!(
             "번들된 로컬 API 실행 실패 ({}): {}",
@@ -1822,6 +2754,21 @@ fn spawn_bundled_api_sidecar(app_handle: &tauri::AppHandle) -> Result<Child, Str
             e
         )
     })?;
+    #[cfg(target_os = "windows")]
+    drop(sidecar_identity);
+    #[cfg(target_os = "windows")]
+    if let Some(pipe) = main_pipe {
+        if let Err(error) = child.private_peer_handle().and_then(|peer| pipe.start(peer)) {
+            eprintln!("[WindowsMainPipe] local listener could not start: {error}");
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Some(pipe) = workroom_pipe {
+        if let Err(error) = child.private_peer_handle().and_then(|peer| pipe.start_workrooms(peer, app_data_dir.clone(), Some(executable.clone()))) {
+            eprintln!("[WindowsWorkroomPipe] local listener could not start: {error}");
+        }
+    }
 
     #[cfg(not(target_os = "windows"))]
     {
@@ -1840,8 +2787,20 @@ fn spawn_bundled_api_sidecar(app_handle: &tauri::AppHandle) -> Result<Child, Str
         }
     }
 
+    // The child holds its own copy now; the payload was written and its writer closed before the spawn.
+    #[cfg(unix)]
+    drop(sidecar_secrets);
     #[cfg(target_os = "macos")]
-    if let Some(link) = computer_use_link { link.start(); }
+    if let Some(link) = computer_use_link { link.start(log_path.clone(), child.id(), &remote_control_capability); }
+    #[cfg(target_os = "macos")]
+    if let Some(link) = community_reserve_link { link.start_community_reserve(log_path.clone(), child.id()); }
+    // A restarted sidecar's link replaces the older one inside the bridge.
+    #[cfg(all(target_os = "macos", feature = "embedded-browser"))]
+    if let Some((parent, child_end)) = workroom_browser_link {
+        drop(child_end);
+        let handle = app_handle.clone();
+        agentstoz_workroom_browser::devtools_bridge::serve_link(parent, std::sync::Arc::new(move |task: Box<dyn FnOnce() + Send>| { let _ = handle.run_on_main_thread(task); }));
+    }
     Ok(child)
 }
 
@@ -1854,14 +2813,17 @@ fn maintain_local_api_sidecar(app_handle: &tauri::AppHandle) {
     let health = capability.as_deref()
         .map(authenticated_local_api_health)
         .unwrap_or(LocalApiHealth::Unavailable);
+    let mut owned_child_exit: Option<String> = None;
     let owned_child_blocks_spawn = {
         let mut child_guard = state.api_sidecar.lock().unwrap_or_else(|e| e.into_inner());
         let mut clear_owned_child = false;
         let blocks_spawn = if let Some(child) = child_guard.as_mut() {
+            #[cfg(not(target_os = "windows"))]
             let process_group_id = child.id();
             match child.try_wait() {
                 Ok(None) => true,
                 Ok(Some(status)) => {
+                    owned_child_exit = Some(format!("exited with {}", status));
                     #[cfg(not(target_os = "windows"))]
                     {
                         match terminate_and_confirm_local_api_process_group(process_group_id, None) {
@@ -1880,12 +2842,12 @@ fn maintain_local_api_sidecar(app_handle: &tauri::AppHandle) {
                     }
                     #[cfg(target_os = "windows")]
                     {
-                        let _ = status;
                         clear_owned_child = true;
                         false
                     }
                 }
                 Err(wait_error) => {
+                    owned_child_exit = Some(format!("could not be inspected: {}", wait_error));
                     #[cfg(not(target_os = "windows"))]
                     {
                         match terminate_and_confirm_local_api_process_group(
@@ -1907,9 +2869,8 @@ fn maintain_local_api_sidecar(app_handle: &tauri::AppHandle) {
                     }
                     #[cfg(target_os = "windows")]
                     {
-                        let _ = wait_error;
-                        clear_owned_child = true;
-                        false
+                        eprintln!("[API sidecar] could not inspect the owned Windows child ({}); keeping its handle", wait_error);
+                        true
                     }
                 }
             }
@@ -1918,55 +2879,159 @@ fn maintain_local_api_sidecar(app_handle: &tauri::AppHandle) {
         };
         if clear_owned_child {
             *child_guard = None;
+        } else {
+            owned_child_exit = None;
         }
         blocks_spawn
     };
+    // Only a death whose process group is confirmed gone counts toward the revive streak; a quarantined group still
+    // blocks spawning exactly as before.
+    if let Some(exit) = owned_child_exit {
+        let line = last_api_sidecar_log_line(app_handle);
+        let gave_up = revive_tracker(&state).record_death(Instant::now(), &exit, line);
+        if gave_up {
+            eprintln!("[API sidecar] {} after {} quick deaths in a row; not spawning again until Retry", exit, sidecar_revive::MAX_QUICK_DEATHS);
+        }
+    }
 
     let port_open = !matches!(health, LocalApiHealth::Unavailable) || local_api_port_open();
     match local_api_supervisor_decision(health, owned_child_blocks_spawn, port_open) {
-        LocalApiSupervisorDecision::Adopt => return,
-        LocalApiSupervisorDecision::WaitForOwnedChild => return,
+        LocalApiSupervisorDecision::Adopt => {
+            publish_local_api_supervisor_state(app_handle, sidecar_revive::Observation::Adopted);
+            return;
+        }
+        LocalApiSupervisorDecision::WaitForOwnedChild => {
+            publish_local_api_supervisor_state(app_handle, sidecar_revive::Observation::WaitingForOwnedChild);
+            return;
+        }
         LocalApiSupervisorDecision::Blocked => {
-            let reason = match health {
-                LocalApiHealth::Incompatible => "an incompatible AgentsToZ API",
-                LocalApiHealth::Foreign => "a foreign service",
-                LocalApiHealth::Unavailable => "an unresponsive service",
-                LocalApiHealth::Compatible => "a compatible AgentsToZ API",
+            let (reason, shown) = match health {
+                LocalApiHealth::Incompatible => ("an incompatible AgentsToZ API", sidecar_revive::BlockedReason::Incompatible),
+                LocalApiHealth::Foreign => ("a foreign service", sidecar_revive::BlockedReason::Foreign),
+                LocalApiHealth::Unavailable => ("an unresponsive service", sidecar_revive::BlockedReason::Unresponsive),
+                LocalApiHealth::Compatible => ("a compatible AgentsToZ API", sidecar_revive::BlockedReason::Incompatible),
             };
             eprintln!("[API sidecar] port 3001 is occupied by {}; leaving it untouched", reason);
+            publish_local_api_supervisor_state(app_handle, sidecar_revive::Observation::Blocked(shown));
             return;
         }
         LocalApiSupervisorDecision::Spawn => {}
     }
 
+    // Spawn timing only: a quick death waits 0.5/1/2/4/8 s and the sixth in a row waits for 다시 시도.
+    let gate = revive_tracker(&state).spawn_gate(Instant::now());
+    if gate != sidecar_revive::SpawnGate::Now {
+        publish_local_api_supervisor_state(app_handle, sidecar_revive::Observation::SpawnDecided);
+        return;
+    }
+
     // Serialize the final stop check and child installation with app shutdown.
     // If shutdown wins first, no replacement is created; if this block wins,
     // shutdown waits for the mutex and then terminates the exact new child.
-    let mut child_guard = state.api_sidecar.lock().unwrap_or_else(|e| e.into_inner());
-    if state.api_supervisor_stop.load(Ordering::SeqCst) || child_guard.is_some() {
-        return;
-    }
-    match spawn_bundled_api_sidecar(app_handle) {
-        Ok(child) => {
-            println!("[API sidecar] started pid={}", child.id());
-            *child_guard = Some(child);
+    {
+        let mut child_guard = state.api_sidecar.lock().unwrap_or_else(|e| e.into_inner());
+        if state.api_supervisor_stop.load(Ordering::SeqCst) || child_guard.is_some() {
+            return;
         }
-        Err(error) => eprintln!("[API sidecar] {}", error),
+        match spawn_bundled_api_sidecar(app_handle) {
+            Ok(child) => {
+                println!("[API sidecar] started pid={}", child.id());
+                revive_tracker(&state).record_spawned(Instant::now());
+                *child_guard = Some(child);
+            }
+            Err(error) => {
+                eprintln!("[API sidecar] {}", error);
+                // A spawn that fails outright is a quick death too, so it backs off instead of retrying every check.
+                let line = sidecar_revive::last_log_line(&error);
+                revive_tracker(&state).record_death(Instant::now(), "could not start", line);
+            }
+        }
     }
+    publish_local_api_supervisor_state(app_handle, sidecar_revive::Observation::SpawnDecided);
+}
+
+const LOCAL_API_SUPERVISOR_STATE_EVENT: &str = "local-api-supervisor-state";
+const LOCAL_API_SUPERVISOR_INTERVAL: Duration = Duration::from_millis(2500);
+
+fn revive_tracker(state: &AppState) -> std::sync::MutexGuard<'_, sidecar_revive::ReviveTracker> {
+    state.api_revive.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn emit_local_api_supervisor_state(app_handle: &tauri::AppHandle, next: &sidecar_revive::SupervisorState) {
+    use tauri::Emitter;
+    let _ = app_handle.emit(LOCAL_API_SUPERVISOR_STATE_EVENT, next);
+}
+
+fn publish_local_api_supervisor_state(app_handle: &tauri::AppHandle, observation: sidecar_revive::Observation) {
+    let state = app_handle.state::<AppState>();
+    let changed = revive_tracker(&state).observe(observation);
+    if let Some(next) = changed {
+        emit_local_api_supervisor_state(app_handle, &next);
+    }
+}
+
+/// The last line the sidecar wrote (stdout and stderr share `logs/api-sidecar.log`), read from a short tail only.
+fn last_api_sidecar_log_line(app_handle: &tauri::AppHandle) -> Option<String> {
+    use std::io::{Seek, SeekFrom};
+    const TAIL_BYTES: u64 = 8 * 1024;
+    let path = app_handle.path().app_data_dir().ok()?.join("logs").join("api-sidecar.log");
+    let mut file = fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES))).ok()?;
+    let mut bytes = Vec::new();
+    file.take(TAIL_BYTES).read_to_end(&mut bytes).ok()?;
+    sidecar_revive::last_log_line(&String::from_utf8_lossy(&bytes))
+}
+
+/// The bundled local API's supervisor state for the main window's status bar.
+#[tauri::command]
+fn local_api_supervisor_state(state: State<'_, AppState>) -> sidecar_revive::SupervisorState {
+    revive_tracker(&state).state().clone()
+}
+
+/// 다시 시도: clears the quick-death count and lets the supervisor check (and spawn) right away. It never touches a
+/// process it does not own; a held port stays held.
+#[tauri::command]
+fn retry_local_api_sidecar(app_handle: tauri::AppHandle, state: State<'_, AppState>) -> sidecar_revive::SupervisorState {
+    let (changed, current) = {
+        let mut tracker = revive_tracker(&state);
+        let changed = tracker.retry();
+        (changed, tracker.state().clone())
+    };
+    if let Some(next) = changed {
+        emit_local_api_supervisor_state(&app_handle, &next);
+    }
+    current
 }
 
 fn start_local_api_supervisor(app_handle: tauri::AppHandle) {
     maintain_local_api_sidecar(&app_handle);
     let stop = app_handle.state::<AppState>().api_supervisor_stop.clone();
     std::thread::spawn(move || {
+        let mut last_check = Instant::now();
+        let mut next_check = last_check + LOCAL_API_SUPERVISOR_INTERVAL;
         while !stop.load(Ordering::Relaxed) {
-            for _ in 0..10 {
-                if stop.load(Ordering::Relaxed) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(100));
+            if stop.load(Ordering::Relaxed) {
+                return;
             }
+            let now = Instant::now();
+            let (woken, revive_at) = {
+                let state = app_handle.state::<AppState>();
+                let mut tracker = revive_tracker(&state);
+                (tracker.take_wake(), tracker.next_spawn_at())
+            };
+            // A revive time reached before the last check started was handled by it; only a later one shortens the wait.
+            let due = match revive_at {
+                Some(at) if at > last_check => next_check.min(at),
+                _ => next_check,
+            };
+            if !woken && now < due {
+                continue;
+            }
+            last_check = Instant::now();
             maintain_local_api_sidecar(&app_handle);
+            next_check = Instant::now() + LOCAL_API_SUPERVISOR_INTERVAL;
         }
     });
 }
@@ -2044,7 +3109,7 @@ fn terminate_and_confirm_local_api_process_group(
     ))
 }
 
-fn terminate_local_api_sidecar(child: &mut Child) -> Result<(), String> {
+fn terminate_local_api_sidecar(child: &mut LocalApiChild) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     {
         // Give Bun's SIGTERM handler time to cancel supervised agent trees,
@@ -2082,9 +3147,15 @@ fn terminate_local_api_sidecar(child: &mut Child) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        // Windows has no portable SIGTERM equivalent for this no-window child.
-        // Full sidecar containment there requires the native host to own a Job
-        // Object; do not claim POSIX process-group guarantees on this branch.
+        child.close_owner_pipe();
+        let deadline = Instant::now() + LOCAL_API_SIDECAR_SHUTDOWN_GRACE;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return Ok(()),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+                _ => break,
+            }
+        }
         child.kill().map_err(|error| error.to_string())?;
         child.wait().map_err(|error| error.to_string())?;
         Ok(())
@@ -2602,14 +3673,39 @@ fn legacy_app_data_dir() -> Result<std::path::PathBuf, String> {
     };
 
     #[cfg(target_os = "windows")]
-    let data_dir = {
-        let base = std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("USERPROFILE").map(|home| std::path::PathBuf::from(home).join("AppData").join("Roaming").into_os_string()))
-            .ok_or_else(|| "APPDATA를 찾지 못해 앱 데이터 폴더를 열 수 없습니다.".to_string())?;
-        std::path::PathBuf::from(base).join("com.portmanager.portmanager")
-    };
+    let data_dir = windows_app_data_dir(std::env::var_os("APPDATA"), std::env::var_os("USERPROFILE"))
+        .ok_or_else(|| "APPDATA를 찾지 못해 앱 데이터 폴더를 열 수 없습니다.".to_string())?;
 
     Ok(data_dir)
+}
+
+/// The Windows rule of `legacy_app_data_dir`, as src/appDataDir.ts reads it: %APPDATA% (empty counts as unset), else
+/// %USERPROFILE%\AppData\Roaming, then `com.portmanager.portmanager`. The bundled sidecar gets this as APP_DATA_DIR, so
+/// its portal.json lives here, never in Tauri's bundle-id `app_data_dir()` (the Windows Viewer reads it in place).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_app_data_dir(appdata: Option<std::ffi::OsString>, userprofile: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    let base = appdata.filter(|value| !value.is_empty()).map(std::path::PathBuf::from).or_else(|| {
+        userprofile.filter(|value| !value.is_empty()).map(|home| std::path::PathBuf::from(home).join("AppData").join("Roaming"))
+    })?;
+    Some(base.join("com.portmanager.portmanager"))
+}
+
+#[cfg(test)]
+#[test]
+fn the_windows_sidecar_folder_follows_app_data_dir_ts() {
+    use std::path::PathBuf;
+    let (roaming, home) = (r"C:\Users\someone\AppData\Roaming", r"C:\Users\someone");
+    let expected = PathBuf::from(roaming).join("com.portmanager.portmanager");
+    assert_eq!(windows_app_data_dir(Some(roaming.into()), Some(r"C:\Users\other".into())), Some(expected.clone()), "%APPDATA% first");
+    let from_home = Some(PathBuf::from(home).join("AppData").join("Roaming").join("com.portmanager.portmanager"));
+    assert_eq!(windows_app_data_dir(None, Some(home.into())), from_home);
+    assert_eq!(windows_app_data_dir(Some("".into()), Some(home.into())), from_home, "an empty %APPDATA% is unset, as `env.APPDATA ||` reads it");
+    assert_eq!(windows_app_data_dir(None, None), None);
+    assert_eq!(windows_app_data_dir(Some("".into()), Some("".into())), None, "never a relative folder");
+    // The sidecar's folder, not the bundle identifier's.
+    let identifier = serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json")).unwrap()["identifier"].as_str().unwrap().to_owned();
+    assert_ne!(identifier, "com.portmanager.portmanager");
+    assert!(!expected.ends_with(&identifier));
 }
 
 fn ensure_app_data_dir(_app_handle: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -3204,10 +4300,28 @@ fn acquire_portal_file_lock(app_data_dir: &std::path::Path) -> Result<PortsFileL
         .map_err(|error| error.replace("ports.json", "portal.json"))
 }
 
+/// `known_item_ids`: the item ids the bookmarks page has seen. An item in the file it never saw (one the built-in browser
+/// added meanwhile, src-tauri/src/portal_bookmark.rs) is kept rather than dropped by a save from an older copy. Returns
+/// what was written, so the page can show a kept item.
 #[tauri::command]
-fn save_portal(app_handle: tauri::AppHandle, mut data: serde_json::Value) -> Result<(), String> {
+fn save_portal(app_handle: tauri::AppHandle, mut data: serde_json::Value, known_item_ids: Option<Vec<String>>) -> Result<serde_json::Value, String> {
     let app_data_dir = ensure_app_data_dir(&app_handle)?;
     let _lock = acquire_portal_file_lock(&app_data_dir)?;
+    if let Some(known) = known_item_ids.as_deref() {
+        let file = app_data_dir.join("portal.json");
+        let current = if file.exists() {
+            fs::read_to_string(&file).ok().and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+        } else {
+            None
+        };
+        portal_bookmark::keep_unseen_items(&mut data, current.as_ref(), known);
+    }
+    write_portal_locked(&app_data_dir, data)
+}
+
+/// The one write path of `portal.json`: local metadata, device identity, atomic rename. The caller holds
+/// `portal.json.lock`.
+fn write_portal_locked(app_data_dir: &std::path::Path, mut data: serde_json::Value) -> Result<serde_json::Value, String> {
     let file = app_data_dir.join("portal.json");
     let metadata_file = app_data_dir.join("portal-local-metadata.json");
     let authoritative = if metadata_file.exists() {
@@ -3228,11 +4342,11 @@ fn save_portal(app_handle: tauri::AppHandle, mut data: serde_json::Value) -> Res
     } else {
         None
     };
-    let previous_record = portal_device_identity::read_record_file(&app_data_dir);
+    let previous_record = portal_device_identity::read_record_file(app_data_dir);
     let applied = portal_device_identity::apply(&data, current.as_ref(), previous_record.as_ref());
     write_json_atomic(&file, &applied.portal)?;
-    portal_device_identity::persist_record(&app_data_dir, previous_record.as_ref(), applied.record.as_ref());
-    Ok(())
+    portal_device_identity::persist_record(app_data_dir, previous_record.as_ref(), applied.record.as_ref());
+    Ok(applied.portal)
 }
 
 #[tauri::command]
@@ -3414,7 +4528,7 @@ fn clone_repository(repository_url: String, folder_path: String) -> Result<Strin
     // so retry is possible; only an unmistakable staging residue may remain.
     let staging_path = clone_staging_path(path)?;
     // 자격증명 프롬프트는 GUI 에 뜨지 않는다. 물어보게 두면 영원히 매달린다.
-    let git_bin = resolve_bin("git");
+    let git_bin = mac_git::runnable(resolve_bin("git"))?;
     let output = Command::new(&git_bin)
         .arg("clone")
         .arg("--")
@@ -3437,6 +4551,21 @@ fn clone_repository(repository_url: String, folder_path: String) -> Result<Strin
     }
     println!("[CloneRepository] Cloned {} → {}", clone_url, target);
     Ok(target)
+}
+
+/// A raw (non-file) command runs with the project folder as its cwd. Spawning into a
+/// folder that is gone fails with an error that reads as "the shell is missing", and
+/// force-restart would only find out after killing the running server. Mirrors
+/// `missingLaunchWorkingFolder` in api-server.ts: file launchers and Windows are never refused.
+fn missing_launch_working_folder(is_file_path: bool, folder_path: Option<&str>) -> Option<String> {
+    if cfg!(target_os = "windows") || is_file_path {
+        return None;
+    }
+    let folder = folder_path.filter(|value| !value.is_empty())?;
+    if std::path::Path::new(folder).is_dir() {
+        return None;
+    }
+    Some(folder.to_string())
 }
 
 #[tauri::command]
@@ -3469,6 +4598,9 @@ async fn execute_command(
     if is_file_path && !command_path_buf.exists() {
         println!("[ExecuteCommand] Command file not found: {}", command_path);
         return Err(format!("Command file not found: {}", command_path));
+    }
+    if let Some(missing) = missing_launch_working_folder(is_file_path, folder_path.as_deref()) {
+        return Err(format!("작업 폴더를 찾을 수 없습니다: {}", missing));
     }
     if is_file_path {
         println!("[ExecuteCommand] Command file exists: {}", command_path);
@@ -3854,6 +4986,9 @@ async fn force_restart_command(
     let command_path_buf = std::path::PathBuf::from(&command_path);
     if is_file_path && !command_path_buf.exists() {
         return Err(format!("Command file not found: {}", command_path));
+    }
+    if let Some(missing) = missing_launch_working_folder(is_file_path, folder_path.as_deref()) {
+        return Err(format!("작업 폴더를 찾을 수 없습니다: {}", missing));
     }
     if is_file_path {
         println!("[ForceRestart] Command file exists: {}", command_path);
@@ -5142,71 +6277,19 @@ fn spawn_wt_cmd(shell_cmd: &str, work_dir: Option<&str>, title: &str) -> Result<
 }
 
 // osascript 대기가 sync 커맨드로 IPC/메인 스레드를 막아 앱 전체가 얼었다 → async 실행.
+// Claude goes through the same launcher as Codex and Hermes: the resolved binary, wrapped for 「에포트 자동」 on macOS
+// (native_terminal_agent_command). The macOS branch used to type a bare `claude`, which skipped the wrapper.
 #[tauri::command(async)]
 fn open_terminal_claude_bypass(folder_path: Option<String>, name: Option<String>, worktree_path: Option<String>, terminal_app: Option<String>) -> Result<String, String> {
-    #[allow(unused_mut, unused_assignments)]
-    let mut launch_warning = String::new();
-    #[cfg(target_os = "macos")]
-    {
-        let title = build_window_title(name.as_deref().unwrap_or("Claude"), worktree_path.as_deref(), false, true, false);
-        let esc_title_sq = escape_sq(&title);
-        let cd_target = worktree_path.as_ref()
-            .and_then(|wt| wt.split(',').next().map(|p| p.trim().to_string()))
-            .filter(|p| p.starts_with('/'))
-            .or_else(|| folder_path.clone());
-        let cmd = if let Some(ref cd) = cd_target {
-            format!("cd '{}' && printf '\\033]0;{}\\007' && claude --dangerously-skip-permissions", escape_sq(cd), esc_title_sq)
-        } else {
-            format!("printf '\\033]0;{}\\007' && claude --dangerously-skip-permissions", esc_title_sq)
-        };
-        launch_warning = launch_terminal_script(&cmd, terminal_app.as_deref())?.warning_suffix();
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let wt_first = worktree_path.as_ref()
-            .and_then(|wt| wt.split(',').next().map(|p| p.trim().to_string()))
-            .filter(|p| !p.is_empty() && is_absolute_path(p));
-        let work_dir = wt_first.or_else(|| folder_path.clone());
-        let title = build_window_title(name.as_deref().unwrap_or("Claude"), worktree_path.as_deref(), false, true, false);
-        let claude_command = native_terminal_agent_command("claude", "--dangerously-skip-permissions");
-        spawn_wt_cmd(&claude_command, work_dir.as_deref(), &title)?;
-    }
-    Ok(format!("Claude (bypass) 실행{}", launch_warning))
+    let agent_cli = native_terminal_agent_command("claude", "--dangerously-skip-permissions");
+    open_terminal_agent(folder_path, name, worktree_path, true, &agent_cli, "Claude", "Claude", terminal_app)
 }
 
 // osascript 대기가 sync 커맨드로 IPC/메인 스레드를 막아 앱 전체가 얼었다 → async 실행.
 #[tauri::command(async)]
 fn open_terminal_claude(folder_path: Option<String>, name: Option<String>, worktree_path: Option<String>, terminal_app: Option<String>) -> Result<String, String> {
-    #[allow(unused_mut, unused_assignments)]
-    let mut launch_warning = String::new();
-    #[cfg(target_os = "macos")]
-    {
-        let title = build_window_title(name.as_deref().unwrap_or("Claude"), worktree_path.as_deref(), false, false, false);
-        let esc_title_sq = escape_sq(&title);
-        let cd_target = worktree_path.as_ref()
-            .and_then(|wt| wt.split(',').next().map(|p| p.trim().to_string()))
-            .filter(|p| p.starts_with('/'))
-            .or_else(|| folder_path.clone());
-        let cmd = if let Some(ref cd) = cd_target {
-            format!("cd '{}' && printf '\\033]0;{}\\007' && claude", escape_sq(cd), esc_title_sq)
-        } else {
-            format!("printf '\\033]0;{}\\007' && claude", esc_title_sq)
-        };
-        launch_warning = launch_terminal_script(&cmd, terminal_app.as_deref())?.warning_suffix();
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let wt_first = worktree_path.as_ref()
-            .and_then(|wt| wt.split(',').next().map(|p| p.trim().to_string()))
-            .filter(|p| !p.is_empty() && is_absolute_path(p));
-        let work_dir = wt_first.or_else(|| folder_path.clone());
-        let title = build_window_title(name.as_deref().unwrap_or("Claude"), worktree_path.as_deref(), false, false, false);
-        let claude_command = native_terminal_agent_command("claude", "");
-        spawn_wt_cmd(&claude_command, work_dir.as_deref(), &title)?;
-    }
-    Ok(format!("Claude 실행{}", launch_warning))
+    let agent_cli = native_terminal_agent_command("claude", "");
+    open_terminal_agent(folder_path, name, worktree_path, false, &agent_cli, "Claude", "Claude", terminal_app)
 }
 
 /// 공통: iTerm/wt 창에서 agent CLI(codex/agy 등) 실행 — open_terminal_claude 미러
@@ -5353,7 +6436,7 @@ fn open_tmux_codex(session_name: String, folder_path: Option<String>, worktree_p
 #[tauri::command(async)]
 fn open_tmux_agy(session_name: String, folder_path: Option<String>, worktree_path: Option<String>, bypass: Option<bool>, terminal_app: Option<String>, fresh: Option<bool>) -> Result<String, String> {
     let bypass = bypass.unwrap_or(false);
-    let agent_cli = format!("{}{}", resolve_agent_bin("agy"), if bypass { " --dangerously-skip-permissions" } else { "" });
+    let agent_cli = native_terminal_agent_command("agy", if bypass { "--dangerously-skip-permissions" } else { "" });
     open_tmux_agent(session_name, folder_path, worktree_path, bypass, &agent_cli, "Antigravity", terminal_app, fresh.unwrap_or(false))
 }
 
@@ -5537,13 +6620,32 @@ fn windows_chrome_executable() -> Option<String> {
         .map(str::to_string)
 }
 
+/// Ego Lite is only the default until the person picks a browser, so a Mac without it falls back to the system browser
+/// ("system"). Only a definite refusal falls back: after an unconfirmed start the address may still open in Ego Lite.
+#[cfg(target_os = "macos")]
+fn open_ego_lite_or_system(
+    fallback: bool,
+    ego: impl FnOnce() -> Result<(), &'static str>,
+    system: impl FnOnce() -> bool,
+) -> Result<String, String> {
+    match ego() {
+        Ok(()) => Ok("Ego Lite에 주소 열기를 요청했습니다.".to_string()),
+        Err(ego_lite_browser::NOT_OPENED) if fallback => if system() {
+            Ok("system".to_string())
+        } else {
+            Err("시스템 기본 브라우저를 열지 못했습니다. 앱 설정에서 브라우저를 골라 주세요.".to_string())
+        },
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 #[tauri::command]
-fn open_preferred_browser(url: String, browser: String, profile_directory: Option<String>) -> Result<String, String> {
+async fn open_preferred_browser(url: String, browser: String, profile_directory: Option<String>, fallback_to_system: Option<bool>) -> Result<String, String> {
     let parsed = tauri::Url::parse(&url).map_err(|_| "올바른 웹 주소가 필요합니다.".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") || url.chars().any(|c| c.is_control()) {
         return Err("http 또는 https 주소만 열 수 있습니다.".to_string());
     }
-    if !matches!(browser.as_str(), "ego-lite" | "chrome" | "system") {
+    if !matches!(browser.as_str(), "aside" | "ego-lite" | "chrome" | "system") {
         return Err("지원하지 않는 브라우저입니다.".to_string());
     }
     if profile_directory.is_some() && browser != "chrome" {
@@ -5554,19 +6656,39 @@ fn open_preferred_browser(url: String, browser: String, profile_directory: Optio
     }
     #[cfg(target_os = "macos")]
     {
-        let mut command = Command::new("/usr/bin/open");
-        match browser.as_str() {
-            "ego-lite" => { command.args(["-a", "ego lite"]); }
-            "chrome" => { command.args(["-a", "Google Chrome"]); }
-            _ => {}
+        if browser == "aside" {
+            tauri::async_runtime::spawn_blocking(move || aside_browser::open(parsed.as_str()))
+                .await
+                .map_err(|error| error.to_string())??;
+            return Ok("Aside에 주소 열기를 요청했습니다.".to_string());
         }
-        let output = command.arg(parsed.as_str()).output().map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err("선택한 브라우저를 열지 못했습니다. 설치 여부를 확인하거나 앱 설정에서 브라우저를 변경해주세요.".to_string());
+        if browser == "ego-lite" {
+            let fallback = fallback_to_system.unwrap_or(false);
+            return tauri::async_runtime::spawn_blocking(move || {
+                open_ego_lite_or_system(fallback, || ego_lite_browser::open(parsed.as_str()), || macos_browser_open::open(&[parsed.as_str()]).is_ok())
+            }).await.map_err(|error| error.to_string())?;
         }
+        return tauri::async_runtime::spawn_blocking(move || {
+            use macos_browser_open::OpenError;
+            let url = parsed.as_str();
+            let args: &[&str] = match browser.as_str() {
+                "chrome" => &["-a", "Google Chrome", url],
+                _ => &[url],
+            };
+            macos_browser_open::open(args)
+                .map(|()| "브라우저에 주소 열기를 요청했습니다.".to_string())
+                .map_err(|error| match error {
+                    OpenError::Failed => "선택한 브라우저를 열지 못했습니다. 설치 여부를 확인하거나 앱 설정에서 브라우저를 변경해주세요.".to_string(),
+                    OpenError::Unconfirmed => "브라우저를 열었는지 확인하지 못했습니다. Mac 화면을 확인하고 필요하면 다시 누르세요.".to_string(),
+                })
+        }).await.map_err(|error| error.to_string())?;
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = fallback_to_system;
+        if browser == "aside" {
+            return Err("Aside로 열기는 macOS에서 지원합니다.".to_string());
+        }
         if browser == "ego-lite" {
             return Err("Ego Lite 연결은 현재 macOS에서 지원합니다. 앱 설정에서 Chrome 또는 시스템 기본 브라우저를 선택해주세요.".to_string());
         }
@@ -5576,8 +6698,8 @@ fn open_preferred_browser(url: String, browser: String, profile_directory: Optio
         #[cfg(not(target_os = "windows"))]
         let mut command = Command::new("xdg-open");
         command.arg(parsed.as_str()).spawn().map(reap_detached).map_err(|e| e.to_string())?;
+        Ok("브라우저에서 열었습니다.".to_string())
     }
-    Ok("브라우저에서 열었습니다.".to_string())
 }
 
 #[tauri::command]
@@ -5587,7 +6709,7 @@ fn open_in_chrome(url: String, profile_directory: Option<String>) -> Result<Stri
     }
 
     if let Some(profile_directory) = profile_directory.as_deref() {
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
+        if !(url.starts_with("http://") || url.starts_with("https://") || url == "chrome://newtab/") {
             return Err("프로필로 여는 URL은 http 또는 https 주소여야 합니다".to_string());
         }
         if !chrome_profile_directory_is_safe(profile_directory) {
@@ -5945,7 +7067,7 @@ fn detect_git_remote_url(folder_path: String) -> Result<String, String> {
     if !is_absolute_path(&folder_path) {
         return Err("folder_path must be absolute".to_string());
     }
-    let output = std::process::Command::new("git")
+    let output = std::process::Command::new(mac_git::runnable("git".to_string())?)
         .args(["remote", "-v"])
         .current_dir(&folder_path)
         .output()
@@ -6060,7 +7182,13 @@ fn git_init(folder_path: String, check_only: bool) -> Result<serde_json::Value, 
         return Err(format!("프로젝트 폴더가 없습니다: {}", folder_path));
     }
     // is it already a git repo?
-    let git_bin = resolve_bin("git");
+    let git_bin = match mac_git::runnable(resolve_bin("git")) {
+        Ok(git) => git,
+        Err(_) if check_only => {
+            return Ok(serde_json::json!({ "alreadyGit": false, "hasCommit": false, "code": "GIT_DEVELOPER_TOOLS_MISSING" }));
+        }
+        Err(error) => return Err(error),
+    };
     let check = Command::new(&git_bin).args(["rev-parse", "--git-dir"])
         .current_dir(&folder_path).output().map_err(|e| e.to_string())?;
     let is_git = check.status.success();
@@ -6101,6 +7229,8 @@ fn git_reinitialize(folder_path: String, confirmed: bool) -> Result<serde_json::
     if !confirmed {
         return Err("explicit confirmation required".to_string());
     }
+    // Before anything is removed: without a git that can run, the old repository would be gone with no new one.
+    let git_bin = mac_git::runnable(resolve_bin("git"))?;
     let git_path = std::path::Path::new(&folder_path).join(".git");
     if git_path.exists() {
         let metadata = std::fs::symlink_metadata(&git_path).map_err(|e| e.to_string())?;
@@ -6110,7 +7240,6 @@ fn git_reinitialize(folder_path: String, confirmed: bool) -> Result<serde_json::
         }
         std::fs::remove_dir_all(&git_path).map_err(|e| format!("기존 .git 제거 실패: {}", e))?;
     }
-    let git_bin = resolve_bin("git");
     let init = Command::new(&git_bin).args(["init"]).current_dir(&folder_path).output().map_err(|e| e.to_string())?;
     if !init.status.success() {
         let err = String::from_utf8_lossy(&init.stderr).trim().to_string();
@@ -6140,7 +7269,7 @@ fn git_worktree_add(folder_path: String, branch_name: String, worktree_path: Opt
     // A linked worktree contains only committed Git state. Creating one while the
     // visible main tree is dirty makes it look as if the app opened the wrong
     // project (and can omit AGENTS/CLAUDE/project-memory files entirely).
-    let git_bin = resolve_bin("git");
+    let git_bin = mac_git::runnable(resolve_bin("git"))?;
     let registered = registered_worktrees(&folder_path, &git_bin)?;
     // `git worktree list --porcelain`의 첫 항목이 primary worktree다. 호출이 어느
     // 연결 워크트리에서 시작됐든 새 워크트리는 항상 primary 옆에 생성한다.
@@ -6500,24 +7629,41 @@ fn resolve_agent_bin(name: &str) -> String {
         if Path::new(c).is_file() { return c.clone(); }
     }
     let resolved = resolve_bin(name);
-    if resolved != name && Path::new(&resolved).is_file() {
+    if resolved != name && Path::new(&resolved).is_file() && !is_generated_ai_cli_shim(&resolved) {
         return resolved;
     }
     // Keep the Tauri path resolver in parity with api-server.ts. User-managed installs
     // (mise/asdf/nvm, custom aliases exported as PATH entries, etc.) may only become
-    // visible after the login profile is sourced.
+    // visible after the login profile is sourced. Every PATH match (`whence -ap`), so a generated
+    // AI shim that 「어디서든 쓰기」 put first is skipped like `actualAiCli` does (src/platformCliWorkroom.ts):
+    // the wrapper reads the real CLI's version, which a shim script does not have.
     if let Ok(output) = Command::new("/bin/zsh")
-        .args(["-l", "-c", &format!("command -v -- {}", name)])
+        .args(["-l", "-c", &format!("whence -ap -- {}", name)])
         .output()
     {
         if output.status.success() {
-            if let Some(found) = String::from_utf8_lossy(&output.stdout).lines().next().map(str::trim) {
-                if Path::new(found).is_file() { return found.to_string(); }
+            if let Some(found) = first_real_cli_line(&String::from_utf8_lossy(&output.stdout), |p| Path::new(p).is_file()) {
+                return found;
             }
         }
     }
     name.to_string()
     }
+}
+
+/// A script `platform-cli-v1/ai-shims/<cli>` that 「어디서든 쓰기」 writes ahead of the real CLI on the login PATH
+/// (src/platformCliWorkroom.ts `aiCliShimDirectory`), directly or through a symlink to it.
+#[cfg_attr(windows, allow(dead_code))]
+fn is_generated_ai_cli_shim(path: &str) -> bool {
+    let generated = |p: &std::path::Path| p.parent().map_or(false, |dir| dir.ends_with("platform-cli-v1/ai-shims"));
+    let path = std::path::Path::new(path);
+    generated(path) || std::fs::canonicalize(path).map_or(false, |real| generated(&real))
+}
+
+/// The first line of a PATH listing that is an existing file and not a generated AI shim.
+#[cfg_attr(windows, allow(dead_code))]
+fn first_real_cli_line(listing: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    listing.lines().map(str::trim).find(|line| !line.is_empty() && exists(line) && !is_generated_ai_cli_shim(line)).map(str::to_string)
 }
 
 /// 대화형 셸에 그대로 입력될 문자열이므로, 쿼팅이 필요한 문자가 있으면 싱글쿼트로 감싼다.
@@ -6541,8 +7687,18 @@ fn windows_cmd_agent_command(executable: &str, arguments: &str) -> String {
 static EXTERNAL_CLI_EFFORT_HOST: OnceLock<(String, String)> = OnceLock::new();
 
 fn external_effort_command(agent: &str, executable: &str, command: String) -> String {
-    if !cfg!(target_os = "macos") || !["codex", "claude", "hermes"].contains(&agent) { return command; }
-    let Some((host, app_data)) = EXTERNAL_CLI_EFFORT_HOST.get() else { return command; };
+    if !cfg!(target_os = "macos") { return command; }
+    let host = EXTERNAL_CLI_EFFORT_HOST.get().map(|(host, app_data)| (host.as_str(), app_data.as_str()));
+    external_effort_command_with(host, agent, executable, command)
+}
+
+/// The wrapper line itself, for a given (sidecar host, app data) pair. `None` (no bundled sidecar) keeps the command.
+/// agy goes through it too since the host learned Antigravity's session-only `/effort` (2026-11-23, src/externalCliEffortHost.ts
+/// `cliEffortHostSupport`); until 2026-12-12 these launchers still left it out, so AGY 실행 in iTerm, Terminal, tmux, cmux and
+/// Orca ran at the CLI default while the sidecar's own launchers (`agentCli` in api-server.ts) already wrapped it.
+fn external_effort_command_with(host: Option<(&str, &str)>, agent: &str, executable: &str, command: String) -> String {
+    if !["codex", "claude", "hermes", "agy"].contains(&agent) { return command; }
+    let Some((host, app_data)) = host else { return command; };
     let q = |text: &str| format!("'{}'", escape_sq(text));
     format!("APP_DATA_DIR={} {} --agentstoz-effort-cli {} {} {}", q(app_data), q(host), q(agent), q(executable), q(&command))
 }
@@ -6563,16 +7719,11 @@ fn native_terminal_agent_command(name: &str, arguments: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn orca_agent_command(bin: &str, flag: &str, bypass: bool, use_wsl_shell: bool) -> Option<String> {
+fn orca_agent_command(bin: &str, flag: &str, bypass: bool, _use_wsl_shell: bool) -> Option<String> {
     let path = resolve_agent_bin(bin);
     if path == bin { return None; }
-    let base = if use_wsl_shell {
-        let executable = shell_quote_if_needed(&win_to_wsl_path(&path));
-        if bin == "codex" { format!("env -u CODEX_HOME {}", executable) } else { executable }
-    } else {
-        let executable = format!("\"{}\"", path.replace('"', "\"\""));
-        if bin == "codex" { format!("set \"CODEX_HOME=\" && {}", executable) } else { executable }
-    };
+    let executable = orca_cli_env::powershell_literal(&orca_cli_env::windows_path(&path));
+    let base = if bin == "codex" { format!("$env:CODEX_HOME=$null; & {}", executable) } else { format!("& {}", executable) };
     Some(if bypass { format!("{} {}", base, flag) } else { base })
 }
 
@@ -6581,18 +7732,14 @@ fn orca_agent_command(bin: &str, flag: &str, bypass: bool, _use_wsl_shell: bool)
     let path = resolve_agent_bin(bin);
     if path == bin || !std::path::Path::new(&path).is_file() { return None; }
     let executable = shell_quote_if_needed(&path);
+    // Every Orca agent line runs inside the 「에포트 자동」 host — Claude's Agent View (`claude agents`, the "agents" arm of
+    // open_orca_agent) included: its requests are sized before it creates the session (src/claudeAgentView.ts).
     Some(external_effort_command(bin, &path, if bypass { format!("{} {}", executable, flag) } else { executable }))
 }
 
 #[cfg(target_os = "windows")]
-fn build_orca_terminal_command(cd_path: &str, command: Option<&str>, use_wsl_shell: bool) -> String {
-    if use_wsl_shell {
-        let cd = format!("cd '{}'", escape_sq(&win_to_wsl_path(cd_path)));
-        command.map(|value| format!("{} && {}", cd, value)).unwrap_or(cd)
-    } else {
-        let cd = format!("cd /d \"{}\"", cd_path.replace('"', "\"\""));
-        command.map(|value| format!("{} && {}", cd, value)).unwrap_or(cd)
-    }
+fn build_orca_terminal_command(cd_path: &str, command: Option<&str>, _use_wsl_shell: bool) -> String {
+    orca_cli_env::windows_terminal_command(cd_path, command)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -6742,7 +7889,7 @@ fn git_worktree_move(folder_path: String, from: String) -> Result<serde_json::Va
     if std::path::Path::new(&to).exists() {
         return Err(format!("이미 {} 가 존재합니다. 먼저 정리한 뒤 다시 시도하세요.", to));
     }
-    let git_bin = resolve_bin("git");
+    let git_bin = mac_git::runnable(resolve_bin("git"))?;
     // 잠긴(locked) 워크트리는 강제로 옮기지 않는다 — 잠금은 보통 의도적 보호다.
     if let Ok(list) = Command::new(&git_bin)
         .args(["worktree", "list", "--porcelain"])
@@ -6787,7 +7934,7 @@ fn git_worktree_remove(folder_path: String, worktree_path: String, orca_managed:
         return Err(format!("Git 저장소 폴더가 없습니다: {}", folder_path));
     }
 
-    let git_bin = resolve_bin("git");
+    let git_bin = mac_git::runnable(resolve_bin("git"))?;
     let registered = registered_worktrees(&folder_path, &git_bin)?;
     let requested_key = normalized_path_key(&worktree_path)?;
     let mut target_index: Option<usize> = None;
@@ -6930,7 +8077,7 @@ fn git_merge_branch(folder_path: String, branch_name: String) -> Result<String, 
         return Err("folder_path must be absolute".to_string());
     }
     // --autostash: 변경 사항 자동 스태시 후 머지, 이후 자동 팝
-    let output = Command::new("git")
+    let output = Command::new(mac_git::runnable("git".to_string())?)
         .args(["merge", "--no-ff", "--no-edit", "--autostash", &branch_name])
         .current_dir(&folder_path)
         .env("GIT_EDITOR", "true")
@@ -7006,7 +8153,11 @@ fn parse_git_checkout_status(text: &str) -> GitCheckoutStatus {
 }
 
 fn read_git_checkout_status(path: &str, branch: Option<&str>) -> GitCheckoutStatus {
-    let output = Command::new("git")
+    let git_bin = match mac_git::runnable("git".to_string()) {
+        Ok(git) => git,
+        Err(error) => return GitCheckoutStatus { status_error: Some(error), ..Default::default() },
+    };
+    let output = Command::new(&git_bin)
         .args([
             "status",
             "--porcelain=v2",
@@ -7035,7 +8186,7 @@ fn read_git_checkout_status(path: &str, branch: Option<&str>) -> GitCheckoutStat
     };
 
     let mut status = parse_git_checkout_status(&String::from_utf8_lossy(&output.stdout));
-    status.github_connected = Command::new("git")
+    status.github_connected = Command::new(&git_bin)
         .args(["remote", "get-url", "origin"])
         .current_dir(path)
         .output()
@@ -7046,7 +8197,7 @@ fn read_git_checkout_status(path: &str, branch: Option<&str>) -> GitCheckoutStat
     if !status.has_upstream {
         if let Some(branch) = branch {
             let remote_ref = format!("refs/remotes/origin/{}", branch);
-            let remote_exists = Command::new("git")
+            let remote_exists = Command::new(&git_bin)
                 .args(["show-ref", "--verify", "--quiet", &remote_ref])
                 .current_dir(path)
                 .status()
@@ -7056,7 +8207,7 @@ fn read_git_checkout_status(path: &str, branch: Option<&str>) -> GitCheckoutStat
                 let fallback_upstream = format!("origin/{}", branch);
                 status.remote_branch_exists = true;
                 status.upstream = Some(fallback_upstream.clone());
-                if let Ok(counts) = Command::new("git")
+                if let Ok(counts) = Command::new(&git_bin)
                     .args(["rev-list", "--left-right", "--count", &format!("HEAD...{}", fallback_upstream)])
                     .current_dir(path)
                     .output()
@@ -7075,7 +8226,8 @@ fn read_git_checkout_status(path: &str, branch: Option<&str>) -> GitCheckoutStat
 }
 
 fn fetch_origin_with_timeout(folder_path: &str) -> Result<&'static str, String> {
-    let has_origin = Command::new("git")
+    let git_bin = mac_git::runnable("git".to_string())?;
+    let has_origin = Command::new(&git_bin)
         .args(["remote", "get-url", "origin"])
         .current_dir(folder_path)
         .stdout(Stdio::null())
@@ -7087,7 +8239,7 @@ fn fetch_origin_with_timeout(folder_path: &str) -> Result<&'static str, String> 
         return Ok("no-origin");
     }
 
-    let mut child = Command::new("git")
+    let mut child = Command::new(&git_bin)
         .args(["fetch", "--prune", "origin"])
         .current_dir(folder_path)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -7151,6 +8303,10 @@ fn format_unix_seconds_iso(secs: u64) -> String {
 // 같은 이유로 이 파일의 git_* 커맨드도 모두 async다 — 새로 추가할 때도 async로 둘 것.
 #[tauri::command(async)]
 fn list_git_worktrees(folder_path: String, fetch_remote: Option<bool>) -> Result<Vec<WorktreeInfo>, String> {
+    // The project list asks this for every folder: without a git that can run there is nothing to list (same as the web API).
+    let Ok(git_bin) = mac_git::runnable(resolve_bin("git")) else {
+        return Ok(Vec::new());
+    };
     let (remote_refresh_state, remote_refresh_error) = if fetch_remote.unwrap_or(false) {
         match fetch_origin_with_timeout(&folder_path) {
             Ok(state) => (Some(state.to_string()), None),
@@ -7159,7 +8315,6 @@ fn list_git_worktrees(folder_path: String, fetch_remote: Option<bool>) -> Result
     } else {
         (None, None)
     };
-    let git_bin = resolve_bin("git");
     let output = std::process::Command::new(&git_bin)
         // Match the web API: paths with non-ASCII characters must stay usable paths rather
         // than Git's C-style escaped text, otherwise a post-refresh row is falsely stale.
@@ -7172,7 +8327,7 @@ fn list_git_worktrees(folder_path: String, fetch_remote: Option<bool>) -> Result
         // /api/list-git-worktrees 와 동작을 맞춘다(웹/앱 동일 결과).
         // 폴더가 없을 때는 git이 cwd 때문에 실패하므로 그때는 오류를 유지한다.
         if std::path::Path::new(&folder_path).is_dir() {
-            let inside_repo = std::process::Command::new("git")
+            let inside_repo = std::process::Command::new(&git_bin)
                 .args(["rev-parse", "--is-inside-work-tree"])
                 .current_dir(&folder_path)
                 .output();
@@ -7294,7 +8449,7 @@ fn list_git_worktrees(folder_path: String, fetch_remote: Option<bool>) -> Result
 
     // 브랜치별 마지막 커밋 시각 — 워크트리마다 git을 부르지 않고 for-each-ref 한 번으로 모은다.
     let mut branch_dates: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    if let Ok(refs_out) = std::process::Command::new("git")
+    if let Ok(refs_out) = std::process::Command::new(&git_bin)
         .args(["for-each-ref", "--format=%(refname:short)\t%(committerdate:iso-strict)", "refs/heads"])
         .current_dir(&folder_path)
         .output()
@@ -7323,7 +8478,7 @@ fn list_git_worktrees(folder_path: String, fetch_remote: Option<bool>) -> Result
             if Some(&branch) == main_branch_name.as_ref() {
                 return wt;
             }
-            let count_out = std::process::Command::new("git")
+            let count_out = std::process::Command::new(&git_bin)
                 .args(["rev-list", "--count", &format!("{}..{}", main_branch_name.as_deref().unwrap_or_default(), branch)])
                 .current_dir(&folder_path)
                 .output();
@@ -7719,9 +8874,13 @@ fn orca_floating_compatibility_notice(worktree_path: &str) -> String {
 
 /// Resolve a saved symlink before giving its path to Orca's sidebar selector.
 fn resolve_orca_project_path(path: String) -> String {
-    normalized_absolute_path(&path)
+    let resolved = normalized_absolute_path(&path)
         .map(|resolved| resolved.to_string_lossy().to_string())
-        .unwrap_or(path)
+        .unwrap_or(path);
+    #[cfg(target_os = "windows")]
+    { orca_cli_env::windows_path(&resolved) }
+    #[cfg(not(target_os = "windows"))]
+    { resolved }
 }
 
 #[tauri::command]
@@ -7880,6 +9039,7 @@ fn open_cmux_agy(name: String, folder_path: Option<String>, worktree_path: Optio
         &agent_bin,
         if bypass { "--dangerously-skip-permissions" } else { "" },
     );
+    let agent_cli = external_effort_command("agy", &agent_bin, agent_cli);
     open_cmux_agent(name, folder_path, worktree_path, bypass, &agent_cli, "Antigravity")
 }
 
@@ -7928,6 +9088,21 @@ fn open_cmux_terminal(name: String, folder_path: Option<String>) -> Result<Strin
     Ok("cmux 터미널 열림".into())
 }
 
+/// The shell line cmux runs for 「cmux + tmux」. The agent command — the effort wrapper's whole
+/// `APP_DATA_DIR=… <host> --agentstoz-effort-cli …` line — is tmux's ONE shell-command argument, so tmux hands it to its
+/// shell intact. Left unquoted, its words became separate tmux arguments and tmux would exec the first word
+/// (`APP_DATA_DIR=…`) as a program (same rule as `tmuxCommandArgument` in src/externalCliEffortCommand.ts).
+fn cmux_tmux_command(tmux_cli: &str, session_name: &str, cd_path: &str, agent_cli: &str, fresh: bool) -> String {
+    let session = escape_sq(session_name);
+    let cd = escape_sq(cd_path);
+    let agent = escape_sq(agent_cli);
+    if fresh {
+        format!("{tmux_cli} kill-session -t '{session}' 2>/dev/null; {tmux_cli} new-session -s '{session}' -c '{cd}' '{agent}'")
+    } else {
+        format!("{tmux_cli} new-session -A -s '{session}' -c '{cd}' '{agent}'")
+    }
+}
+
 #[tauri::command]
 fn open_cmux_tmux(name: String, folder_path: Option<String>, worktree_path: Option<String>, bypass: bool, fresh: bool) -> Result<String, String> {
     if cfg!(windows) { return Err("cmux는 맥에서만 가능합니다".into()); }
@@ -7954,16 +9129,11 @@ fn open_cmux_tmux(name: String, folder_path: Option<String>, worktree_path: Opti
         &claude_bin,
         if bypass { "--dangerously-skip-permissions" } else { "" },
     );
+    let claude_cli = external_effort_command("claude", &claude_bin, claude_cli);
     let tmux_cli = shell_quote_if_needed(&tmux_bin);
     let session_name = name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect::<String>();
     let session_name = if session_name.is_empty() { "port".to_string() } else { session_name };
-    let escaped_session = escape_sq(&session_name);
-    let escaped_cd_path = escape_sq(&cd_path);
-    let tmux_cmd = if fresh {
-        format!("{tmux_cli} kill-session -t '{escaped_session}' 2>/dev/null; {tmux_cli} new-session -s '{escaped_session}' -c '{escaped_cd_path}' {claude_cli}")
-    } else {
-        format!("{tmux_cli} new-session -A -s '{escaped_session}' -c '{escaped_cd_path}' {claude_cli}")
-    };
+    let tmux_cmd = cmux_tmux_command(&tmux_cli, &session_name, &cd_path, &claude_cli, fresh);
     let title = format!("{} (tmux){}", name, if bypass { " ⚡" } else { "" });
     let cli = resolve_cmux_cli().ok_or_else(cmux_install_error)?;
     let _ = Command::new("open").args(["-a", "cmux"]).status();
@@ -8005,6 +9175,13 @@ fn open_cmux_localhost(port: u16, name: String) -> Result<String, String> {
 #[tauri::command]
 fn open_cmux_agent_view() -> Result<String, String> {
     if cfg!(windows) { return Err("cmux는 맥에서만 가능합니다".into()); }
+    let claude_bin = resolve_agent_bin("claude");
+    if !std::path::Path::new(&claude_bin).is_file() {
+        return Err("Claude CLI 실행 파일을 찾을 수 없습니다. 설치 후 다시 시도해주세요.".into());
+    }
+    // Agent View runs under the same effort host as every other Claude launch: a request typed there is sized before
+    // Agent View creates its session (src/claudeAgentView.ts).
+    let agent_view = external_effort_command("claude", &claude_bin, cmux_agent_command(&claude_bin, "agents"));
     let cli = resolve_cmux_cli().ok_or_else(cmux_install_error)?;
     let _ = Command::new("open").args(["-a", "cmux"]).status();
     if !wait_cmux_ready(&cli, std::time::Duration::from_secs(5)) {
@@ -8013,7 +9190,7 @@ fn open_cmux_agent_view() -> Result<String, String> {
     ensure_cmux_window(&cli)?;
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
     let out = Command::new(&cli)
-        .args(["new-workspace", "--cwd", &home, "--command", &format!("{} agents", resolve_claude_cli()), "--name", "🤖 Agent View"])
+        .args(["new-workspace", "--cwd", &home, "--command", &agent_view, "--name", "🤖 Agent View"])
         .output()
         .map_err(|e| format!("cmux new-workspace 실행 실패: {}", e))?;
     if !out.status.success() {
@@ -8074,16 +9251,14 @@ fn open_terminal_agent_view(
                     .to_string()
             });
         let title = format!("🤖 {} agents", base_name);
+        // The same effort host as the other Claude launches (native_terminal_agent_command), so Agent View's requests are sized.
+        let agent_view =
+            native_terminal_agent_command("claude", if bypass.unwrap_or(false) { "--dangerously-skip-permissions agents" } else { "agents" });
         let command = format!(
-            "cd '{}' && printf '\\033]0;{}\\007' && {}{} agents",
+            "cd '{}' && printf '\\033]0;{}\\007' && {}",
             escape_sq(&cd_path),
             escape_sq(&title),
-            resolve_claude_cli(),
-            if bypass.unwrap_or(false) {
-                " --dangerously-skip-permissions"
-            } else {
-                ""
-            },
+            agent_view,
         );
         if terminal_app.as_deref() == Some("terminal") {
             let outcome = open_terminal_app_with_script(&command)?;
@@ -8148,15 +9323,13 @@ fn open_cmux_project_agents(
             .to_string()
     };
     let title = format!("🤖 {} agents", base_name);
-    let command = format!(
-        "{}{} agents",
-        resolve_claude_cli(),
-        if bypass.unwrap_or(false) {
-            " --dangerously-skip-permissions"
-        } else {
-            ""
-        }
-    );
+    let claude_bin = resolve_agent_bin("claude");
+    if !std::path::Path::new(&claude_bin).is_file() {
+        return Err("Claude CLI 실행 파일을 찾을 수 없습니다. 설치 후 다시 시도해주세요.".into());
+    }
+    // Under the effort host like every other Claude launch (open_cmux_claude), so Agent View's requests are sized.
+    let arguments = if bypass.unwrap_or(false) { "--dangerously-skip-permissions agents" } else { "agents" };
+    let command = external_effort_command("claude", &claude_bin, cmux_agent_command(&claude_bin, arguments));
     let out = Command::new(&cli)
         .args([
             "new-workspace",
@@ -8297,26 +9470,11 @@ fn orca_run_json(cli: &str, args: &[&str], timeout_ms: u64) -> Result<serde_json
     let mut full: Vec<&str> = args.to_vec();
     full.push("--json");
 
-    // ⚠️ 앱 프로세스의 env(bun/node_modules PATH, Electron 관련 변수 등)를 그대로 물려주면
-    // Orca 데몬의 터미널 생성이 "Timed out waiting for terminal handle"로 실패한다.
-    // → env_clear() 후 화이트리스트(HOME/USER/LOGNAME/SHELL/TMPDIR/LANG/PATH)만 전달.
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-    let user = std::env::var("USER").unwrap_or_default();
-    let logname = std::env::var("LOGNAME").unwrap_or_else(|_| user.clone());
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let tmpdir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
-    let lang = std::env::var("LANG").unwrap_or_else(|_| "en_US.UTF-8".into());
-
-    let child = Command::new(cli)
-        .args(&full)
-        .env_clear()
-        .env("HOME", &home)
-        .env("USER", &user)
-        .env("LOGNAME", &logname)
-        .env("SHELL", &shell)
-        .env("TMPDIR", &tmpdir)
-        .env("LANG", &lang)
-        .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+    // Keep the CLI environment isolated, while retaining the native platform's runtime paths.
+    let mut command = Command::new(cli);
+    command.args(&full);
+    orca_cli_env::configure(&mut command, &build_path_env());
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -9080,9 +10238,8 @@ fn open_orca_agent(agent: Option<String>, name: Option<String>, folder_path: Opt
 
     // ⚠️ bare 이름(agy 등)을 그대로 보내면 Orca가 띄우는 셸의 PATH에 ~/.local/bin이 없어
     // "command not found"가 된다 — 반드시 절대경로로 해석해서 보낸다.
-    // Windows Orca 터미널은 WSL bash다. 실제 Windows .exe를 /mnt/<drive>/...로 바꾸면
-    // npm shim/PATH 차이 없이 WSL interop으로 Claude/Codex/agy를 동일하게 실행할 수 있다.
-    // Windows Floating은 WSL/Linux, worktree-owned terminal은 cmd.exe다.
+    // Windows Orca can use cmd.exe or PowerShell for either surface.
+    // Keep native executable paths and encode a PowerShell command at dispatch.
     let command_for_surface = |use_wsl_shell: bool| -> Option<String> {
         let agent_cmd = |bin: &str, flag: &str| orca_agent_command(bin, flag, use_bypass, use_wsl_shell);
         let command = match agent_kind {
@@ -9099,8 +10256,8 @@ fn open_orca_agent(agent: Option<String>, name: Option<String>, folder_path: Opt
         command.map(|value| {
             if agent_kind != "hermes" {
                 value
-            } else if cfg!(target_os = "windows") && !use_wsl_shell {
-                format!("set \"HERMES_TUI_THEME=dark\" && {}", value)
+            } else if cfg!(target_os = "windows") {
+                format!("$env:HERMES_TUI_THEME='dark'; {}", value)
             } else {
                 format!("env HERMES_TUI_THEME=dark {}", value)
             }
@@ -9601,30 +10758,75 @@ fn pick_command_launcher(dir: &std::path::Path) -> Option<String> {
     None
 }
 
+#[cfg(target_os = "windows")]
+pub fn run_workroom_broker() -> std::io::Result<()> {
+    windows_workroom_broker::broker_entry()
+}
+
+#[cfg(target_os = "windows")]
+pub fn run_workroom_task(nonce: &str, pid: u32) -> std::io::Result<()> {
+    windows_workroom_broker::task_entry(nonce, pid)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let window_visible = Arc::new(Mutex::new(true));
   let vis_shortcut = Arc::clone(&window_visible);
   let vis_close = Arc::clone(&window_visible);
   let app = tauri::Builder::default()
+    .manage(Arc::new(account_vault_grant::GrantRegistry::default()))
     .manage(AppState {
         processes: Arc::new(Mutex::new(HashMap::new())),
         launching: Mutex::new(HashSet::new()),
         api_sidecar: Mutex::new(None),
         api_supervisor_stop: Arc::new(AtomicBool::new(false)),
+        api_revive: Mutex::new(sidecar_revive::ReviveTracker::default()),
         what_i_said_capability: Mutex::new(None),
         remote_control_capability: Mutex::new(None),
         onboarding_capability: Mutex::new(None),
         agent_runtime_capability: Mutex::new(None),
     })
     .invoke_handler(tauri::generate_handler![
+        local_api_supervisor_state,
+        retry_local_api_sidecar,
         work_mode::get_work_mode,
         work_mode::set_work_mode,
         work_mode::set_closed_lid_grant,
+        work_mode::set_login_item,
+        work_mode::open_login_item_settings,
         screen_helper::get_screen_helper,
         screen_helper::open_screen_helper,
+        screen_helper::restart_screen_helper,
         screen_helper::get_viewer_helper,
         screen_helper::open_viewer_helper,
+        screen_helper::open_viewer_for_mac,
+        #[cfg(target_os = "windows")]
+        screen_viewer_windows::windows_viewer_state,
+        #[cfg(target_os = "windows")]
+        screen_viewer_windows::windows_viewer_refresh,
+        #[cfg(target_os = "windows")]
+        screen_viewer_windows::windows_viewer_register,
+        #[cfg(target_os = "windows")]
+        screen_viewer_windows::windows_viewer_request_ops,
+        #[cfg(target_os = "windows")]
+        screen_viewer_windows::windows_viewer_activate_ops,
+        #[cfg(target_os = "windows")]
+        screen_viewer_windows::screen_viewer_attach,
+        #[cfg(target_os = "windows")]
+        screen_viewer_windows::screen_viewer_input,
+        #[cfg(target_os = "windows")]
+        screen_viewer_windows::screen_viewer_control,
+        #[cfg(target_os = "windows")]
+        screen_viewer_windows::screen_viewer_end,
+        windows_screen_host::get_windows_screen_host,
+        windows_screen_host::set_windows_screen_host_sharing,
+        windows_screen_host::pause_windows_screen_host_input,
+        windows_screen_host::resume_windows_screen_host_input,
+        windows_screen_host::end_windows_screen_host_session,
+        windows_screen_host::start_windows_screen_phone_qr,
+        windows_screen_host::approve_windows_screen_phone_qr,
+        windows_screen_host::cancel_windows_screen_phone_qr,
+        windows_screen_host::revoke_windows_screen_phone,
         load_ports,
         save_ports,
         save_ports_merged,
@@ -9635,6 +10837,11 @@ pub fn run() {
         load_portal,
         save_portal,
         save_portal_local_metadata,
+        portal_bookmark::portal_bookmark_status,
+        portal_bookmark::portal_add_bookmark,
+        portal_bookmark::portal_refresh_chrome_bookmarks,
+        portal_bookmark::portal_update_bookmark,
+        portal_bookmark::portal_remove_bookmark,
         load_workspace_roots,
         save_workspace_roots,
         validate_folder_path,
@@ -9646,6 +10853,14 @@ pub fn run() {
         import_ports_from_file,
         list_browser_profiles,
         workroom_browser::workroom_browser_native,
+        workroom_browser::workroom_browser_release_profile,
+        browser_keychain::browser_keychain,
+        browser_site_login::fill_personal_browser_login,
+        workroom_sign_in::workroom_browser_sign_in_setting,
+        workroom_sign_in::fill_workroom_browser_sign_in,
+        workroom_sign_in::release_workroom_browser_sign_in,
+        account_vault_grant::account_vault_approve,
+        account_vault_use::account_vault_fill,
         open_in_chrome,
         open_preferred_browser,
         open_log,
@@ -9697,24 +10912,51 @@ pub fn run() {
         what_i_said_management_request,
         remote_control_management_request,
         control_memory_conflict_request,
+        device_backup_request,
+        device_transplant_request,
+        device_key_backup::device_key_backup_request,
+        device_return_check::browser_profile_login_counts,
         agent_dialogue_management_request,
         agent_dialogue_control_request,
+        community_seat_write::community_seat_write,
+        external_ai_owner::external_ai_owner_write,
+        external_ai_owner::external_ai_owner_enable_selected,
+        external_ai_owner::external_ai_ui_write,
+        screen_workroom_scope::screen_workroom_scope_write,
+        cross_device_approver::cross_device_approver_add,
         agent_runtime_request,
+        helpdesk_tool_setup::open_helpdesk_tool_setup,
+        helpdesk_tool_setup::close_helpdesk_tool_setup,
         desktop_effort_mode,
         computer_use_native,
         workroom_popout::open_workroom_window,
+        workroom_popout::focus_workroom_window,
         voice_popout::open_voice_window,
         voice_popout::set_voice_dock_context,
         voice_popout::get_voice_dock_context,
         voice_popout::voice_dock_action,
+        voice_popout::set_voice_dock_helpdesk_open,
+        voice_popout::voice_dock_is_covered_by_helpdesk,
         voice_popout::resize_voice_window,
         voice_popout::close_voice_window,
         voice_popout::voice_window_open,
+        rooms_window::open_agentstoz_rooms_window,
+        rooms_window::agentstoz_rooms_action,
+        bots_window::open_agentstoz_bots_window,
+        bots_window::agentstoz_bots_action,
+        threads_window::open_agentstoz_threads_window,
+        browser_window::open_agentstoz_browser_window,
+        browser_window::show_agentstoz_main,
+        browser_window::show_workroom_browser_owner,
+        browser_open_request::browser_open_request,
+        browser_open_request::browser_open_take,
+        browser_open_request::browser_open_finish,
         workroom_popout::workroom_capture_hide_app,
         workroom_drop::workroom_take_drop,
         workroom_drop::workroom_pick_attachments,
         main_window::reveal_main_window,
         onboarding_management_request,
+        tailscale_connection_status,
         #[cfg(target_os = "macos")]
         macos_runtime_client_bridge::agent_runtime_native_broker_status,
         #[cfg(target_os = "macos")]
@@ -9751,12 +10993,9 @@ pub fn run() {
         .build()
     )
     .setup(|app| {
-      #[cfg(all(target_os="macos",feature="embedded-browser"))]
-      {
-        let root=legacy_app_data_dir().map_err(std::io::Error::other)?.join("workroom-browser");
-        let engine=agentstoz_workroom_browser::initialize(&root).map_err(std::io::Error::other)?;
-        BROWSER_ENGINE.with(|slot|*slot.borrow_mut()=Some(engine));
-      }
+        browser_keychain::purge_stale_imports();
+      #[cfg(target_os = "macos")]
+      voice_popout::watch_voice_dock_app_activity(app.handle());
       work_mode::init(app.handle());
       screen_helper::install_bundled_on_startup();
       computer_use_bridge::start_community_enrollment();
@@ -9778,6 +11017,7 @@ pub fn run() {
         .unwrap_or_else(|error| error.into_inner()) = Some(capability);
       let remote_control_capability = load_or_create_remote_control_capability(app.handle())
         .map_err(|message| std::io::Error::new(std::io::ErrorKind::Other, message))?;
+      let _ = COMMUNITY_JOIN_CAPABILITY.set(remote_control_capability.clone());
       *app.state::<AppState>()
         .remote_control_capability
         .lock()
@@ -9792,6 +11032,13 @@ pub fn run() {
         .agent_runtime_capability
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(agent_runtime_capability);
+      // Dock badge = this Mac's sessions waiting on a question (「응답 필요 N」). Counted here, not by the page,
+      // because the page's activity loop pauses while the main window is hidden or covered.
+      #[cfg(target_os = "macos")]
+      attention_badge::spawn(app.handle().clone());
+      // 「AI가 답을 기다릴 때」 as this app's own notification, for the same reason; a click opens that session's Workroom.
+      #[cfg(target_os = "macos")]
+      mac_notify::spawn(app.handle().clone());
       // `tauri dev` already owns one supervised source API through dev.ts.
       // That process intentionally does not receive an installed-app capability,
       // so a second Rust supervisor would only classify it as foreign and pollute
@@ -9829,32 +11076,30 @@ pub fn run() {
   let exit_code=app.run_return(|app_handle, event| {
       #[cfg(all(target_os="macos",feature="embedded-browser"))]
       if let tauri::RunEvent::WindowEvent{label,event:tauri::WindowEvent::CloseRequested{api,..},..}=&event {
-        if workroom_popout::is_workroom_popout_label(label)&&agentstoz_workroom_browser::window_has_browsers(label){
+        // A Workroom window or the 「브라우저」 window holding pages is hidden, not destroyed: its pages stay for the next open.
+        if (workroom_popout::is_workroom_popout_label(label)||label==browser_window::LABEL)&&agentstoz_workroom_browser::window_has_browsers(label){
           api.prevent_close();if let Some(window)=app_handle.get_webview_window(label){let _=window.hide();}
         }
       }
       if let tauri::RunEvent::Exit = &event {
+        // A browser window moved or resized just before quitting keeps that size and place.
+        browser_window::flush_geometry();
         #[cfg(all(target_os="macos",feature="embedded-browser"))]
         agentstoz_workroom_browser::before_exit();
         work_mode::shutdown();
         shutdown_local_api_sidecar(app_handle);
       }
 
-      // macOS 전용: Dock 아이콘 클릭 시 숨겨진 창 복원 (Reopen variant 는 macOS 만 존재)
+      // macOS 전용: Dock 아이콘 클릭 시 숨겨진 창 복원, 기다리는 세션이 하나면 그 세션으로 (Reopen variant 는 macOS 만 존재)
       #[cfg(target_os = "macos")]
       {
-        if let tauri::RunEvent::Reopen { has_visible_windows, .. } = &event {
-          // A visible Workroom pop-out must not hide the way back to a closed (hidden) main window.
-          if let Some(window) = app_handle.get_webview_window("main") {
-            if workroom_popout::should_restore_main_on_reopen(
-              *has_visible_windows,
-              window.is_visible().unwrap_or(false),
-            ) {
-              let _ = window.show();
-              let _ = window.unminimize();
-              let _ = window.set_focus();
-            }
-          }
+        match &event {
+          // Which window has the keys and since when: a Dock click never takes focus from a window the person was in.
+          tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Focused(focused), .. } => workroom_popout::note_window_focus(label, *focused),
+          tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => workroom_popout::note_window_focus(label, false),
+          // A visible Workroom pop-out must not hide the way back to a closed (hidden) main window (workroom_popout.rs).
+          tauri::RunEvent::Reopen { has_visible_windows, .. } => workroom_popout::on_dock_reopen(app_handle, *has_visible_windows),
+          _ => {}
         }
       }
       #[cfg(not(target_os = "macos"))]
@@ -9863,17 +11108,18 @@ pub fn run() {
       }
     });
   #[cfg(all(target_os="macos",feature="embedded-browser"))]
-  BROWSER_ENGINE.with(|slot|{if let Some(engine)=slot.borrow_mut().take(){engine.shutdown();}});
+  workroom_browser::shutdown_engine();
   std::process::exit(exit_code);
 }
 
 #[cfg(test)]
 mod tests {
     use super::{merge_legacy_port_save, merge_port_snapshots, validate_role_changes};
-    use super::{agent_runtime_request_max_bytes, agent_runtime_response_timeout};
+    use super::{agent_runtime_request_max_bytes, agent_runtime_response_timeout, WORKROOM_BROWSER_PATH};
     use super::{agent_runtime_proof_failure_text, local_api_proof_failure_text};
     use super::{
-        chrome_profile_directory_is_safe, cmux_agent_command, discover_chrome_profiles_at,
+        chrome_profile_directory_is_safe, cmux_agent_command, cmux_tmux_command, discover_chrome_profiles_at,
+        external_effort_command_with, first_real_cli_line, is_generated_ai_cli_shim,
         find_orca_floating_terminal_handle_in_value, find_orca_managed_floating_terminal_in_value,
         is_orca_stale_terminal_error, orca_cli_failure_message, orca_should_fall_back_to_floating,
         clone_staging_path, git_worktree_add, git_worktree_remove,
@@ -9923,6 +11169,31 @@ mod tests {
         ))
     }
 
+    // A new Mac has no Ego Lite, the default browser, so no link opened (2026-12-19).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ego_lite_falls_back_to_the_system_browser_only_after_a_definite_refusal() {
+        use super::{ego_lite_browser, open_ego_lite_or_system};
+        use std::cell::Cell;
+        let opened = Cell::new(0);
+        let system = |works: bool| {
+            let opened = &opened;
+            move || {
+                opened.set(opened.get() + 1);
+                works
+            }
+        };
+        let refused = || Err(ego_lite_browser::NOT_OPENED);
+        assert_ne!(open_ego_lite_or_system(true, || Ok(()), system(true)), Ok("system".to_string()));
+        assert_eq!(open_ego_lite_or_system(false, refused, system(true)), Err(ego_lite_browser::NOT_OPENED.to_string()));
+        // The address may still appear in Ego Lite: a second browser would open it twice.
+        assert_eq!(open_ego_lite_or_system(true, || Err("unconfirmed"), system(true)), Err("unconfirmed".to_string()));
+        assert_eq!(opened.get(), 0);
+        assert_eq!(open_ego_lite_or_system(true, refused, system(true)), Ok("system".to_string()));
+        assert!(open_ego_lite_or_system(true, refused, system(false)).unwrap_err().contains("앱 설정"));
+        assert_eq!(opened.get(), 2);
+    }
+
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn dependency_install_wait_has_a_deadline_and_reaps_the_child() {
@@ -9936,6 +11207,25 @@ mod tests {
             .expect_err("slow installer must time out");
         assert!(error.contains("제한"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn only_a_hermes_start_with_a_first_request_waits_for_its_composer() {
+        let path = "/api/agent-runtime/terminals";
+        let start = serde_json::json!({"operation":"start","agent":"hermes","targetId":"p","prompt":"reply with OK"});
+        let launch = serde_json::json!({"operation":"submission","submission":{"phase":"single","launch":{"agent":"hermes","targetId":"p"}}});
+        assert_eq!(agent_runtime_response_timeout("POST", path, Some(&start)), Duration::from_secs(60));
+        assert_eq!(agent_runtime_response_timeout("POST", path, Some(&launch)), Duration::from_secs(60));
+        for other in [
+            serde_json::json!({"operation":"start","agent":"hermes","targetId":"p"}),
+            serde_json::json!({"operation":"start","agent":"codex","targetId":"p","prompt":"x"}),
+            serde_json::json!({"operation":"submission","submission":{"phase":"single","launch":{"agent":"claude"}}}),
+            serde_json::json!({"operation":"submission","sessionId":"s","submission":{"phase":"single"}}),
+            serde_json::json!({"operation":"input","agent":"hermes","prompt":"x"}),
+        ] {
+            assert_eq!(agent_runtime_response_timeout("POST", path, Some(&other)), Duration::from_secs(20), "{other}");
+        }
+        assert_eq!(agent_runtime_response_timeout("POST", "/api/agent-runtime/terminals/memory", Some(&start)), Duration::from_secs(20));
     }
 
     #[test]
@@ -9977,6 +11267,38 @@ mod tests {
         assert_eq!(agent_runtime_request_max_bytes(path), 64 * 1024);
         assert_eq!(agent_runtime_response_timeout("POST", path, None), Duration::from_secs(75));
         assert_eq!(agent_runtime_response_timeout("POST", "/api/agent-runtime/helpdesk-assist", None), Duration::from_secs(150));
+        assert_eq!(agent_runtime_response_timeout("POST", "/api/agent-runtime/workroom-start-from", None), Duration::from_secs(150));
+        let omher = serde_json::json!({"app": "omher", "targetId": "t", "agent": "codex"});
+        assert_eq!(agent_runtime_response_timeout("POST", crate::EXTERNAL_PROVIDER_APPS_PATH, Some(&omher)), Duration::from_secs(60));
+        assert_eq!(agent_runtime_response_timeout("POST", crate::EXTERNAL_PROVIDER_APPS_PATH, Some(&serde_json::json!({"app": "omher"}))), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn only_the_cloud_storage_search_waits_longer_on_the_helpdesk_route() {
+        let op = |name: &str| serde_json::json!({"operation": name});
+        let path = "/api/agent-runtime/helpdesk";
+        assert_eq!(agent_runtime_response_timeout("POST", path, Some(&op("cloud-discover"))), Duration::from_secs(55));
+        for name in ["cloud-status", "cloud-options", "cloud-start", "cloud-continue", "cloud-join", "cloud-reset"] {
+            assert_eq!(agent_runtime_response_timeout("POST", path, Some(&op(name))), Duration::from_secs(20), "{name}");
+        }
+        assert_eq!(agent_runtime_response_timeout("POST", path, None), Duration::from_secs(20));
+        assert_eq!(agent_runtime_response_timeout("GET", path, Some(&op("cloud-discover"))), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn workroom_browser_waits_long_only_for_connect_and_the_file_chooser() {
+        let op = |name: &str| serde_json::json!({"operation": name});
+        assert_eq!(agent_runtime_response_timeout("POST", WORKROOM_BROWSER_PATH, Some(&op("connect"))), Duration::from_secs(150));
+        // r9: the person answers the native file chooser (the sidecar closes it after 80 s).
+        assert_eq!(agent_runtime_response_timeout("POST", WORKROOM_BROWSER_PATH, Some(&op("choose-file"))), Duration::from_secs(85));
+        assert_eq!(agent_runtime_response_timeout("POST", WORKROOM_BROWSER_PATH, Some(&op("approve"))), Duration::from_secs(35));
+        assert_eq!(agent_runtime_response_timeout("POST", WORKROOM_BROWSER_PATH, None), Duration::from_secs(35));
+    }
+
+    #[test]
+    fn workroom_browser_requests_fit_the_whole_profile_list() {
+        // `hub-profiles-save` carries up to 64 profiles and 64 Spaces; the sidecar applies the same cap.
+        assert_eq!(agent_runtime_request_max_bytes(WORKROOM_BROWSER_PATH), 48 * 1024);
     }
 
     #[test]
@@ -10003,6 +11325,10 @@ mod tests {
         assert_eq!(agent_runtime_response_timeout("POST", path, None), Duration::from_secs(20));
         assert_eq!(agent_runtime_response_timeout("GET", path, Some(&activity)), Duration::from_secs(20));
         assert_eq!(agent_runtime_response_timeout("POST", "/api/agent-runtime/terminals/memory", Some(&activity)), Duration::from_secs(20));
+        let push = serde_json::json!({"operation": "gitReview", "action": "push"});
+        assert_eq!(agent_runtime_response_timeout("POST", "/api/agent-runtime/terminals", Some(&push)), Duration::from_secs(75));
+        let status = serde_json::json!({"operation": "gitReview", "action": "status"});
+        assert_eq!(agent_runtime_response_timeout("POST", "/api/agent-runtime/terminals", Some(&status)), Duration::from_secs(20));
     }
 
     #[test]
@@ -10298,6 +11624,17 @@ mod tests {
     }
 
     #[test]
+    fn delegated_phone_is_exact_post_and_macos_voice_dock_only() {
+        let path = super::PHONE_PILOT_PATH;
+        assert!(is_allowed_agent_runtime_route("POST", path));
+        assert!(!is_allowed_agent_runtime_route("GET", path));
+        assert!(!is_allowed_agent_runtime_route("POST", &format!("{path}?action=start")));
+        assert_eq!(super::agent_runtime_surface_allows("voice-dock", path, "POST"), cfg!(target_os = "macos"));
+        for label in ["main", "voice-dock-2", "portal", "workroom", super::browser_window::LABEL] {
+            assert!(!super::agent_runtime_surface_allows(label, path, "POST"));
+        }
+    }
+    #[test]
     fn remote_teams_permissions_are_exact_post_and_main_window_only() {
         assert!(is_allowed_agent_runtime_route("POST", "/api/agent-runtime/remote-teams"));
         for path in ["/api/agent-runtime/remote-teams?operation=set-permissions", "/api/agent-runtime/remote-teams/", "/api/agent-runtime/remote-teams/permissions"] {
@@ -10324,8 +11661,16 @@ mod tests {
             "/api/remote-control/internet/enable",
             "/api/remote-control/internet/sessions/approve",
             "/api/remote-control/internet/sessions/scopes",
+            "/api/remote-control/internet/workroom-peer-approval",
             "/api/remote-control/internet/sessions/revoke",
             "/api/remote-control/internet/disable",
+            "/api/remote-control/screen-workroom/status",
+            "/api/remote-control/screen-workroom/disconnect",
+            "/api/remote-control/screen-workroom/scope",
+            "/api/remote-control/screen-workroom/default-scope",
+            "/api/remote-control/cross-device-approvers",
+            "/api/remote-control/cross-device-approvers/add",
+            "/api/remote-control/ios-automation-remote",
         ] {
             assert!(is_allowed_remote_control_management_route("POST", path));
         }
@@ -10340,6 +11685,17 @@ mod tests {
             ("DELETE", "/api/remote-control/internet/sessions/revoke"),
             ("POST", "/api/remote-control/internet/status?host=secret"),
             ("POST", "/api/remote-control/internet/arbitrary"),
+            ("GET", "/api/remote-control/screen-workroom/status"),
+            ("POST", "/api/remote-control/screen-workroom/arbitrary"),
+            ("POST", "/api/remote-control/screen-workroom/status?verdict=forged"),
+            ("GET", "/api/remote-control/screen-workroom/scope"),
+            ("GET", "/api/remote-control/screen-workroom/default-scope"),
+            ("POST", "/api/remote-control/screen-workroom/default-scope?scope=all-targets"),
+            ("POST", "/api/remote-control/screen-workroom/approve"),
+            ("POST", "/api/remote-control/screen-workroom/enable"),
+            ("GET", "/api/remote-control/cross-device-approvers"),
+            ("POST", "/api/remote-control/cross-device-approvers/remove"),
+            ("POST", "/api/remote-control/cross-device-approvers/add?fingerprint=forged"),
             ("GET", "/api/agent-dialogue/manage"),
             ("POST", "/api/agent-dialogue/mcp"),
         ] {
@@ -10365,12 +11721,235 @@ mod tests {
         assert!(super::authenticated_remote_control_management_request(
             &capability, "/api/agent-dialogue/control", "POST", serde_json::json!({}),
         ).is_err());
+        assert!(is_allowed_remote_control_management_route("POST", "/api/control-profile/dot-local"));
+        assert!(!is_allowed_remote_control_management_route("GET", "/api/control-profile/dot-local"));
+        assert!(!is_allowed_remote_control_management_route("POST", "/api/control-profile/dot-local?connect"));
         assert!(is_allowed_remote_control_management_route("POST", super::CONTROL_MEMORY_CONFLICT_PATH));
         assert!(!is_allowed_remote_control_management_route("GET", super::CONTROL_MEMORY_CONFLICT_PATH));
+        // 기기 백업·이식: allowed for their own commands only, never through the generic management request.
+        for path in [super::DEVICE_BACKUP_PATH, super::DEVICE_TRANSPLANT_PATH] {
+            assert!(is_allowed_remote_control_management_route("POST", path));
+            assert!(!is_allowed_remote_control_management_route("GET", path));
+            assert!(super::authenticated_remote_control_management_request(&capability, path, "POST", serde_json::json!({})).is_err());
+        }
+        assert!(!is_allowed_remote_control_management_route("POST", "/api/device-transplant?op=run"));
         assert!(!is_allowed_remote_control_management_route("POST", "/api/control-profile/memory-conflict?path=/other"));
         assert!(super::authenticated_remote_control_management_request(
             &capability, super::CONTROL_MEMORY_CONFLICT_PATH, "POST", serde_json::json!({}),
         ).is_err(), "Document budgets require the dedicated local OPS command");
+        // Auto-join tickets go only through the enrollment bridge, never the webview's generic command.
+        assert!(is_allowed_remote_control_management_route("POST", super::COMMUNITY_JOIN_TICKET_PATH));
+        assert!(!is_allowed_remote_control_management_route("GET", super::COMMUNITY_JOIN_TICKET_PATH));
+        assert!(super::authenticated_remote_control_management_request(
+            &capability, super::COMMUNITY_JOIN_TICKET_PATH, "POST", serde_json::json!({}),
+        ).is_err());
+        assert!(is_allowed_remote_control_management_route("POST", super::COMMUNITY_LOCAL_CONSENT_PATH));
+        assert!(!is_allowed_remote_control_management_route("GET", super::COMMUNITY_LOCAL_CONSENT_PATH));
+        assert!(super::authenticated_remote_control_management_request(
+            &capability, super::COMMUNITY_LOCAL_CONSENT_PATH, "POST", serde_json::json!({}),
+        ).is_err());
+    }
+
+    #[test]
+    fn device_backup_route_has_its_own_command_limits_and_three_outcomes() {
+        use super::{ManagementRequestFailure, DEVICE_BACKUP_PATH};
+        let capability = "c".repeat(64);
+        assert_eq!(DEVICE_BACKUP_PATH, "/api/device-backup");
+        assert!(is_allowed_remote_control_management_route("POST", DEVICE_BACKUP_PATH));
+        assert!(!is_allowed_remote_control_management_route("GET", DEVICE_BACKUP_PATH));
+        assert!(!is_allowed_remote_control_management_route("POST", "/api/device-backup?op=run"));
+        // The generic webview command (4KB / 10s / 1MB) cannot reach it.
+        assert_eq!(
+            super::authenticated_remote_control_management_request(&capability, DEVICE_BACKUP_PATH, "POST", serde_json::json!({"op": "list"})),
+            Err("허용되지 않은 원격 제어 관리 요청입니다.".to_string()),
+        );
+        assert_eq!(super::DEVICE_BACKUP_REQUEST_MAX_BYTES, 64 * 1024);
+        assert_eq!(super::DEVICE_BACKUP_READ_TIMEOUT, std::time::Duration::from_secs(300));
+        assert_eq!(super::remote_control_management_response_max_bytes(DEVICE_BACKUP_PATH), 16 * 1024 * 1024);
+        assert_eq!(super::remote_control_management_response_max_bytes(super::CONTROL_MEMORY_CONFLICT_PATH), 12_100_000);
+        assert_eq!(super::remote_control_management_response_max_bytes("/api/remote-control/status"), 1024 * 1024);
+        // Refused before any connection: nothing was sent.
+        let oversized = serde_json::json!({"op": "plan", "exclude": "x".repeat(64 * 1024)});
+        assert_eq!(
+            super::remote_control_management_request_staged(&capability, DEVICE_BACKUP_PATH, "POST", oversized,
+                super::DEVICE_BACKUP_REQUEST_MAX_BYTES, super::DEVICE_BACKUP_READ_TIMEOUT),
+            Err(ManagementRequestFailure::NotSent("원격 제어 관리 요청이 너무 큽니다.".to_string())),
+        );
+        assert!(matches!(
+            super::remote_control_management_request_staged(&capability, DEVICE_BACKUP_PATH, "POST", serde_json::json!([]),
+                super::DEVICE_BACKUP_REQUEST_MAX_BYTES, super::DEVICE_BACKUP_READ_TIMEOUT),
+            Err(ManagementRequestFailure::NotSent(_)),
+        ));
+        let not_sent = super::device_backup_failure_message(ManagementRequestFailure::NotSent("연결 실패".to_string()));
+        assert!(not_sent.starts_with("기기 백업 요청을 보내지 못했습니다"));
+        let unknown = super::device_backup_failure_message(ManagementRequestFailure::Unknown("시간 초과".to_string()));
+        assert!(unknown.contains("결과를 확인하지 못했습니다") && unknown.contains("다시 보내지 말고"));
+    }
+
+    /// Phase 2 (기기 이식) goes through the same staged three-outcome path as the backup route, with its own request and
+    /// response limit: an imported or exported backup file travels as a JSON string.
+    #[test]
+    fn device_transplant_route_has_its_own_command_limits_and_three_outcomes() {
+        use super::{ManagementRequestFailure, DEVICE_TRANSPLANT_PATH};
+        let capability = "c".repeat(64);
+        assert_eq!(DEVICE_TRANSPLANT_PATH, "/api/device-transplant");
+        assert!(is_allowed_remote_control_management_route("POST", DEVICE_TRANSPLANT_PATH));
+        assert!(!is_allowed_remote_control_management_route("GET", DEVICE_TRANSPLANT_PATH));
+        assert_eq!(
+            super::authenticated_remote_control_management_request(&capability, DEVICE_TRANSPLANT_PATH, "POST", serde_json::json!({"op": "list"})),
+            Err("허용되지 않은 원격 제어 관리 요청입니다.".to_string()),
+        );
+        // src/deviceTransplantRoutes.ts BODY_BYTES: 2 × the manifest limit (256 × 64 KiB + 256 KiB) + 64 KiB, both ways.
+        let body_limit = 2 * (256 * 64 * 1024 + 256 * 1024) + 64 * 1024;
+        assert_eq!(super::DEVICE_TRANSPLANT_BODY_MAX_BYTES, body_limit);
+        assert_eq!(super::remote_control_management_response_max_bytes(DEVICE_TRANSPLANT_PATH), body_limit);
+        let oversized = serde_json::json!({"op": "import", "text": "x".repeat(body_limit)});
+        assert_eq!(
+            super::remote_control_management_request_staged(&capability, DEVICE_TRANSPLANT_PATH, "POST", oversized,
+                super::DEVICE_TRANSPLANT_BODY_MAX_BYTES, super::DEVICE_BACKUP_READ_TIMEOUT),
+            Err(ManagementRequestFailure::NotSent("원격 제어 관리 요청이 너무 큽니다.".to_string())),
+        );
+        let not_sent = super::device_transplant_failure_message(ManagementRequestFailure::NotSent("연결 실패".to_string()));
+        assert!(not_sent.starts_with("기기 이식 요청을 보내지 못했습니다"));
+        let unknown = super::device_transplant_failure_message(ManagementRequestFailure::Unknown("시간 초과".to_string()));
+        assert!(unknown.contains("결과를 확인하지 못했습니다") && unknown.contains("다시 보내지 말고") && unknown.contains("「기록 다시 읽기」"));
+    }
+
+    /// A stream that accepts `writes_ok` writes, then fails; reads come from `response` unless `read_error` is set.
+    struct ScriptedStream {
+        writes_ok: usize,
+        written: Vec<Vec<u8>>,
+        response: std::io::Cursor<Vec<u8>>,
+        read_error: Option<std::io::ErrorKind>,
+    }
+    impl ScriptedStream {
+        fn new(writes_ok: usize, response: &[u8], read_error: Option<std::io::ErrorKind>) -> Self {
+            Self { writes_ok, written: Vec::new(), response: std::io::Cursor::new(response.to_vec()), read_error }
+        }
+    }
+    impl std::io::Write for ScriptedStream {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.writes_ok == 0 {
+                return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "connection closed"));
+            }
+            self.writes_ok -= 1;
+            self.written.push(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    impl std::io::Read for ScriptedStream {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(kind) = self.read_error { return Err(std::io::Error::new(kind, "timed out")); }
+            std::io::Read::read(&mut self.response, buf)
+        }
+    }
+
+    /// Integration review F10: only a failed header write may say 「보내지 못했습니다」 (safe to press again). A body cut short,
+    /// a read timeout or a reply that stops mid-way all say 「결과를 확인하지 못했습니다」 — the route may have run.
+    #[test]
+    fn management_route_exchange_is_not_sent_only_before_the_header_went_out() {
+        use super::{management_route_exchange, ManagementRequestFailure};
+        let request = b"POST /api/device-backup HTTP/1.1\r\nContent-Length: 12\r\n\r\n";
+        let body = br#"{"op":"run"}"#;
+        let ok = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}";
+        // The header write fails: nothing reached the route.
+        let mut stream = ScriptedStream::new(0, ok, None);
+        assert!(matches!(management_route_exchange(&mut stream, request, body, 1024), Err(ManagementRequestFailure::NotSent(_))));
+        assert!(stream.written.is_empty());
+        // The header went out and the body write fails: the handler may have started.
+        let mut stream = ScriptedStream::new(1, ok, None);
+        assert!(matches!(management_route_exchange(&mut stream, request, body, 1024), Err(ManagementRequestFailure::Unknown(_))));
+        assert_eq!(stream.written, vec![request.to_vec()]);
+        // Both went out and the answer does not come in time (macOS reports a read timeout as WouldBlock).
+        for kind in [std::io::ErrorKind::WouldBlock, std::io::ErrorKind::TimedOut, std::io::ErrorKind::ConnectionReset] {
+            let mut stream = ScriptedStream::new(2, ok, Some(kind));
+            assert!(matches!(management_route_exchange(&mut stream, request, body, 1024), Err(ManagementRequestFailure::Unknown(_))));
+            assert_eq!(stream.written, vec![request.to_vec(), body.to_vec()]);
+        }
+        // The answer stops mid-way, or is larger than the route allows: still unknown, never «not sent».
+        let mut stream = ScriptedStream::new(2, &ok[..20], None);
+        assert!(matches!(management_route_exchange(&mut stream, request, body, 1024), Err(ManagementRequestFailure::Unknown(_))));
+        let mut stream = ScriptedStream::new(2, ok, None);
+        assert!(matches!(management_route_exchange(&mut stream, request, body, 4), Err(ManagementRequestFailure::Unknown(_))));
+        // A whole answer is handed back as status and body.
+        let mut stream = ScriptedStream::new(2, ok, None);
+        assert_eq!(
+            management_route_exchange(&mut stream, request, body, 1024),
+            Ok(serde_json::json!({"status": 200, "body": {"ok": true}})),
+        );
+        assert_eq!(stream.written, vec![request.to_vec(), body.to_vec()]);
+    }
+
+    #[test]
+    fn phone_invite_live_grant_read_requires_the_checked_response_and_http_200() {
+        for (status, payload, allowed) in [
+            (200, r#"{"current":true}"#, true),
+            (200, r#"{"current":false}"#, false),
+            (200, r#"{"current":true,"extra":1}"#, false),
+            (404, r#"{"current":true}"#, false),
+        ] {
+            let response = format!("HTTP/1.1 {} Test\r\nContent-Length: {}\r\n\r\n{}",status,payload.len(),payload);
+            let mut stream = ScriptedStream::new(2, response.as_bytes(), None);
+            let checked = super::management_route_exchange(&mut stream,b"test header",b"{}",128).unwrap();
+            assert_eq!(super::phone_invite::current_reply(&checked),allowed);
+        }
+    }
+
+    #[test]
+    fn community_join_ticket_accepts_only_the_exact_bridge_request_and_answers_only_known_words() {
+        let profile = "11111111-1111-4111-8111-111111111111";
+        let device = "22222222-2222-4222-8222-222222222222";
+        let digest = "a".repeat(64);
+        let good = serde_json::json!({"profileId": profile, "deviceId": device, "digest": digest});
+        assert_eq!(super::community_join_ticket_payload(good.to_string().as_bytes()), Some(good.clone()));
+        for bad in [
+            serde_json::json!({"profileId": profile, "deviceId": device, "digest": digest, "serviceRoleKey": "x"}),
+            serde_json::json!({"profileId": "AAAAAAAA-1111-4111-8111-111111111111", "deviceId": device, "digest": digest}),
+            serde_json::json!({"profileId": profile, "deviceId": "not-a-uuid", "digest": digest}),
+            serde_json::json!({"profileId": profile, "deviceId": device, "digest": "A".repeat(64)}),
+            serde_json::json!({"profileId": profile, "deviceId": device, "digest": "a".repeat(63)}),
+            serde_json::json!([profile, device, digest]),
+        ] {
+            assert_eq!(super::community_join_ticket_payload(bad.to_string().as_bytes()), None, "{bad}");
+        }
+        // Without the startup capability nothing is sent.
+        assert_eq!(super::community_join_ticket(good.to_string().as_bytes())["code"], "main-unavailable");
+        assert_eq!(super::community_join_ticket(b"{}")["code"], "invalid-request");
+        let ok = super::community_join_ticket_reply(Ok(serde_json::json!({"status": 200, "body": {"success": true, "ticketId": device, "extra": "secret"}})));
+        assert_eq!(ok, serde_json::json!({"success": true, "ticketId": device}));
+        for (body, code) in [
+            (serde_json::json!({"success": false, "code": "backend-missing"}), "backend-missing"),
+            (serde_json::json!({"success": false, "code": "rate-limited", "error": "detail"}), "rate-limited"),
+            (serde_json::json!({"success": false, "code": "something new"}), "backend-unavailable"),
+            (serde_json::json!({"success": true, "ticketId": "NOT-A-UUID"}), "backend-unavailable"),
+        ] {
+            assert_eq!(super::community_join_ticket_reply(Ok(serde_json::json!({"status": 503, "body": body}))), serde_json::json!({"success": false, "code": code}));
+        }
+        assert_eq!(super::community_join_ticket_reply(Err("down".into()))["code"], "main-unavailable");
+        let mut buffer = [0u8; 8]; let mut written = 0usize;
+        let request = good.to_string();
+        assert_eq!(super::agentstoz_community_join_ticket(request.as_ptr(), request.len(), buffer.as_mut_ptr(), buffer.len(), &mut written), -4, "a reply that does not fit is not truncated");
+        assert_eq!(super::agentstoz_community_join_ticket(std::ptr::null(), 0, buffer.as_mut_ptr(), buffer.len(), &mut written), -2);
+    }
+
+    #[test]
+    fn community_local_consent_socket_accepts_only_scoped_envelopes() {
+        let envelope = serde_json::json!({"payload":"dGVzdA","signature":"A".repeat(86)});
+        let begin = serde_json::json!({"operation":"begin","authorization":envelope});
+        let apply = serde_json::json!({"operation":"apply","authorization":envelope,"receipt":envelope});
+        for request in [begin, apply] {
+            assert_eq!(super::community_local_consent_payload(request.to_string().as_bytes()), Some(request));
+        }
+        for request in [
+            serde_json::json!({"operation":"begin","authorization":envelope,"receipt":envelope}),
+            serde_json::json!({"operation":"apply","authorization":envelope,"script":"foo"}),
+            serde_json::json!({"operation":"apply","authorization":envelope,"receipt":{"payload":"dGVzdA=","signature":"A".repeat(86)}}),
+            serde_json::json!({"operation":"apply","authorization":envelope,"receipt":{"payload":"A".repeat(1367),"signature":"A".repeat(86)}}),
+            serde_json::json!({"operation":"apply","authorization":envelope,"receipt":{"payload":"dGVzdA","signature":"A".repeat(85)}}),
+        ] {
+            assert!(super::community_local_consent_payload(request.to_string().as_bytes()).is_none());
+        }
     }
 
     #[test]
@@ -10409,6 +11988,7 @@ mod tests {
         for (path, request_limit, response_limit) in [
             ("/api/agent-runtime/workroom-schedules", 16000, 512 * 1024),
             ("/api/agent-runtime/desktop-effort", 8000, 64 * 1024),
+            ("/api/agent-runtime/automations", 1024, 256 * 1024),
         ] {
             assert!(is_allowed_agent_runtime_route("POST", path));
             assert!(!is_allowed_agent_runtime_route("GET", path));
@@ -10418,6 +11998,18 @@ mod tests {
             assert_eq!(agent_runtime_request_max_bytes(path), request_limit);
             assert_eq!(super::agent_runtime_response_max_bytes(path), response_limit);
         }
+    }
+
+    #[test]
+    fn desktop_automation_list_stays_off_the_voice_window() {
+        let path = super::AGENT_RUNTIME_AUTOMATIONS_PATH;
+        assert_eq!(path, "/api/agent-runtime/automations");
+        assert!(super::voice_popout::allows_runtime("main", path, "POST"));
+        assert!(!super::voice_popout::allows_runtime(super::voice_popout::LABEL, path, "POST"));
+        assert!(!super::voice_popout::allows_runtime(super::voice_popout::LABEL, path, "GET"));
+        assert!(super::agent_runtime_surface_allows("main", path, "POST"));
+        assert!(!super::agent_runtime_surface_allows(super::voice_popout::LABEL, path, "POST"));
+        assert!(!super::agent_runtime_surface_allows(super::browser_window::LABEL, path, "POST"));
     }
 
     #[test]
@@ -10440,6 +12032,7 @@ mod tests {
     #[test]
     fn agent_runtime_proxy_has_only_the_bounded_semantic_route_shapes() {
         for (method, path) in [
+            ("POST", "/api/agent-runtime/user-mcp"),
             ("GET", "/api/agent-runtime/capabilities"),
             ("GET", "/api/agent-runtime/readiness"),
             ("GET", "/api/agent-runtime/targets"),
@@ -10470,8 +12063,12 @@ mod tests {
             ("POST", "/api/agent-runtime/terminals/memory"),
             ("POST", "/api/agent-runtime/quick-labels"),
             ("POST", "/api/agent-runtime/workroom-teams"),
+            ("POST", "/api/agent-runtime/workroom-start-from"),
             ("POST", "/api/agent-runtime/helpdesk"),
             ("POST", "/api/agent-runtime/helpdesk-assist"),
+            ("POST", "/api/agent-runtime/hermes-sign-in"),
+            ("POST", "/api/agent-runtime/external-provider-apps"),
+            ("POST", "/api/agent-runtime/hermes-variants"),
             ("POST", "/api/agent-runtime/tester"),
         ] {
             assert!(is_allowed_agent_runtime_route(method, path), "{method} {path}");
@@ -10479,8 +12076,15 @@ mod tests {
         for (method, path) in [
             ("POST", "/api/agent-runtime/capabilities"),
             ("GET", "/api/agent-runtime/workroom-teams"),
+            ("GET", "/api/agent-runtime/hermes-sign-in"),
+            ("POST", "/api/agent-runtime/hermes-sign-in?accountId=host-default"),
+            ("POST", "/api/agent-runtime/hermes-sign-in/launch"),
+            ("POST", "/api/agent-runtime/external-provider-apps?app=omher"),
+            ("GET", "/api/agent-runtime/external-provider-apps"),
             ("POST", "/api/agent-runtime/workroom-teams?sessionId=x"),
             ("POST", "/api/agent-runtime/workroom-teams/team_1"),
+            ("GET", "/api/agent-runtime/workroom-start-from"),
+            ("POST", "/api/agent-runtime/workroom-start-from?targetId=x"),
             ("GET", "/api/agent-runtime/terminals/accounts"),
             ("GET", "/api/agent-runtime/terminals/history"),
             ("POST", "/api/agent-runtime/terminals/history?path=/tmp"),
@@ -10658,6 +12262,25 @@ mod tests {
             classify_remote_control_api_health(Some(&health), &capability, &nonce),
             LocalApiHealth::Foreign,
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn viewer_workroom_health_proof_is_bound_to_its_own_authority_and_nonce() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!("../../context-api-contract.json")).unwrap();
+        let health = health_response(serde_json::json!({
+            "service": "agentstoz-api",
+            "schemaVersion": contract["schemaVersion"],
+            "capabilities": compatible_capabilities(&contract),
+            "viewerWorkroomSidecarProof": "2480d5efa04756398e85334bf9113e1aad09b23aa1ec69413e383ae453ab7936",
+        }));
+        let capability = "c".repeat(64);
+        let authority = super::LocalApiProofAuthority::ViewerWorkroom;
+        let classify = |nonce: &[u8]| super::classify_local_api_health_with_proof(Some(&health), &capability, nonce, authority);
+        assert_eq!(classify(&[0x11; 32]), LocalApiHealth::Compatible);
+        assert_eq!(classify(&[0x22; 32]), LocalApiHealth::Foreign);
+        assert_eq!(classify_remote_control_api_health(Some(&health), &capability, &[0x11; 32]), LocalApiHealth::Foreign);
+        assert!(!is_allowed_remote_control_management_route("POST", "/api/viewer/workroom-peer-approval"));
     }
 
     #[test]
@@ -11208,6 +12831,130 @@ mod tests {
             ..source.find("fn build_window_title").unwrap()];
         assert!(!wsl.contains("Command::new(\"cmd.exe\")"));
         assert!(!wsl.contains(".arg(\"start\")"));
+    }
+
+    /// Review 2026-12-13: with 「어디서든 쓰기」 on, a login shell's PATH names the generated AI shim first. The agent
+    /// resolver skips it (and a symlink to it) and takes the real CLI listed after it, like actualAiCli in the sidecar.
+    #[test]
+    fn the_agent_resolver_skips_generated_ai_shims_on_the_login_path() {
+        let listing = "/Users/a/Library/Application Support/com.portmanager.portmanager/platform-cli-v1/ai-shims/claude\n/Users/a/.local/share/mise/installs/claude/bin/claude\n";
+        assert_eq!(first_real_cli_line(listing, |_| true).as_deref(), Some("/Users/a/.local/share/mise/installs/claude/bin/claude"));
+        assert_eq!(first_real_cli_line("/x/platform-cli-v1/ai-shims/codex\n", |_| true), None);
+        assert_eq!(first_real_cli_line("\n/missing/claude\n/opt/claude\n", |p| p == "/opt/claude").as_deref(), Some("/opt/claude"));
+        assert!(!is_generated_ai_cli_shim("/Users/a/.local/bin/claude"));
+        // A symlink whose target is the shim counts as the shim.
+        let dir = std::env::temp_dir().join(format!("atz-shim-link-{}", std::process::id()));
+        let shims = dir.join("platform-cli-v1").join("ai-shims");
+        std::fs::create_dir_all(&shims).unwrap();
+        std::fs::write(shims.join("claude"), "#!/bin/sh\n").unwrap();
+        let link = dir.join("claude");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(shims.join("claude"), &link).unwrap();
+            assert!(is_generated_ai_cli_shim(link.to_str().unwrap()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 2026-11-14: every Tauri launcher that starts Claude, Codex or Hermes in iTerm, Terminal or cmux — with tmux or
+    /// without — goes through the 「에포트 자동」 wrapper on macOS. Before this, Terminal/iTerm Claude typed a bare `claude`
+    /// and cmux + tmux built Claude without the wrapper. 2026-12-12: agy too (its session-only /effort has been hosted since
+    /// 2026-11-23; these launchers had kept the old exclusion), and Orca's launcher, Agent View (`claude agents`) included.
+    #[test]
+    fn every_macos_claude_codex_and_hermes_launcher_goes_through_the_effort_wrapper() {
+        let source = include_str!("lib.rs");
+        let body = |name: &str| -> &str {
+            let start = source.find(&format!("fn {}(", name)).unwrap_or_else(|| panic!("{} is missing", name));
+            let rest = &source[start..];
+            &rest[..rest.find("\n}\n").expect("function end")]
+        };
+        // The part that compiles on macOS: a launcher with a Windows-only body keeps its macOS path in the `not(windows)`
+        // block, one split into Windows-only and macOS-only blocks (open_terminal_agent_view) in the latter; the others
+        // have no Windows branch of their own. `not(windows)` is looked for first — open_tmux_claude also has a later
+        // macOS-only block that is not its launch path.
+        let macos = |name: &str| -> &str {
+            let text = body(name);
+            for marker in ["#[cfg(not(target_os = \"windows\"))]", "#[cfg(target_os = \"macos\")]"] {
+                if let Some(start) = text.find(marker) {
+                    let rest = &text[start + marker.len()..];
+                    return &rest[..rest.find("#[cfg(").unwrap_or(rest.len())];
+                }
+            }
+            text
+        };
+        let wraps = |text: &str, agent: &str| text.matches(&format!("native_terminal_agent_command(\"{}\"", agent)).count()
+            + text.matches(&format!("external_effort_command(\"{}\"", agent)).count();
+        let launchers = [
+            // iTerm / Terminal, tmux off
+            ("open_terminal_claude", "claude"), ("open_terminal_claude_bypass", "claude"),
+            ("open_terminal_codex", "codex"), ("open_terminal_hermes", "hermes"), ("open_terminal_agy", "agy"),
+            // iTerm / Terminal, tmux on
+            ("open_tmux_claude", "claude"), ("open_tmux_claude_fresh", "claude"), ("open_tmux_claude_bypass", "claude"),
+            ("open_tmux_codex", "codex"), ("open_tmux_agy", "agy"),
+            // cmux, tmux off
+            ("open_cmux_claude", "claude"), ("open_cmux_claude_new", "claude"), ("open_cmux_codex", "codex"), ("open_cmux_hermes", "hermes"),
+            ("open_cmux_agy", "agy"),
+            // cmux, tmux on (Claude only)
+            ("open_cmux_tmux", "claude"),
+            // Claude's Agent View (`claude agents`): the default 「Claude 실행」 opens it after `claude --bg`, and the header
+            // button opens it in cmux — its requests are sized like any other Claude request (src/claudeAgentView.ts).
+            ("open_terminal_agent_view", "claude"), ("open_cmux_agent_view", "claude"), ("open_cmux_project_agents", "claude"),
+        ];
+        for (name, agent) in launchers {
+            let code = macos(name);
+            assert_eq!(wraps(code, agent), 1, "{} must start {} through the effort wrapper exactly once", name, agent);
+            // A bare name in the command line skipped the wrapper (and relied on the login PATH).
+            assert!(!code.contains(&format!("&& {}", agent)) && !code.contains(&format!("\\\"{}\\\"", agent)), "{} types a bare {}", name, agent);
+        }
+        // Orca: the four agents and Agent View all through the wrapper (orca_agent_command).
+        let orca_unix = &source[source.find("#[cfg(not(target_os = \"windows\"))]\nfn orca_agent_command(").expect("orca_agent_command")..];
+        let orca_unix = &orca_unix[..orca_unix.find("\n}\n").unwrap()];
+        assert_eq!(orca_unix.matches("external_effort_command(bin, &path, ").count(), 1);
+        let orca = body("open_orca_agent");
+        assert!(orca.contains("\"agy\" => agent_cmd(\"agy\""));
+        assert!(orca.contains("\"agents\" => agent_cmd(\"claude\""), "Orca's Agent View goes through the wrapper like the other Claude launches");
+        assert!(!source.contains(concat!("fn orca_agent_", "plain_command")), "no unwrapped Orca agent line");
+        // The shared bodies run only the command they are handed — they never resolve an agent binary of their own.
+        for name in ["open_terminal_agent", "open_tmux_agent", "open_cmux_agent"] {
+            assert!(!body(name).contains("resolve_agent_bin("), "{} resolves its own agent", name);
+        }
+        let host = Some(("/sidecar", "/data"));
+        // agy is hosted too (2026-12-12): the host has driven Antigravity's session-only /effort since 2026-11-23.
+        assert!(external_effort_command_with(host, "agy", "/bin/agy", "/bin/agy --x".into()).contains("--agentstoz-effort-cli 'agy'"));
+        assert_eq!(external_effort_command_with(host, "gemini", "/bin/gemini", "/bin/gemini".into()), "/bin/gemini");
+        assert_eq!(external_effort_command_with(None, "claude", "/bin/claude", "/bin/claude".into()), "/bin/claude");
+        assert!(external_effort_command_with(host, "hermes", "/bin/hermes", "/bin/hermes".into()).contains("--agentstoz-effort-cli"));
+    }
+
+    /// cmux + tmux: tmux runs a lone shell-command argument through its shell, but execs several words directly with
+    /// the first as the program — `APP_DATA_DIR=…` there is not a program. The wrapper line must arrive as one argument
+    /// and, read by that shell, give the wrapper exactly its argv. Runs `/bin/sh` with printf in place of tmux and the
+    /// sidecar; nothing else is started.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn cmux_tmux_hands_the_wrapped_claude_line_to_tmux_as_one_argument() {
+        let claude = "/Users/Alice Smith/.local/bin/claude";
+        let host = "/Applications/Agents To Z.app/Contents/MacOS/agentstoz-api-sidecar";
+        let app_data = "/Users/o'wner/Library/Application Support/com.portmanager.portmanager";
+        let plain = cmux_agent_command(claude, "--dangerously-skip-permissions");
+        let wrapped = external_effort_command_with(Some((host, app_data)), "claude", claude, plain.clone());
+        let lines = |script: &str| -> Vec<String> {
+            let out = Command::new("/bin/sh").args(["-c", script]).output().expect("run /bin/sh");
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).expect("utf-8").lines().map(String::from).collect()
+        };
+        let fake_tmux = "printf '%s\\n'";
+        for agent_line in [&wrapped, &plain] {
+            assert_eq!(lines(&cmux_tmux_command(fake_tmux, "my_proj", "/tmp/my proj", agent_line, false)),
+                ["new-session", "-A", "-s", "my_proj", "-c", "/tmp/my proj", agent_line.as_str()]);
+            assert_eq!(lines(&cmux_tmux_command(fake_tmux, "my_proj", "/tmp/my proj", agent_line, true)),
+                ["kill-session", "-t", "my_proj", "new-session", "-s", "my_proj", "-c", "/tmp/my proj", agent_line.as_str()]);
+        }
+        // What tmux's shell then runs: the sidecar host gets the wrapper argv, with APP_DATA_DIR set for it.
+        let quoted_host = format!("'{}'", host);
+        assert!(wrapped.contains(&quoted_host));
+        let probe = wrapped.replacen(&quoted_host, "/bin/sh -c 'printf \"%s\\n\" \"$APP_DATA_DIR\" \"$@\"' probe", 1);
+        assert_eq!(lines(&probe), [app_data, "--agentstoz-effort-cli", "claude", claude, plain.as_str()]);
     }
 
     #[test]
@@ -11798,5 +13545,33 @@ mod tests {
         )
         .expect("manual linked worktree should be removed");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod missing_launch_working_folder_tests {
+    use super::missing_launch_working_folder;
+
+    #[test]
+    #[cfg(not(target_os = "windows"))]
+    fn refuses_only_a_raw_command_whose_folder_is_gone() {
+        let gone = std::env::temp_dir().join("agentstoz-missing-launch-folder-does-not-exist");
+        let gone = gone.to_string_lossy().to_string();
+        let here = std::env::temp_dir().to_string_lossy().to_string();
+        assert_eq!(missing_launch_working_folder(false, Some(&gone)), Some(gone.clone()));
+        assert_eq!(missing_launch_working_folder(true, Some(&gone)), None);
+        assert_eq!(missing_launch_working_folder(false, Some(&here)), None);
+        assert_eq!(missing_launch_working_folder(false, Some("")), None);
+        assert_eq!(missing_launch_working_folder(false, None), None);
+    }
+}
+
+#[cfg(test)]
+mod local_api_read_error_tests {
+    #[test]
+    fn a_read_timeout_is_said_in_words() {
+        let timeout = super::local_api_read_error(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+        assert!(timeout.contains("제때 답하지 않았습니다") && !timeout.contains("os error"));
+        assert_eq!(super::local_api_read_error(std::io::Error::other("x")), "x");
     }
 }

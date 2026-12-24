@@ -12,8 +12,11 @@ describe('phone-side Mac switcher', () => {
     // Both vaults used to hold a single record, so a second QR silently
     // replaced the first Mac and the portal only ever built one controller.
     const portal = rootFile('src/remote-control-portal-main.tsx');
-    expect(portal).toContain('await sessionVault.loadAll()');
-    expect(portal).toContain('await vault.loadAll()');
+    expect(portal).toContain('(sessionVaultRef.current ??= new RemoteControlRelaySessionVault()).loadAll()');
+    expect(portal).toContain('(vaultRef.current ??= new RemoteControlRelayBootstrapVault()).loadAll()');
+    expect(portal).toContain('Promise.all([readSessionVault(), readBootstrapVault()])');
+    expect(portal).toContain('of sessions.entries) found.set(hostId, {hostId, restoredSession: snapshot})');
+    expect(portal).toContain('of pairings.entries) found.set(hostId, {...found.get(hostId), hostId, pairingUrl})');
     expect(portal).toContain('new RemoteControlRelayControllerManager()');
     expect(portal).toContain('manager.adopt(hostId, controller)');
   });
@@ -45,7 +48,9 @@ describe('phone-side Mac switcher', () => {
   test('resumes independent Mac sessions concurrently and only exposes user requests on their chips', () => {
     const portal = rootFile('src/remote-control-portal-main.tsx');
     const css = rootFile('src/remote-control-portal.css');
-    expect(portal).toContain('Promise.allSettled(sources.map(source => connectHost(source)))');
+    // A Screen-registered Mac connects from the person's tap (its native connection is opened with Face ID), never here.
+    expect(portal).toContain('const pending = sources.filter(source => !source.screenDirect && !manager.controller(source.hostId))');
+    expect(portal).toContain('Promise.allSettled(pending.map(source => connectHost(source)))');
     expect(portal).toContain('host.status.requesting ? (');
     expect(portal).not.toContain('host.status.busy ? (');
     expect(portal).toContain('remote-host-tab-state--busy">요청 중');

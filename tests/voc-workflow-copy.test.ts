@@ -29,12 +29,13 @@ describe('상단 VOC 전체 작업 프롬프트 복사', () => {
     expect(prompt).toContain('원격 분기');
   });
 
-  test('도구·연결의 VOC 토글 뒤에 기본 규격 명령 버튼으로 남아 같은 test id를 쓴다', () => {
+  test('AI 대화·도구에서 기본 규격 명령 버튼을 같은 test id로 찾을 수 있다', () => {
     const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
     const library = readFileSync(new URL('../src/promptLibrary.ts', import.meta.url), 'utf8');
 
-    expect(appSource.indexOf('<PinnedCommandButtons projectPath={primaryProject?.folderPath}'))
-      .toBeGreaterThan(appSource.indexOf('data-testid="voc-toggle"'));
+    const collaboration = appSource.slice(appSource.indexOf('<WorkspaceToolGroup id="collaboration"'));
+    expect(collaboration.slice(0, collaboration.indexOf('</WorkspaceToolGroup>')))
+      .toContain('<PinnedCommandButtons projectPath={primaryProject?.folderPath}');
     expect(library).toContain("'builtin-voc-workflow': 'voc-workflow-prompt-copy'");
     expect(library).toContain('buildVocWorkflowPrompt({ projectPath })');
     expect(library).toContain('VOC 처리→머지·푸시→빌드·열기');

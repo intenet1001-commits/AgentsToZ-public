@@ -1,0 +1,26 @@
+{
+  "authorization": {
+    "payload": "WzIsImF1dGhvcml6YXRpb24iLCI1MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLDE4MDAwMDAwMDAwMDAsIkFRRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUUiLCJiYmJiYmJiYi1iYmJiLTRiYmItOGJiYi1iYmJiYmJiYmJiYmIiLFsiYWFhYWFhYWEtYWFhYS00YWFhLThhYWEtYWFhYWFhYWFhYWFhIl1d",
+    "signature": "4O6BR8wa7wEWWw8uAv84gIC2a5QunPuQf3pfWopDUdjplQEiRShn0JZo5w_VkfIXJ7Bwl8wdJI-a6GSjPRX5PA"
+  },
+  "bind": {
+    "challenge": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk",
+    "connectionId": "20000000-0000-4000-8000-000000000005",
+    "message": {
+      "signature": "989t1Mc00nhtQwptNDjpxWxa63YXpjh10WA1fqhZdTE4OjeIZw1TmSAnw1tiyyPYuf17fXHWbUjxY4_KMyv4qw",
+      "type": "proof"
+    },
+    "ticketId": "10000000-0000-4000-8000-000000000003"
+  },
+  "description": "Requests and a relay bind proof signed by the Rust crate (RFC 6979, so stable). Checked by tests/community-access-interop.test.ts.",
+  "directory": {
+    "payload": "WzIsImRpcmVjdG9yeSIsIjUwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMiIsMTgwMDAwMDAwMDAwMCwiQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSSIsImJiYmJiYmJiLWJiYmItNGJiYi04YmJiLWJiYmJiYmJiYmJiYiIsWyJhYWFhYWFhYS1hYWFhLTRhYWEtOGFhYS1hYWFhYWFhYWFhYWEiLG51bGxdXQ",
+    "signature": "oKJ2SBPfLCWpZ0TziKAmuPNvGYJ1TVZECIPiwo2Oyls4_rcPFPdFh3-5MLWV5KpDNbh5yb-ojVSfunpQrPZFFA"
+  },
+  "now": 1800000000000,
+  "operationKey": "BFxGXXoX3yQgeVKMtGjRqyOHC5ZkRcwljP8-MaMT-VfKP1Hdrb2yZ_mko0O_1ExBxN9nxnMSCit8NUlOcmeDyZs",
+  "relayTicket": {
+    "payload": "WzIsInJlbGF5LXRpY2tldCIsIjUwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMyIsMTgwMDAwMDAwMDAwMCwiQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TSIsImJiYmJiYmJiLWJiYmItNGJiYi04YmJiLWJiYmJiYmJiYmJiYiIsWyJhYWFhYWFhYS1hYWFhLTRhYWEtOGFhYS1hYWFhYWFhYWFhYWEiLCJzY3JlZW4iLCIyMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDUiLCJjbGllbnQiLG51bGxdXQ",
+    "signature": "aJoBAOKlPZXz-Oec7nWbeb78QypWGViBFiO7KN8LyBM2nKZyrF9IOKjKsuudKG2L0-DXzvIQnc_Z6QIfYrIESw"
+  }
+}

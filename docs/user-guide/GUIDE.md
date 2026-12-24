@@ -231,7 +231,7 @@ Windows 일반 사용자는 먼저 [공식 최신 릴리스](https://github.com/
 6. 배포 포털에서는 Google 로그인 후 허용된 계정인지 확인합니다.
 7. GitHub 자동 재배포나 Private 장기기억 보관이 필요할 때만 GitHub CLI 로그인을 추가합니다.
 
-앱의 자동 배포가 끝나면 검증된 개인 `*.vercel.app` 주소를 이 PC의 `portal.json`에 저장합니다. 이후 앱의 **포털 열기**와 **새 기기 등록 링크**는 그 주소를 사용합니다. 공개 README나 소스 파일에 개인 주소를 적지 마세요. 사용자 지정 도메인의 localhost 장기기억 연동은 운영자가 `PORTMGR_PORTAL_INTEGRATION_ORIGINS`에 별도로 허용할 때만 켜집니다.
+앱의 자동 배포가 끝나면 검증된 개인 `*.vercel.app` 주소를 이 PC의 `portal.json`에 저장합니다. 이후 앱의 **포털 열기**는 그 주소를 사용합니다. 공개 README나 소스 파일에 개인 주소를 적지 마세요. 사용자 지정 도메인의 localhost 장기기억 연동은 운영자가 `PORTMGR_PORTAL_INTEGRATION_ORIGINS`에 별도로 허용할 때만 켜집니다.
 
 본인 Supabase와 본인 Vercel로 처음부터 분리해 배포하는 화면별 순서는 [내 계정으로 개인 포털 만들기](../SELF-HOSTING.md)를 보세요.
 

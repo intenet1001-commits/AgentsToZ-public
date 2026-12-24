@@ -8,7 +8,7 @@ export interface CommunityRelaySocket {
 }
 export interface CommunityRelaySocketFactory {
   /** Header-capable native WebSocket. Register handlers before opening so the challenge cannot be lost. */
-  open(input: {url: string; authorization: string; onMessage: (text: string) => void;
+  open(input: {url: string; authorization: string; signal: AbortSignal; onMessage: (text: string) => void;
     onClose: () => void}): Promise<CommunityRelaySocket>;
 }
 export interface CommunityRelayProofSigner {
@@ -41,6 +41,7 @@ const encoder = new TextEncoder();
  */
 export class CommunityRelayClient {
   private socket?: CommunityRelaySocket;
+  private pendingSocket?: AbortController;
   private ticket?: CommunityRelayTicket;
   private renewing?: CommunityRelayTicket;
   private connectionId = '';
@@ -56,7 +57,7 @@ export class CommunityRelayClient {
   private renewalTimer?: ReturnType<typeof setTimeout>;
   private leaseTimer?: ReturnType<typeof setTimeout>;
   private resolveReady?: () => void;
-  private rejectReady?: (error: CommunityRelayError) => void;
+  private rejectConnect?: (error: CommunityRelayError) => void;
   private readonly origin: string;
   constructor(origin: string, private readonly identity: {
     communityId: string; enrollmentId: string; deviceId: string; purpose: CommunityRelayPurpose;
@@ -79,9 +80,14 @@ export class CommunityRelayClient {
     this.stopped = false; this.connecting = true; const generation = ++this.generation;
     this.connectionId = crypto.randomUUID(); this.used.clear(); this.proofSent = false;
     try {
-      const ticket = await this.tickets(this.connectionId); if (generation !== this.generation) throw new CommunityRelayError('CONNECTION_ENDED');
+      // Close releases connect during ticket acquisition as well as during socket open and proof.
+      const ticket = await new Promise<CommunityRelayTicket>((resolve, reject) => {
+        this.rejectConnect = reject;
+        void this.tickets(this.connectionId).then(resolve, reject);
+      });
+      if (generation !== this.generation) throw new CommunityRelayError('CONNECTION_ENDED');
       this.validate(ticket); this.ticket = ticket;
-      const readiness = new Promise<void>((resolve, reject) => { this.resolveReady = resolve; this.rejectReady = reject; });
+      const readiness = new Promise<void>((resolve, reject) => { this.resolveReady = resolve; this.rejectConnect = reject; });
       // Observe immediately, even if opening the adapter fails before the caller awaits it.
       void readiness.catch(() => {});
       this.leaseTimer = setTimeout(() => this.end('PROOF_TIMEOUT'), Math.min(10_000, ticket.body.expiresAt - this.clock()));
@@ -92,13 +98,25 @@ export class CommunityRelayClient {
         messages = messages.then(() => generation === this.generation && !this.stopped ? this.receive(text) : undefined)
           .catch(() => { if (generation === this.generation) this.end('INVALID_RELAY_FRAME'); });
       };
-      const socket = await this.sockets.open({url: `${this.origin.replace(/^https:/, 'wss:')}/relay`,
-        authorization: `AgentsToZ ${ticket.envelope.payload}.${ticket.envelope.signature}`, onMessage: accept,
-        onClose: () => { if (generation === this.generation) this.end('CONNECTION_ENDED'); }});
-      if (generation !== this.generation || this.stopped) { socket.close(1000, 'Connection ended'); throw new CommunityRelayError('CONNECTION_ENDED'); }
-      this.socket = socket; for (const message of early) accept(message);
-      await readiness;
-    } catch (error) { this.end('CONNECTION_FAILED'); throw error; }
+      const pendingSocket = new AbortController();
+      this.pendingSocket = pendingSocket;
+      const opening = this.sockets.open({url: `${this.origin.replace(/^https:/, 'wss:')}/relay`,
+        authorization: `AgentsToZ ${ticket.envelope.payload}.${ticket.envelope.signature}`, signal: pendingSocket.signal, onMessage: accept,
+        onClose: () => { if (generation === this.generation) this.end('CONNECTION_ENDED'); }}).then(socket => {
+        if (generation !== this.generation || this.stopped) {
+          socket.close(1000, 'Connection ended');
+          return;
+        }
+        this.pendingSocket = undefined;
+        this.socket = socket;
+        for (const message of early) accept(message);
+      });
+      // The proof deadline also releases callers while the adapter is still opening.
+      await Promise.all([opening, readiness]);
+    } catch (error) {
+      if (generation === this.generation) this.end('CONNECTION_FAILED');
+      throw error;
+    }
     finally { if (generation === this.generation) this.connecting = false; }
   }
   private async receive(text: string): Promise<void> {
@@ -119,7 +137,7 @@ export class CommunityRelayClient {
     if (type === 'ready' && !this.ready && this.proofSent) {
       const value = communityObject(frame, ['type', 'connectionId', 'leaseExpiresAt']);
       if (value.connectionId !== this.connectionId || value.leaseExpiresAt !== this.ticket.body.leaseExpiresAt) throw new CommunityRelayError('INVALID_LEASE');
-      this.ready = true; this.connecting = false; this.armLease(this.ticket); this.resolveReady?.(); this.resolveReady = undefined; this.rejectReady = undefined; this.flush(); return;
+      this.ready = true; this.connecting = false; this.armLease(this.ticket); this.resolveReady?.(); this.resolveReady = undefined; this.rejectConnect = undefined; this.flush(); return;
     }
     if (!this.ready || this.ticket.body.leaseExpiresAt <= this.clock()) throw new CommunityRelayError('LEASE_EXPIRED');
     if (type === 'authorized') {
@@ -198,8 +216,10 @@ export class CommunityRelayClient {
   private end(reason: string): void {
     if (this.stopped) return; this.stopped = true; this.ready = false; this.connecting = false; ++this.generation;
     clearTimeout(this.flushTimer); clearTimeout(this.renewalTimer); clearTimeout(this.leaseTimer);
-    this.rejectReady?.(new CommunityRelayError(reason)); this.rejectReady = undefined; this.resolveReady = undefined;
+    this.rejectConnect?.(new CommunityRelayError(reason)); this.rejectConnect = undefined; this.resolveReady = undefined;
     const socket = this.socket; this.socket = undefined; this.ticket = undefined; this.renewing = undefined;
+    const pendingSocket = this.pendingSocket; this.pendingSocket = undefined;
+    pendingSocket?.abort();
     for (const queued of this.queues.splice(0)) queued.reject(new CommunityRelayError(reason));
     for (const pending of this.sent.values()) { clearTimeout(pending.timer); pending.reject(new CommunityRelayError(reason, 'unknown')); } this.sent.clear();
     try { socket?.close(1000, 'Connection ended'); } catch { /* Native socket may already be closed. */ }

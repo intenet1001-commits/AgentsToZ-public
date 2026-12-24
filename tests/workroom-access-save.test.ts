@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { saveWorkroomAccess, workroomHistoryDropNotice } from '../src/workroomAccessSave';
+import { EXTERNAL_SESSION_FOCUS_LABEL, externalSessionFocusSave, saveWorkroomAccess, saveExternalSessionAccess, toggleExternalSessionFocus, toggleExternalSessionList, workroomHistoryDropNotice } from '../src/workroomAccessSave';
+import { MOBILE_EXTERNAL_SESSION_FOCUS_PERMISSION } from '../src/mobileExternalSessions';
 import { remoteTerminalHistoryGrantScope, type RemoteTerminalGrant } from '../src/remoteTerminalGrant';
 
 // H4: the grant store replaces a grant whole. The Mac project panel's «워크룸 작업 허용» save does not edit history
@@ -20,6 +21,17 @@ function mac(listing: (() => unknown) | null) {
 const save = { owner: OWNER, enabled: true, workspaceScopes: ['voice.use' as const], scope: { targetIds: ['target-0001'] } };
 // The listing also names the scope the history permission was granted for (`historyGrantScope`, local listing only).
 const connection = (historyScopes?: unknown, historyGrantScope: unknown = { targetIds: ['target-0001'] }) => ({ connections: [{ id: 'internet:other', historyScopes: ['history.read'], historyGrantScope: { targetIds: ['target-0001'] } }, { id: OWNER, ...(historyScopes === undefined ? {} : { historyScopes }), historyGrantScope }] });
+
+test('saving other features keeps file viewing only on the exact already-approved target',async()=>{
+ const listing=()=>({connections:[{id:OWNER,filesTargetId:'target-0001'}]});
+ for(const [scope,features] of [[{targetIds:['target-0001']},['voice.use','files.read']],
+   [{targetIds:['target-0002']},['voice.use']],[{workspaceRootIds:['root-A']},['voice.use']]] as const){
+   const m=mac(listing);
+   const requested='targetIds' in scope?{targetIds:[...scope.targetIds]}:{workspaceRootIds:[...scope.workspaceRootIds]};
+   await saveWorkroomAccess(m.request,{...save,scope:requested});
+   expect(m.saves()[0]?.workspaceScopes).toEqual([...features]);
+ }
+});
 
 describe('Mac project panel: Workroom access save keeps the phone history permission', () => {
   test('the saved history scopes are read fresh right before the save and carried unchanged', async () => {
@@ -56,9 +68,14 @@ describe('Mac project panel: Workroom access save keeps the phone history permis
     expect(m.bodies).toEqual([{ owner: OWNER, enabled: false, rememberDevice: true, workspaceScopes: ['voice.use'], targetIds: ['target-0001'] }]);
   });
   test('the panel saves through this path only', () => {
-    const source = readFileSync(join(import.meta.dir, '..', 'src', 'AiTerminalPanel.tsx'), 'utf8');
+    const source = readFileSync(join(import.meta.dir, '..', 'src', 'WorkroomDeviceAccess.tsx'), 'utf8');
     expect(source).not.toContain('rememberDevice:true');
-    expect(source.split('saveWorkroomAccess(accessRequest,').length - 1).toBe(2);
+    expect(source.split('saveWorkroomAccess(request,').length - 1).toBe(1);
+    for (const entry of ['AiTerminalPanel.tsx', 'WorkroomSessionDirectory.tsx']) {
+      const caller = readFileSync(join(import.meta.dir, '..', 'src', entry), 'utf8');
+      expect(caller).toContain('<WorkroomDeviceAccess ');
+      expect(caller).not.toContain('saveWorkroomAccess(');
+    }
   });
 });
 
@@ -127,4 +144,69 @@ describe('Mac project panel: history is carried only within the scope it was gra
     const source = readFileSync(join(import.meta.dir, '..', 'api-server.ts'), 'utf8');
     expect(source).toContain('historyGrantScope:durable?remoteTerminalHistoryGrantScope(');
   });
+});
+
+test('external consent is carried only for the exact target with its current revision',async()=>{
+ const listing=()=>({connections:[{id:OWNER,externalSessionsTargetId:'target-0001',grantRevision:7}]});
+ for(const [scope,wanted] of [
+  [{targetIds:['target-0001']},true],
+  [{targetIds:['target-0002']},false], [{workspaceRootIds:['root-A']},false],
+ ] as const){
+  const m=mac(listing), next='targetIds'in scope?{targetIds:[...scope.targetIds]}:{workspaceRootIds:[...scope.workspaceRootIds]};
+  await saveWorkroomAccess(m.request,{...save,scope:next});
+  expect((m.saves()[0]!.workspaceScopes as string[]).includes('external-sessions.read')).toBe(wanted);
+  expect(m.saves()[0]!.expectedGrantRevision).toBe(7);
+ }
+ const m=mac(null);await saveWorkroomAccess(m.request,save);
+ expect((m.saves()[0]!.workspaceScopes as string[]).includes('external-sessions.read')).toBe(false);
+ const old=mac(()=>({connections:[{id:OWNER,externalSessionsTargetId:'target-0001'}]}));await saveWorkroomAccess(old.request,save);
+ expect((old.saves()[0]!.workspaceScopes as string[]).includes('external-sessions.read')).toBe(false);
+ for(const revision of [8,null]){
+  const noExternal=mac(()=>({connections:[{id:OWNER,externalSessionsTargetId:null,grantRevision:revision}]}));
+  await saveWorkroomAccess(noExternal.request,save);
+  expect(noExternal.saves()[0]!.expectedGrantRevision).toBe(revision??0);
+  expect((noExternal.saves()[0]!.workspaceScopes as string[]).includes('external-sessions.read')).toBe(false);
+ }
+});
+
+test('external permission button reads current target and revision, and never replaces unrelated settings',async()=>{
+ const m=mac(()=>({connections:[{id:OWNER,grantScope:{targetIds:['target-0001']},grantRevision:7,workspaceScopes:['voice.use']}]}));
+ await saveExternalSessionAccess(m.request,OWNER,'target-0001',true);
+ expect(m.saves()).toEqual([{owner:OWNER,externalSessionsRead:true,expectedGrantRevision:7,expectedTargetId:'target-0001'}]);
+ for(const bad of [null,()=>({connections:[]}),()=>({connections:[{id:OWNER,grantScope:{targetIds:['target-0002']},grantRevision:7}]}),()=>({connections:[{id:OWNER,grantScope:{targetIds:['target-0001','target-0002']},grantRevision:7}]}),()=>({connections:[{id:OWNER,grantScope:{targetIds:['target-0001']}}]})]){
+  const b=mac(bad);await expect(saveExternalSessionAccess(b.request,OWNER,'target-0001',true)).rejects.toThrow();expect(b.saves()).toHaveLength(0);
+ }
+ const stale=mac(()=>({connections:[{id:OWNER,grantScope:{targetIds:['target-0001']},grantRevision:7}]}));
+ await expect(saveExternalSessionAccess(stale.request,OWNER,'target-0001',true,()=>false)).rejects.toThrow('변경');expect(stale.saves()).toHaveLength(0);
+});
+
+// 「이 창 열기」 keeps its own consent next to the list it needs; both Mac panels draw it with these helpers (2026-11-28).
+test('the window consent turns the list on with it, and the list turning off takes the window with it',()=>{
+ const off={list:false,focus:false};
+ expect(toggleExternalSessionFocus(off,true)).toEqual({list:true,focus:true});
+ expect(toggleExternalSessionList({list:true,focus:true},false)).toEqual({list:false,focus:false});
+ expect(toggleExternalSessionList(off,true)).toEqual({list:true,focus:false});
+ expect(toggleExternalSessionFocus({list:true,focus:true},false)).toEqual({list:true,focus:false});
+ // Turning the list back on never revives a window consent the person just removed with it.
+ expect(toggleExternalSessionList(toggleExternalSessionList({list:true,focus:true},false),true)).toEqual({list:true,focus:false});
+});
+test('the window field is sent only to turn it on or to change a saved one, bound to the listing revision',async()=>{
+ expect(externalSessionFocusSave({list:true,focus:false},false,7)).toBeUndefined();
+ expect(externalSessionFocusSave({list:true,focus:true},false,7)).toEqual({enabled:true,grantRevision:7});
+ expect(externalSessionFocusSave({list:true,focus:false},true,7)).toEqual({enabled:false,grantRevision:7});
+ expect(externalSessionFocusSave({list:false,focus:false},true,7)).toEqual({enabled:false,grantRevision:7});
+ const m=mac(()=>({connections:[{id:OWNER,grantScope:{targetIds:['target-0001']},grantRevision:7}]}));
+ await saveExternalSessionAccess(m.request,OWNER,'target-0001',true,()=>true,externalSessionFocusSave(toggleExternalSessionFocus({list:false,focus:false},true),false,7));
+ expect(m.saves()).toEqual([{owner:OWNER,externalSessionsRead:true,externalSessionsFocus:true,expectedGrantRevision:7,expectedTargetId:'target-0001'}]);
+ const moved=mac(()=>({connections:[{id:OWNER,grantScope:{targetIds:['target-0001']},grantRevision:8}]}));
+ await expect(saveExternalSessionAccess(moved.request,OWNER,'target-0001',true,()=>true,{enabled:true,grantRevision:7})).rejects.toThrow();
+ expect(moved.saves()).toHaveLength(0);
+});
+test('the checkbox keeps the name the phone refusal points to',()=>{
+ expect(MOBILE_EXTERNAL_SESSION_FOCUS_PERMISSION).toContain(EXTERNAL_SESSION_FOCUS_LABEL.replace(/^이 기기에서 /,''));
+ for(const file of ['src/WorkroomDeviceAccess.tsx','src/InternetQrRemoteControlDialog.tsx']){
+  const source=readFileSync(join(import.meta.dir,'..',file),'utf8');
+  expect(source).toContain('toggleExternalSessionFocus(');expect(source).toContain('toggleExternalSessionList(');
+  expect(source).toContain('externalSessionFocusSave(');expect(source).toContain('{EXTERNAL_SESSION_FOCUS_HINT}');
+ }
 });

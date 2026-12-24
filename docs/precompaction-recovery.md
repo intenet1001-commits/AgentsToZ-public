@@ -17,11 +17,19 @@
 | Codex | 공식 `PreCompact`, `Stop` | JSONL session ID·cwd·주 대화 | 제공자가 프로젝트 훅을 읽고 허용해야 한다. 이 프로젝트에서 새 훅을 설치해도 이미 열린 다른 앱 세션의 적용을 증명하지 않는다. |
 | Claude | 공식 `PreCompact`, `Stop` | JSONL session ID·cwd·sidechain 제외 | 제공자가 아직 쓰지 않은 원문은 보존할 수 없다. |
 | Hermes | `pre_api_request`, 완료·영속화 후 `on_session_end`, compression `pre_auxiliary_call` | provider SQLite session ID·cwd와 일관된 메시지 읽기 | 지원 버전과 로드된 plugin 필요. 턴 밖 수동 압축이 session ID 없이 보낸 auxiliary 신호는 저장하지 않는다. 기존 memory provider를 교체하지 않는다. |
-| Antigravity | 공식 `PreInvocation` | 서버가 계산한 transcript 경로와 hook의 정확한 단일 workspace | 현 transcript에는 cwd가 없어 `provider-hook-workspace`라는 더 약한 근거를 표시한다. 공식 PreCompact·정확한 사용률 신호가 없어 모든 압축 직전 저장을 보장하지 않는다. |
+| Antigravity | 정상 종료 및 유휴 상태가 확인된 공식 `Stop` | 기본·추가 계정 중 한 곳에서만 찾은 transcript, hook의 단일 workspace, 새 훅이 보낸 원본 디렉터리 지문 | 현 transcript에는 cwd가 없어 `provider-hook-workspace` 근거를 표시한다. Stop에서 받은 `transcript_full.jsonl` 또는 `transcript.jsonl`과 호스트가 찾은 축약 로그가 같은 디렉터리인지 확인한다. 압축 직전의 모든 시점이 포함되지는 않는다. |
 
 공통 처리기는 Workroom과 외부 앱·CLI를 구분해 새 AI를 실행하지 않는다. 같은 등록 프로젝트·원본·호스트 저장 동의가 검증된 요청만 처리한다. 등록이 해제되거나 cwd/기억 ID가 바뀌면 읽기·저장을 중단한다. iPhone은 연결한 Mac 호스트의 설정을 사용한다. 현재 암호화 키 수명 계약에 맞춰 **설치형 Mac sidecar만 지원**하며 Windows/Linux의 실기 저장 완료를 주장하지 않는다.
 
 공식 계약: [Codex PreCompact](https://learn.chatgpt.com/docs/hooks#precompact), [Claude hooks](https://code.claude.com/docs/en/hooks), [Hermes hooks](https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks), [Antigravity hooks](https://antigravity.google/docs/hooks).
+
+Antigravity V2 기억 정리는 기존 복구 저장과 별개로 명시적 동의를 받는다. `Stop` 훅은 정상 종료·유휴 상태에서 정확한 단일 작업 폴더와 원본 디렉터리 지문을 보낸다. 작업 폴더 또는 그 바로 아래 `.agents`에서 실행된 CLI 훅은 마지막 사용자 입력의 지문도 보낸다. 워크룸에서 실행한 훅은 호스트가 발급한 비공개 증명과 훅 프로세스의 부모 계보를 확인하며, 입력이 바뀌면 관찰을 취소한다. 마지막 입력을 생략하는 Antigravity 데스크톱 훅은 데스크톱 원본에서 완료 응답으로 끝나는 최대 32KB 구간의 위치와 지문을 보낸다. 등록된 프로젝트의 호스트는 축약 로그에서 훅 증명과 맞는 완결된 구간만 V2에 등록한다. 처리 시 등록 대상과 동일한 바이트 구간을 다시 검증하고 사용자·응답 텍스트를 기존 Claude 기억 정리 흐름으로 보낸다. 원문 전체와 도구 결과는 이 입력에 포함하지 않는다. 자동 압축을 전송하려면 별도로 같은 실행 중 대화와 컨텍스트 사용률을 증명해야 한다.
+
+Antigravity 자동 압축은 V2 수집 및 저장 후 압축에 동의한 뒤 연 macOS 워크룸에서 적용한다. 세션 전용 상태줄의 대화 ID·원본 디렉터리 지문·신선한 유휴 상태·사용률을 완료된 `Stop`과 대조한다. 사용률이 80% 이상이고 로컬 저장 영수증이 기록된 뒤에도 같은 원본·입력 리비전·빈 작성칸이 유지되면 `/compact`를 한 번 보낸다. 동일 원본 로그에 `/compact`와 이어지는 완료 체크포인트가 저장돼야 완료로 처리한다. 자체 상태줄 설정을 사용하거나 사용률을 증명할 수 없는 세션에서는 기존 기억 정리만 수행한다.
+
+Antigravity 데스크톱 2.21.1에서는 같은 테스트 대화의 V2 저장 영수증, 수동 `/compact` 체크포인트, 압축 후 후속 응답을 확인했다. 데스크톱의 `Stop` 및 대화 원본에서 확인한 토큰 수에는 해당 요청의 컨텍스트 한도가 없었다. 데스크톱에서는 제공자의 자체 자동 압축과 사용자가 실행하는 `/compact`를 사용한다. CLI는 [공식 상태줄](https://antigravity.google/docs/cli/statusline/)에서 현재 세션의 사용률과 용량을 함께 제공한다. [Antigravity의 컨텍스트 관리](https://antigravity.google/docs/learn/context-and-tokens)에 따르면 `/clear`는 새 대화를 시작하는 명령이므로 사용자 명시 요청에 맡긴다.
+
+Claude Code 2.1.332의 Orca 터미널에서는 한 응답의 생각과 최종 문장에 모두 `end_turn`이 기록되고, 답변 뒤에 `Stop` 훅 기록이 이어졌다. V2는 최종 답변까지 관찰하고, 모델 입력 사본과 생각을 기억 정리 입력에서 제외한다. 압축 뒤에 생기는 요약과 명령 출력은 제공자가 표시한 경우에만 건너뛰며, 다음 실제 요청과 응답을 같은 대화에서 계속 관찰한다. 자동 압축은 현재 대화에 미저장 범위가 남아 있으면 보류한다. 같은 프로젝트의 다른 대화가 저장을 기다려도 현재 대화의 저장이 끝났으면 압축을 검토한다. 자동 압축은 저장한 답변 뒤에 같은 세션의 확인된 훅·상태 기록만 있는 경우에도 검토한다. Orca 터미널에서는 Claude Code의 현재 대화 ID를 로컬 프로세스와 패널에 결속하고, 화면을 읽은 뒤 전송 직전에도 확인한다. Orca의 패널 기록이 늦게 갱신되거나 아직 앱 화면에 연결하지 않은 터미널에서도 현재 Claude 프로세스와 Orca 실행 기록이 일치하면 처리할 수 있다. `/clear`로 세션 파일의 대화 ID가 바뀌는 즉시 이전 대화의 화면 조회와 전송을 보류한다. 현재 경로는 macOS의 기본 로컬 Claude Code 세션 디렉터리를 확인한다.
 
 ## 기존 프로젝트 갱신
 
@@ -49,7 +57,7 @@ Hermes의 첫 모델 요청에 사용자 행만 있으면 주기 저장을 요�
 
 Claude는 전사 파일을 **시작 폴더** 하나에 쌓고, 대화 중 `cd src-tauri`처럼 옮기면 이후 행과 훅 입력의 `cwd`만 하위 폴더가 된다. 하위 폴더에 있는 동안의 훅 요청은 그 하위 폴더를 보내 시작 폴더의 전사와 연결되지 않으므로 거절되고, 시작 폴더로 돌아온 뒤에도 하위 폴더 `cwd` 행이 뒤쪽 2MiB 탐색 범위에 남아 있으면 「대화 결속」으로 거절된다(fail-closed). 그 행이 탐색 범위 밖으로 밀린 뒤의 조각은 저장될 수 있다. 2026-10-27 이 Mac의 최근 14일 실제 전사 중 20KB 이상·시작 폴더가 남은, 이동한 세션 7건을 재생했을 때는 7건 모두 거절됐다 — 이 표본의 결과이며 모든 이동 세션에 대한 판정은 아니다. 하위 폴더는 별도 등록·memoryId·동의를 가진 중첩 프로젝트일 수 있고, 링크된 워크트리에서는 그 기억이 정본 쪽에만 있어 보이지 않는다. 그 경계를 저장 커밋과 원자적으로 확인할 공통 잠금이 없어(복구 저장은 app-data 잠금, 등록 저장은 ports 파일 잠금, 확인한 기억 생성 경로는 그 프로젝트 폴더의 작업공간 잠금이고 다른 생성 경로는 미확인, 앱 밖의 파일 쓰기는 잠금 없음) 탐색 범위 안의 하위 폴더 `cwd` 행을 받아들이지 않는다.
 
-JSONL 원본은 신원 확인용 앞부분 256KiB와 한정된 뒷부분만 읽는다. Claude는 실제 훅 로그가 대화 뒤에 수백 KiB씩 붙는 경우를 위해 뒤쪽 2MiB, Codex·Antigravity는 256KiB를 탐색한다. Claude의 압축 요약·로컬 명령 출력은 실제 대화로 세지 않으며, 선택한 원본의 연속 바이트 조각은 여전히 32,000 bytes 이하다. 탐색 한도 밖의 대화를 찾았다고 주장하거나 로그만 저장해 성공으로 표시하지 않는다.
+JSONL 원본은 신원 확인용 앞부분 256KiB와 한정된 뒷부분만 읽는다. Claude는 실제 훅 로그가 대화 뒤에 수백 KiB씩 붙는 경우를 위해 뒤쪽 2MiB, Codex·Antigravity는 256KiB를 탐색한다. Claude의 압축 요약·로컬 명령 출력을 실제 대화로 세지 않는다. Antigravity CLI 1.5.18의 원본에서 대화 뒤에 붙은 `/compact` 입력·시스템 메시지·체크포인트는 복구 조각의 끝을 전진시키지 않는다. 선택한 원본의 연속 바이트 조각은 여전히 32,000 bytes 이하다. 탐색 한도 밖의 대화를 찾았다고 주장하거나 로그만 저장해 성공으로 표시하지 않는다.
 
 ## 충돌 보존
 

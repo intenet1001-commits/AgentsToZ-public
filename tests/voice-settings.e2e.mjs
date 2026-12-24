@@ -12,7 +12,8 @@ const temp=mkdtempSync(join(tmpdir(),'voice-settings-ui-'));mkdirSync(join(temp,
 for(const key of Object.keys(process.env))if(key.startsWith('VITE_'))delete process.env[key];
 const baseline=process.env.VOICE_UI_BASELINE==='1';
 const overrides=baseline?new Map(['VoiceSessionPanel.tsx','VoiceSessionPanel.css'].map(name=>[join(root,'src',name),execFileSync('git',['show','HEAD:src/'+name],{cwd:root,encoding:'utf8'})])):new Map();
-const vite=await createServer({root,configFile:join(root,'vite.config.ts'),envDir:join(temp,'env'),mode:'test',cacheDir:join(temp,'node_modules/.vite'),logLevel:'error',plugins:[{name:'voice-settings-baseline',enforce:'pre',load:id=>overrides.get(id)}],server:{host:'127.0.0.1',port:0,strictPort:false,open:false}});
+// The fixture serves fixed sources. Use the maintainer mode so Vite does not watch the checkout.
+const vite=await createServer({root,configFile:join(root,'vite.config.ts'),envDir:join(temp,'env'),mode:'maintainer-test',cacheDir:join(temp,'node_modules/.vite'),logLevel:'error',plugins:[{name:'voice-settings-baseline',enforce:'pre',load:id=>overrides.get(id)}],server:{host:'127.0.0.1',port:0,strictPort:false,open:false}});
 const fixtureKey='fixture-key-'+ 'a'.repeat(40);let checks=0;
 try{
  await vite.listen();const origin=`http://127.0.0.1:${vite.httpServer.address().port}`;

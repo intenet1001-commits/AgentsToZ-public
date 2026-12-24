@@ -104,6 +104,54 @@ public enum CommunityComponentProof {
         // Include role in the signed domain, so a sender's proof cannot be reflected as the receiver's.
         return Data("agentstoz.community-component.handshake/v1\0\(role)\0".utf8) + bytes
     }
+    /// 기기 간 결재 (2026-12-11): the receiving Mac's challenge, signed with this Mac's issuer-certified control key so a phone
+    /// verifies it against the `controlKey` of this Mac's authorization in its own directory, never against anything the
+    /// sender says. Control rebuilds the bytes from the structured challenge (src/crossDeviceApprovalProtocol.ts) and signs
+    /// nothing else: the 44-byte domain field comes first, so these bytes are never a relay, access or handshake message.
+    public static let approvalChallengeDomain = "AgentsToZ cross-device approval challenge v1"
+    public static let approvalChallengeFields = ["hostId", "hostBootId", "approvalId", "nonce", "taskId", "originDeviceId", "executorDeviceId",
+        "rootKind", "kind", "tier", "action", "projectLabel", "summary", "factsDigest", "approverKeyFingerprint", "grantRevision", "issuedAt", "expiresAt"]
+    static let approvalActions: Set<String> = ["start", "git-push", "merge", "deploy", "delete", "account", "create-project", "ops-memory", "redelegate", "command"]
+    public static func lengthPrefixed(_ fields: [Data]) -> Data {
+        var out = Data()
+        for field in fields { var length = UInt32(field.count).bigEndian; out.append(Data(bytes: &length, count: 4)); out.append(field) }
+        return out
+    }
+    static func approvalLabel(_ value: String) -> Bool {
+        guard !value.isEmpty, value.utf8.count <= 240, value.utf8.elementsEqual(value.trimmingCharacters(in: .whitespaces).utf8),
+              value.unicodeScalars.elementsEqual(value.precomposedStringWithCanonicalMapping.unicodeScalars) else { return false }
+        return !value.unicodeScalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .privateUse, .surrogate, .lineSeparator, .paragraphSeparator: true
+            default: false
+            }
+        }
+    }
+    public static func approvalChallengeBytes(_ payload: [String: Any], ownDeviceID: String, now: Int64) throws -> Data {
+        try exact(payload, ["kind", "challenge"])
+        guard payload["kind"] as? String == "approval-challenge", let c = payload["challenge"] as? [String: Any] else { throw ApprovalError.invalidPayload }
+        try exact(c, Set(approvalChallengeFields))
+        let hex64 = { (value: Any?) -> Bool in (value as? String)?.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil }
+        func text(_ key: String) throws -> String { guard let value = c[key] as? String else { throw ApprovalError.invalidPayload }; return value }
+        guard ["hostId", "hostBootId", "approvalId", "taskId", "executorDeviceId"].allSatisfy({ CommunityControlLease.validID((c[$0] as? String) ?? "") }),
+              CommunityControlLease.validID((c["originDeviceId"] as? String) ?? "") || hex64(c["originDeviceId"]),
+              try text("executorDeviceId") == ownDeviceID, try text("originDeviceId") != ownDeviceID, try text("hostId") != text("hostBootId"),
+              hex64(c["nonce"]), hex64(c["factsDigest"]), hex64(c["approverKeyFingerprint"]),
+              ["human", "agent"].contains(try text("rootKind")), approvalActions.contains(try text("action")),
+              approvalLabel(try text("projectLabel")), approvalLabel(try text("summary")),
+              let revision = CommunityControlLease.integer(c["grantRevision"]), revision >= 1,
+              let issued = CommunityControlLease.integer(c["issuedAt"]), let expires = CommunityControlLease.integer(c["expiresAt"]),
+              issued > 0, issued >= now - 60_000, issued <= now + 60_000 else { throw ApprovalError.invalidPayload }
+        let kind = try text("kind"), tier = try text("tier"), action = try text("action")
+        if kind == "start" { guard tier == "T1", action == "start", expires - issued == 600_000 else { throw ApprovalError.invalidPayload } }
+        else { guard kind == "action", tier == "T2", action != "start", try text("rootKind") == "human", expires - issued == 1_800_000 else { throw ApprovalError.invalidPayload } }
+        let parts = try [approvalChallengeDomain] + approvalChallengeFields.map { key -> String in
+            if let value = c[key] as? String { return value }
+            guard let number = CommunityControlLease.integer(c[key]) else { throw ApprovalError.invalidPayload }
+            return String(number)
+        }
+        return lengthPrefixed(parts.map { Data($0.utf8) })
+    }
     public static func sign(_ data: Data, key: SecKey) throws -> Data {
         var error: Unmanaged<CFError>?
         guard let der = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, data as CFData, &error) as Data? else { throw ApprovalError.signing }

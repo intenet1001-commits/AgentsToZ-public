@@ -9,7 +9,9 @@ A ``None`` handler is intentional: gateway dispatch then falls through to the
 existing skill command, so the full conversation-aware skill still runs.
 """
 
-# AgentsToZ memory-agent-version:33
+# AgentsToZ memory-agent-version:51
+
+_WORKROOM_USAGE = {}
 
 _COMMANDS = {
     "remember-session": "Save this conversation into the bound project memory.",
@@ -33,7 +35,8 @@ def register(ctx) -> None:
     # The local host checks separate recovery consent and its OS key. Bounded
     # ownership guidance below uses Hermes' own prompt-section registration.
     if hasattr(ctx, 'register_hook'):
-        for name, callback in [('pre_api_request', _periodic_checkpoint), ('pre_auxiliary_call', _before_compression), ('on_session_end', _completed_checkpoint)]:
+        for name, callback in [('pre_api_request', _periodic_checkpoint), ('post_api_request', _observe_workroom_usage),
+                               ('pre_auxiliary_call', _before_compression), ('on_session_end', _completed_checkpoint)]:
             try:
                 ctx.register_hook(name, callback)
             except (ValueError, AttributeError):
@@ -57,6 +60,7 @@ def _checkpoint(event, **kwargs):
     import json
     import os
     import sqlite3
+    import urllib.error
     import urllib.request
     from pathlib import Path
     session_id = kwargs.get('session_id')
@@ -75,16 +79,28 @@ def _checkpoint(event, **kwargs):
         if not row or not row[0]:
             return
         payload = dict(agent='hermes', sessionId=session_id, cwd=row[0], event=event)
+        headers = {'Content-Type': 'application/json'}
+        usage = kwargs.get('launch_usage')
+        if event == 'turn-complete' and usage:
+            external = 'pid' in usage
+            capability = os.environ.get('AGENTSTOZ_HERMES_EXTERNAL_CAPABILITY' if external
+                                        else 'AGENTSTOZ_HERMES_OBSERVATION_CAPABILITY')
+            if capability:
+                payload['hermesExternal' if external else 'workroom'] = usage
+                headers['X-AgentsToZ-Hermes-Observation'] = capability
         request = urllib.request.Request('http://127.0.0.1:3001/api/project-memory/pre-compaction',
-            data=json.dumps(payload).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')
+            data=json.dumps(payload).encode('utf-8'), headers=headers, method='POST')
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args, **kwargs): return None
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-        with opener.open(request, timeout=1 if event == 'periodic' else 8) as response:
+        with opener.open(request, timeout=8 if event == 'pre-compaction' else 1) as response:
             receipt = json.loads(response.read(16385))
             if event == 'pre-compaction' and receipt.get('localCheckpointSaved') is True:
                 import sys
                 print('AgentsToZ: encrypted recovery fragment saved; project memory and cloud backup are separate.', file=sys.stderr)
+    except urllib.error.HTTPError as error:
+        if event == 'turn-complete' and error.code == 409:
+            _checkpoint('periodic', **kwargs)  # An older sidecar still accepts recovery observations.
     except Exception:
         return  # Never interrupt the user's conversation or expose its contents.
 
@@ -93,11 +109,47 @@ def _periodic_checkpoint(**kwargs):
     _checkpoint('periodic', **kwargs)
 
 
+def _turn_identity(kwargs):
+    exact = tuple(kwargs.get(field) for field in ('session_id', 'task_id', 'turn_id'))
+    return exact if all(isinstance(value, str) and value for value in exact) else None
+
+
+def _observe_workroom_usage(**kwargs):
+    import os
+    import time
+    if kwargs.get('platform') != 'cli':
+        return
+    workroom = os.environ.get('AGENTSTOZ_WORKROOM_SESSION_ID')
+    if workroom and os.environ.get('AGENTSTOZ_HERMES_OBSERVATION_CAPABILITY'):
+        launch = dict(id=workroom, processGroup=os.getpgrp())
+    elif not workroom and os.environ.get('AGENTSTOZ_HERMES_EXTERNAL_CAPABILITY'):
+        pid = os.environ.get('AGENTSTOZ_HERMES_EXTERNAL_PID', '')
+        if not pid.isascii() or not pid.isdigit() or len(pid) > 10 or int(pid) <= 1:
+            return
+        launch = dict(pid=int(pid))
+    else:
+        return
+    identity = _turn_identity(kwargs)
+    if identity is None:
+        return
+    _WORKROOM_USAGE.pop(identity, None)
+    usage = kwargs.get('usage')
+    total = kwargs.get('context_length')
+    prompt = usage.get('prompt_tokens') if isinstance(usage, dict) else None
+    if type(total) is not int or type(prompt) is not int or not 0 < prompt <= total:
+        return
+    if len(_WORKROOM_USAGE) >= 16:
+        _WORKROOM_USAGE.pop(next(iter(_WORKROOM_USAGE)))
+    _WORKROOM_USAGE[identity] = dict(launch, capturedAt=int(time.time()*1000),
+                                    promptTokens=prompt, contextLength=total)
+
+
 def _completed_checkpoint(**kwargs):
     # Hermes fires this after the turn's SQLite persistence. Older versions may
     # omit these facts; never infer success from a generic session-end event.
+    reading = _WORKROOM_USAGE.pop(_turn_identity(kwargs), None)
     if kwargs.get('completed') is True and kwargs.get('failed') is False and kwargs.get('interrupted') is False:
-        _checkpoint('periodic', **kwargs)
+        _checkpoint('turn-complete', **dict(kwargs, launch_usage=reading))
 
 
 def _before_compression(**kwargs):

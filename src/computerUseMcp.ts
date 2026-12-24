@@ -1,5 +1,8 @@
+import {parseLiveHandsRequest} from './liveHandsMcp';
+import {parseHandsTool} from './liveHandsCommand';
 import {parseComputerAgentRequest} from './computerUseProtocol';
-import {parseComputerScopeAgentRequest} from './computerUseScopeProtocol';
+import {COMPUTER_USE_EFFORT_MCP_TOOL} from './computerUseEffortMcp';
+import {parseComputerScopeAgentRequest,parseComputerUseApplicationCheck} from './computerUseScopeProtocol';
 import {computerUseScopeMcpCall} from './computerUseScopeMcp';
 import {
   COMPUTER_USE_REMOTE_ERRORS,COMPUTER_USE_REMOTE_LIMITS,COMPUTER_USE_REMOTE_NOT_THIS_CONNECTION_MESSAGE,
@@ -29,8 +32,32 @@ export function computerUseMcpResult(result:Record<string,unknown>) {
   }
   return {content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result,isError:result.success===false};
 }
+/**
+ * agentstoz_use_hands: every Hands outcome (a `state` with its `notice` or `message`) is an answer, never a tool error.
+ * MCP clients count isError as the tool failing: Hermes paused the whole server for a minute after three presses that
+ * had in fact gone through (2026-12-20). `success` still says whether the step was done; only a malformed call or a
+ * lost connection (thrown before here) is an error.
+ */
+export function handsMcpResult(result:Record<string,unknown>){
+  const answered=typeof result.state==='string'&&(typeof result.notice==='string'||typeof result.message==='string');
+  return {...computerUseMcpResult(result),isError:!answered&&result.success===false};
+}
+// Every agentstoz_use_desktop_effort operation, as the effort tool sends it (computerUseEffortMcpRequest), passes through to
+// the runtime, which checks it (src/computerUseEffort.ts). Before 2026-11-23 this was a hand list without effort-claim, so every
+// helper's claim fell to the v1 parser and failed as 「컴퓨터 제어 요청이 올바르지 않습니다」: no helper job ever started.
+const EFFORT_OPERATIONS:ReadonlySet<string>=new Set(COMPUTER_USE_EFFORT_MCP_TOOL.inputSchema.properties.operation.enum.map(op=>'effort-'+op));
 export function computerUseMcpRequest(value:unknown):Record<string,unknown>{
-  if(value&&typeof value==='object'&&!Array.isArray(value)&&typeof (value as any).operation==='string'&&(value as any).operation.startsWith('scope-'))return parseComputerScopeAgentRequest(value);
+  if(value&&typeof value==='object'&&(value as Record<string,unknown>).operation==='live-hands'){
+    const envelope=value as Record<string,unknown>;
+    if(Object.keys(envelope).length!==2)throw Error('라이브 핸즈 요청을 확인하세요.');
+    return {operation:'live-hands',request:parseLiveHandsRequest(envelope.request)};
+  }
+  if(value&&typeof value==='object'&&!Array.isArray(value)&&EFFORT_OPERATIONS.has((value as any).operation))return {...value};
+  if(value&&typeof value==='object'&&!Array.isArray(value)&&typeof (value as any).operation==='string'&&(value as any).operation.startsWith('scope-')){
+    const body=value as Record<string,unknown>;
+    if(Object.hasOwn(body,'applicationBundleId'))return {operation:body.operation,applicationBundleId:parseComputerUseApplicationCheck(body)};
+    return parseComputerScopeAgentRequest(body);
+  }
   if(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===1&&(value as any).operation==='status')return {operation:'status'};
   return parseComputerAgentRequest(value);
 }
@@ -99,6 +126,20 @@ export class ComputerUseMcpConnection {
   private directory:DeviceDirectory|null=null;
   constructor(private readonly request:(body:Record<string,unknown>)=>Promise<Record<string,unknown>>,
     private readonly remote?:ComputerUseRemoteTransport,private readonly clock:()=>number=Date.now){}
+  async hands(value:unknown):Promise<Record<string,unknown>>{
+    const command=parseHandsTool(value);
+    this.prune();
+    if(command.operation==='press'){
+      const conflict=this.claim('local',command,null);
+      if(conflict)return conflict;
+    }
+    const {step,...rest}={step:undefined,...command};
+    // The runtime reads the same flat tool fields again, so a step travels unwrapped.
+    const result=await this.request({...step,...rest,operation:'hands-'+command.operation});
+    // Steps run on this connection's own access, which lasts only while the connection is heard from.
+    if(step&&result.success===true&&!this.active){this.active=true;this.failures=0;this.ensureTimer();}
+    return result;
+  }
   async call(value:unknown){
     const body=computerUseMcpRequest(value),result=await this.request(body);
     if(result.success===true&&!this.active){this.active=true;this.failures=0;this.ensureTimer();}

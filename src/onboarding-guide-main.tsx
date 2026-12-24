@@ -28,10 +28,13 @@ const PUBLIC_REPOSITORY_URL = publicGitHubRepositoryUrl(import.meta.env.VITE_REP
 const VERCEL_IMPORT_URL = buildVercelImportUrl(PUBLIC_REPOSITORY_URL);
 const SELF_HOSTING_PROMPT = buildSelfHostingAgentPrompt(PUBLIC_REPOSITORY_URL);
 const SELF_HOSTING_GUIDE_URL = `${PUBLIC_REPOSITORY_URL}/blob/main/docs/SELF-HOSTING.md`;
-const WINDOWS_RELEASES_URL = `${PUBLIC_REPOSITORY_URL}/releases/latest`;
-const MAC_RELEASE_URL = `${PUBLIC_REPOSITORY_URL}/releases/tag/v1165.0.0`;
-const MAC_DMG_URL = `${PUBLIC_REPOSITORY_URL}/releases/download/v1165.0.0/AgentsToZ_byCS_1165_arm64.dmg`;
-const MAC_INSTALL_GUIDE_URL = `${PUBLIC_REPOSITORY_URL}/blob/main/docs/user-guide/MAC-INSTALL.md`;
+// A self-hosted guide may use a fork for source instructions. Install binaries always come from the publisher.
+const OFFICIAL_DOWNLOADS_REPOSITORY_URL = publicGitHubRepositoryUrl(undefined);
+const WINDOWS_RELEASES_URL = `${OFFICIAL_DOWNLOADS_REPOSITORY_URL}/releases/latest`;
+const MAC_RELEASE_URL = `${OFFICIAL_DOWNLOADS_REPOSITORY_URL}/releases/tag/v1165.0.0`;
+const MAC_DMG_URL = `${OFFICIAL_DOWNLOADS_REPOSITORY_URL}/releases/download/v1165.0.0/AgentsToZ_byCS_1165_arm64.dmg`;
+const MAC_SCREEN_RELEASE_URL = `${OFFICIAL_DOWNLOADS_REPOSITORY_URL}/releases/tag/v1517.0.0`;
+const MAC_INSTALL_GUIDE_URL = `${OFFICIAL_DOWNLOADS_REPOSITORY_URL}/blob/main/docs/user-guide/MAC-INSTALL.md`;
 const SECURITY_SETUP_GUIDE_URL = `${PUBLIC_REPOSITORY_URL}/blob/main/docs/SECURITY-SETUP.md`;
 const SUPABASE_DASHBOARD_URL = 'https://supabase.com/dashboard';
 const VERCEL_DEPLOY_BUTTON_GUIDE_URL = 'https://vercel.com/docs/deploy-button';
@@ -228,7 +231,7 @@ function buildGuideJourneyPrompt(input: {
 1. 현재 상태를 먼저 읽기 전용으로 확인하고 이미 끝난 단계는 건너뛰어.
 2. 다음 행동은 한 번에 하나만 알려주고, 내가 결과를 보내면 성공 증거를 확인한 뒤에만 다음 단계로 넘어가.
 3. 버튼을 눌러야 하면 현재 화면에 보이는 정확한 메뉴 이름과 누를 위치를 알려줘. 화면이 다르면 추측하지 말고 나에게 현재 문구를 물어봐.
-4. 설치·로그인·권한 변경·계정 또는 클라우드 리소스 생성·배포 직전에는 무엇이 바뀌는지 한 문장으로 말하고 내 확인을 받아.
+4. 이미 승인한 범위에서는 진행하고, 아직 정하지 않은 과금·공개·덮어쓰기나 새 계정·리소스 생성은 대상과 바뀌는 내용을 한 문장으로 말하고 확인을 받아.
 5. 비밀번호·쿠키·OAuth code·access token·service_role·private key는 읽거나 채팅·로그·스크린샷에 남기지 마. 로그인·비밀번호·토큰 입력은 직접 하게 멈춰줘.
 6. 실패하면 같은 행동을 반복시키지 말고 오류 문구와 실제 상태를 확인한 뒤 안전한 다음 행동 하나만 제시해.
 
@@ -291,7 +294,7 @@ AgentsToZ 전체 설명서: ${ONBOARDING_GUIDE_URL}`;
 function ToolPlan() {
   const [scenario, setScenario] = useState<OnboardingScenarioId>('local');
   const [platform, setPlatform] = useState<OnboardingPlatform>('mac');
-  const [runtimeMode, setRuntimeMode] = useState<OnboardingRuntimeMode>('source');
+  const [runtimeMode, setRuntimeMode] = useState<OnboardingRuntimeMode>('packaged');
   const tools = useMemo(() => toolsForScenario(scenario, platform, runtimeMode), [runtimeMode, scenario, platform]);
   const prompt = buildOnboardingAgentPrompt({ scenario, platform, runtimeMode });
   return (
@@ -299,7 +302,7 @@ function ToolPlan() {
       <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 px-4 py-3 text-sm font-semibold text-zinc-200 sm:px-5">
         <span>
           소스 실행·동기화 도구를 직접 준비해야 하나요?
-          <span className="mt-1 block text-xs font-normal leading-5 text-zinc-500">Windows 설치 파일로 시작한다면 이 목록은 필요 없습니다.</span>
+          <span className="mt-1 block text-xs font-normal leading-5 text-zinc-500">Mac DMG 또는 Windows 설치 파일로 시작할 때는 이 목록이 필요 없습니다.</span>
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500 transition group-open:rotate-90" />
       </summary>
@@ -327,8 +330,9 @@ function ToolPlan() {
             <div className="flex flex-wrap gap-2">
               {(['mac', 'windows', 'linux'] as OnboardingPlatform[]).map(item => (
                 <button key={item} type="button" aria-pressed={platform === item} onClick={() => {
+                  if (item === platform) return;
                   setPlatform(item);
-                  setRuntimeMode(item === 'windows' ? 'packaged' : item === 'linux' ? 'remote' : 'source');
+                  setRuntimeMode(item === 'linux' ? 'remote' : 'packaged');
                 }} className={`min-h-11 rounded-full border px-3 py-2 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300 ${platform === item ? 'border-sky-300/40 bg-sky-400/10 text-sky-100' : 'border-zinc-700 text-zinc-300 hover:text-zinc-100'}`}>{item === 'mac' ? 'macOS' : item === 'windows' ? 'Windows' : 'AWS·Linux'}</button>
               ))}
             </div>
@@ -450,6 +454,7 @@ function GuideApp() {
                   <CopyAction value={buildGuideJourneyPrompt({ journey: 'Mac v1165 DMG 설치', goal: `${MAC_RELEASE_URL}의 공증 DMG를 Applications에 복사하고 로컬로 시작. 앱 설치에 Git·Bun·clone이나 서비스 계정은 요구하지 말고 필요한 기능만 나중에 준비`, success: 'Applications의 AgentsToZ_byCS 앱에서 프로젝트·폴더 화면이 열림', scenario: 'local', platform: 'mac', runtimeMode: 'packaged' })}>Mac 설치를 AI에게 맡기기</CopyAction>
                 </div>
                 <p className="mt-3 text-xs leading-5 text-zinc-500">업데이트라면 먼저 기존 앱과 작업을 종료하세요. 키체인 승인은 Mac에서 직접 처리합니다. macOS 26.7의 설치 Mac에서 핵심 작업·대화 재개를 확인했으며 새 OS 사용자·별도 Mac 첫 설치는 미검증입니다. <a href={MAC_RELEASE_URL} target="_blank" rel="noopener noreferrer" className="underline">버전·검증 범위</a></p>
+                <p className="mt-3 text-xs leading-5 text-zinc-400">iPhone·iPad에서 Mac 화면을 제어하려면 macOS 14 이상용 <a href={MAC_SCREEN_RELEASE_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-violet-200 underline">Screen 동봉 ZIP 안내</a>를 확인하세요. v1165 DMG에는 Screen이 포함되지 않습니다.</p>
               </article>
             </div>
 
@@ -518,7 +523,7 @@ function GuideApp() {
                     success: '로컬 사용자는 프로젝트 화면이 열리고, 동기화 사용자는 새 device ID와 Push/Pull 성공 시각이 표시됨',
                     scenario: 'first',
                     platform: 'mac',
-                    runtimeMode: 'source',
+                    runtimeMode: 'packaged',
                   }),
                 },
               ]}
@@ -563,11 +568,14 @@ function GuideApp() {
                     success: '새 Mac이 별도 기기로 한 번만 등록되고 Pull 뒤 실제 프로젝트 폴더를 다시 지정함',
                     scenario: 'additional',
                     platform: 'mac',
-                    runtimeMode: 'source',
+                    runtimeMode: 'packaged',
                   }),
                 },
               ]}
-              links={[{ label: '새 PC용 Windows 설치 파일', href: WINDOWS_RELEASES_URL }]}
+              links={[
+                { label: '새 Mac용 공증 DMG', href: MAC_DMG_URL },
+                { label: '새 PC용 Windows 설치 파일', href: WINDOWS_RELEASES_URL },
+              ]}
             />
             <div className="mt-6 rounded-2xl border border-amber-300/20 bg-amber-400/[0.05] p-5 text-sm leading-6 text-amber-100/80"><strong className="text-amber-100">기억할 한 문장:</strong> 같은 클라우드를 쓰되, 각 PC는 자기 신분증(device ID)과 자기 열쇠(로컬 인증)를 가집니다.</div>
           </div>

@@ -13,7 +13,9 @@ import {homedir, tmpdir} from 'node:os';
 import {basename, isAbsolute, join, resolve} from 'node:path';
 // Notifications and remote stop: off unless AGENTSTOZ_SCREEN_PUSH_URL is set (DESIGN 「알림·원격 차단」).
 import {screenPushPlistEntry} from './screenPushEndpoint';
-import {communityBuildConfigPlistEntry,readCommunityBuildConfig} from './communityBuildConfig';
+import {communityBuildConfigPlistEntry,communityRuntimeTrustPlistEntry,readCommunityBuildConfig} from './communityBuildConfig';
+import {resolveControlSigningIdentityFingerprint} from './computerUseSigningProfile';
+import {assertScreenRuntimeSigningProfile,resolveDefaultScreenSigningFingerprint,screenBundleEntitlements} from '../stageScreenControlBundle';
 
 const packagePath = resolve(import.meta.dir, '..', 'native', 'screen-control');
 const teamID = 'DA8QKAQ2C9';
@@ -24,6 +26,7 @@ const profilePath = join(packagePath, 'App', 'AgentsToZ_Screen_Developer_ID.prov
 const args = process.argv.slice(2);
 let bundleVersion = '0.2';
 let communityConfigPath: string | undefined;
+let runtimeCommunity = false;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--bundle-version') {
     bundleVersion = args[++i] ?? '';
@@ -34,6 +37,9 @@ for (let i = 0; i < args.length; i++) {
   } else if (args[i] === '--community-config') {
     if (communityConfigPath !== undefined || !args[i+1] || args[i+1]!.startsWith('--')) throw Error('Choose one explicit public community config file');
     communityConfigPath = resolve(args[++i]!);
+  } else if (args[i] === '--runtime-community') {
+    if (runtimeCommunity) throw Error('Pass --runtime-community once');
+    runtimeCommunity = true;
   } else if (!['--notarize', '--install', '--timestamp', '--community-qa'].includes(args[i]!)) {
     throw Error(`Unsupported Screen build option: ${args[i]}`);
   }
@@ -46,17 +52,21 @@ function run(command: string[]): string {
 }
 
 function signingIdentity(): string {
-  if (process.env.SCREEN_SIGN_IDENTITY) return process.env.SCREEN_SIGN_IDENTITY;
-  const line = run(['security', 'find-identity', '-v', '-p', 'codesigning']).split('\n')
-    .find(entry => entry.includes('"Developer ID Application:'));
-  const hash = line?.trim().split(/\s+/)[1];
-  if (!hash) throw Error('No "Developer ID Application" identity; set SCREEN_SIGN_IDENTITY');
-  return hash;
+  return process.env.SCREEN_SIGN_IDENTITY || resolveDefaultScreenSigningFingerprint();
 }
 
 if (args.includes('--community-qa') && args.includes('--install')) throw Error('Community QA helpers cannot be installed by the production installer');
 if (args.includes('--community-qa') && communityConfigPath !== undefined) throw Error('Community QA and public configuration cannot be combined');
+// A public runtime-community Screen (Phase 1 D3): the marker instead of a seal, and only ever installed through its main app.
+if (runtimeCommunity && communityConfigPath !== undefined) throw Error('--runtime-community and --community-config cannot be combined');
+if (runtimeCommunity && args.includes('--community-qa')) throw Error('Community QA and --runtime-community cannot be combined');
+if (runtimeCommunity && args.includes('--install')) throw Error('A runtime community Screen is installed only through its main app, never by --install');
 const communityConfig = communityConfigPath === undefined ? undefined : readCommunityBuildConfig(communityConfigPath);
+if (runtimeCommunity) {
+  // The signed entitlements will name the shared anchor group; a profile that does not grant it stops here, before compiling.
+  // Sealed and unmarked builds keep copying the profile unchecked, as before.
+  assertScreenRuntimeSigningProfile(resolveControlSigningIdentityFingerprint(signingIdentity(), run(['security', 'find-identity', '-v', '-p', 'codesigning'])), profilePath);
+}
 // Checked before building, so a mistyped endpoint fails at once instead of building an app with it off.
 const pushEntry = screenPushPlistEntry(process.env.AGENTSTOZ_SCREEN_PUSH_URL);
 run(['swift', 'build', '-c', 'release', '--package-path', packagePath, '--product', 'AgentsToZScreen',
@@ -66,6 +76,9 @@ const binPath = run(['swift', 'build', '-c', 'release', '--package-path', packag
 rmSync(appPath, {recursive: true, force: true});
 mkdirSync(join(appPath, 'Contents', 'MacOS'), {recursive: true});
 cpSync(join(binPath, 'AgentsToZScreen'), join(appPath, 'Contents', 'MacOS', 'AgentsToZScreen'));
+const notices = join(appPath, 'Contents', 'Resources', 'libjuice');
+mkdirSync(notices, {recursive: true});
+for (const file of ['LICENSE', 'UPSTREAM.md']) cpSync(join(packagePath, 'Vendor/CLibJuice', file), join(notices, file));
 cpSync(profilePath, join(appPath, 'Contents', 'embedded.provisionprofile'));
 writeFileSync(join(appPath, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -79,26 +92,22 @@ writeFileSync(join(appPath, 'Contents', 'Info.plist'), `<?xml version="1.0" enco
   <key>CFBundleShortVersionString</key><string>${bundleVersion}</string>
   <key>CFBundleVersion</key><string>${bundleVersion === '0.2' ? '2' : bundleVersion}</string>
   ${args.includes('--community-qa') ? '<key>AgentsToZScreenCommunityQA</key><true/>' : ''}
-  ${communityBuildConfigPlistEntry(communityConfig)}
+  ${communityBuildConfigPlistEntry(communityConfig)}${communityRuntimeTrustPlistEntry(runtimeCommunity)}
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSLocalNetworkUsageDescription</key><string>Your registered iPhone or iPad connects to this Mac using nearby Wi‑Fi to view and control the screen.</string>
+  <key>AgentsToZWorkroomViewerFingerprint</key><true/>
+  <key>AgentsToZWorkroomDirect</key><integer>1</integer>
+  <key>AgentsToZWorkspaceStatement</key><integer>1</integer>
+  ${runtimeCommunity ? '<key>AgentsToZCommunityWorkroomPush</key><true/>' : ''}
+  ${pushEntry ? '<key>AgentsToZLiveReportPush</key><true/>' : ''}
+  <key>NSLocalNetworkUsageDescription</key><string>Registered devices can connect to this Mac on the local network to view and control the screen.</string>
   <key>NSBonjourServices</key><array><string>_atzscreen._tcp</string></array>
 ${pushEntry}</dict>
 </plist>
 `);
 
 const entitlements = join(mkdtempSync(join(tmpdir(), 'agentstoz-screen-')), 'entitlements.plist');
-writeFileSync(entitlements, `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.application-identifier</key><string>${teamID}.${bundleID}</string>
-  <key>com.apple.developer.team-identifier</key><string>${teamID}</string>
-  <key>keychain-access-groups</key><array><string>${teamID}.${bundleID}</string></array>
-</dict>
-</plist>
-`);
+writeFileSync(entitlements, screenBundleEntitlements(runtimeCommunity));
 
 const notarize = process.argv.includes('--notarize');
 

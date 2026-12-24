@@ -1,5 +1,4 @@
-import type {WeeklyProvider} from './weeklyUsage';
-import {WEEKLY_USAGE_REMOTE_PROVIDERS,remoteWeeklyUsageMinimum,remoteWeeklyUsageState,type RemoteWeeklyUsageRow} from './weeklyUsageRemote';
+import {WEEKLY_USAGE_REMOTE_PROVIDERS,remoteWeeklyUsageMinimum,remoteWeeklyUsageState,type RemoteWeeklyCliProvider,type RemoteWeeklyUsageRow} from './weeklyUsageRemote';
 
 /**
  * When a weekly allowance is worth a phone alert (a per-Mac opt-in push through AgentsToZ Screen and the screen-push relay —
@@ -25,9 +24,9 @@ export const WEEKLY_USAGE_ALERT_BOUNDARIES = [90, 80, 70, 60, 50, 40, 30, 20, 10
 /** 100: above every boundary; 90…10: 「N% 미만」; 0: 소진. */
 export type WeeklyUsageAlertMark = 100 | typeof WEEKLY_USAGE_ALERT_BOUNDARIES[number] | 0;
 export interface WeeklyUsageAlertWindow {windowKey: string; resetsAt: number | null; mark: WeeklyUsageAlertMark; remaining: number; observedAt: string}
-export interface WeeklyUsageAlertState {version: 1; providers: Partial<Record<WeeklyProvider, WeeklyUsageAlertWindow>>}
+export interface WeeklyUsageAlertState {version: 1; providers: Partial<Record<RemoteWeeklyCliProvider, WeeklyUsageAlertWindow>>}
 export interface WeeklyUsageAlert {
-  provider: WeeklyProvider; mark: Exclude<WeeklyUsageAlertMark, 100>; remainingPercent: number; windowKey: string; resetsAt: number | null;
+  provider: RemoteWeeklyCliProvider; mark: Exclude<WeeklyUsageAlertMark, 100>; remainingPercent: number; windowKey: string; resetsAt: number | null;
   /** `<provider>:<windowKey>:<mark>` — one per boundary per window (a collapse id can be built from it). */
   key: string;
 }
@@ -96,7 +95,7 @@ export function normalizeWeeklyUsageAlertState(value: unknown): WeeklyUsageAlert
     if (!(w.resetsAt === null || typeof w.resetsAt === 'number' && Number.isFinite(w.resetsAt) && w.resetsAt > 0)) return null;
     if (typeof w.mark !== 'number' || !MARKS.has(w.mark) || typeof w.remaining !== 'number' || !Number.isFinite(w.remaining) || w.remaining < 0 || w.remaining > 100) return null;
     if (typeof w.observedAt !== 'string' || w.observedAt.length >= 80 || !Number.isFinite(Date.parse(w.observedAt))) return null;
-    providers[provider as WeeklyProvider] = {windowKey: w.windowKey, resetsAt: w.resetsAt as number | null, mark: w.mark as WeeklyUsageAlertMark, remaining: w.remaining, observedAt: w.observedAt};
+    providers[provider as RemoteWeeklyCliProvider] = {windowKey: w.windowKey, resetsAt: w.resetsAt as number | null, mark: w.mark as WeeklyUsageAlertMark, remaining: w.remaining, observedAt: w.observedAt};
   }
   return {version: 1, providers};
 }

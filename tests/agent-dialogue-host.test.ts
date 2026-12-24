@@ -376,6 +376,26 @@ test('devices that entered the community talk in it without any further approval
     const inbox=await two.perform(instance,{operation:'wait',source:ops,roomId:String(entered.roomId),
       participantId:String(joinedTwo.participantId),afterSeq:0});
     expect((inbox.events as any[]).map(event=>event.text)).toContain('단체방 테스트');
+    // Simulate the Workroom receiving no response from its first accepted send. The database returns the
+    // exact original event on retry; moving the read cursor is never part of the send payload.
+    const oneView=await one.communityMobile('read',{workroom:true});
+    const twoView=await two.communityMobile('read',{workroom:true});
+    expect(oneView.workroomSendBinding).toMatch(/^[0-9a-f]{64}$/);
+    expect(twoView.workroomSendBinding).not.toBe(oneView.workroomSendBinding);
+    const post={workroom:true as const,expectedSendBinding:oneView.workroomSendBinding,requestId:randomUUID(),text:'한 번만 기록하는 워크룸 글'};
+    const accepted=await one.communityMobile('send',{...post,afterSeq:0});
+    const retried=await one.communityMobile('send',{...post,afterSeq:Number(accepted.nextSeq)});
+    expect(retried.workroomSendBinding).toBe(oneView.workroomSendBinding);
+    const written=await db.query<{count:number}>('select count(*)::int count from public.portmgr_agent_dialogue_events where body=$1',[post.text]);
+    expect(written.rows[0]?.count).toBe(1);
+    await expect(two.communityMobile('send',{...post,text:'옛 멤버십에서 다른 발신자로 보내지 않음'})).rejects.toMatchObject({code:'AGENT_DIALOGUE_COMMUNITY_CHANGED'});
+    const unread=await two.communityMobile('read',{workroom:true,expectedSendBinding:oneView.workroomSendBinding,afterSeq:20_000});
+    expect(unread.workroomSendBinding).toBe(twoView.workroomSendBinding);
+    expect(unread.messages.some(message=>(message as {text?:string}).text===post.text)).toBe(true);
+    const blocked=await db.query<{count:number}>('select count(*)::int count from public.portmgr_agent_dialogue_events where body=$1',['옛 멤버십에서 다른 발신자로 보내지 않음']);
+    expect(blocked.rows[0]?.count).toBe(0);
+    expect((await one.communityMobile('read')).workroomSendBinding).toBeUndefined();
+
     // ⚠️ An AI may not enter or end the community on its own: both go through the app.
     const askedJoin=await two.perform(instance,{operation:'community-join',source:ops,requestId:randomUUID()});
     expect(askedJoin.approvalRequired).toBe(true);
@@ -419,6 +439,8 @@ test('a Mac in the community drives another member Mac and nothing outside it',a
     // Outside the community there is nothing to drive and nothing to take.
     expect(await one.controlDevices()).toEqual({inside:false,deviceId:'mac-one-1',devices:[],unread:0,lastMessageAt:null});
     expect(await three.controlPoll(async()=>({}))).toEqual({handled:0});
+    // That empty poll says why: an endpoint is on but not inside the room (2026-11-08, 1호 took nothing in silence).
+    expect(three.controlInboxState).toEqual({state:'outside',failed:[],via:'database'});
     await one.uiCommunity(ops,'join');await three.uiCommunity(ops,'join');
     const listed=await one.controlDevices();
     expect(listed.inside).toBe(true);
@@ -450,6 +472,7 @@ test('a Mac in the community drives another member Mac and nothing outside it',a
       expect(await one.controlCall(target,{kind:'projects'},5_000)).toEqual({ok:true,body:{echo:'projects'}});
       expect(await one.controlCall(target,{kind:'fail'},5_000)).toEqual({ok:false,error:'실행 실패'});
       expect(seen).toEqual([{kind:'projects',from:'mac-one-1'},{kind:'fail',from:'mac-one-1'}]);
+      expect(three.controlInboxState).toEqual({state:'inside',failed:[],via:'database'});
       // A device outside the community cannot be addressed, even with its exact endpoint id.
       const outsiderEndpoint=outsider.status().enabled[0]!.endpointId;
       await expect(one.controlCall(outsiderEndpoint,{kind:'projects'},2_000)).rejects.toThrow('AGENT_DIALOGUE_CONTROL_TARGET_UNAVAILABLE');
@@ -509,6 +532,142 @@ test('50 outside endpoints probe in a bounded pool; a UI join becomes the prefer
   expect((await host.controlDevices()).inside).toBe(false);
   await expect(host.controlCall(randomUUID(),{kind:'projects'})).rejects.toThrow('커뮤니티에 입장해야');
   expect(controlSends).toBe(0);
+});
+
+test('the OPS inbox reports a relay outage even while the device stays in the community',async()=>{
+  const appDataDir=mkdtempSync(join(tmpdir(),'agent-dialogue-inbox-outage-'));temporary.push(appDataDir);
+  const endpointId=randomUUID(),peer={deviceId:'device-two',endpointId:randomUUID(),kind:'ops',displayName:'기기 2'};
+  const refused=new Set<string>();
+  const received:string[]=[];
+  let recoveryRow=false;
+  const host=new AgentDialogueHost({appDataDir,
+    identity:()=>({profileId:'profile-one',deviceId:'device-one'}),secret:async()=>('x'.repeat(44)),
+    resolveTarget:async()=>({kind:'ops',displayName:'총괄'}),
+    rpc:async operation=>{
+      if(operation==='register-device')return {};
+      if(operation==='register-endpoint')return {endpointId};
+      if(operation==='community-status')return {inside:true,roomId:'room-one',members:[peer]};
+      throw Error(`unexpected RPC ${operation}`);
+    },
+    controlTransport:{
+      bindMembership(){},
+      async rpc(operation,_profile,_device,_secret,_args,purpose='agent'){
+        if(operation==='control-inbox'){
+          if(refused.has(purpose))throw Object.assign(Error('relay unavailable'),{code:'COMMUNITY_RELAY_UNREACHABLE'});
+          if(recoveryRow&&purpose==='agent'){
+            recoveryRow=false;
+            return {controls:[{controlId:randomUUID(),fromEndpointId:peer.endpointId,fromDeviceId:peer.deviceId,
+              request:{kind:'projects'},transportPurpose:purpose}]};
+          }
+          return {controls:[]};
+        }
+        if(operation==='control-respond')return {responded:true};
+        throw Error(`unexpected transport RPC ${operation}`);
+      },
+    },
+    trustedTeamsDispatcher:async()=>({}),
+  });
+  const execute=async(request:Record<string,unknown>)=>{received.push(String(request.kind));return {ok:true};};
+  await host.enable({target:'ops'},true);
+  await host.controlPoll(execute);
+  expect(host.controlInboxState).toEqual({state:'inside',failed:[],via:'relay'});
+
+  refused.add('agent');
+  refused.add('teams');
+  await expect(host.controlPoll(execute)).rejects.toMatchObject({code:'COMMUNITY_RELAY_UNREACHABLE'});
+  expect((await host.controlDevices()).inside).toBe(true);
+  expect(host.controlInboxState).toEqual({state:'inside',failed:['agent','teams'],via:'relay'});
+  expect(received).toEqual([]);
+
+  refused.delete('agent');
+  recoveryRow=true;
+  expect(await host.controlPoll(execute)).toEqual({handled:1});
+  expect(host.controlInboxState).toEqual({state:'inside',failed:['teams'],via:'relay'});
+  expect(received).toEqual(['projects']);
+
+  refused.clear();
+  expect(await host.controlPoll(execute)).toEqual({handled:0});
+  expect(host.controlInboxState).toEqual({state:'inside',failed:[],via:'relay'});
+  expect(received).toEqual(['projects']);
+});
+
+test('a fresh device roster revokes cached membership and clears unread and peer data',async()=>{
+  const appDataDir=mkdtempSync(join(tmpdir(),'agent-dialogue-roster-leave-'));temporary.push(appDataDir);
+  const peer={deviceId:'device-two',endpointId:randomUUID(),kind:'ops',displayName:'기기 2'};
+  const published:{inside:boolean;devices:unknown[]}[]=[];
+  let now=0,inside=true,statusReads=0,inboxReads=0;
+  const host=new AgentDialogueHost({appDataDir,now:()=>now,
+    identity:()=>({profileId:'profile-one',deviceId:'device-one'}),secret:async()=>('x'.repeat(44)),
+    resolveTarget:async()=>({kind:'ops',displayName:'총괄'}),
+    communityDirectory:snapshot=>{published.push(snapshot);},
+    rpc:async operation=>{
+      if(operation==='register-endpoint')return {endpointId:'endpoint-one'};
+      if(operation==='community-join'){inside=true;return {joined:true,roomId:'room-one'};}
+      if(operation==='community-status'){
+        statusReads++;
+        return {inside,roomId:inside?'room-one':null,members:[peer],unread:3,lastMessageAt:'2026-12-01T09:00:00Z'};
+      }
+      if(operation==='control-inbox')inboxReads++;
+      return {};
+    }});
+  await host.enable({target:'ops'},true);
+  expect(await host.controlDevices()).toMatchObject({inside:true,devices:[{deviceId:peer.deviceId}],unread:3});
+  inside=false;now=6_000; // The roster expires in five seconds; membership lasts a minute.
+  const outside={inside:false,deviceId:'device-one',devices:[],unread:0,lastMessageAt:null};
+  expect(await host.controlDevices()).toEqual(outside);
+  expect(published.at(-1)).toEqual({inside:false,devices:[]});
+  const readsAtLeave=statusReads;
+  await host.controlPoll(async()=>({}));
+  expect(inboxReads).toBe(0);
+  now+=6_000;
+  expect(await host.controlDevices()).toEqual(outside);
+  expect(statusReads).toBe(readsAtLeave);
+  await host.uiCommunity({target:'ops'},'join');
+  expect(await host.controlDevices()).toMatchObject({inside:true,devices:[{deviceId:peer.deviceId}],unread:3});
+});
+
+test.each(['leave','refresh','slow poll'] as const)('a pending device roster respects a concurrent %s',async action=>{
+  const appDataDir=mkdtempSync(join(tmpdir(),'agent-dialogue-roster-in-flight-'));temporary.push(appDataDir);
+  let rosterStarted!:()=>void,releaseRoster!:()=>void;
+  const started=new Promise<void>(resolve=>{rosterStarted=resolve;});
+  const released=new Promise<void>(resolve=>{releaseRoster=resolve;});
+  const published:boolean[]=[];
+  let now=0,statusReads=0,inside=true;
+  const host=new AgentDialogueHost({appDataDir,now:()=>now,
+    identity:()=>({profileId:'profile-one',deviceId:'device-one'}),secret:async()=>('x'.repeat(44)),
+    resolveTarget:async()=>({kind:'ops',displayName:'총괄'}),communityDirectory:snapshot=>{published.push(snapshot.inside);},
+    rpc:async operation=>{
+      if(operation==='register-endpoint')return {endpointId:'endpoint-one'};
+      if(operation==='community-leave'){inside=false;return {left:true};}
+      if(operation==='community-status'){
+        const answer={inside,roomId:inside?'room-one':null,unread:2};
+        if(++statusReads===2){rosterStarted();await released;}
+        return answer;
+      }
+      return {};
+    }});
+  await host.enable({target:'ops'},true);
+  const pending=host.controlDevices();
+  await started;
+  let overlapping:ReturnType<typeof host.controlDevices>|undefined;
+  if(action==='leave')await host.uiCommunity({target:'ops'},'leave');
+  else if(action==='slow poll'){
+    now+=6_000;
+    overlapping=host.controlDevices();
+  }else{
+    now+=61_000;
+    await host.controlPoll(async()=>({}));
+  }
+  releaseRoster();
+  const joined=action!=='leave';
+  const expected={inside:joined,deviceId:'device-one',devices:[],unread:joined?2:0,lastMessageAt:null};
+  expect(await pending).toEqual(expected);
+  if(overlapping){
+    expect(await overlapping).toEqual(expected);
+    expect(statusReads).toBe(2); // One membership lookup and one shared roster read.
+  }
+  expect(published.at(-1)).toBe(joined);
+  expect((await host.controlDevices()).inside).toBe(joined);
 });
 
 test('simultaneous control poll and device list share an endpoint membership probe',async()=>{
@@ -871,3 +1030,50 @@ test('communityNotice posts one observation per requestId, and a failed post can
     await expect(one.communityNotice('x'.repeat(4001),'notice-remote-0003')).rejects.toMatchObject({code:'AGENT_DIALOGUE_MESSAGE_INVALID'});
   }finally{await db.close();}
 },20_000);
+
+test('an approval the AI is told about says where to give it, and holds for five minutes from the click, not the ask',async()=>{
+  const appDataDir=mkdtempSync(join(tmpdir(),'agent-dialogue-approval-place-'));temporary.push(appDataDir);
+  let now=Date.parse('2026-11-06T06:00:00Z');
+  const peer=randomUUID();
+  const paired:string[]=[];
+  const host=new AgentDialogueHost({appDataDir,now:()=>now,
+    identity:()=>({profileId:'profile-1',deviceId:'mac-three'}),secret:async()=>'s'.repeat(44),
+    resolveTarget:async()=>({kind:'ops',displayName:'아젠투지 3호 / 총괄'}),
+    rpc:async(operation,_p,_d,_secret,args)=>{
+      if(operation==='register-endpoint')return {endpointId:'ep-3'};
+      if(operation==='peers')return {peers:[{endpointId:peer,displayName:'아젠투지 1호 / 아젠투지(OPS)'}]};
+      if(operation==='pair'){paired.push(String(args.peerEndpointId));return {state:'active'};}
+      return {ok:true};
+    },
+  });
+  const source={target:'ops' as const};
+  await host.enable(source,true);
+  const instance='e'.repeat(64);
+  const pair={operation:'pair',source,peerEndpointId:peer,requestId:randomUUID()};
+  const asked=await host.perform(instance,pair);
+  expect(asked.approvalRequired).toBe(true);
+  expect(asked.expiresAt).toBe(new Date(now+5*60_000).toISOString());
+  // The AI relays this sentence; it has to name the app's own labels and the re-send step.
+  for(const words of ['도구 및 설정','AI 대화·도구','커뮤니티 입장·승인','승인 대기','5분','같은 requestId','1:1 연결 · 30일','수락하기'])
+    expect(String(asked.message)).toContain(words);
+  // Asking again before anyone approves reuses the same request and the same sentence.
+  const again=await host.perform(instance,pair);
+  expect(again.pendingId).toBe(asked.pendingId);
+  expect(again.message).toBe(asked.message);
+  // Other operations do not point at the pairing list.
+  const send={operation:'send',source,roomId:randomUUID(),participantId:randomUUID(),requestId:randomUUID(),kind:'answer',text:'hi'};
+  const sendAsked=await host.perform(instance,send);
+  expect(String(sendAsked.message)).toContain('승인 대기');
+  expect(String(sendAsked.message)).not.toContain('수락하기');
+
+  // The person sees it late and approves at 4.5 minutes; the AI hears about it 3 minutes later.
+  now+=270_000;
+  await host.approve(String(asked.pendingId),true);
+  now+=180_000;
+  const done=await host.perform(instance,pair);
+  expect(done.approvalRequired).toBeUndefined();
+  expect(paired).toEqual([peer]);
+  // The approval is still bounded: five minutes after the click it is gone.
+  now+=121_000;
+  expect((await host.perform(instance,pair)).approvalRequired).toBe(true);
+});

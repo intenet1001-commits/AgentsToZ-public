@@ -109,7 +109,8 @@ function AttachInputs({attach, photo, file}: {attach: RemoteAttachHandle; photo:
  * (`--workroom-menu-room`, like the @ menu). Escape (taken in the capture phase, so it never reaches the AI or closes the
  * view) and a tap outside close it; focus goes back to 「+」.
  */
-export function RemoteAttachMenuButton({attach, disabled}: {attach: RemoteAttachHandle; disabled?: boolean}) {
+/** `caption`: a visible word beside 「+」 — the phone session view's tools row says 「사진·파일」 (uxp-pa). */
+export function RemoteAttachMenuButton({attach, disabled, caption}: {attach: RemoteAttachHandle; disabled?: boolean; caption?: string}) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const photo = useRef<HTMLInputElement>(null), file = useRef<HTMLInputElement>(null);
@@ -139,8 +140,8 @@ export function RemoteAttachMenuButton({attach, disabled}: {attach: RemoteAttach
   const choose = (input: RefObject<HTMLInputElement | null>) => { setOpen(false); attach.setNotice(''); input.current?.click(); };
   return <span className="ai-terminal-remote-attach">
     <button ref={trigger} type="button" className="ai-terminal-btn ai-terminal-btn--icon ai-terminal-remote-attach-plus" data-testid="workroom-remote-attach"
-      data-help-key="workroom-remote-attach" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} aria-disabled={off ? 'true' : undefined}
-      disabled={disabled} onClick={() => setOpen(value => !value)}><Plus size={18} aria-hidden="true"/>
+      data-help-key="workroom-remote-attach" aria-label={caption ? `${caption} · ${label}` : label} title={label} aria-haspopup="menu" aria-expanded={open} aria-disabled={off ? 'true' : undefined}
+      disabled={disabled} onClick={() => setOpen(value => !value)}><Plus size={18} aria-hidden="true"/>{caption && <span className="ai-terminal-remote-attach-caption" aria-hidden="true">{caption}</span>}
       {count > 0 && <span className="ai-terminal-remote-attach-badge" data-testid="workroom-remote-attach-badge" aria-hidden="true">{count}</span>}</button>
     {open && <div ref={menu} className="ai-terminal-remote-attach-menu" role="menu" aria-label="첨부" tabIndex={-1} data-testid="workroom-remote-attach-menu"
       onKeyDown={event => {

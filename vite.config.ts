@@ -8,6 +8,8 @@ export default defineConfig(({ command, mode }) => ({
     __BUILD_INFO__: JSON.stringify(createBuildInfo({ command })),
   },
   plugins: [react()],
+  // Workroom windows can load modules through linked dependency directories but must share the renderer's React.
+  resolve: {dedupe: ['react', 'react-dom', 'scheduler']},
   css: {
     postcss: {
       plugins: [tailwindcss()],
@@ -17,7 +19,7 @@ export default defineConfig(({ command, mode }) => ({
     // Dependency discovery does not use server.watch.ignored. Its default
     // **/*.html scan follows release DMG links into installed Applications.
     // Keep every supported development page while excluding release/docs trees.
-    entries: ['index.html', 'portal.html', 'setup.html', 'remote/index.html', 'guide.html'],
+    entries: ['index.html', 'portal.html', 'remote/index.html', 'guide.html'],
     include: ['@supabase/supabase-js', '@supabase/realtime-js'],
   },
   build: {
@@ -41,7 +43,14 @@ export default defineConfig(({ command, mode }) => ({
     // Isolated fixtures pass port:0; Vite treats 0 as its default 5173. They may
     // choose another owned port when it is occupied, while real dev stays fixed.
     strictPort: mode !== 'maintainer-test',
-    watch: {
+    // Maintainer fixtures serve a fixed source snapshot. Vite ignores null inline overrides.
+    watch: mode === 'maintainer-test' ? null : {
+      // Node's fs.watch avoids the native FSEvents addon's missed changes on macOS.
+      // On macOS, Bun can also lose fs.watch events after readiness. Poll only
+      // when Bun actually runs the watcher; the regular Vite CLI uses Node.
+      ...(process.platform === 'darwin' ? {
+        useFsEvents: false, usePolling: Boolean(process.versions.bun), interval: 400, binaryInterval: 800,
+      } : {}),
       // `.claude/`는 앱 소스가 아니라 로컬 설정 + 워크트리 체크아웃이 사는 곳이다.
       // 앱에서 이 프로젝트의 워크트리를 만들면 .claude/worktrees/<브랜치>/ 아래에
       // 저장소 사본과 node_modules 수만 개가 한꺼번에 생기는데, 감시 대상이면

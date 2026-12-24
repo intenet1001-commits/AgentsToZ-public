@@ -1,14 +1,8 @@
 import {createHash} from 'node:crypto';
 import {redactWhatISaidForFeed} from './whatISaidRedaction';
 import {CORRECTION_OUTCOME_PROTOCOL,type CorrectionRelatednessCounts} from './projectMemoryCorrectionOutcome';
-export interface CorrectionTaskExposure {
- memoryId:string;contextHash:string;sourceWithheld:boolean;
- /** The outcome protocol the relatedness counts were taken for; absent on exposures recorded before it existed. */
- protocolVersion?:number;
- /** relatedness: query-term counts only (never the terms) — the task text must not enter the durable receipt. */
- entries:{entryKey:string;contentVersionHash:string;reportIds:string[];relatedness?:CorrectionRelatednessCounts}[];
-}
-export interface CorrectionTaskGuidance {text:string;exposure:CorrectionTaskExposure;validate():void}
+import type {CorrectionTaskGuidance} from './projectMemoryCorrectionHostContract';
+export type {CorrectionTaskExposure,CorrectionTaskGuidance} from './projectMemoryCorrectionHostContract';
 type CorrectionRecall={memoryId:string;correctionSearch?:{complete:boolean};corrections:{entryKey:string;contentVersionHash:string;title:string;relatedness?:CorrectionRelatednessCounts;reports:{eventId?:string;kind:string;evidence:string;recordedAt:string}[]}[]};
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** The id an exposure records for a delivered report; outcome matching uses the identical hash. */

@@ -1,0 +1,124 @@
+diff --git a/lib/worker/conoutSocketWorker.js b/lib/worker/conoutSocketWorker.js
+--- a/lib/worker/conoutSocketWorker.js
++++ b/lib/worker/conoutSocketWorker.js
+@@ -10,6 +10,8 @@
+ var conoutSocket = new net_1.Socket();
+ conoutSocket.setEncoding('utf8');
+ conoutSocket.connect(conoutPipeName, function () {
++    // Preserve startup bytes while the parent is busy and has not attached yet.
++    conoutSocket.pause();
+     var server = net_1.createServer(function (workerSocket) {
+         conoutSocket.pipe(workerSocket);
+     });
+diff --git a/src/worker/conoutSocketWorker.ts b/src/worker/conoutSocketWorker.ts
+--- a/src/worker/conoutSocketWorker.ts
++++ b/src/worker/conoutSocketWorker.ts
+@@ -11,6 +11,8 @@
+ const conoutSocket = new Socket();
+ conoutSocket.setEncoding('utf8');
+ conoutSocket.connect(conoutPipeName, () => {
++  // Preserve startup bytes while the parent is busy and has not attached yet.
++  conoutSocket.pause();
+   const server = createServer(workerSocket => {
+     conoutSocket.pipe(workerSocket);
+   });
+diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+--- a/lib/windowsPtyAgent.js
++++ b/lib/windowsPtyAgent.js
+@@ -9,7 +9,6 @@
+ var fs = require("fs");
+ var os = require("os");
+ var path = require("path");
+-var child_process_1 = require("child_process");
+ var net_1 = require("net");
+ var windowsConoutConnection_1 = require("./windowsConoutConnection");
+ var utils_1 = require("./utils");
+@@ -137,16 +136,8 @@
+             if (!this._useConptyDll) {
+                 this._inSocket.readable = false;
+                 this._outSocket.readable = false;
+-                this._getConsoleProcessList().then(function (consoleProcessList) {
+-                    consoleProcessList.forEach(function (pid) {
+-                        try {
+-                            process.kill(pid);
+-                        }
+-                        catch (e) {
+-                            // Ignore if process cannot be found (kill ESRCH error)
+-                        }
+-                    });
+-                });
++                // AgentsToZ signals its owned tree before closing this HPCON.
++                // Never fork the compiled application or later kill a stale PID.
+                 this._ptyNative.kill(this._pty, this._useConptyDll);
+                 this._conoutSocketWorker.dispose();
+             }
+@@ -178,21 +169,6 @@
+             });
+         }
+     };
+-    WindowsPtyAgent.prototype._getConsoleProcessList = function () {
+-        var _this = this;
+-        return new Promise(function (resolve) {
+-            var agent = child_process_1.fork(path.join(__dirname, 'conpty_console_list_agent'), [_this._innerPid.toString()]);
+-            agent.on('message', function (message) {
+-                clearTimeout(timeout);
+-                resolve(message.consoleProcessList);
+-            });
+-            var timeout = setTimeout(function () {
+-                // Something went wrong, just send back the shell PID
+-                agent.kill();
+-                resolve([_this._innerPid]);
+-            }, 5000);
+-        });
+-    };
+     Object.defineProperty(WindowsPtyAgent.prototype, "exitCode", {
+         get: function () {
+             if (this._useConpty) {
+diff --git a/src/windowsPtyAgent.ts b/src/windowsPtyAgent.ts
+--- a/src/windowsPtyAgent.ts
++++ b/src/windowsPtyAgent.ts
+@@ -7,7 +7,6 @@
+ import * as fs from 'fs';
+ import * as os from 'os';
+ import * as path from 'path';
+-import { fork } from 'child_process';
+ import { Socket } from 'net';
+ import { ArgvOrCommandLine } from './types';
+ import { ConoutConnection } from './windowsConoutConnection';
+@@ -144,15 +143,8 @@
+       if (!this._useConptyDll) {
+         this._inSocket.readable = false;
+         this._outSocket.readable = false;
+-        this._getConsoleProcessList().then(consoleProcessList => {
+-          consoleProcessList.forEach((pid: number) => {
+-            try {
+-              process.kill(pid);
+-            } catch (e) {
+-              // Ignore if process cannot be found (kill ESRCH error)
+-            }
+-          });
+-        });
++        // AgentsToZ signals its owned tree before closing this HPCON.
++        // Never fork the compiled application or later kill a stale PID.
+         (this._ptyNative as IConptyNative).kill(this._pty, this._useConptyDll);
+         this._conoutSocketWorker.dispose();
+       } else {
+@@ -185,18 +177,3 @@
+-  private _getConsoleProcessList(): Promise<number[]> {
+-    return new Promise<number[]>(resolve => {
+-      const agent = fork(path.join(__dirname, 'conpty_console_list_agent'), [ this._innerPid.toString() ]);
+-      agent.on('message', message => {
+-        clearTimeout(timeout);
+-        resolve(message.consoleProcessList);
+-      });
+-      const timeout = setTimeout(() => {
+-        // Something went wrong, just send back the shell PID
+-        agent.kill();
+-        resolve([ this._innerPid ]);
+-      }, 5000);
+-    });
+-  }
+-
+   public get exitCode(): number | undefined {
+     if (this._useConpty) {
+       return this._exitCode;

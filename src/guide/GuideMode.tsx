@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { GraduationCap, X } from 'lucide-react';
 import { TipBubble } from '../components/TipBubble';
+import { FRAME_PROBE_STYLE, IDENTITY_FRAME, measureFixedFrame, sameFrame, toFrameRect, type FixedFrame } from '../components/fixedFrame';
 import { isElementVisible, resolveTip, type ResolvedTip } from './tipResolve';
 import { findTargetAt } from './pickTarget';
 
@@ -37,6 +38,13 @@ export function GuideOverlay({ guideMode, setGuideMode }: GuideOverlayProps) {
   const [hover, setHover] = useState<ResolvedTip | null>(null);
   const [pinned, setPinned] = useState<ResolvedTip | null>(null);
   const [rect, setRect] = useState<DOMRect | null>(null);
+  // The halo is drawn in its fixed containing block's own px, like the bubble beside it (see fixedFrame).
+  const probe = useRef<HTMLDivElement | null>(null);
+  const [frame, setFrame] = useState<FixedFrame>(IDENTITY_FRAME);
+  useLayoutEffect(() => {
+    const measured = measureFixedFrame(probe.current);
+    if (!sameFrame(measured, frame)) setFrame(measured);
+  });
 
   const active = pinned ?? hover;
 
@@ -122,10 +130,11 @@ export function GuideOverlay({ guideMode, setGuideMode }: GuideOverlayProps) {
 
   if (!guideMode) return null;
 
-  const haloRect = rect;
+  const haloRect = rect ? toFrameRect(rect, frame) : null;
 
   return (
     <>
+      <div ref={probe} aria-hidden="true" style={FRAME_PROBE_STYLE} />
       <div
         className="guide-mode-banner"
         data-guide-ui="1"

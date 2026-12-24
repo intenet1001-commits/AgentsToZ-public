@@ -53,6 +53,16 @@ final class ScopedGuardProbe {
     var samples: ScopedGuardSamples? { ScopedGuardSamples(before: before, after: after, refusal: refusal) }
 }
 
+/// Where the person's pointer goes after a pointer action. The pointer is the person's: an action that moved it puts it
+/// back where it was, unless the person touched an input since the observation (their own movement wins and stays).
+/// 3호 2026-11-22: a drag left the pointer at its end point. `settled` runs once the action's last event (the return
+/// move, if any) has gone out with the person still untouched, so the guard can tell that event from the person's.
+struct ScopedPointerHome {
+    let location: () -> CGPoint?
+    let personStill: () -> Bool
+    let settled: () -> Void
+}
+
 /// The engine's own event marker, also read by the control bar to refuse a hand-back the engine itself posted.
 public enum ScopedSyntheticEvents { public static let tag: Int64 = 0x41545A53434F5045 }
 
@@ -63,23 +73,49 @@ final class ScopedEventDispatcher {
     /// from then on the HID idle age measures the action's own input (1호 2026-10-31: 32 s idle and unchanged counters
     /// before, idle 15 ms at 25 ms after our key event), so a caller checks the person through the counters instead.
     let validate: (_ afterPost: Bool) throws -> Void
+    private let checkInput: (_ afterPost: Bool) throws -> Void
     let probe: ScopedGuardProbe?
+    let home: ScopedPointerHome?
     private var posted = false
     /// Non-secret marker for diagnostics and future event attribution; it is not authentication and can be forged.
     static let syntheticTag: Int64 = ScopedSyntheticEvents.tag
     private let source: CGEventSource?
-    init(sink: any ScopedEventSink, probe: ScopedGuardProbe? = nil, validate: @escaping (_ afterPost: Bool) throws -> Void) {
-        self.sink = sink; self.probe = probe; self.validate = validate
+    init(sink: any ScopedEventSink, probe: ScopedGuardProbe? = nil, home: ScopedPointerHome? = nil,
+         checkInput: @escaping (_ afterPost: Bool) throws -> Void,
+         validate: @escaping (_ afterPost: Bool) throws -> Void) {
+        self.sink = sink; self.probe = probe; self.home = home; self.validate = validate
+        self.checkInput = checkInput
         source = CGEventSource(stateID: .privateState)
         source?.userData = Self.syntheticTag
     }
 
-    // The probe only reads at these boundaries; every event and every decision is the same without it.
-    convenience init(sink: any ScopedEventSink, probe: ScopedGuardProbe? = nil, validate: @escaping () throws -> Void) {
-        self.init(sink: sink, probe: probe, validate: { _ in try validate() })
+    /// Runs one pointer action, then returns the pointer to where it was. Nothing is moved back when the action sent
+    /// nothing, when it ended as a takeover, when the pointer is already there, or when the person's counters changed —
+    /// the person may be using the pointer now. Moving back is one more event of this action, sent like the others.
+    private func returningPointer(_ action: () -> MutationResult) -> MutationResult {
+        let start = home?.location(); let outcome = action(); settle(start, outcome); return outcome
+    }
+    private func returningPointer(_ action: () async -> MutationResult) async -> MutationResult {
+        let start = home?.location(); let outcome = await action(); settle(start, outcome); return outcome
+    }
+    private func settle(_ start: CGPoint?, _ outcome: MutationResult) {
+        guard posted, let home, home.personStill() else { return }
+        if outcome != .humanTakeover, let start, let source, let now = home.location(),
+           abs(now.x - start.x) >= 0.5 || abs(now.y - start.y) >= 0.5,
+           let back = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left) {
+            guard home.personStill() else { return }
+            send(back)
+        }
+        home.settled()
     }
 
     private func send(_ event: CGEvent) { probe?.willPost(); posted = true; sink.post(event) }
+    /// Hit testing may spend hundreds of milliseconds in the target app. Check for intervention
+    /// once more before each new press or movement. Releases must still run on every failure.
+    private func sendInput(_ event: CGEvent) throws {
+        do { try checkInput(posted) } catch { probe?.guardRefused(); throw error }
+        send(event)
+    }
     private func check() throws {
         probe?.guardStarts()
         do { try validate(posted) } catch { probe?.guardRefused(); throw error }
@@ -92,8 +128,7 @@ final class ScopedEventDispatcher {
     /// `validate` must include human activity, lock/secure input, protected overlay and target identity each time.
     private func pair(_ down: CGEvent?, _ up: CGEvent?) -> MutationResult {
         guard let down, let up else { return .refused("event-unavailable") }
-        do { try check() } catch { return .refused("guard-refused") }
-        send(down)
+        do { try check(); try sendInput(down) } catch { return .refused("guard-refused") }
         do { try check(); send(up); return .dispatchedUnverified }
         catch { send(up); return .humanTakeover }
     }
@@ -107,6 +142,9 @@ final class ScopedEventDispatcher {
     }
 
     func click(display: CGRect, x: Double, y: Double, right: Bool, count: Int) -> MutationResult {
+        returningPointer { pointerClick(display: display, x: x, y: y, right: right, count: count) }
+    }
+    private func pointerClick(display: CGRect, x: Double, y: Double, right: Bool, count: Int) -> MutationResult {
         guard let source, let p = Self.point(display: display, x: x, y: y), (1...2).contains(count) else { return .refused("coordinate-unavailable") }
         let button: CGMouseButton = right ? .right : .left
         for n in 1...count {
@@ -120,11 +158,14 @@ final class ScopedEventDispatcher {
     }
 
     func scroll(display: CGRect, x: Double, y: Double, deltaX: Int32, deltaY: Int32) -> MutationResult {
+        returningPointer { pointerScroll(display: display, x: x, y: y, deltaX: deltaX, deltaY: deltaY) }
+    }
+    private func pointerScroll(display: CGRect, x: Double, y: Double, deltaX: Int32, deltaY: Int32) -> MutationResult {
         guard let source, let p = Self.point(display: display, x: x, y: y), abs(Int64(deltaX)) <= 1200, abs(Int64(deltaY)) <= 1200,
               let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
                                   wheel1: deltaY, wheel2: deltaX, wheel3: 0) else { return .refused("event-unavailable") }
-        do { try check() } catch { return .refused("guard-refused") }
-        event.location = p; send(event)
+        event.location = p
+        do { try check(); try sendInput(event) } catch { return .refused("guard-refused") }
         do { try check(); return .dispatchedUnverified } catch { return .humanTakeover }
     }
 
@@ -154,21 +195,30 @@ final class ScopedEventDispatcher {
     /// A drag releases its button even if task cancellation, a guard failure or event allocation interrupts it.
     func drag(display: CGRect, x: Double, y: Double, endX: Double, endY: Double,
               validatePoint: (CGPoint) throws -> Void) async -> MutationResult {
+        await returningPointer { await pointerDrag(display: display, x: x, y: y, endX: endX, endY: endY, validatePoint: validatePoint) }
+    }
+    private func pointerDrag(display: CGRect, x: Double, y: Double, endX: Double, endY: Double,
+                             validatePoint: (CGPoint) throws -> Void) async -> MutationResult {
         guard let source, let start = Self.point(display: display, x: x, y: y), let end = Self.point(display: display, x: endX, y: endY),
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left),
               let release = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: start, mouseButton: .left)
         else { return .refused("coordinate-unavailable") }
-        do { try check(); try checkPoint(start, validatePoint) } catch { return .refused("guard-refused") }
-        send(down)
+        do { try check(); try checkPoint(start, validatePoint); try sendInput(down) }
+        catch { return .refused("guard-refused") }
         defer { send(release) }
         for step in 1...12 {
             do { try await Task.sleep(nanoseconds: 10_000_000); try check() } catch { return .humanTakeover }
             let fraction = CGFloat(step) / 12
             let point = CGPoint(x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction)
-            do { try checkPoint(point, validatePoint) } catch { return .humanTakeover }
+            // The point's target could not be confirmed (another window under the pointer, an app slow to answer
+            // the hit-test). That is no sign of the person — `check()` above is — so the drag stops as unknown: the
+            // button comes up at the last confirmed point, and the receipt must not tell the person they were seen.
+            // (1호 2026-11-22: a Finder file drag onto the Viewer was reported as a takeover with nobody at the Mac.)
+            do { try checkPoint(point, validatePoint) } catch { return .unknown }
             guard let movement = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged,
                                          mouseCursorPosition: point, mouseButton: .left) else { return .unknown }
-            send(movement); release.location = point
+            do { try sendInput(movement) } catch { return .humanTakeover }
+            release.location = point
         }
         do { try check(); return .dispatchedUnverified } catch { return .humanTakeover }
     }
@@ -197,8 +247,8 @@ final class ScopedEventDispatcher {
         var releases: [CGEvent] = []
         defer { for release in releases.reversed() { send(release) } }
         for (press, release) in prepared {
-            do { try check() } catch { return releases.isEmpty ? .refused("guard-refused") : .humanTakeover }
-            send(press); releases.append(release)
+            do { try check(); try sendInput(press) } catch { return releases.isEmpty ? .refused("guard-refused") : .humanTakeover }
+            releases.append(release)
         }
         do { try check(); return .dispatchedUnverified } catch { return .humanTakeover }
     }

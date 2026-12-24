@@ -33,12 +33,30 @@ export interface TeamExternalAppLaunchPlan {
   scope: TeamExternalScope; requested: TeamExternalRequested; title: string; agent: AiTerminalAgent; mode?: OpenCodeAppMode; task?: string;
 }
 export interface TeamExternalManualLaunchResult {
-  opened: boolean; surface: TeamExternalScope['surface']; launcherId?: string; taskApplied?: 'prefilled' | false;
+  /**
+   * `prefilled`: typed into an app composer, unsent. `sent`: the launcher took the brief with the start it made (Herdr app's
+   * `task` field) — still no evidence the AI read it, so it reads as an unknown delivery, never as written, and is not resent.
+   */
+  opened: boolean; surface: TeamExternalScope['surface']; launcherId?: string; taskApplied?: 'prefilled' | 'sent' | false;
+  /**
+   * A launcher failure it can describe, instead of a throw (which is always an unknown outcome with no reason):
+   * `not-opened` — sure that nothing was opened or sent; `unknown` — it failed after the start (or the brief) may have gone out.
+   * `note` is one short line for the team status: no path, command or environment.
+   */
+  failed?: 'not-opened' | 'unknown'; note?: string;
 }
 /** The raw envelope is required: nodeOrcaRunJson's current result-only projection drops _meta.runtimeId. */
 export type TeamExternalOrcaRunner = (executable: string, argv: readonly string[], options: {
   cwd: '/'; timeoutMs: number; attempts: 1;
 }) => Promise<unknown>;
+/**
+ * What a runner throws when the Orca CLI gave no usable result. `refused`: Orca itself answered {ok:false, error:{code}},
+ * so it said no to that call. `timeout` / `unreadable`: nothing says whether the call went through. The message stays the
+ * runner's own generic line, so a caller that only catches behaves as before.
+ */
+export class TeamOrcaCliFailure extends Error {
+  constructor(message: string, readonly kind: 'refused' | 'timeout' | 'unreadable', readonly orcaCode?: string, readonly orcaMessage?: string) {super(message);}
+}
 export interface TeamExternalOrcaObservation {
   /** Actual process/cwd evidence, not a copy of the requested scope or a terminal title. */
   cwd: string; agent: AiTerminalAgent | null; activity?: TeamExternalProbe['activity'];
@@ -48,7 +66,13 @@ export interface TeamExternalHostOptions {
   resolveAgentExecutable(agent: AiTerminalAgent): string | null | Promise<string | null>;
   resolveOrcaCli(): string | null | Promise<string | null>;
   runOrca: TeamExternalOrcaRunner;
+  /**
+   * The project page's own app launchers, chosen by `plan.scope.surface`: `app` (the AI's desktop app), `herdr` (Herdr TUI),
+   * `herdr-app` and `paseo-app`. Never another surface: the result must name the same one.
+   */
   openCodeApp(plan: TeamExternalAppLaunchPlan): Promise<TeamExternalManualLaunchResult>;
+  /** Whether this Mac has that launcher at all (Herdr CLI, Herdr app, Paseo). False parks the member as needs-setup before anything opens. */
+  appSurfaceAvailable?(surface: 'herdr' | 'herdr-app' | 'paseo-app'): boolean | Promise<boolean>;
   /** Uses the selected existing launcher including bg/tmux/reuse, with this validated command; no surface fallback. */
   openTerminal(plan: TeamExternalTerminalLaunchPlan): Promise<TeamExternalManualLaunchResult>;
   /** Pure capability declaration: this exact surface, canonical argv and every requested option are consumed without fallback. */
@@ -134,7 +158,22 @@ export function createTeamExternalHost(options: TeamExternalHostOptions): TeamEx
       const planId = `txp_${randomUUID()}`, caps = {...NONE};
       let result: TeamExternalPreparedPlan;
       const plan: PrivatePlan = {scope, input: copy({...input, requested, prompt: normalizedPrompt}), executable: null, cli: null, runtimeId: null, kind: 'manual', sessionId: randomUUID()};
-      if (input.surface === 'app') {
+      if (input.surface === 'herdr' || input.surface === 'herdr-app' || input.surface === 'paseo-app') {
+        // Herdr (TUI and app) start the member's CLI with only its bypass flag; Paseo opens the folder and picks its own agent.
+        for (const key of requestedEntries(requested)) applied[key] = key === 'bypassPermissions' && input.surface !== 'paseo-app' && input.agent !== 'hermes'
+          ? {mode: 'automatic', evidence: 'launch-argument'} : {mode: 'manual-settings', reason: 'DESKTOP_APP_SETTINGS_REQUIRED'};
+        const unsupported = requestedEntries(requested).some(key => key !== 'bypassPermissions')
+          || requested.bypassPermissions === true && (input.surface === 'paseo-app' || input.agent === 'hermes');
+        const available = platform === 'darwin' && (options.appSurfaceAvailable ? await options.appSurfaceAvailable(input.surface) : false);
+        assertCurrent(scope);
+        // Only Herdr's app takes a first instruction, bound to the tab this launch creates. The TUI and Paseo take none.
+        if (!unsupported && available) plan.app = {scope, requested, title: input.title, agent: input.agent, ...(input.surface === 'herdr-app' ? {task: normalizedPrompt} : {})};
+        caps.reveal = !!options.revealManual;
+        // No launcher on this Mac: nothing to open and nothing a person could join, so the start fails with that reason.
+        result = {planId, kind: 'manual', readiness: plan.app ? 'ready' : unsupported ? 'needs-setup' : 'unavailable', capabilityRevision: 'external-app-surface-v1', applied, capabilities: caps,
+          ...(plan.app?.task ? {carriesBrief: true as const} : {}),
+          ...(plan.app ? {} : {reason: unsupported ? 'EXTERNAL_MANUAL_SETTINGS_REQUIRED' : 'EXTERNAL_LAUNCHER_CAPABILITY_REQUIRED'})};
+      } else if (input.surface === 'app') {
         for (const key of requestedEntries(requested)) applied[key] = {mode: 'manual-settings', reason: 'DESKTOP_APP_SETTINGS_REQUIRED'};
         // A team member normally starts in a fresh worktree with no Hermes
         // conversation yet. Match the builder's first Hermes choice when an
@@ -240,8 +279,11 @@ export function createTeamExternalHost(options: TeamExternalHostOptions): TeamEx
       if (result.surface !== request.scope.surface) return error('EXTERNAL_SURFACE_SUBSTITUTED');
       const native: TeamExternalNativeRef | undefined = result.launcherId && options.revealManual && !['orca-floating', 'orca-worktree', 'cmux'].includes(request.scope.surface) ? {kind: 'manual', hostInstanceId: request.scope.hostInstanceId,
         runtimeInstanceId: result.launcherId, cwd: request.scope.cwd, agent: request.scope.agent, owned: false, launcherId: result.launcherId} : undefined;
-      return {opened: result.opened, ...(native ? {native} : {}), instruction: plan.terminal ? 'unknown'
-        : plan.app?.task && result.taskApplied === 'prefilled' ? 'prefill-requested' : 'manual-transfer-ready'};
+      return {opened: result.opened, ...(native ? {native} : {}), ...(result.failed ? {failed: result.failed} : {}), ...(result.note ? {note: result.note} : {}),
+        instruction: result.failed === 'not-opened' ? 'not-sent' : plan.terminal ? 'unknown'
+        : plan.app?.task && result.taskApplied === 'prefilled' ? 'prefill-requested'
+        // Herdr took it with the tab: delivered somewhere nobody has read back — unknown, never resent, never 「written」.
+        : plan.app?.task && result.taskApplied === 'sent' ? 'unknown' : 'manual-transfer-ready'};
     },
     async probe(ref) {
       assertCurrent(ref);

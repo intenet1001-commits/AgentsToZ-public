@@ -2,7 +2,9 @@ import {createHash} from 'node:crypto';
 import {existsSync,lstatSync,mkdirSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {ControlProfileError,controlProfileId,controlProfileText} from './controlProfileContract';
-import {parseProjectMemoryEntries,recallProjectMemoryEntries} from './projectMemoryRecall';
+import {parseProjectMemoryEntries} from './projectMemoryRecall';
+import {readProjectMemoryFeedbackForRecall} from './projectMemoryFeedback';
+import {recallCuratedProjectMemory} from '../project-memory-server';
 
 export interface DeviceOperatingScope {profileId:string;deviceId:string;name:string}
 export interface DeviceOperatingSnapshot {memoryId:string;document:string;savedAt:string}
@@ -70,8 +72,12 @@ export class DeviceOperatingMemory {
     return {...target,prepared:!!snapshot,revision,savedAt:snapshot?.savedAt??null,entries,total:all.length,offset,nextOffset:offset+8<all.length?offset+8:null};
   }
   recall(query:string){
-    const target=this.target(),{snapshot,revision}=this.readAt(target);
-    return !snapshot?[]:recallProjectMemoryEntries(snapshot.document,query,{limit:4}).map(e=>({entryId:e.entryId,title:e.title,body:visibleBody(e.body),scope:'device-operating',deviceId:target.deviceId,memoryId:target.memoryId,revision,updatedAt:snapshot.savedAt}));
+    const target=this.target(),{root,snapshot,revision}=this.readAt(target);
+    if(!root||!snapshot)return [];
+    const {events:ledger,correctionSearch}=readProjectMemoryFeedbackForRecall(root);
+    if(!correctionSearch.complete)fail('DEVICE_MEMORY_CORRECTIONS_UNAVAILABLE','이 기기의 교정 기록을 확인하세요.');
+    const {hits}=recallCuratedProjectMemory({memoryId:target.memoryId,document:snapshot.document,query,limit:4,ledger});
+    return hits.map(e=>({entryId:e.entryId,title:e.title,body:visibleBody(e.body),scope:'device-operating',deviceId:target.deviceId,memoryId:target.memoryId,revision,updatedAt:snapshot.savedAt}));
   }
   async save(input:DeviceOperatingSave){
     const target=this.check(input),requestId=controlProfileId(input.requestId),title=controlProfileText(input.title,200),body=controlProfileText(input.body,12000);

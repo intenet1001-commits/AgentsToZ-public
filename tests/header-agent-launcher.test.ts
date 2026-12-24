@@ -42,7 +42,7 @@ describe('header AI launcher', () => {
     expect(appSource).toContain('data-testid="claude-bg-toggle"');
     expect(appSource).toContain('aria-label="Claude --bg 전환"');
     expect(appSource).toContain('data-testid="terminal-agent-panel-bg-state"');
-    expect(appSource).toContain("if (claudeBgActive) {\n      return openClaudeBg(item, context.worktreePath, isNew);\n    }\n    if (terminalApp === 'orca')");
+    expect(appSource).toContain("if (claudeBgActive) {\n      return openClaudeBg(item, worktreePath, isNew);\n    }\n    if (terminalApp === 'orca')");
   });
 
   test('opens the selected terminal surface Agent View after starting Claude --bg', () => {

@@ -21,12 +21,12 @@ QR은 한 번만 사용할 수 있습니다. 새 연결은 프로젝트·워크�
 - **백그라운드는 연결 종료가 아닙니다.** 앱을 숨기거나 화면이 잠겨도 워크룸의 동일 WKWebView·선택 탭을 유지합니다. iOS가 네트워크를 중단하면 웹 전송 계층이 저장된 세션으로 **새 QR 없이** 재연결합니다. 앱 재실행은 검증된 마지막 Mac origin과 전용 웹 저장소를 다시 열며 일회용 QR을 재전송하지 않습니다. Mac은 페어링된 세션을 30일간 유지하며, v425부터 Mac을 재시작해도 리스너·포트·세션을 복구합니다.
 - `연결 해제`는 다릅니다. Mac에 `session.end`를 보내 세션을 실제로 끝내고, 이 iPhone에 저장된 토큰과 워크룸 저장소를 지웁니다. 그 뒤에는 새 QR이 필요합니다.
 - 과거 프로젝트 전용 연결의 세션 토큰은 Keychain에 Mac origin별로 저장합니다(`kSecAttrAccessibleAfterFirstUnlock`, iCloud 동기화 없음). QR의 페어링 토큰은 여전히 저장하지 않습니다 — 그건 일회용입니다.
-- 워크룸 WKWebView는 Mac origin에서 유도한 **전용 영구 저장소**를 씁니다(iOS 17 `WKWebsiteDataStore(forIdentifier:)`). 다른 Mac·Safari·앱의 다른 화면과 공유하지 않으며 `연결 해제`·「이 앱의 연결 정보 지우기」 시 삭제합니다 — 웹뷰가 쓰는 동안에는 저장소를 지울 수 없으므로 기록을 먼저 지우고 웹뷰를 놓은 뒤 저장소를 제거하며, 실제 결과를 첫 화면에 알립니다.
+- 워크룸 WKWebView는 내장 포털에서는 포털 주소와 Supabase 프로젝트 주소의 조합별로, 웹·LAN에서는 기존 origin별로 **전용 영구 저장소**를 씁니다(iOS 17 `WKWebsiteDataStore(forIdentifier:)`). 「이 앱의 연결 정보 지우기」를 누르면 이 작업 공간의 이전 로그인을 분리합니다. 저장소 정리가 오래 걸려도 홈으로 돌아가 결과를 확인할 수 있습니다. 같은 링크나 QR로 다시 로그인하면 새 연결이 유지되며, 다른 작업 공간에 등록한 Mac은 그대로 사용할 수 있습니다.
 - 호스트가 세션을 끝냈다고 답하면(만료·해지·QR 무효) 저장된 토큰을 버리고 새 QR을 안내합니다. Mac이 꺼져 있거나 다른 네트워크에 있는 경우는 **버리지 않습니다** — 나중에 다시 됩니다.
 - Mac이 재시작 등으로 연결을 정리할 때 보내는 1012는 «다시 오라»는 뜻으로 처리하고, 1000/1001/1008과 구분합니다. **Mac의 실행 중인 AI는 계속 실행됩니다.** 입력·Ctrl+C·세션 종료 요청을 자동으로 보내지 않습니다.
 - 결과가 불확실한 시작·입력 요청을 자동 재전송하지 않습니다. Mac이 거절한 요청(RATE_LIMITED 등)은 **연결을 끊지 않고** 그 이유를 보여줍니다.
 - 새로운 QR은 **새 연결**입니다. 터미널 권한도 다시 허용해야 하며 이전 연결 소유의 터미널을 자동 인계받지 않습니다.
-- 전송 전 입력과 화면 버퍼는 디스크에 보존하지 않으므로 앱 프로세스 종료 시 사라집니다. 일반 background에서는 같은 문서를 유지합니다. 장시간 Mac 작업은 유지되지만 iOS 앱을 숨긴 동안의 실시간 터미널 표시와 푸시 알림은 제공하지 않습니다.
+- 전송 전 입력과 화면 버퍼는 디스크에 보존하지 않으므로 앱 프로세스 종료 시 사라집니다. 앱을 백그라운드에 두면 같은 문서와 Mac 작업을 유지합니다. 앱을 다시 열면 터미널 화면을 이어서 볼 수 있습니다. 푸시를 지원하는 iPhone 앱과 Mac에서 워크룸 알림을 켜면 앱이 백그라운드에 있어도 알림을 받을 수 있습니다. [등록 방식별 워크룸 알림 설정](../../docs/user-guide/HELPDESK.md#iphone-로그인과-mac-연결)을 참고하세요.
 - 명시적인 `세션 종료`만 선택한 AI 터미널을 중지합니다. 연결 해제와 서로 다른 동작입니다.
 
 ## 인터넷 QR
@@ -52,17 +52,17 @@ Mac 앞이 아니어도 휴대폰을 먼저 **데이터에** 연결할 수 있�
 1. **① 데이터 연결 (어디서든):** Mac의 「외부 인터넷 원격제어 → 원격제어 채널 → 앱으로 원격제어」에서 **「폰 연결 링크 복사」**를 누르고, 카카오톡 「나와의 채팅」·메시지 등으로 iPhone에 보냅니다. iPhone에서 링크를 누르면(`agentstoz://connect#…`, Info.plist `CFBundleURLTypes`에 `agentstoz` 등록) 앱이 열립니다. 채팅 앱이 링크로 인식하지 않으면 복사해서 첫 화면의 **「연결 링크 붙여넣기」**(또는 주소 칸)에 붙여 넣습니다.
 2. 앱은 적용 전에 **Supabase 호스트(예: `abcd.supabase.co`)·Mac 이름·포털 주소**를 보여 주고 확인을 받습니다. 남이 보낸 링크는 그 사람의 프로젝트를 가리킬 수 있기 때문입니다.
 3. 적용하면 페어링 없이 `BundledPortalConfig`만 저장하고 내장 포털을 엽니다. 이메일 코드로 로그인하면 프로젝트 현황·북마크·기록(장기기억)을 볼 수 있고, 「원격 작업」은 **「보기 전용 · Mac 제어는 Mac 앞에서 QR 승인 후」** 안내를 보여 줍니다(오류 아님).
-4. **② 제어 승인 (Mac 앞에서):** 나중에 Mac QR을 스캔하고 6자리 코드를 승인하면 제어가 열립니다. 링크와 QR의 포털 주소가 같으면 WK 저장소 키(`bundled:<portalOrigin>`)가 같아 **로그인을 다시 하지 않습니다.** 내장 포털 안의 「작업 기기 연결 · QR 스캔」도 같은 페이지·같은 세션으로 이어집니다.
+4. **② 제어 승인 (Mac 앞에서):** 나중에 Mac QR을 스캔하고 6자리 코드를 승인하면 제어가 열립니다. 링크와 QR의 포털 주소와 Supabase 프로젝트 주소가 모두 같으면 **기존 로그인과 Mac 연결이 이어집니다.** 공개 키 교체도 같은 저장소를 사용합니다. 내장 포털 안의 「작업 기기 연결 · QR 스캔」도 같은 페이지·같은 세션으로 이어집니다.
 5. QR의 Supabase가 링크로 연결한 것과 다르면 **QR이 이깁니다.** 앱 첫 화면의 QR 스캔은 연결 전에 그 사실을 알리고 QR 설정으로 바꿉니다. 내장 포털 안의 스캐너는 프로젝트를 바꿀 수 없으므로 거절하고, 워크룸 오른쪽 위 「연결 설정」의 **「다른 연결 QR 스캔」**으로 다시 찍으라고 안내합니다. 그 버튼은 이 페이지만 닫고(`end(.disconnected)`) 앱의 QR 스캐너를 엽니다 — 저장된 작업 공간·로그인·페어링은 지우지 않고, 스캔이나 확인을 취소하면 저장된 작업 공간으로 돌아갑니다. 앱이 쓸 수 없는 QR(와이파이·메뉴 QR, 잘린 링크)을 찍으면 「이 QR로는 연결할 수 없습니다」 창이 이유를 보여 주고, 「작업 공간으로 돌아가기」나 「다시 스캔」을 고를 수 있습니다 — 이유가 가려지지 않도록 저절로 돌아가지는 않습니다. (워크룸이 앱 첫 화면을 덮고 다시 실행하면 그것이 복원되므로, 이 버튼 전에는 연결 정보를 지우지 않고서는 앱 스캐너로 갈 길이 없었다.)
 
 링크에는 `{v, portal, supabaseUrl, anonKey, hostName}`만 들어 있습니다 — 페어링 비밀·호스트 키·세션이 없으므로 **링크로는 어떤 Mac도 제어할 수 없습니다.** Mac은 QR과 같은 가드(`pairingSupabaseConfig`: 공개 anon/publishable 키만, service_role이면 거절)를 거친 값으로만 링크를 만들고, `buildPhoneConnectLink`가 한 번 더 거절합니다. 앱도 service_role JWT·`sb_secret_` 키·잘못된 주소를 거절합니다. 형식의 정본은 `src/phoneConnectLink.ts`, Swift 파서는 `AgentsToZCore/PhoneConnectLink.swift`이고, 둘 다 `tests/fixtures/phone-connect-link-golden.json`을 읽습니다(`bun test tests/phone-connect-link.test.ts`, `bun run test:ios`). 포털 쪽 상태는 `tests/bundled-portal-linked.e2e.mjs`가 검사합니다.
 
-**웹 포털 없는 Mac(「앱으로만 원격제어」).** 자기 Supabase를 쓰고 웹 포털을 배포하지 않은 Mac은 주소 없이 외부 원격제어를 켤 수 있습니다. 그 QR의 포털 주소는 공개 기본값 `DEFAULT_REMOTE_CONTROLLER_ORIGIN`(`src/defaultRemoteControllerOrigin.ts`)이며 **식별값일 뿐**입니다 — 앱은 그 주소를 열지 않고 QR의 `supabase`로 내장 포털을 엽니다. 그래서 서로 다른 사람의 Mac이 같은 기본 주소를 써도 각자 자기 Supabase에 연결됩니다(WK 저장소 키 `bundled:<기본 주소>`는 같으므로, 한 휴대폰으로 서로 다른 Supabase의 Mac을 번갈아 쓰면 앱 첫 화면의 QR 스캔이 설정을 바꾸고 다시 로그인하게 됩니다). 휴대폰 **카메라**로 찍으면 공개 웹 포털이 열리는데, 웹 포털은 QR의 Supabase가 자기 것과 다르면 로그인·릴레이 요청 없이 「이 QR은 다른 사용자의 AgentsToZ(자기 Supabase)용입니다. iPhone의 AgentsToZ 앱으로 스캔하세요.」만 보여 줍니다(`src/portalForeignPairing.ts`, `tests/portal-foreign-pairing.e2e.mjs`).
+**웹 포털 없는 Mac(「앱으로만 원격제어」).** 자기 Supabase를 쓰고 웹 포털을 배포하지 않은 Mac은 주소 없이 외부 원격제어를 켤 수 있습니다. 그 QR의 포털 주소는 공개 기본값 `DEFAULT_REMOTE_CONTROLLER_ORIGIN`(`src/defaultRemoteControllerOrigin.ts`)이며 **식별값일 뿐**입니다 — 앱은 그 주소를 열지 않고 QR의 `supabase`로 내장 포털을 엽니다. 그래서 서로 다른 사람의 Mac이 같은 기본 주소를 써도 각자 자기 Supabase에 연결됩니다(같은 기본 포털 주소에서도 프로젝트마다 로그인과 기기 연결을 따로 보관하며, 다시 원래 프로젝트의 링크나 QR을 열면 그 저장소를 사용합니다). 휴대폰 **카메라**로 찍으면 공개 웹 포털이 열리는데, 웹 포털은 QR의 Supabase가 자기 것과 다르면 로그인·릴레이 요청 없이 「이 QR은 다른 사용자의 AgentsToZ(자기 Supabase)용입니다. iPhone의 AgentsToZ 앱으로 스캔하세요.」만 보여 줍니다(`src/portalForeignPairing.ts`, `tests/portal-foreign-pairing.e2e.mjs`).
 
 ## 보호 범위
 
 - LAN QR은 정규화하지 않은 RFC1918 IPv4·1024~65535 포트·정확한 `/remote/#pair=...`만 받습니다. 토큰은 메모리에만 두고 설명·로그에 출력하지 않습니다. Mac 페이지는 첫 실행 시 URL fragment를 제거합니다.
-- WKWebView는 Mac origin별 전용 영구 저장소를 사용하며 인증 전용의 제한된 native bridge만 제공하며 임의 경로·셸 API나 공유 로그인 세션은 제공하지 않습니다. 예전에는 매 연결 `.nonPersistent()`였는데, 그 때문에 Mac이 30일간 유지하는 세션의 폰 쪽 절반이 매번 사라져 화면을 잠글 때마다 Mac까지 걸어가야 했습니다(소비한 QR은 재사용할 수 없습니다).
+- WKWebView는 내장 포털의 프로젝트별 저장소와 웹·LAN의 origin별 저장소를 사용하며 인증 전용의 제한된 native bridge만 제공하며 임의 경로·셸 API나 공유 로그인 세션은 제공하지 않습니다. 예전에는 매 연결 `.nonPersistent()`였는데, 그 때문에 Mac이 30일간 유지하는 세션의 폰 쪽 절반이 매번 사라져 화면을 잠글 때마다 Mac까지 걸어가야 했습니다(소비한 QR은 재사용할 수 없습니다).
 - 문서 탐색은 확인한 Mac origin의 `/remote/`와 `/remote/index.html`만 허용합니다. 다른 origin, query, iframe, 팝업, 다운로드를 차단하고 새로고침으로 QR을 재전송하지 않습니다. 인터넷·내장 포털 페이지에서 사람이 누른 http(s) 링크·팝업(북마크, 배포·GitHub 링크)만 웹뷰가 아니라 시스템 브라우저로 넘깁니다. 같은 네트워크(LAN) 페이지는 아무것도 열지 않습니다. 정적 자산과 WebSocket은 기존 LAN 서버의 정확한 경로 제한과 CSP를 사용합니다.
 - LAN HTTP는 신뢰하는 개인 Wi-Fi 전용입니다. ATS 전체 해제 없이 기존 `NSAllowsLocalNetworking`만 사용합니다. [Apple의 로컬 ATS 설명](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking)을 참고하세요. 카메라·LAN 권한은 OS의 기존 동의 흐름을 유지합니다.
 - 큐·출력 예산, 연결별 opt-in, 요청 중복 방지는 Mac의 `remoteControlMobilePage.ts`/`remoteControlLanServer.ts`/`AiTerminalService`가 정본입니다. iOS에서 별도 터미널 프로토콜이나 무제한 원문 캐시를 만들지 않습니다. xterm scrollback 1,500줄, 입력 대기 128건, 사용자 입력 32KiB 및 기존 전송 제한을 그대로 사용합니다.
@@ -122,6 +122,20 @@ iPad/iPhone에 표시된 **‘XCTest’의 Touch ID/Face ID · Enable UI Automat
 `--device <device-id> [--team <team-id>]`는 같은 XCUITest를 USB iPhone에서 실행합니다. 앱은 격리 번들 `com.intenet.agentstoz.mobile.uitest`("AgentsToZ UI 시험")로 서명·설치되고 실행 전후에 그 앱과 러너만 지웁니다 — 실제 앱(main·dev·TestFlight)과 저장된 연결은 건드리지 않습니다. `--plan`은 명령만 JSON으로 출력하고 빌드·기기 접근을 하지 않습니다. 결과는 `mobile/ios/build/ui-device-evidence/run-*/`(`actualIPhone: true`, `gitHead`)에 남습니다. 화면별로 무엇이 자동이고 무엇을 사람이 눌러야 하는지는 [실기기 체크리스트](DEVICE-CHECKLIST.md)를 따릅니다.
 
 러너는 Xcode가 생성한 xctestrun v1/v2를 읽고 통과·실패·건너뜀 수를 각각 판정합니다. 만든 simulator와 컴파일 캐시는 정리하며 결과·화면·로그는 `mobile/ios/build/ui-evidence/run-*/`에 남깁니다. 선택적 포털 실행의 화면/로그에는 개인 주소가 포함될 수 있으므로 해당 폴더 전체를 공개 업로드하지 마세요. CI에는 개인 주소나 계정을 넣지 않습니다.
+
+### AZ 브라우저 버튼 검사
+
+```bash
+python3 mobile/ios/scripts/check-ui.py --browser-controls --device-type 'iPhone 13 Pro Max'
+python3 mobile/ios/scripts/check-ui.py --browser-retry
+```
+
+`--browser-controls`는 일회용 시뮬레이터에서 브라우저 열기와 닫기, 검색 입력과 취소, 뒤로/앞으로,
+HTTPS 주소 제한, 개인 탭의 추가·전환·닫기와 쿠키 격리, 실패한 주소 다시 열기를 총 7건으로 검사합니다.
+`--browser-retry`는 첫 연결 실패 뒤 같은 주소 재시도와 중단된 탐색의 원래 탭 복귀 2건을 실행합니다.
+두 명령 모두 승인된 시험용 루트 CA를 실행 중인 시뮬레이터에만 등록하고, 종료 시 시뮬레이터와 시험 인증서를 삭제합니다.
+검사 결과는 `test.log`와 XCTest 결과 묶음에서 확인할 수 있습니다. 실물 iPhone의 인터넷 연결과 로그인은
+[실기기 체크리스트](DEVICE-CHECKLIST.md)에서 별도로 판정합니다.
 
 `check-workroom.ts`는 **고유한 일회용 iPhone 시뮬레이터**와 테스트 앱을 만듭니다. 프로덕션 `LANWorkroomView.swift`와 실제 Mac LAN HTML·JS·CSP·WebSocket·PTY를 사용하고, 임시 등록 프로젝트와 네트워크를 쓰지 않는 가짜 CLI만 실행합니다. 프로젝트·AI 선택, opt-in 전 거부/후 허용, 중복 시작·전송·종료, 실제 출력, 기억 초안 보존/비실행, 외부 탐색·팝업 차단, background 복귀 후 동일 WKWebView·연결 소유자·Mac 작업 유지, 새 연결의 권한 격리를 확인합니다. 일회용 시뮬레이터에서 Settings를 전면에 열고 복귀해 실제 SwiftUI background hook도 검사합니다. 실제 iPhone의 카메라·LAN 권한 동작은 아래 실기기 항목으로 구분합니다.
 
@@ -192,6 +206,14 @@ Share Extension의 Info.plist·번들 ID·App Group·entitlement는 바꾸지 �
 **설치·실행·archive·업로드는 하지 않습니다.** receipt의 `officialRelease`, `testFlightReady`, `installed`, `uploaded`는 false입니다.
 이 개발용 `.testflight` 번들 빌드는 TestFlight 배포 archive를 뜻하지 않습니다.
 
+공개 런타임 등록에서 APNs를 검증할 개발 빌드는 같은 스크립트에
+`--runtime-community --runtime-push-entitlement`를 전달합니다. 공개 앱 ID의 기존 Apple Development
+프로필에 개발용 APNs entitlement가 있어야 합니다. 앱과 Share Extension에는 고정 중계 주소가 들어가지 않으며,
+본앱의 `AgentsToZCommunityWorkroomPush`가 Mac별 알림 설정 화면을 켭니다. 공개 archive는 이 설정과
+서명된 APNs entitlement를 모두 확인합니다. 기존 직접 등록 archive는 계속 고정 중계 주소를 확인합니다.
+영수증의 `pushEnvironment: "development"`는 서명을 확인한 결과입니다. 실제 푸시 등록·수신은
+배포자 권한으로 구성한 중계와 등록된 기기의 수신·탭 검사를 거쳐 확인합니다.
+
 ## 사진 공유 → VOC (Share Extension)
 
 앱에는 Share Extension `AgentsToZShare.appex`(표시 이름 「AgentsToZ VOC」, 번들 `$(AGENTSTOZ_APP_BUNDLE_ID).share`)가 들어 있습니다. 사진 앱에서 이미지 1~5장을 공유하면 긴 변 2400px·JPEG 0.85로 다시 인코딩해(메타데이터 제거, 합계 12MB 이하) App Group `group.$(AGENTSTOZ_APP_BUNDLE_ID)`의 `voc-outbox/<uuid>/`에 원자적으로 저장만 합니다. 확장은 **아무것도 전송하지 않고 앱을 열지도 않습니다** — relay 키와 포털 로그인은 앱의 WKWebView 저장소에만 있습니다. 앱이 앞으로 오고 포털 페이지(번들 포털 또는 HTTPS 포털)가 `agentstozVocShare`로 `ready`를 보내면 `agentstoz-voc-share` 이벤트로 한 건씩 넘기고, `ack`를 받은 항목만 지웁니다. 포털 페이지는 항목을 「보내지 않은 캡처」(페이지 origin의 IndexedDB)에 먼저 담은 뒤에만 ack하므로, 작성 화면을 보내지 않고 닫아도 사진은 휴대폰에 남고 「VOC」 화면에서 이어서 보내거나 삭제할 수 있습니다. 30초 안에 ack가 없으면 다음 foreground까지 보존합니다. 최대 10건, 7일이 지나면 만료됩니다. 형식의 정본은 `AgentsToZCore/VocShareOutbox.swift`입니다.
@@ -219,8 +241,33 @@ bun mobile/ios/scripts/archive-unsigned.ts
 bun mobile/ios/scripts/verify-archive.ts <출력된-UNSIGNED.xcarchive>
 ```
 
-새 `build/unsigned-archives/rehearsal-*/` 폴더에 실제 iPhone용 Release archive·로그·준비 상태 JSON을 만듭니다. 서명·프로비저닝 갱신·설치·업로드는 실행하지 않습니다. `archiveValid=true`는 기기용 arm64/IOS 바이너리와 archive 형식이 맞는다는 뜻이며 **무서명 archive는 설치하거나 TestFlight로 배포할 수 없습니다.** `testFlightReady`와 `distributable`은 항상 false입니다.
+새 `build/unsigned-archives/rehearsal-*/` 폴더에 실제 iPhone용 Release archive·로그·준비 상태 JSON을 만듭니다. 같은 커밋의 데스크톱 빌드 번호를 Xcode에 전달하고 생성된 앱과 archive의 버전을 확인합니다. 서명·프로비저닝 갱신·설치·업로드는 실행하지 않습니다. `archiveValid=true`는 기기용 arm64/IOS 바이너리와 archive 형식이 맞는다는 뜻이며 **무서명 archive는 설치하거나 TestFlight로 배포할 수 없습니다.** `testFlightReady`와 `distributable`은 항상 false입니다.
 
 현재 개인정보처리방침의 실제 URL·앱내 접근, App Store Connect 개인정보 답변, Apple 팀·배포 provisioning·App Store Connect, 실기기 검증은 별도 gate입니다. 정책 URL을 임의로 만들지 않습니다. `scripts/ExportOptions.app-store-connect.plist.template`은 실제 팀이 미설정인 검토용 템플릿이며 자동 실행하지 않습니다. 서명된 archive가 준비된 뒤 허가된 계정으로만 별도 적용합니다.
+
+### TestFlight archive의 알림 관문
+
+TestFlight용 서명 archive는 허가된 계정이 있는 Mac에서 사람이 만듭니다. 이때
+`AGENTSTOZ_APP_BUNDLE_ID=com.intenet.agentstoz.mobile.testflight`,
+`AGENTSTOZ_APP_ENTITLEMENTS=App/AgentsToZMobile.push.entitlements`,
+`AGENTSTOZ_SCREEN_PUSH_URL=<https 알림 중계 주소>`를 함께 넘기고, 내보내기·업로드 전에 다음을 돌립니다.
+
+```sh
+bun mobile/ios/scripts/verify-archive.ts --testflight <서명된.xcarchive>
+```
+
+서명·프로비저닝 프로필, `aps-environment` entitlement(development 또는 production), App Group,
+비어 있지 않은 https `AgentsToZScreenPushURL` 중 하나라도 없으면 종료 코드 1로 실패합니다. 알림 없이 만든 빌드는
+근거리로는 Mac을 열지만 어떤 Mac도 지켜볼 수 없어, 지켜보는 휴대폰이 없는 Mac의 Cloudflare 연결 거절
+(`safety-not-ready`)을 풀 수 없습니다. 이 명령은 읽기만 하며 서명·내보내기·업로드를 하지 않습니다.
+통과는 필요조건일 뿐이라 `testFlightReady`는 false입니다 — App Store Connect, 실제 알림 전달, 실기기 확인은 별도입니다.
+
+archive 자체도 스스로 멈춥니다(2026-11-09). 앱 target의 첫 build phase 「TestFlight push gate」
+(`scripts/testflight-push-gate.sh`)가 서명하는 Release iPhone archive(`ACTION=install`·`archive`, `CODE_SIGNING_ALLOWED`가 NO가 아님)에서
+번들이 `com.intenet.agentstoz.mobile` 또는 `.testflight`이면 `CODE_SIGN_ENTITLEMENTS`의 `aps-environment`와
+archive에 실릴 Info.plist(`INFOPLIST_FILE`)의 https `AgentsToZScreenPushURL`(위 규칙과 같음)을 요구하고, 없으면 `error: PUSH_ENTITLEMENT_MISSING`·`SCREEN_PUSH_URL_MISSING`·
+`SCREEN_PUSH_URL_INVALID`로 archive를 실패시킵니다. 저장소의 Info.plist는 그 값을 `AGENTSTOZ_SCREEN_PUSH_URL`에서 받고,
+커뮤니티 설정을 봉인한 `AGENTSTOZ_APP_INFO_PLIST` 사본은 그 안에 적힌 값 그대로입니다(빈 값이면 실패). 시뮬레이터·Debug·`build`(개발 설치·UI 시험)·무서명 리허설·다른 번들은 그대로입니다.
+서명된 결과는 여전히 위 `verify-archive.ts --testflight`로 확인합니다.
 
 iOS의 기본 marketing/build version은 `build-number.json`의 AgentsToZ 제품 버전과 함께 갱신됩니다. USB 개발 빌드는 배포 build와 구분되는 UTC 시각 기반 build ID를 사용합니다. App Store Connect 업로드 전에는 서버에 이미 올라간 build ID와 중복되지 않는지 다시 확인해야 합니다. 자세한 준비 범위와 계정·실물 단계는 [배포 준비 설계](../../docs/design/native-mobile-testflight.md)를 따릅니다.

@@ -10,6 +10,8 @@ import type {StoredSubmission} from './workroomSubmissions';
 
 const INGEST_LIMIT = 256;
 const FINALIZE_LIMIT = 32;
+/** Pages of INGEST_LIMIT unfinalized units one tick reads at most (8 × 256 = 2,048 rows). */
+const FINALIZE_PAGES = 8;
 const HOUR = 3_600_000;
 /** Ticks an exposure row whose target cannot be resolved is retried before it is disclosed as excluded. */
 export const CORRECTION_OUTCOME_UNRESOLVED_RETRY_TICKS = 5;
@@ -139,43 +141,51 @@ export class CorrectionOutcomeObserver {
   async #finalize(store: CorrectionOutcomeStore) {
     const protocol = this.#protocol, now = this.#now(), {activatedAt} = store.meta();
     const ledgers = new Map<string, ProjectMemoryFeedbackEvent[] | null>(), tick = new Map<string, unknown>();
-    let finalized = 0;
-    for (const unit of store.unitsWithoutOutcome(INGEST_LIMIT)) {
-      if (finalized >= FINALIZE_LIMIT) break;
-      if (unit.state === 'prepared' || unit.state === 'write_started') continue;
-      if (correctionExposureExclusion(unit, protocol, {activatedAt})) {
-        if (store.addOutcome(unit.unitId, classifyCorrectionOutcome(unit, [], now, protocol, {activatedAt})) === 'full') return false;
-        finalized++; continue;
-      }
-      if (now <= Date.parse(unit.writtenAt!) + protocol.windowMs) continue;
-      if (!ledgers.has(unit.targetId)) {
-        let events: ProjectMemoryFeedbackEvent[] | null = null;
-        try { events = await this.deps.ledger(unit.targetId); } catch { events = null; }
-        ledgers.set(unit.targetId, events);
-      }
-      const events = ledgers.get(unit.targetId);
-      // An unreadable ledger is not 'no repeat': the unit stays unfinalized and shows up as backlog.
-      if (!events) continue;
-      for (const observation of this.#reCorrections(unit, events)) {
-        if (!this.#attributes(store, unit, observation, observation.reportId)) continue;
-        if (store.addObservation(unit.unitId, observation) === 'full') return false;
-      }
-      if (this.deps.testerObservations) {
-        let tester: CorrectionObservation[] = [];
-        try { tester = await this.deps.testerObservations(unit, store, tick); } catch { tester = []; }
-        for (const raw of tester) {
-          let observation: CorrectionObservation;
-          try { observation = parseCorrectionObservation(raw); } catch { continue; }
-          if (observation.source !== 'tester-check' || !correctionObservationApplies(unit, observation, protocol)) continue;
-          // One run is one observation: the binding covers the whole scope, so every unit in it sees the same run.
-          if (!this.#attributes(store, unit, observation, `tester:${observation.runId}:${observation.checkId}`)) continue;
+    let finalized = 0, offset = 0;
+    // Units that cannot be finalized yet (ledger unreadable, still writing, window open) stay in the query. Page past
+    // them instead of re-reading the same oldest window, or 256 such units would starve every newer one forever.
+    for (let page = 0; page < FINALIZE_PAGES; page++) {
+      const units = store.unitsWithoutOutcome(INGEST_LIMIT, offset), before = finalized;
+      for (const unit of units) {
+        if (finalized >= FINALIZE_LIMIT) return true;
+        if (unit.state === 'prepared' || unit.state === 'write_started') continue;
+        if (correctionExposureExclusion(unit, protocol, {activatedAt})) {
+          if (store.addOutcome(unit.unitId, classifyCorrectionOutcome(unit, [], now, protocol, {activatedAt})) === 'full') return false;
+          finalized++; continue;
+        }
+        if (now <= Date.parse(unit.writtenAt!) + protocol.windowMs) continue;
+        if (!ledgers.has(unit.targetId)) {
+          let events: ProjectMemoryFeedbackEvent[] | null = null;
+          try { events = await this.deps.ledger(unit.targetId); } catch { events = null; }
+          ledgers.set(unit.targetId, events);
+        }
+        const events = ledgers.get(unit.targetId);
+        // An unreadable ledger is not 'no repeat': the unit stays unfinalized and shows up as backlog.
+        if (!events) continue;
+        for (const observation of this.#reCorrections(unit, events)) {
+          if (!this.#attributes(store, unit, observation, observation.reportId)) continue;
           if (store.addObservation(unit.unitId, observation) === 'full') return false;
         }
+        if (this.deps.testerObservations) {
+          let tester: CorrectionObservation[] = [];
+          try { tester = await this.deps.testerObservations(unit, store, tick); } catch { tester = []; }
+          for (const raw of tester) {
+            let observation: CorrectionObservation;
+            try { observation = parseCorrectionObservation(raw); } catch { continue; }
+            if (observation.source !== 'tester-check' || !correctionObservationApplies(unit, observation, protocol)) continue;
+            // One run is one observation: the binding covers the whole scope, so every unit in it sees the same run.
+            if (!this.#attributes(store, unit, observation, `tester:${observation.runId}:${observation.checkId}`)) continue;
+            if (store.addObservation(unit.unitId, observation) === 'full') return false;
+          }
+        }
+        const result = classifyCorrectionOutcome(unit, store.observations(unit.unitId), now, protocol, {activatedAt});
+        if (result.status === 'pending') continue;
+        if (store.addOutcome(unit.unitId, result) === 'full') return false;
+        finalized++;
       }
-      const result = classifyCorrectionOutcome(unit, store.observations(unit.unitId), now, protocol, {activatedAt});
-      if (result.status === 'pending') continue;
-      if (store.addOutcome(unit.unitId, result) === 'full') return false;
-      finalized++;
+      if (units.length < INGEST_LIMIT) break;
+      // A finalized unit has left the query; only the ones passed over still sit in front of the next page.
+      offset += units.length - (finalized - before);
     }
     return true;
   }
@@ -215,11 +225,16 @@ export class CorrectionOutcomeObserver {
     if (!store || state === 'unavailable') return empty;
     try {
       const protocol = this.#protocol, now = this.#now(), {activatedAt} = store.meta();
-      for (const unit of store.unitsWithoutOutcome(INGEST_LIMIT)) {
-        if (unit.state !== 'written' || correctionExposureExclusion(unit, protocol, {activatedAt})) continue;
-        const closes = Date.parse(unit.writtenAt!) + protocol.windowMs;
-        if (now <= closes) empty.pending++;
-        else { empty.backlog++; if (now > closes + HOUR) empty.overdue++; }
+      // Same bounded paging as #finalize, so the display does not stop at the first window either.
+      for (let page = 0; page < FINALIZE_PAGES; page++) {
+        const units = store.unitsWithoutOutcome(INGEST_LIMIT, page * INGEST_LIMIT);
+        for (const unit of units) {
+          if (unit.state !== 'written' || correctionExposureExclusion(unit, protocol, {activatedAt})) continue;
+          const closes = Date.parse(unit.writtenAt!) + protocol.windowMs;
+          if (now <= closes) empty.pending++;
+          else { empty.backlog++; if (now > closes + HOUR) empty.overdue++; }
+        }
+        if (units.length < INGEST_LIMIT) break;
       }
     } catch { /* Counts are a display; a store error is reported through state on the next pass. */ }
     return empty;

@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {WORKROOM_FONT_DEFAULT, WORKROOM_FONT_MAX, WORKROOM_FONT_MIN, WORKROOM_REMOTE_FONT_NARROW, WORKROOM_REMOTE_FONT_WIDE, readWorkroomFontSize, readWorkroomWide, remoteWorkroomFontFloor, stepWorkroomFontSize, writeWorkroomFontSize, writeWorkroomWide, initialWorkroomFontSize, readWorkroomRemoteFontSize, writeWorkroomRemoteFontSize} from '../src/workroomTerminalView';
+import {WORKROOM_FONT_DEFAULT, WORKROOM_FONT_MAX, WORKROOM_FONT_MIN, WORKROOM_REMOTE_FONT_NARROW, WORKROOM_REMOTE_FONT_WIDE, clearWorkroomRemoteFontSize, readWorkroomFontSize, readWorkroomWide, remoteWorkroomFontFloor, stepWorkroomFontSize, writeWorkroomFontSize, writeWorkroomWide, initialWorkroomFontSize, readWorkroomRemoteFontSize, writeWorkroomRemoteFontSize} from '../src/workroomTerminalView';
 
 const memory = () => { const m = new Map<string, string>(); return {getItem:(k:string)=>m.get(k)??null, setItem:(k:string,v:string)=>{m.set(k,v);}, map:m}; };
 
@@ -52,7 +52,7 @@ describe('the size a remote screen starts at (VOC 2026-10-05, 아이폰 17 Pro)'
 });
 
 describe('the phone keeps the size it chose, and only that', () => {
-  const memory = () => { const m = new Map<string, string>(); return {getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, m}; };
+  const memory = () => { const m = new Map<string, string>(); return {getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); }}; };
   test('an old auto-saved 16 no longer pins a phone at 16 (iPhone, 2026-10-07)', () => {
     const storage = memory();
     writeWorkroomFontSize(storage, 16);  // what the old save-on-mount left behind
@@ -68,5 +68,18 @@ describe('the phone keeps the size it chose, and only that', () => {
     writeWorkroomRemoteFontSize(storage, 99 as number);
     expect(readWorkroomRemoteFontSize(storage)).toBeNull();
     expect(initialWorkroomFontSize(true, 402, storage)).toBe(WORKROOM_REMOTE_FONT_NARROW);
+  });
+  test('reset clears only the remote override and the next open uses the width default', () => {
+    const storage = memory();
+    writeWorkroomFontSize(storage, 17);
+    writeWorkroomRemoteFontSize(storage, 21);
+    expect(initialWorkroomFontSize(true, 402, storage)).toBe(21);
+    expect(initialWorkroomFontSize(true, 844, storage)).toBe(21);
+    clearWorkroomRemoteFontSize(storage);
+    expect(readWorkroomRemoteFontSize(storage)).toBeNull();
+    expect(initialWorkroomFontSize(true, 402, storage)).toBe(WORKROOM_REMOTE_FONT_NARROW);
+    expect(initialWorkroomFontSize(true, 844, storage)).toBe(WORKROOM_REMOTE_FONT_WIDE);
+    expect(initialWorkroomFontSize(false, 1280, storage)).toBe(17);
+    expect(() => clearWorkroomRemoteFontSize({removeItem() {throw Error('denied');}})).not.toThrow();
   });
 });

@@ -1,7 +1,7 @@
 import {chromium,webkit} from 'playwright';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
-import {workModeCopy} from '../src/i18n';
+import {APP_LANGUAGES,LANGUAGE_STORAGE_KEY,LANGUAGE_CHANGE_EVENT,workModeCopy} from '../src/i18n';
 const copy=workModeCopy('ko');
 const built=await Bun.build({entrypoints:['tests/fixtures/voice/popout.tsx'],target:'browser',format:'esm',define:{'process.env.NODE_ENV':'"production"'}});
 if(!built.success)throw Error(built.logs.join('\n'));
@@ -16,10 +16,66 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   const page=await browser.newPage({viewport:{width:420,height:650}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));await page.goto(server.url.toString());
   await page.getByTestId('work-mode-open').click();await page.getByText('지금은 쉬는 중',{exact:true}).waitFor();
+  assert.equal(await page.getByTestId('work-mode-applied-idle').innerText(),copy.disabled);
+  assert.equal(await page.getByTestId('work-mode-applied-display').innerText(),copy.disabled);
+  assert.equal(await page.getByTestId('work-mode-applied-lid').innerText(),copy.lidOffNeedsGrant);
+  // The current settings and their boundaries stay readable in all seven app languages.
+  await page.getByRole('button',{name:'연중무휴',exact:true}).click();
+  for(const {id:lang} of APP_LANGUAGES){
+   const translated=workModeCopy(lang);
+   await page.evaluate(({key,event,lang})=>{localStorage.setItem(key,lang);window.dispatchEvent(new CustomEvent(event,{detail:lang}));},{key:LANGUAGE_STORAGE_KEY,event:LANGUAGE_CHANGE_EVENT,lang});
+   await page.getByText(translated.alwaysHint,{exact:true}).waitFor();
+   assert.equal(await page.getByTestId('work-mode-lock-note').innerText(),translated.lockHint);
+   assert.equal(await page.getByTestId('work-mode-applied-lid').innerText(),translated.lidOffNeedsGrant);
+   await page.setViewportSize({width:280,height:650});
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`${lang}: applied settings and caveats fit the narrow dock`);
+   await page.screenshot({path:`.agentstoz/maintainer/work-mode/${name}-always-${lang}.png`});
+  }
+  await page.evaluate(({key,event})=>{localStorage.setItem(key,'ko');window.dispatchEvent(new CustomEvent(event,{detail:'ko'}));},{key:LANGUAGE_STORAGE_KEY,event:LANGUAGE_CHANGE_EVENT});
+  await page.getByText(copy.alwaysHint,{exact:true}).waitFor();await page.setViewportSize({width:420,height:650});
+  // Ordinary always-on is idle-sleep prevention, with no implicit display/lid opt-in or OS grant.
+  await page.getByRole('button',{name:'연중무휴 시작',exact:true}).click();
+  await page.getByTestId('work-mode-applied-idle').filter({hasText:copy.enabled}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_work_mode').at(-1).args),{minutes:0,keepDisplayOn:false,alwaysOn:true});
+  assert.equal(await page.getByTestId('work-mode-applied-idle').innerText(),copy.enabled);
+  assert.equal(await page.getByTestId('work-mode-applied-display').innerText(),copy.disabled);
+  assert.equal(await page.getByTestId('work-mode-applied-lid').innerText(),copy.lidOffNeedsGrant);
+  // Starting 연중무휴 also opened the app at login; that switch is the person's own and leaves work mode running.
+  assert.equal(await page.getByTestId('work-mode-applied-login').innerText(),copy.enabled);
+  assert.equal(await page.getByTestId('work-mode-login-toggle').innerText(),copy.loginItemDisable);
+  await page.getByTestId('work-mode-login-toggle').click();
+  await page.getByTestId('work-mode-applied-login').filter({hasText:copy.disabled}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_login_item').map(c=>c.args)),[{enabled:false}]);
+  assert.equal(await page.getByTestId('work-mode-applied-idle').innerText(),copy.enabled,'the login item switch never ends work mode');
+  assert.equal(await page.getByTestId('work-mode-login-approve').count(),0,'no approval button unless macOS waits for one');
+  // The unchanged always-on headline must not swallow native display/lid-only announcements.
+  const appliedState=page.locator('.work-mode__panel dl');
+  assert.equal(await appliedState.getAttribute('aria-live'),'polite');
+  assert.equal(await appliedState.getAttribute('aria-atomic'),'true');
+  const headline=page.locator('.work-mode__panel > p[role="status"]');
+  const alwaysHeadline=await headline.innerText();
+  const writesBeforeStatus=await page.evaluate(()=>window.nativeCalls.filter(c=>['set_work_mode','set_closed_lid_grant'].includes(c.command)).length);
+  await page.evaluate(()=>{const m=window.workMode();window.setWorkMode({revision:m.revision+1,keepDisplayOn:true});window.nativeEvent('work-mode:changed',{...window.workMode()});});
+  await page.getByTestId('work-mode-applied-display').filter({hasText:copy.enabled}).waitFor();
+  assert.equal(await headline.innerText(),alwaysHeadline);
+  const accessibleDisplay=await appliedState.ariaSnapshot();
+  assert.ok(accessibleDisplay.includes(copy.displayHold)&&accessibleDisplay.includes(copy.enabled),'the live applied-settings list exposes the native display update');
+  await page.evaluate(()=>{const m=window.workMode();window.setWorkMode({revision:m.revision+1,keepDisplayOn:false});window.nativeEvent('work-mode:changed',{...window.workMode()});});
+  await page.getByTestId('work-mode-applied-display').filter({hasText:copy.disabled}).waitFor();
+  assert.equal(await page.evaluate(()=>window.nativeCalls.filter(c=>['set_work_mode','set_closed_lid_grant'].includes(c.command)).length),writesBeforeStatus,'announcing native state never re-applies settings or requests OS approval');
+  await page.getByRole('checkbox',{name:'화면도 계속 켜 두기',exact:true}).check();
+  await page.getByRole('checkbox',{name:'덮개를 닫아도 계속 근무',exact:true}).check();
+  assert.equal(await page.getByTestId('work-mode-applied-display').innerText(),copy.disabled,'draft checkboxes do not claim an applied display hold');
+  assert.equal(await page.getByTestId('work-mode-applied-lid').innerText(),copy.lidOffNeedsGrant,'draft closed-lid choice does not claim an active hold');
+  assert.equal(await page.getByRole('button',{name:'다시 적용',exact:true}).isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_closed_lid_grant').length),0,'reading, translating and selecting always-on never starts OS approval');
+  await page.getByRole('checkbox',{name:'화면도 계속 켜 두기',exact:true}).uncheck();
+  await page.getByRole('checkbox',{name:'덮개를 닫아도 계속 근무',exact:true}).uncheck();
+  await page.getByRole('button',{name:'지금 퇴근',exact:true}).click();
   await page.getByRole('button',{name:'24시간',exact:true}).click();await page.getByRole('checkbox',{name:'화면도 계속 켜 두기'}).check();
   await page.getByRole('button',{name:'근무 시작',exact:true}).click();await page.getByRole('button',{name:'지금 퇴근',exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_work_mode').at(-1).args),{minutes:1440,keepDisplayOn:true});
-  await page.getByText(/화면도 켜짐/).waitFor();
+  await page.getByTestId('work-mode-applied-display').filter({hasText:copy.enabled}).waitFor();
   for(const width of [280,320,420]){
    await page.setViewportSize({width,height:650});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'no horizontal overflow');
@@ -45,7 +101,7 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   // 연중무휴: no minutes, no end time, held until 「지금 퇴근」.
   await page.getByRole('button',{name:'연중무휴',exact:true}).click();
   assert.equal(await page.getByRole('spinbutton',{name:'근무 시간 (분)'}).count(),0,'always-on takes no duration');
-  await page.getByText(/앱을 완전히 종료할 때까지 잠들지 않아요/).waitFor();
+  await page.getByText(copy.alwaysHint,{exact:true}).waitFor();
   await page.getByRole('button',{name:'연중무휴 시작',exact:true}).click();await page.getByText(/연중무휴 · 퇴근할 때까지 유지/).waitFor();
   const always=await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_work_mode').at(-1).args);
   assert.equal(always.alwaysOn,true);assert.equal(always.minutes,0);
@@ -76,16 +132,31 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   const grant=await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_closed_lid_grant').at(-1).args);
   assert.equal(grant.granted,true);assert.match(grant.prompt,/pmset disablesleep 0·1 두 명령만/);
   await page.getByRole('button',{name:'근무 시작',exact:true}).click();await page.getByText(/덮개 닫아도 근무/).waitFor();
+  assert.equal(await page.getByTestId('work-mode-applied-lid').innerText(),copy.lidActive);
   assert.equal(await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_work_mode').at(-1).args.closedLid),true);
   assert.equal(await page.getByRole('button',{name:'허용 지우기',exact:true}).count(),0,'no revoke under a live hold');
   await page.screenshot({path:`.agentstoz/maintainer/work-mode/${name}-closed-lid.png`});
   // Low battery pauses the lid hold while the work session itself remains active.
   await page.evaluate(()=>{const m=window.workMode();window.nativeEvent('work-mode:changed',{...m,revision:m.revision+1,lid:{...m.lid,state:'lowBattery'}});});
   await page.getByText(/배터리가 얼마 남지 않아 잠시 멈췄어요 · 충전하면 다시 켜져요/).waitFor();
+  assert.equal(await appliedState.getAttribute('aria-live'),'polite');
+  assert.equal(await appliedState.getAttribute('aria-atomic'),'true');
+  assert.ok((await appliedState.ariaSnapshot()).includes(copy.lidLowBattery),'the native low-battery lid change remains in the atomic live announcement');
+  assert.equal(await page.getByTestId('work-mode-applied-idle').innerText(),copy.enabled,'a paused lid hold does not claim the work session stopped');
   await page.getByRole('button',{name:'지금 퇴근',exact:true}).click();await page.getByText('지금은 쉬는 중',{exact:true}).waitFor();
   const stop=await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_work_mode').at(-1).args);
   assert.equal(stop.minutes,0);assert.equal('closedLid' in stop,false,'stopping never asks for a hold');
   assert.equal(await page.evaluate(()=>window.workMode().lid.state),'off');
+  assert.equal(await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_login_item').length),1,'퇴근 and timed sessions never switch the login item');
+  // Registered but waiting for the person: said as such; one button asks System Settings to open, and the note only says it asked.
+  await page.evaluate(()=>{const m=window.workMode();window.setWorkMode({revision:m.revision+1,loginItem:{state:'approval',error:null}});window.nativeEvent('work-mode:changed',{...window.workMode()});});
+  await page.getByTestId('work-mode-applied-login').filter({hasText:copy.loginItemApproval}).waitFor();
+  await page.getByTestId('work-mode-login-approve').click();
+  await page.getByText(copy.loginItemRequested,{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='open_login_item_settings').length),1);
+  assert.equal(await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='set_login_item').length),1,'asking for approval never registers again');
+  for(const width of [280,420]){await page.setViewportSize({width,height:650});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'the login item row wraps in the dock');}
+  await page.screenshot({path:`.agentstoz/maintainer/work-mode/${name}-login-item.png`});
   // AgentsToZ Screen: the panel says where the helper is and opens it; switching it on stays in the helper.
   await page.getByTestId('work-mode-screen-status').waitFor();
   assert.match(await page.getByTestId('work-mode-screen-status').innerText(),/AgentsToZ Screen이 꺼져 있어요/);
@@ -132,6 +203,16 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   assert.equal(await page.getByTestId('work-mode-screen-open').isEnabled(),true,'pending alone does not stop opening the current installed app');
   await page.getByTestId('work-mode-screen-open').click();await page.getByText(copy.screenUpdatePending,{exact:true}).waitFor();
   await page.screenshot({path:`.agentstoz/maintainer/work-mode/${name}-screen-update-pending.png`});
+  // 「새 버전으로 다시 열기」 is shown off while someone views this Mac; once quiet it asks the one native command.
+  assert.equal(await page.getByTestId('work-mode-screen-restart').innerText(),copy.screenRestart);
+  assert.equal(await page.getByTestId('work-mode-screen-restart').isDisabled(),true,'no restart while this Mac is being viewed');
+  await page.evaluate(()=>{window.failScreenRestart=true;window.setScreenHelper({state:{power:'on',viewing:false,devices:2,capture:true,control:true,loginItem:'off'}});});await reopen();
+  await page.getByTestId('work-mode-screen-restart').click();
+  await page.getByRole('alert').filter({hasText:'다시 열지 않았습니다'}).waitFor();
+  await page.evaluate(()=>{window.failScreenRestart=false;});await page.getByTestId('work-mode-screen-restart').click();
+  await page.getByTestId('work-mode-screen-restart').waitFor({state:'detached'});
+  assert.equal(await page.getByText(copy.screenUpdatePending,{exact:true}).count(),0,'applied update guidance disappears');
+  assert.deepEqual(await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='restart_screen_helper').map(c=>c.args)),[{},{}],'restart takes no arguments');
   const screenCalls=await page.evaluate(()=>window.nativeCalls.filter(c=>c.command==='open_screen_helper').length);
   await page.evaluate(()=>window.setScreenHelper({otherInstanceRunning:true,running:false,state:null}));await reopen();
   await page.getByText(copy.screenOtherInstance,{exact:true}).waitFor();
@@ -250,6 +331,9 @@ try{for(const [name,engine] of Object.entries({chromium,webkit})){
   await qr.getByText(copy.screenUpdatePending,{exact:true}).waitFor();
   await qr.getByTestId('qr-remote-screen-open').click();await qr.getByText(copy.screenUpdatePending,{exact:true}).waitFor();
   await qr.screenshot({path:`.agentstoz/maintainer/work-mode/${name}-qr-screen-update-pending.png`});
+  // The QR entry offers the same 「새 버전으로 다시 열기」 and it clears the pending note once applied.
+  await qr.getByTestId('qr-remote-screen-restart').click();await qr.getByTestId('qr-remote-screen-restart').waitFor({state:'detached'});
+  assert.equal(await qr.getByText(copy.screenUpdatePending,{exact:true}).count(),0,'the QR entry drops applied update guidance');
   await qr.evaluate(()=>window.setScreenHelper({otherInstanceRunning:true,running:false,state:null}));
   await qr.getByText(copy.screenOtherInstance,{exact:true}).waitFor();
   assert.equal(await qr.getByTestId('qr-remote-screen-open').count(),0,'the QR entry also blocks a conflicting QA instance');

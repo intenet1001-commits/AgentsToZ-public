@@ -1,7 +1,7 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {ProjectMemoryCorrections, type ProjectMemoryCorrectionClient} from '../../../src/ProjectMemoryCorrections';
-const f=window as any;f.calls=[];f.writes=[];f.receipts=new Set();f.loseReply=true;f.outcomeCalls=[];
+import {ProjectMemoryCorrections, TaskMemoryOutcomeAttestation, type ProjectMemoryCorrectionClient} from '../../../src/ProjectMemoryCorrections';
+const f=window as any;f.calls=[];f.writes=[];f.receipts=new Set();f.loseReply=true;f.outcomeCalls=[];f.memoryCalls=[];f.loseMemoryReply=true;
 const client:ProjectMemoryCorrectionClient={
  review:async()=>({correctionReview:{pendingEntries:1,changedVersionEntries:0,unboundReports:0},hourlyCheckedAt:null,
   correctionOutcomes:{protocolVersion:1,protocolHash:'f'.repeat(64),protocolStatus:'proposed',exposuresObserved:3,
@@ -21,6 +21,15 @@ const client:ProjectMemoryCorrectionClient={
   if(request.operation==='attest'){f.attested=true;return {ok:true,operation:'attest',unitId:request.unitId,recorded:'inserted',conflict:false};}
   f.bound=request.checkIds;return {ok:true,operation:'bind',unitId:request.unitId,recorded:'inserted'};
  },
+ taskMemoryOutcomes:async request=>{
+  f.memoryCalls.push(request);
+  if(request.operation==='memory-list')return {ok:true,operation:'memory-list',truncated:false,units:[{unitId:'2'.repeat(64),conversationTitle:'셸 기억 대화',
+   entryTitle:'Shell quoting rules',entryCurrent:true,writtenAt:'2026-11-20T00:00:00.000Z',windowClosesAt:'2026-11-23T00:00:00.000Z',windowOpen:true,
+   attestable:true,attestations:f.memoryAttested?['helped']:[]}]};
+  if(f.loseMemoryReply){f.loseMemoryReply=false;throw Error('응답 연결 끊김 · 다시 누르면 같은 요청으로 확인합니다.');}
+  f.memoryAttested=true;
+  return {ok:true,operation:'memory-attest',unitId:request.unitId,verdict:request.verdict,recordedAt:'2026-11-20T01:00:00.000Z',recorded:'inserted',conflict:false};
+ },
  recall:async(folderPath,query)=>{
   f.calls.push({folderPath,query});
   if(f.holdSearch)await new Promise<void>(resolve=>{f.releaseSearch=resolve;});
@@ -32,5 +41,8 @@ const client:ProjectMemoryCorrectionClient={
   return {success:true,appended};
  }
 };
-function Fixture(){const [folder,setFolder]=React.useState('project-a');f.changeFolder=setFolder;return <ProjectMemoryCorrections key={folder} folderPath={folder} client={client}/>;}
+function Fixture(){const [folder,setFolder]=React.useState('project-a');f.changeFolder=setFolder;return <>
+ <ProjectMemoryCorrections key={folder} folderPath={folder} client={client}/>
+ <TaskMemoryOutcomeAttestation key={'task:'+folder} folderPath={folder} client={client as Required<ProjectMemoryCorrectionClient>}/>
+</>;}
 createRoot(document.getElementById('root')!).render(<Fixture/>);

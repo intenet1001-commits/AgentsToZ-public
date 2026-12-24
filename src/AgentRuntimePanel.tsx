@@ -55,6 +55,7 @@ import { AgentRuntimeConversationView } from './AgentRuntimeConversationView';
 import { MacOSRuntimeBrokerSetup } from './MacOSRuntimeBrokerSetup';
 import { useDocumentVisible } from './useDocumentVisible';
 import { pruneAgentRuntimeProjections, retainAgentRuntimeProjection } from './agentRuntimeProjectionCache';
+import { AGENT_RUNTIME_LOCK_RECOVERY_TEXT } from './agentRuntimeRecoveryText';
 
 export interface AgentRuntimePanelProps {
   visible: boolean;
@@ -85,7 +86,7 @@ const CLIENT_DANGEROUS_MODE_ENABLED = AGENT_RUNTIME_DANGEROUS_MODE_ENABLED
 
 const READINESS_REASON_LABELS: Readonly<Record<AgentRuntimeReadinessReason, string>> = {
   'runtime-supervisor-ready': 'AI 실행 관리자가 준비됐습니다.',
-  'runtime-supervisor-recovery-required': '이전 AI 실행의 잠금 복구가 필요합니다. 관련 작업의 종료 확인이 필요하며 앱 재시작만으로 해제되지 않습니다.',
+  'runtime-supervisor-recovery-required': AGENT_RUNTIME_LOCK_RECOVERY_TEXT,
   'runtime-supervisor-unavailable': 'AI 실행 관리자를 준비하지 못했습니다. 상태 확인이 필요합니다.',
   'managed-execution-policy-closed': '관리형 실행 정책이 아직 닫혀 있습니다.',
   'platform-supported': '지원하는 macOS 환경입니다.',

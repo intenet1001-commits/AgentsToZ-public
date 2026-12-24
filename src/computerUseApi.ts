@@ -26,5 +26,9 @@ export async function handleComputerUse(request:Request,runtime:()=>ComputerUseR
     const body=await readBody(request),host=runtime();
     const result=options.agent?await host.agent(request.headers.get(COMPUTER_USE_INSTANCE_HEADER),request.headers.get(COMPUTER_USE_CLIENT_HEADER),body,options.origin??null):await host.manage(body);
     const encoded=JSON.stringify(result);if(Buffer.byteLength(encoded)>512000)throw Error('응답 한도를 초과했습니다.');return new Response(encoded,{headers:HEADERS});
-  }catch(error){return Response.json({success:false,error:error instanceof Error?error.message:'컴퓨터 유즈 결과를 확인하지 못했습니다.'},{status:400,headers:HEADERS});}
+  }catch(error){
+    // A desktop effort refusal (src/computerUseEffortAttention.ts) carries its code, the person's sentence and readiness.
+    const data=error instanceof Error&&'data' in error&&error.data&&typeof error.data==='object'&&!Array.isArray(error.data)?error.data:undefined;
+    return Response.json({success:false,error:error instanceof Error?error.message:'컴퓨터 유즈 결과를 확인하지 못했습니다.',...(data?{data}:{})},{status:400,headers:HEADERS});
+  }
 }

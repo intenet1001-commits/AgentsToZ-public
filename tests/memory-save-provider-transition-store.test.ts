@@ -233,6 +233,28 @@ test('two processes racing one transition approval advance the global policy and
  expect(rows(f.store.path,'save_provider_recovery_probes')).toHaveLength(1);
 });
 
+test('successor admission can wait for a short local writer before committing',async()=>{
+ const f=fixture(),{probe}=f.ready(),request=f.summary(probe),script=join(f.root,'wait-for-transition-writer.ts'),ready=join(f.root,'writer-wait-ready');
+ writeFileSync(script,`import {writeFileSync} from 'node:fs';
+ import {MemorySaveStore} from ${JSON.stringify(resolve(import.meta.dir,'../src/memorySaveStore.ts'))};
+ writeFileSync(${JSON.stringify(ready)},'ready');
+ const admitted=new MemorySaveStore(${JSON.stringify(f.store.path)},()=>${f.now}).admitRecoverySuccessor(${JSON.stringify(request)});
+ process.exit(admitted.created?0:3);`);
+ const lock=new Database(f.store.path);
+ lock.run('BEGIN IMMEDIATE');
+ const child=Bun.spawn({cmd:[process.execPath,script],stdout:'ignore',stderr:'inherit'});
+ try{
+  for(let i=0;i<200&&!existsSync(ready);i++)await Bun.sleep(5);
+  expect(existsSync(ready)).toBe(true);
+  await Bun.sleep(175);
+ }finally{lock.run('ROLLBACK');lock.close();}
+ expect(await child.exited).toBe(0);
+ const repeated=f.store.admitRecoverySuccessor(request);
+ expect(repeated.created).toBe(false);
+ expect(rows(f.store.path,'save_recovery_decisions')).toHaveLength(1);
+ expect(f.store.automaticPolicy().revision).toBe(2);
+});
+
 test('corrupt, oversized, unsupported and busy transition reads fail closed without changing database bytes or mode',()=>{
  for(const kind of ['approval-version','probe-oversized','result-digest','result-extra'] as const){
   const f=fixture(),{request,probe}=f.ready();
@@ -264,15 +286,15 @@ test('corrupt, oversized, unsupported and busy transition reads fail closed with
  try{expect(()=>f.store.latestRecoveryProviderTransition(f.job.saveId)).toThrow('STORAGE_UNAVAILABLE');}finally{lock.run('ROLLBACK');lock.close();}
 });
 
-test('schema 11 upgrades preserve v9 state, while all transition reads preserve old bytes/mode and reject future or corrupt data',()=>{
+test('schema 12 upgrades preserve v9 state, while all transition reads preserve old bytes/mode and reject future or corrupt data',()=>{
  const f=fixture();
  dbRead(f.store.path,db=>{for(const table of transitionTables)db.run(`DROP TABLE ${table}`);db.run('PRAGMA user_version=9');});
  chmodSync(f.store.path,0o640);const before=f.immutable(),bytes=readFileSync(f.store.path);
  expect(f.store.recoveryProviderApproval('absent')).toBeNull();expect(f.store.recoveryProviderProbeForApproval('absent')).toBeNull();
  expect(f.store.recoveryProviderTransition('absent')).toBeNull();expect(f.store.latestRecoveryProviderTransition(f.job.saveId)).toBeNull();expect(f.store.readyRecoveryProviderTransition(f.job.saveId)).toBeNull();
  expect(f.store.statusSnapshot('memory')?.job?.phase).toBe('recovery-required');expect(readFileSync(f.store.path)).toEqual(bytes);expect(statSync(f.store.path).mode&0o777).toBe(0o640);
- const {probe}=f.ready();expect(MEMORY_SAVE_SCHEMA_VERSION).toBe(11);expect(f.immutable()).toEqual(before);
- expect(dbRead(f.store.path,db=>db.query('PRAGMA user_version').get())).toEqual({user_version:11});
+ const {probe}=f.ready();expect(MEMORY_SAVE_SCHEMA_VERSION).toBe(12);expect(f.immutable()).toEqual(before);
+ expect(dbRead(f.store.path,db=>db.query('PRAGMA user_version').get())).toEqual({user_version:12});
  expect(f.store.readyRecoveryProviderTransition(f.job.saveId)).toEqual(probe);
  dbRead(f.store.path,db=>db.run('PRAGMA user_version=99'));const future=readFileSync(f.store.path);
  expect(()=>f.store.recoveryProviderTransition(probe.transitionId)).toThrow('UNSUPPORTED_VERSION');expect(readFileSync(f.store.path)).toEqual(future);

@@ -1,5 +1,5 @@
-import {test,expect} from 'bun:test';
-import {createTerminalRequester, createTerminalReadCadence, HELD_PART_NOTICE, PARTIAL_SUBMISSION_NOTICE, TERMINAL_REQUESTER_MAX_PENDING, terminalSubmissionGroup} from '../src/aiTerminalScheduling';
+import {test,expect,spyOn} from 'bun:test';
+import {createTerminalRequester, createTerminalReadCadence, FACE_ID_HELD_PART_NOTICE, HELD_PART_NOTICE, PARTIAL_SUBMISSION_NOTICE, TERMINAL_REQUESTER_MAX_PENDING, terminalSubmissionGroup} from '../src/aiTerminalScheduling';
 import {splitTerminalSubmission} from '../src/aiTerminalInput';
 import {REMOTE_CONTROL_MOBILE_JS} from '../src/remoteControlMobilePage';
 test('input after prolonged idle sees a delayed CLI echo promptly, then returns to bounded idle polling',()=>{
@@ -35,7 +35,7 @@ test('local output is readable while ordered input is awaiting validation',async
 });
 test('remote mutations overtake queued polls while preserving mutation order and the wire limit',async()=>{
   const seen:{operation:string;time:number}[]=[];
-  const request=createTerminalRequester(async r=>{seen.push({operation:r.operation,time:Date.now()});return {};},true);
+  const request=createTerminalRequester(async r=>{seen.push({operation:r.operation,time:performance.now()});return {};},true);
   await Promise.all([
     request({operation:'input',sessionId:'session-fixture',data:'한글'}),
     request({operation:'read',sessionId:'session-fixture',after:0}),
@@ -45,6 +45,24 @@ test('remote mutations overtake queued polls while preserving mutation order and
   await request({operation:'close',sessionId:'session-fixture'});
   expect(seen.map(row=>row.operation)).toEqual(['input','resize','input','read','close']);
   for(let i=1;i<seen.length;i++)expect(seen[i]!.time-seen[i-1]!.time).toBeGreaterThanOrEqual(135);
+});
+
+test('remote pacing starts when the request goes on the wire even if preparing its ID stalls',async()=>{
+  const originalRandomUUID=crypto.randomUUID.bind(crypto);
+  const randomUUID=spyOn(crypto,'randomUUID').mockImplementationOnce(()=>{
+    Bun.sleepSync(90);
+    return originalRandomUUID();
+  });
+  try {
+    const sent:number[]=[];
+    const request=createTerminalRequester(async()=>{sent.push(performance.now());return {};},true);
+    await request({operation:'input',sessionId:'session-fixture',data:'한글'});
+    await request({operation:'read',sessionId:'session-fixture',after:0});
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!-sent[0]!).toBeGreaterThanOrEqual(135);
+  } finally {
+    randomUUID.mockRestore();
+  }
 });
 
 test('local close bypasses a stalled response, cancels queued text, and leaves another session usable',async()=>{
@@ -178,14 +196,14 @@ test('a part refused by the full queue fails its group: the parts queued before 
   expect(wire).not.toContain('P1');
 });
 
-function lanQueue() {
+function lanQueue(beforeWire: () => void = () => {}) {
   const start = REMOTE_CONTROL_MOBILE_JS.indexOf('function terminalRequest(request,group){');
   const end = REMOTE_CONTROL_MOBILE_JS.indexOf('function terminalDisconnected(', start);
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
   const wire: string[] = [];
   const shown: string[] = [];
-  const build = new Function('wire', 'shown', `
+  const build = new Function('wire', 'shown', 'beforeWire', `
     const TERMINAL_MAX_PENDING = 64;
     const terminalRequests = new Set();
     const terminalClosing = new Set();
@@ -194,6 +212,7 @@ function lanQueue() {
     let terminalInputSession = '', terminalPending = '', terminalInputTimer = null, terminalInputReceipt = null;
     function terminalCancelled() { const e = new Error('cancelled'); e.cancelled = true; return e; }
     async function terminalWireRequest(request) {
+      beforeWire();
       wire.push(request.data.slice(0, 6));
       if (request.data.startsWith('PART-2')) throw new Error('rate limited');
       return {};
@@ -201,8 +220,20 @@ function lanQueue() {
     ${REMOTE_CONTROL_MOBILE_JS.slice(start, end)}
     return { terminalQueue, terminalCancelUnsent };
   `);
-  return {wire, shown, ...(build(wire, shown) as {terminalQueue: (request: unknown, group: unknown) => Promise<unknown>; terminalCancelUnsent: (sessionId?: string) => boolean})};
+  return {wire, shown, ...(build(wire, shown, beforeWire) as {terminalQueue: (request: unknown, group: unknown) => Promise<unknown>; terminalCancelUnsent: (sessionId?: string) => boolean})};
 }
+
+test('LAN page keeps the wire interval when the first request takes time to prepare',async()=>{
+  const sent:number[]=[];
+  const lan=lanQueue(()=>{
+    if(!sent.length)Bun.sleepSync(90);
+    sent.push(performance.now());
+  });
+  await lan.terminalQueue({operation:'input',sessionId:'s',data:'FIRST'},null);
+  await lan.terminalQueue({operation:'input',sessionId:'s',data:'SECOND'},null);
+  expect(lan.wire).toEqual(['FIRST','SECOND']);
+  expect(sent[1]!-sent[0]!).toBeGreaterThanOrEqual(175);
+});
 
 test('LAN page: after a failed part, neither the rest of the batch nor the next input is sent — one message (run as shipped)', async () => {
   const lan = lanQueue();
@@ -260,6 +291,80 @@ test('remote: a held middle part says the later parts were not sent, keeps the c
   expect(reason.message).toBe(HELD_PART_NOTICE);
   expect(reason.message).not.toContain(PARTIAL_SUBMISSION_NOTICE);
   expect((outcomes[2] as PromiseRejectedResult).reason.partOfFailedSubmission).toBe(true);
+});
+
+// Face ID due (REMOTE_CONTROL_SCREEN_WORKROOM_REAUTH): the controller either refuses before encrypting (no `cause` — nothing
+// left the phone) or holds the part it had already encrypted (`cause` — that exact envelope goes once after the tap). Neither
+// may be told 「입력 일부만 전달됐을 수 있습니다…다시 보내세요」 when nothing went (review 2026-12-08), nor glued to it without a
+// separator.
+const FACE_ID_CODE = 'REMOTE_CONTROL_SCREEN_WORKROOM_REAUTH';
+const FACE_ID_TEXT = '쉬는 동안 이 기기의 워크룸을 잠가 두었습니다. Mac의 작업은 그대로이고, Face ID 또는 Touch ID로 확인하면 이어 엽니다';
+const faceIdRefused = () => Object.assign(new Error(FACE_ID_TEXT), {code: FACE_ID_CODE});
+const faceIdHeld = () => Object.assign(new Error(`${FACE_ID_TEXT}. 방금 보낸 요청은 이 휴대폰에 보관했다가, 확인을 마치면 같은 요청을 한 번만 보냅니다 — 다시 보내지 마세요.`), {code: FACE_ID_CODE, cause: faceIdRefused()});
+const faceIdRequester = (fail: (data: string) => Error | undefined, wire: string[]) => createTerminalRequester(async r => {
+  if (r.operation === 'input') {wire.push(r.data!.slice(0, 6)); const error = fail(r.data!); if (error) throw error;}
+  return {};
+}, true);
+
+test('remote: Face ID refusing the first part keeps its own words and code — nothing went, so no 「일부만 전달」', async () => {
+  const wire: string[] = [];
+  const request = faceIdRequester(data => data.startsWith('PART-1') ? faceIdRefused() : undefined, wire);
+  const group = terminalSubmissionGroup();
+  const outcomes = await Promise.allSettled(['PART-1a', 'PART-2b', 'PART-3c\r'].map(data => request({operation: 'input', sessionId: 's', data}, {group})));
+  const reason = (outcomes[0] as PromiseRejectedResult).reason;
+  expect(reason.code).toBe(FACE_ID_CODE);
+  expect(reason.message).toBe(FACE_ID_TEXT);
+  expect(reason.message).not.toContain(PARTIAL_SUBMISSION_NOTICE);
+  // The group still fails: the later parts never go out on their own (they would type the end without the start).
+  expect(wire).toEqual(['PART-1']);
+  expect((outcomes[1] as PromiseRejectedResult).reason.partOfFailedSubmission).toBe(true);
+  expect((outcomes[2] as PromiseRejectedResult).reason.partOfFailedSubmission).toBe(true);
+});
+
+test('remote: Face ID refusing a later part says the earlier parts went, as its own sentence', async () => {
+  const wire: string[] = [];
+  const request = faceIdRequester(data => data.startsWith('PART-2') ? faceIdRefused() : undefined, wire);
+  const group = terminalSubmissionGroup();
+  const outcomes = await Promise.allSettled(['PART-1a', 'PART-2b', 'PART-3c\r'].map(data => request({operation: 'input', sessionId: 's', data}, {group})));
+  expect(wire).toEqual(['PART-1', 'PART-2']);
+  const reason = (outcomes[1] as PromiseRejectedResult).reason;
+  expect(reason.message).toBe(`${FACE_ID_TEXT}. ${PARTIAL_SUBMISSION_NOTICE}`);
+  expect((outcomes[2] as PromiseRejectedResult).reason.partOfFailedSubmission).toBe(true);
+});
+
+test('remote: the last part held for Face ID keeps its own words and code — no invitation to send again', async () => {
+  const wire: string[] = [];
+  const request = faceIdRequester(data => data.startsWith('PART-2') ? faceIdHeld() : undefined, wire);
+  const group = terminalSubmissionGroup();
+  const outcomes = await Promise.allSettled(['PART-1a', 'PART-2b\r'].map(data => request({operation: 'input', sessionId: 's', data}, {group})));
+  const reason = (outcomes[1] as PromiseRejectedResult).reason;
+  expect(reason.code).toBe(FACE_ID_CODE);
+  expect(reason.message).toContain('다시 보내지 마세요');
+  expect(reason.message).not.toContain(PARTIAL_SUBMISSION_NOTICE);
+  expect(group.failed).toBe(false);
+});
+
+test('remote: a middle part held for Face ID says only that part goes after the check, keeps the code, and sends nothing after it', async () => {
+  const wire: string[] = [];
+  const request = faceIdRequester(data => data.startsWith('PART-2') ? faceIdHeld() : undefined, wire);
+  const group = terminalSubmissionGroup();
+  const outcomes = await Promise.allSettled(['PART-1a', 'PART-2b', 'PART-3c\r'].map(data => request({operation: 'input', sessionId: 's', data}, {group})));
+  expect(wire).toEqual(['PART-1', 'PART-2']);
+  const reason = (outcomes[1] as PromiseRejectedResult).reason;
+  expect(reason.code).toBe(FACE_ID_CODE);
+  expect(reason.message).toBe(FACE_ID_HELD_PART_NOTICE);
+  expect(reason.message).not.toContain(PARTIAL_SUBMISSION_NOTICE);
+  expect(reason.message).not.toContain('네트워크');
+  expect((outcomes[2] as PromiseRejectedResult).reason.partOfFailedSubmission).toBe(true);
+});
+
+test('the Face ID code is the bridge\'s', async () => {
+  const {SCREEN_WORKROOM_BRIDGE_ERROR_CODES} = await import('../src/screenWorkroomDirectContracts');
+  expect(SCREEN_WORKROOM_BRIDGE_ERROR_CODES.reauth).toBe(FACE_ID_CODE);
+  const {SCREEN_WORKROOM_REAUTH_TEXT} = await import('../src/remoteControlScreenText');
+  expect(SCREEN_WORKROOM_REAUTH_TEXT).toBe(FACE_ID_TEXT);
+  const source = await Bun.file(new URL('../src/aiTerminalScheduling.ts', import.meta.url)).text();
+  expect(source).toContain(`'${FACE_ID_CODE}'`);
 });
 
 test('the held-request code is the controller\'s', async () => {

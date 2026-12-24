@@ -1,0 +1,9 @@
+.az-beeper{margin-bottom:6px;min-width:0;color:var(--text-primary,#f3f0ec);font-size:13px}
+.az-beeper button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--line-2);background:var(--surface,#201e1b);border-radius:12px;padding:9px 12px;min-height:40px;text-align:left}
+.az-beeper button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.az-beeper button:disabled{opacity:.55;cursor:default}
+.az-beeper__toggle{width:100%;display:flex;justify-content:space-between;gap:12px}.az-beeper__toggle span{color:var(--warn)}
+.az-beeper__panel{margin-top:6px;padding:12px;border:1px solid var(--line-2);border-radius:16px;background:var(--surface,#201e1b);max-height:max(160px,48dvh);overflow-y:auto;overscroll-behavior:contain}
+.az-beeper__panel p{font-size:12px;line-height:1.5;margin:8px 0;color:var(--text-secondary,#c2bbb3)}.az-beeper__panel [role=alert]{color:var(--danger)}
+.az-beeper__panel ul{padding:0;margin:10px 0;list-style:none;display:grid;gap:6px}.az-beeper__panel li button{width:100%;overflow-wrap:anywhere}.az-beeper__panel li span{display:block;color:var(--text-secondary,#c2bbb3);font-size:12px;margin-top:4px}
+.az-beeper__panel h3{font-size:14px;margin:10px 0}.az-beeper__panel pre{font:12px/1.6 monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:var(--sunken);border-radius:10px}.az-beeper__options{display:grid;gap:6px}
+@media(max-width:640px),(pointer:coarse){.az-beeper button{min-height:44px}.az-beeper__panel{max-height:45dvh}}

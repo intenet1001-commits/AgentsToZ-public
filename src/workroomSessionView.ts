@@ -104,6 +104,28 @@ export function sessionViewEscapeCloses(event:{key:string;defaultPrevented:boole
 }
 
 /**
+ * 「세션 종료」 away from the footer (the phone's ⋯ sheet, the header menu, the finder) presses the footer's own button, so the
+ * save question is asked in one place. That button is off while the footer's own 기억하기 request is on its way, and a press
+ * on a disabled button does nothing: the sheet closed and no dialog opened, with no word (build 4048 audit, D18). The press
+ * now reports what happened, and the caller says it when the dialog did not open.
+ */
+export const WORKROOM_SESSION_CLOSE_SELECTOR='[data-testid="workroom-session-close"]';
+export type WorkroomSessionClosePress='opened'|'busy'|'missing';
+export function pressWorkroomSessionClose(root:{querySelector(selector:string):unknown}|null|undefined):WorkroomSessionClosePress{
+ const button=root?.querySelector(WORKROOM_SESSION_CLOSE_SELECTOR) as {disabled?:boolean;click?:()=>void}|null|undefined;
+ if(!button||typeof button.click!=='function')return 'missing';
+ if(button.disabled)return 'busy';
+ button.click();
+ return 'opened';
+}
+/** What to say when the press opened nothing; '' when the dialog is open. Nothing was ended, and it says so. */
+export function workroomSessionCloseNotice(press:WorkroomSessionClosePress):string{
+ if(press==='opened')return '';
+ return (press==='busy'?'기억하기 요청을 보내는 중이라 세션 종료 확인을 아직 열 수 없습니다.':'세션 종료 확인을 열지 못했습니다.')
+  +' 세션은 계속 실행 중입니다 — 잠시 뒤 「세션 종료」를 다시 눌러 주세요.';
+}
+
+/**
  * Whether an on-screen keyboard takes part of the screen: the visual viewport, at its own zoom, is markedly shorter than
  * the layout viewport (iOS and Chrome on Android shrink only the visual one). A browser bar collapsing (~50–80px) or a
  * pinch zoom is not a keyboard.

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {cpSync,mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';import{tmpdir}from'node:os';
-import{stageWorkroomBrowserBundle}from'../stageWorkroomBrowserBundle.ts';
+import{stageWorkroomBrowserBundle,WORKROOM_CEF_VERSION}from'../stageWorkroomBrowserBundle.ts';
 const project=resolve(import.meta.dir,'..'),source=join(project,'output/workroom-browser-native/app.app'),root=mkdtempSync(join(tmpdir(),'atz-browser-package-')),app=join(root,'AgentsToZ_byCS.app');
 async function run(args){const p=Bun.spawn(args,{stdout:'pipe',stderr:'pipe'});const [code,stderr]=await Promise.all([p.exited,new Response(p.stderr).text()]);assert.equal(code,0,`${args.slice(0,5).join(' ')}: ${stderr}`);}
 try{
@@ -12,7 +12,7 @@ try{
  // Model Tauri's existing GUI bundle signature before adding Chromium. The
  // local CEF smoke bundle starts with a linker signature, not a GUI app seal.
  await run(['/usr/bin/codesign','--force','--sign','-','--entitlements',join(project,'src-tauri/Voice.entitlements'),app]);
- const sdk=join(root,'cef/156.0.7/cef_macos_aarch64');mkdirSync(sdk,{recursive:true});cpSync(join(source,'Contents/Frameworks/Chromium Embedded Framework.framework'),join(sdk,'Chromium Embedded Framework.framework'),{recursive:true,dereference:false,verbatimSymlinks:true});cpSync(join(source,'Contents/Resources/Chromium-CREDITS.html'),join(sdk,'CREDITS.html'));
+ const sdk=join(root,'cef',WORKROOM_CEF_VERSION,'cef_macos_aarch64');mkdirSync(sdk,{recursive:true});cpSync(join(source,'Contents/Frameworks/Chromium Embedded Framework.framework'),join(sdk,'Chromium Embedded Framework.framework'),{recursive:true,dereference:false,verbatimSymlinks:true});cpSync(join(source,'Contents/Resources/Chromium-CREDITS.html'),join(sdk,'CREDITS.html'));
  const before=readFileSync(info,'utf8');const staged=stageWorkroomBrowserBundle({appBundlePath:app,cefPath:join(root,'cef'),helperPath:join(source,'Contents/Frameworks/app Helper.app/Contents/MacOS/app Helper'),version:'1000.0.0'});
  await run(['/usr/bin/codesign','--force','--deep','--sign','-',staged.frameworkPath]);for(const helper of staged.helperApps)await run(['/usr/bin/codesign','--force','--sign','-',helper]);
  await run(['/usr/bin/codesign','--force','--sign','-','--preserve-metadata=entitlements','--requirements','=designated => identifier "com.intenet.agentstozbycs"',app]);await run(['/usr/bin/codesign','--verify','--deep','--strict','--verbose=4',app]);assert.equal(readFileSync(info,'utf8'),before);

@@ -105,9 +105,12 @@ describe('copy points at places that exist', () => {
     expect(app).not.toContain('포털 탭에서');
   });
 
-  test('the overflow menu is labelled in Korean', () => {
+  test('tools name the troubleshooting and remote access groups in Korean', () => {
     expect(app).not.toContain('title="More options"');
-    expect(app).toContain('aria-label="더 보기"');
+    expect(app).toContain('id="support" title={workspaceToolsCopy(lang).support}');
+    expect(app).toContain('id="devices" title={workspaceToolsCopy(lang).devices}');
+    expect(i18n).toContain("support:'문제 해결·고급 도구'");
+    expect(i18n).toContain("devices:'화면 공유·원격 접속'");
   });
 
   test('an empty filtered list explains itself instead of asking to pick from it', () => {

@@ -6,7 +6,7 @@ import {AiTerminalService} from '../src/aiTerminalService';
 import {readWorkroomTranscriptWitness} from '../src/aiTerminalActivityTranscript';
 import {WorkroomConversationJournal} from '../src/workroomConversationJournal';
 import {WorkroomSubmissions} from '../src/workroomSubmissions';
-import {WorkroomScheduleHost} from '../src/workroomScheduleHost';
+import {WorkroomScheduleHost,type WorkroomScheduleAdapter} from '../src/workroomScheduleHost';
 import {WorkroomScheduleStore} from '../src/workroomScheduleStore';
 import type {WorkroomSchedule,WorkroomScheduleRun} from '../src/workroomScheduleProtocol';
 const passthroughGate=<T>(effect:()=>T):T=>effect();
@@ -98,6 +98,54 @@ test('a submitted turn whose terminal exits without a completion remains unknown
   const writes=[...f.child.writes];f.child.exit();await new Promise(resolve=>setTimeout(resolve,20));now+=300001;await host.tick();
   expect((await store.runs(schedule.id))[0]?.state).toBe('unknown');expect((await store.get(schedule.id))?.state).toBe('needs-human');
   now+=300001;await host.tick();expect(await store.runs(schedule.id)).toHaveLength(1);expect(f.child.writes).toEqual(writes);
+});
+test('the revised schedule alone reaches the original terminal and its response is confirmed after restarting the scheduler',async()=>{
+  const f=await fixture();
+  let now=f.run.startedAt,key:Buffer|null=null;
+  const keys={read:async()=>key?Buffer.from(key):null,create:async()=>Buffer.from(key=Buffer.alloc(32,47))};
+  const store=new WorkroomScheduleStore(f.root,keys);
+  const options={enabled:()=>true,now:()=>now};
+  const original='수정하기 전의 작업',revised='수정한 시각에 현재 상태를 알려 줘.';
+  const nextAt=now+300_000,expiresAt=now+86_400_000;
+  const adapter:WorkroomScheduleAdapter={
+    inspect:id=>f.terminal.scheduleSnapshot(id),
+    inspectBound:(schedule,id)=>f.terminal.inspectBoundSchedule(schedule,id),
+    dispatch:async(schedule,run,snapshot,active,gate)=>{
+      if(schedule.prompt===original){
+        const claimed=await store.get(schedule.id);
+        await first.manage({operation:'edit',id:schedule.id,sessionId:f.session.id,expectedRevision:claimed!.revision,
+          title:'수정 일정',prompt:revised,nextAt,expiresAt,intervalMs:300_000,maxRuns:4,consent:true});
+      }
+      return f.terminal.dispatchSchedule(schedule,run,snapshot,active,gate);
+    },
+    reconcile:run=>f.terminal.reconcileSchedule(run),
+  };
+  const first=new WorkroomScheduleHost(store,adapter,options);
+  cleanup.push(()=>first.dispose());
+  await first.manage({operation:'create',id:'schedule_terminal_edit',sessionId:f.session.id,title:'실행 일정',prompt:original,mode:'continue',
+    nextAt:now,expiresAt,intervalMs:300_000,maxRuns:4,consent:true});
+  await first.tick();
+  expect(f.child.writes).toEqual([]);
+  first.dispose();
+  const restartedStore=new WorkroomScheduleStore(f.root,keys);
+  const restarted=new WorkroomScheduleHost(restartedStore,adapter,options);
+  cleanup.push(()=>restarted.dispose());
+  now=nextAt-1;await restarted.tick();expect(f.child.writes).toEqual([]);
+  now=nextAt;await restarted.tick();
+  expect(f.child.writes.join('')).toBe(revised+'\r');
+  expect((await restartedStore.runs('schedule_terminal_edit')).map(run=>run.state)).toEqual(['submitted','failed']);
+  await f.complete();await restarted.tick();
+  expect((await restartedStore.runs('schedule_terminal_edit')).map(run=>run.state)).toEqual(['completed','failed']);
+  const latest=await restartedStore.get('schedule_terminal_edit');
+  await restarted.manage({operation:'remove',id:latest!.id,sessionId:f.session.id,expectedRevision:latest!.revision,confirmed:true});
+  restarted.dispose();
+  const afterRemoval=new WorkroomScheduleHost(new WorkroomScheduleStore(f.root,keys),adapter,options);
+  cleanup.push(()=>afterRemoval.dispose());
+  now=latest!.nextAt;await afterRemoval.tick();
+  expect(f.child.writes.join('')).toBe(revised+'\r');
+  expect(await afterRemoval.manage({operation:'list',sessionId:f.session.id})).toMatchObject({
+    schedules:[],runs:[{state:'completed'},{state:'failed'}],
+  });
 });
 test('a proven exact completion remains completed when the terminal later exits',async()=>{
   const f=await fixture();const sent=await f.terminal.dispatchSchedule(f.schedule,f.run,f.snapshot,()=>true,passthroughGate);await f.complete();f.child.exit();await new Promise(resolve=>setTimeout(resolve,20));

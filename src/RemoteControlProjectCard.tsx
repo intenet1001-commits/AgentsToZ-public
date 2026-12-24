@@ -30,13 +30,14 @@ const GIT_ACTIONS: QrRemoteControlAction[] = [
 export function RemoteControlProjectCard(props: {
   project: QrRemoteControlProjectCard;
   busy: boolean;
+  compact?: boolean;
   codexNewSupported?: boolean | null;
   onCheckCodexSupport?(): void;
   onWorkroom?(project: QrRemoteControlProjectCard): void;
   onManage?(project: QrRemoteControlProjectCard): void;
   onAction(project: QrRemoteControlProjectCard, action: QrRemoteControlAction): void;
 }) {
-  const { project, busy, codexNewSupported = null, onCheckCodexSupport, onAction, onWorkroom, onManage } = props;
+  const { project, busy, compact = false, codexNewSupported = null, onCheckCodexSupport, onAction, onWorkroom, onManage } = props;
   const [copyState,setCopyState]=useState<'idle'|'copied'|'failed'>('idle');
   const copyMention=async()=>{
     try{
@@ -45,9 +46,13 @@ export function RemoteControlProjectCard(props: {
     }catch{setCopyState('failed');}
     window.setTimeout(()=>setCopyState('idle'),1600);
   };
+  const workroomAction = onWorkroom && <div className="remote-actions remote-actions--primary">
+    <button type="button" disabled={busy} onClick={()=>onWorkroom(project)}>워크룸에서 작업</button>
+  </div>;
   return (
-    <article className="remote-project" data-testid="remote-project-card">
+    <article className="remote-project" data-testid="remote-project-card" data-compact={compact || undefined}>
       <div className="remote-project-title"><h2>{project.name}</h2><span>{project.kind === 'worktree' ? '워크트리' : '프로젝트'}</span></div>
+      <div className="remote-project-meta">
       {project.alias && <p className="remote-project-alias" data-testid="remote-project-alias">별명 · {project.alias}</p>}
       {project.workspaceRoot && <p className="remote-project-root" data-testid="remote-project-root">작업 루트 · {project.workspaceRoot}</p>}
       {project.branch && (
@@ -55,13 +60,9 @@ export function RemoteControlProjectCard(props: {
           {project.kind === 'worktree' ? '워크트리 브랜치' : '메인트리 브랜치'} · {project.branch}
         </p>
       )}
+      </div>
       <p className={`remote-project-status remote-project-status--${project.status}`}>{statusLabel(project)}</p>
-      {/* One primary action stays open; the rest fold (VOC 2026-10-02 iPhone 17: ~10 buttons a card made 20 cards
-          dozens of screens tall, read as 「Mac엔 100개인데 폰엔 몇 개뿐」). Process start/stop stays out — it is the
-          one thing a running project needs at a glance. */}
-      {onWorkroom && <div className="remote-actions remote-actions--primary">
-        <button type="button" disabled={busy} onClick={()=>onWorkroom(project)}>워크룸에서 작업</button>
-      </div>}
+      {!compact && workroomAction}
 
       {project.actions.some(action => PROCESS_ACTIONS.includes(action)) && <>
         <p className="remote-action-heading">프로세스</p>
@@ -77,7 +78,9 @@ export function RemoteControlProjectCard(props: {
           ))}
         </div>
       </>}
-      <details className="remote-project-more" data-testid="remote-project-more"><summary>더 보기 · 코드 복사·기억·Git·워크트리</summary>
+      <div className="remote-project-tools">
+      {compact && workroomAction}
+      <details className="remote-project-more" data-testid="remote-project-more"><summary>{compact ? '더 보기' : '더 보기 · 코드 복사·기억·Git·워크트리'}</summary>
       {onWorkroom && <div className="remote-actions remote-actions--secondary">
         <button type="button" disabled={busy} onClick={()=>void copyMention()}>{copyState==='copied'?'복사됨':copyState==='failed'?'복사 실패 · 다시 시도':'#프로젝트명 + 코드 복사'}</button>
         {onManage && <button type="button" disabled={busy} onClick={()=>onManage(project)}>기억·정리·테스트</button>}
@@ -100,7 +103,7 @@ export function RemoteControlProjectCard(props: {
         </div>
       </>}
       </details>
-      <details className="remote-mac-actions"><summary>Mac에서 앱·폴더 열기</summary>
+      <details className="remote-mac-actions"><summary>{compact ? 'Mac에서 열기' : 'Mac에서 앱·폴더 열기'}</summary>
       {project.actions.some(action => FIRST_CONVERSATION_ACTIONS.includes(action)) && <>
         <p className="remote-action-heading">새 대화</p>
         <p className="remote-action-help">{project.kind === 'worktree'
@@ -167,6 +170,7 @@ export function RemoteControlProjectCard(props: {
         </div>
       </>}
       </details>
+      </div>
     </article>
   );
 }

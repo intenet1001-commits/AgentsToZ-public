@@ -44,6 +44,25 @@ test('consent watermark rejects older receipts even with future timestamps, frag
  expect(()=>begin(f,current,prior)).toThrow('POLICY_CHANGED');expect(()=>begin(f,current)).toThrow('POLICY_DISABLED');expect(usage(f.store)).toHaveLength(0);
 });
 
+test('Hermes evidence requires separate current opt-in at both selection and automatic admission',()=>{
+ const f=fixture();f.enable();
+ const earlier=f.job('hermes-project',{agent:'hermes'});
+ const before=f.store.automaticPolicy().revision;
+ expect(()=>begin(f,earlier)).toThrow('SOURCES_INELIGIBLE');
+ f.store.setAutomaticHermes(before,'hermes-project',true);
+ expect(f.store.automaticPolicy()).toMatchObject({hermesEnabledAt:f.now,revision:before+1});
+ expect(()=>begin(f,earlier)).toThrow('SOURCES_INELIGIBLE');
+ const current=f.job('hermes-current',{agent:'hermes'});
+ f.store.setAutomaticHermes(before+1,'hermes-project',false);
+ expect(()=>begin(f,current)).toThrow('SOURCES_INELIGIBLE');
+ f.store.setAutomaticHermes(before+2,'hermes-project',true);
+ expect(()=>begin(f,current)).toThrow('SOURCES_INELIGIBLE');
+ const later=f.job('hermes-after-consent',{agent:'hermes'});
+ expect(begin(f,later)).toBeString();
+ f.store.setAutomaticPolicy(before+3,{enabled:false});
+ expect(f.store.automaticPolicy().hermesEnabledAt).toBeUndefined();
+});
+
 test('rolling eight-call quota survives restart and disable/re-enable without a midnight reset',()=>{
  const f=fixture();f.enable();let first=0;
  for(let i=0;i<8;i++){const job=f.job(`memory-${i}`);if(!i)first=f.now;complete(f,job,begin(f,job));}
@@ -121,7 +140,7 @@ test('schema six migrates global consent without expanding or resetting history,
  for(const table of ['save_provider_recovery_reviews','save_provider_recovery_probes','save_provider_recovery_results','save_provider_recovery_clock'])db.run(`DROP TABLE ${table}`);
  delete payload.scopeMemoryId;delete payload.scopeTargetId;db.query('UPDATE save_auto_policy SET payload=?').run(JSON.stringify(payload));db.run('DROP TABLE save_failure_diagnostics');db.run('DROP TABLE save_recovery_approvals');db.run('DROP TABLE save_recovery_decisions');db.run('DROP INDEX jobs_open_root');db.run("CREATE UNIQUE INDEX jobs_open_root ON save_jobs(memoryId) WHERE phase<>'local-saved'");db.run('PRAGMA user_version=6');db.close();
  expect(f.store.automaticPolicy()).toMatchObject({enabled:true,revision:1,scopeMemoryId:null});expect(usage(f.store)).toHaveLength(1);
- const broken=new Database(f.store.path);expect(broken.query('PRAGMA user_version').get()).toEqual({user_version:11});
+ const broken=new Database(f.store.path);expect(broken.query('PRAGMA user_version').get()).toEqual({user_version:12});
  broken.query('UPDATE save_auto_policy SET payload=?').run(JSON.stringify(payload));broken.close();
  expect(()=>f.store.automaticPolicy()).toThrow('STORAGE_UNAVAILABLE');
 });

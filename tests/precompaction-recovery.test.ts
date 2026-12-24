@@ -1,15 +1,15 @@
 import {test,expect} from 'bun:test';
 import {mkdtempSync,realpathSync,rmSync,readdirSync,readFileSync,writeFileSync,mkdirSync,symlinkSync,truncateSync,renameSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {randomBytes,createHash} from 'node:crypto';
 import {Database} from 'bun:sqlite';
 import {PreCompactionRecovery,RECOVERY_INTENT_GRACE,type RecoveryAgent} from '../src/preCompactionRecovery';
-import {readRecoveryJsonl,readHermesRecovery} from '../src/preCompactionSources';
+import {readRecoveryJsonl,readHermesRecovery,readAgyRecoverySource} from '../src/preCompactionSources';
 import {readPreCompactionHookRequest} from '../src/preCompactionBridge';
 import {acquireWorkspaceDirectoryLease} from '../src/workspaceLease';
 import {MEMORY_INPUT_TTL,MemorySaveInputStore} from '../src/memorySaveInputStore';
-import {withRecoveryHook,recoveryHookScript} from '../src/projectMemoryRecoveryHook';
+import {withRecoveryHook,recoveryHookScript,recoveryHookCommand} from '../src/projectMemoryRecoveryHook';
 
 async function fixture(run:(f:{host:PreCompactionRecovery;newHost:()=>PreCompactionRecovery;target:{id:string;root:string;memoryId:string;validate:()=>Promise<boolean>};root:string;setNow:(n:number)=>void;setValid:(b:boolean)=>void;source:(agent:RecoveryAgent,text?:string)=>Promise<any>;abandon:()=>void;setRefreshLimit:(n:number)=>void})=>Promise<void>){
   const root=realpathSync(mkdtempSync(join(tmpdir(),'recovery-checkpoint-'))),key=randomBytes(32);let now=1000,valid=true,refreshLimit=Infinity;
@@ -83,6 +83,39 @@ test('conversation selection preserves exact Unicode/CRLF offsets, skips command
     const other=join(f.root,'other-retarget');mkdirSync(other);
     writeFileSync(path,content+JSON.stringify({type:'turn_context',payload:{cwd:other}})+'\n');expect(()=>readRecoveryJsonl(input)).toThrow('작업 폴더');
     writeFileSync(path,JSON.stringify(header)+'\n'+JSON.stringify(row('/compact'))+'\n');expect(()=>readRecoveryJsonl(input)).toThrow('실제 대화');
+  });
+});
+
+test('Antigravity recovery resolves an added account and refuses copied or redirected sessions',async()=>{
+  await fixture(async ({root})=>{
+    const host=join(root,'default-brain'),account=join(root,'account-brain'),alias=join(root,'same-account');
+    const sessionId='agy-exact-session',relativeLog=join('.system_generated','logs','transcript.jsonl');
+    const transcript=join(account,sessionId,relativeLog);
+    mkdirSync(host);
+    mkdirSync(join(account,sessionId,'.system_generated','logs'),{recursive:true});
+    symlinkSync(account,alias);
+    const rows=[
+      {type:'USER_INPUT',status:'DONE',source:'USER_EXPLICIT',content:'account QA',step_index:0},
+      {type:'PLANNER_RESPONSE',status:'DONE',source:'MODEL',content:'account reply',step_index:1},
+    ].map(row=>JSON.stringify(row)).join('\n')+'\n';
+    writeFileSync(transcript,rows);
+    const input={sessionId,cwd:root,hookWorkspace:root,roots:[host,account,alias]};
+    const source=readAgyRecoverySource(input);
+    expect(source.bytes.toString()).toBe(rows);
+    source.bytes.fill(0);
+    const proof={transcriptDirDigest:createHash('sha256').update(realpathSync(dirname(transcript))).digest('hex')};
+    const verified=readAgyRecoverySource({...input,...proof});
+    expect(verified.sourceDigest).toBe(source.sourceDigest);
+    verified.bytes.fill(0);
+    expect(()=>readAgyRecoverySource({...input,transcriptDirDigest:'0'.repeat(64)})).toThrow('폴더가 다릅니다');
+    mkdirSync(join(host,sessionId,'.system_generated','logs'),{recursive:true});
+    writeFileSync(join(host,sessionId,relativeLog),rows);
+    expect(()=>readAgyRecoverySource(input)).toThrow('계정 하나');
+    expect(()=>readAgyRecoverySource({...input,...proof})).toThrow('계정 하나');
+    rmSync(join(host,sessionId),{recursive:true});
+    renameSync(join(account,sessionId),join(account,'different-session'));
+    symlinkSync(join(account,'different-session'),join(account,sessionId));
+    expect(()=>readAgyRecoverySource(input)).toThrow('다른 대화');
   });
 });
 
@@ -340,6 +373,28 @@ test('source adapters read an exact bounded fragment, reject another project and
   });
 });
 
+test('native Antigravity recovery ends before the compact request, system message and checkpoint',async()=>{
+  await fixture(async f=>{
+    const path=join(f.root,'agy.jsonl');
+    const rows=[
+      {step_index:0,type:'USER_INPUT',source:'USER_EXPLICIT',status:'DONE',content:'<USER_REQUEST>\nQA_ORIGINAL_INPUT\n</USER_REQUEST>'},
+      {step_index:1,type:'PLANNER_RESPONSE',source:'MODEL',status:'DONE',content:'QA_ORIGINAL_REPLY'},
+      {step_index:2,type:'USER_INPUT',source:'USER_EXPLICIT',status:'DONE',content:'<USER_REQUEST>\n/compact\n</USER_REQUEST>\n<ADDITIONAL_METADATA>time</ADDITIONAL_METADATA>'},
+      {step_index:3,type:'SYSTEM_MESSAGE',source:'SYSTEM',status:'DONE',content:'QA_NATIVE_SYSTEM_MARKER'},
+      {step_index:4,type:'CHECKPOINT',source:'SYSTEM',status:'DONE',content:'QA_NATIVE_CHECKPOINT_MARKER'},
+    ];
+    const asLines=(items:unknown[])=>items.map(item=>JSON.stringify(item)+'\n').join('');
+    const input={agent:'agy' as const,sessionId:'session-id',cwd:f.root,path,providerRoot:f.root,hookWorkspace:f.root};
+    writeFileSync(path,asLines(rows));
+    const source=readRecoveryJsonl(input);
+    expect(source.bytes.toString()).toBe(asLines(rows.slice(0,2)));
+    expect(source.end).toBe(Buffer.byteLength(asLines(rows.slice(0,2))));
+    source.bytes.fill(0);
+    writeFileSync(path,asLines(rows.slice(2)));
+    expect(()=>readRecoveryJsonl(input)).toThrow('실제 대화 기록');
+  });
+});
+
 test('Claude hook logs and compact commands cannot crowd the latest conversation out of recovery',async()=>{
   await fixture(async f=>{
     const path=join(f.root,'claude.jsonl'),base={sessionId:'session-id',cwd:f.root};
@@ -403,6 +458,22 @@ test('hook boundary accepts metadata only, rejects browser callers and never acc
   const body={agent:'codex',sessionId:'session-id',cwd:'/fixture',event:'pre-compaction'} as const;
   const request=(value:unknown,headers:Record<string,string>={})=>new Request('http://127.0.0.1/api/project-memory/pre-compaction',{method:'POST',headers,body:JSON.stringify(value)});
   expect(await readPreCompactionHookRequest(request(body))).toEqual(body);
+  const agy={agent:'agy' as const,sessionId:'session-id',cwd:'/fixture',event:'periodic' as const,workspacePaths:['/fixture'],agyTranscriptDirDigest:'a'.repeat(64)};
+  expect(await readPreCompactionHookRequest(request(agy))).toEqual(agy);
+  const agyWorkroom={id:'workroom-id',processId:123,capturedAt:456};
+  const agyStop={...agy,agyPromptDigest:'b'.repeat(64),agyWorkroom};
+  expect(await readPreCompactionHookRequest(request(agyStop))).toEqual(agyStop);
+  const agyCompletedRange={startByte:0,endByte:123,digest:'b'.repeat(64)};
+  expect(await readPreCompactionHookRequest(request({...agy,agyCompletedRange}))).toEqual({...agy,agyCompletedRange});
+  for(const value of [{...agy,agyWorkroom},{...body,agyWorkroom},
+    {...agyStop,agyWorkroom:{...agyWorkroom,processId:0}},{...agyStop,agyWorkroom:{...agyWorkroom,capability:'private'}},
+    {...agyStop,agyCompletedRange},{...agy,agyCompletedRange:{...agyCompletedRange,endByte:0}},
+    {...agy,agyCompletedRange:{...agyCompletedRange,startByte:-1}},{...agy,agyCompletedRange:{...agyCompletedRange,endByte:32_001}},
+    {...agy,agyCompletedRange:{...agyCompletedRange,bytes:'private'}}]){
+    await expect(readPreCompactionHookRequest(request(value))).rejects.toThrow();
+  }
+  await expect(readPreCompactionHookRequest(request({...agy,agyTranscriptDirDigest:'/private/path'}))).rejects.toThrow();
+  await expect(readPreCompactionHookRequest(request({...body,agyTranscriptDirDigest:agy.agyTranscriptDirDigest}))).rejects.toThrow();
   for(const value of [{...body,path:'/private/file'},{...body,text:'private'},{...body,agent:'agy'},{...body,cwd:'relative'}])await expect(readPreCompactionHookRequest(request(value))).rejects.toThrow();
   await expect(readPreCompactionHookRequest(request(body,{origin:'https://example.com'}))).rejects.toThrow();
   await expect(readPreCompactionHookRequest(request({...body,extra:'x'.repeat(17_000)}))).rejects.toThrow();
@@ -414,8 +485,10 @@ test('installer preserves user hooks and provider opt-outs and remains idempoten
   expect(JSON.stringify(result)).toContain('user-owned-hook');
   expect(withRecoveryHook(result,'codex','')).toEqual(result);
   expect(withRecoveryHook({'agentstoz-recovery':{enabled:false}},'agy','')['agentstoz-recovery'].enabled).toBe(false);
-  const agy=withRecoveryHook({'agentstoz-recovery':{enabled:false,PreInvocation:[{type:'command',command:'user-owned-hook'}],PreToolUse:[{type:'command',command:'other-event'}]}},'agy','');
+  const agy=withRecoveryHook({'agentstoz-recovery':{enabled:false,PreInvocation:[{type:'command',command:'user-owned-hook'},{type:'command',command:recoveryHookCommand('agy','','periodic')}],Stop:[{type:'command',command:'user-stop-hook'}],PreToolUse:[{type:'command',command:'other-event'}]}},'agy','');
   expect(JSON.stringify(agy)).toContain('user-owned-hook');expect(JSON.stringify(agy)).toContain('other-event');
+  expect(agy['agentstoz-recovery'].PreInvocation).toEqual([{type:'command',command:'user-owned-hook'}]);
+  expect(agy['agentstoz-recovery'].Stop.map((hook:{command:string})=>hook.command)).toEqual(['user-stop-hook',recoveryHookCommand('agy','','stop')]);
   expect(withRecoveryHook(agy,'agy','')).toEqual(agy);
   expect(recoveryHookScript()).toContain('ProxyHandler({})');expect(recoveryHookScript()).not.toContain('transcript_path');
 });
